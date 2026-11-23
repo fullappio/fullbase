@@ -1,3 +1,4 @@
+mod candidate;
 mod collections;
 mod compute;
 mod compute_bundles;
@@ -745,7 +746,13 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "worker-bundle-local") {
         return compute_bundles::load_local(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local>";
+    if args.first().is_some_and(|mode| mode == "freeze-candidate") {
+        return candidate::freeze(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    if args.first().is_some_and(|mode| mode == "verify-candidate") {
+        return candidate::verify(&args[1..]);
+    }
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|freeze-candidate|verify-candidate>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
