@@ -8,7 +8,6 @@ use super::{
 };
 use crate::{
     access::Denial,
-    catalog_page::cursor_gate,
     collections::{collection_missing, invalid_id},
     database_queries::{Catalog, QueryError, QueryPlan, STORED_FIELDS},
     databases::valid_id,
@@ -19,8 +18,6 @@ use crate::{
 struct State {
     authorized: u8,
     schema_current: u8,
-    cursor_present: u8,
-    cursor_valid: u8,
     has_relationships: u8,
 }
 
@@ -130,66 +127,63 @@ impl Target<'_> {
             updates = data;
         }
         let fields = super::super::columns(self.db, &self.args[..3]).await?;
-        let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), 9) {
+        let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), 8) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
             Err(QueryError::Unsupported) => return unsupported("This catalog query method has not been ported to D1."),
         };
+        if plan.cursor.is_some() {
+            return http::error(
+                400,
+                "general_query_invalid",
+                "Invalid query: Invalid cursor: a cursor must be a document, string given",
+            );
+        }
         if !plan.selections.is_empty() && !plan.selections.iter().any(|key| key == "*") {
             plan.selections.extend(updates.keys().cloned());
         }
 
         let source = records(self.family);
-        let order_fields = plan.order.iter().map(|item| item.field.sql()).collect::<Vec<_>>().join(", ");
-        let cursor_id = plan.cursor.as_ref().map_or("", |cursor| cursor.id.as_str());
-        let before = plan.cursor.as_ref().is_some_and(|cursor| cursor.before);
-        let cursor = format!("SELECT json_array({order_fields}) AS sort FROM ({source}) WHERE cursor_key=?9");
-        let valid_anchor = "NOT EXISTS (SELECT 1 FROM json_each((SELECT sort FROM anchor)) WHERE type='null')";
-        let cursor_ready = format!("(?9='' OR (EXISTS(SELECT 1 FROM anchor) AND {valid_anchor}))");
         let gate = create_target(self.family);
         let check_schema = same_schema("?7");
         let relationships = if updating { "0".to_owned() } else { format!("EXISTS({})", super::super::RELATIONSHIPS) };
 
         let token = identifiers::mutation_token()?;
-        let patch = serde_json::to_string(&updates)?;
-        let args: Vec<_> = self
-            .args
-            .into_iter()
-            .chain([token.as_str(), &schema.revision, &patch, cursor_id])
-            .map(D1Type::Text)
-            .collect();
-        let check = self.db.prepare(format!(
-            "WITH anchor AS ({cursor}) SELECT EXISTS({gate}) AS authorized, EXISTS({check_schema}) AS schema_current,
-             EXISTS(SELECT 1 FROM anchor) AS cursor_present, {valid_anchor} AS cursor_valid, {relationships} AS has_relationships"
-        )).bind_refs(args.iter())?;
+        let patch = if updating { serde_json::to_string(&updates)? } else { String::new() };
+        let args: Vec<_> =
+            self.args.into_iter().chain([token.as_str(), &schema.revision, &patch]).map(D1Type::Text).collect();
+        let check = self
+            .db
+            .prepare(format!(
+                "SELECT EXISTS({gate}) AS authorized, EXISTS({check_schema}) AS schema_current,
+                    {relationships} AS has_relationships"
+            ))
+            .bind_refs(args[..7].iter())?;
 
         let conditions = std::iter::once("eligible")
             .chain(plan.predicates.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" AND ");
-        let compare_cursor = cursor_gate(&plan.order, "(SELECT sort FROM anchor)", before);
         let order = plan
             .order
             .iter()
             .map(|item| {
-                let direction = if item.descending != before { "DESC" } else { "ASC" };
+                let direction = if item.descending { "DESC" } else { "ASC" };
                 format!("{} {direction}", item.field.sql())
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let input = if updating { PATCH_RECORD } else { "records.response" };
         let limit = plan.limit;
         let offset = plan.offset;
         let values: Vec<_> = plan.values.iter().map(|value| D1Type::Text(value)).collect();
         let stage = self
             .db
             .prepare(format!(
-                "WITH anchor AS MATERIALIZED ({cursor})
-             INSERT INTO platform_record_batch (token,position,id,response)
-             SELECT ?6,row_number() OVER (ORDER BY {order})-{offset}-1,cursor_key,{input}
+                "INSERT INTO platform_record_batch (token,position,id,response)
+             SELECT ?6,row_number() OVER (ORDER BY {order})-{offset}-1,cursor_key,
+                    CASE WHEN ?8='' THEN records.response ELSE {PATCH_RECORD} END
              FROM ({source}) records
              WHERE {conditions} AND EXISTS({gate}) AND EXISTS({check_schema}) AND NOT ({relationships})
-               AND {cursor_ready} AND (?9='' OR {compare_cursor})
              ORDER BY {order} LIMIT {limit} OFFSET {offset}"
             ))
             .bind_refs(args.iter().chain(values.iter()))?;
@@ -226,7 +220,6 @@ impl Target<'_> {
         let resource = format!("database/{database}/{parent}/{collection}/{item}/");
         let audit = format!("{item}.{action}");
         let cap = i64::try_from(bulk::batch_size(env)).unwrap_or(i64::MAX);
-        let result_order = if before { "DESC" } else { "ASC" };
         let selections = if plan.selections.is_empty() || plan.selections.iter().any(|key| key == "*") {
             "[]".to_owned()
         } else {
@@ -248,8 +241,8 @@ impl Target<'_> {
                     FROM json_each(item.response) field WHERE field.key IN (SELECT value FROM json_each(?12))
                 ) END AS payload
                 FROM platform_record_batch item WHERE item.token=?4 AND {READY}
-                ORDER BY position {result_order} LIMIT {cap}
-            ) ORDER BY position {result_order}
+                ORDER BY position LIMIT {cap}
+            ) ORDER BY position
         "#
                 ))
                 .bind_refs(
@@ -271,9 +264,13 @@ impl Target<'_> {
             );
         }
         let result_index = statements.len();
-        statements.push(self.db.prepare(format!(
-            "SELECT response FROM platform_record_batch WHERE token=?1 ORDER BY position {result_order} LIMIT {cap}"
-        )).bind_refs([D1Type::Text(&token)].iter())?);
+        statements.push(
+            self.db
+                .prepare(format!(
+                    "SELECT response FROM platform_record_batch WHERE token=?1 ORDER BY position LIMIT {cap}"
+                ))
+                .bind_refs([D1Type::Text(&token)].iter())?,
+        );
         statements.push(
             self.db
                 .prepare("SELECT count(*) AS total FROM platform_record_batch WHERE token=?1")
@@ -300,17 +297,6 @@ impl Target<'_> {
         }
         if state.has_relationships != 0 {
             return unsupported("Deletion with relationships has not been ported.");
-        }
-        if !cursor_id.is_empty() && state.cursor_present == 0 {
-            let entity = if self.tables() { "Row" } else { "Document" };
-            return http::error(
-                404,
-                "general_cursor_not_found",
-                &format!("{entity} '{cursor_id}' for the 'cursor' value not found."),
-            );
-        }
-        if !cursor_id.is_empty() && state.cursor_valid == 0 {
-            return http::error(400, "database_query_order_null", "Cursor pagination requires non-null order values.");
         }
         if updating && !results[2].results::<Value>()?.is_empty() {
             return self.unique_conflict();

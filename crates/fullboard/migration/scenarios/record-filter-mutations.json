@@ -1,0 +1,491 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "record_filter_legacy_all_matches",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Update.php:55:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/tag": "updated",
+        "/documents/1/tag": "updated"
+      },
+      "json_body": {
+        "data": {
+          "tag": "updated"
+        }
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_legacy_third_record_changed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/filter-legacy-c",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "updated"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_legacy_delete_by_id_array",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Delete.php:50:DELETE",
+      "method": "DELETE",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "filter-legacy-a",
+        "/documents/1/$id": "filter-legacy-c"
+      },
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-legacy-a\",\"filter-legacy-c\"]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_legacy_delete_visible",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/filter-legacy-c",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "record_filter_legacy_invalid_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Delete.php:50:DELETE",
+      "method": "DELETE",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_query_invalid"
+      },
+      "json_body": {
+        "queries": [
+          "invalid-query"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_tables_unique_collision",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "row_unique_constraint_violation"
+      },
+      "json_body": {
+        "data": {
+          "tag": "collision"
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-table-a\",\"filter-table-b\"]}"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_tables_unique_collision_rolls_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/filter-table-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "beta"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_tables_string_cursor_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_query_invalid"
+      },
+      "json_body": {
+        "data": {
+          "tag": "second"
+        },
+        "queries": [
+          "{\"method\":\"cursorAfter\",\"values\":[\"filter-table-a\"]}",
+          "{\"method\":\"limit\",\"values\":[1]}"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_tables_update_sorted_with_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/rows/0/$id": "filter-table-b",
+        "/rows/0/$tableId": "bulk-items",
+        "/rows/0/tag": "second"
+      },
+      "json_body": {
+        "data": {
+          "tag": "second"
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-table-a\",\"filter-table-b\"]}",
+          "{\"method\":\"orderDesc\",\"attribute\":\"$id\"}",
+          "{\"method\":\"limit\",\"values\":[1]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_tables_delete_offset",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Delete.php:35:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/rows/0/$id": "filter-table-b",
+        "/rows/0/tag": "second"
+      },
+      "json_body": {
+        "queries": [
+          "{\"method\":\"offset\",\"values\":[1]}",
+          "{\"method\":\"limit\",\"values\":[1]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_tables_unselected_row_survives",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/filter-table-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_documents_update_null_and_replace_object",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/title": "beta",
+        "/documents/0/optional": null,
+        "/documents/0/meta": {
+          "changed": true
+        }
+      },
+      "json_body": {
+        "data": {
+          "meta": {
+            "changed": true
+          },
+          "optional": null
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-doc-b\"]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_documents_guest_delete_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-doc-b\"]}"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_documents_delete_url_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22title%22%2C%22values%22%3A%5B%22remove%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "filter-doc-c"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_documents_other_tenant_untouched",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/filter-doc-c",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "blue"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_documents_empty_match",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      },
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-doc-missing\"]}"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_vectors_update_metadata_filter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/embeddings": [
+          1,
+          0,
+          0
+        ],
+        "/documents/0/metadata": {
+          "group": "changed"
+        },
+        "/documents/1/metadata": {
+          "group": "changed"
+        }
+      },
+      "json_body": {
+        "data": {
+          "metadata": {
+            "group": "changed"
+          }
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"metadata.group\",\"values\":[\"selected\"]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_vectors_reject_wrong_length",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      },
+      "json_body": {
+        "data": {
+          "embeddings": [
+            1,
+            0
+          ]
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-vector-a\"]}"
+        ]
+      }
+    },
+    {
+      "id": "record_filter_vectors_delete_one",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "filter-vector-b",
+        "/documents/0/embeddings": [
+          0,
+          1,
+          0
+        ]
+      },
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-vector-b\"]}"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "record_filter_vectors_unselected_saved",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/filter-vector-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/embeddings": [
+          1,
+          0,
+          0
+        ],
+        "/metadata/group": "changed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    }
+  ]
+}

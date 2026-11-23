@@ -1,0 +1,95 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_record_filter_mutations",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "observer",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=documentsdb.bulk-documents.collections.bulk-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "documentsdb.bulk-documents.collections.bulk-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+          "method": "PATCH",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "queries": [
+              "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-doc-b\"]}"
+            ],
+            "data": {
+              "title": "Realtime filter"
+            }
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.filter-doc-b.update",
+            "/data/payload/$id": "filter-doc-b",
+            "/data/payload/title": "Realtime filter"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+          "method": "DELETE",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "queries": [
+              "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"filter-doc-b\"]}"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.filter-doc-b.delete",
+            "/data/payload/$id": "filter-doc-b",
+            "/data/payload/title": "Realtime filter"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        }
+      ]
+    }
+  ]
+}
