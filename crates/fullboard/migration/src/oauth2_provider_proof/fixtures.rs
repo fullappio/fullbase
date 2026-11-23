@@ -50,6 +50,20 @@ pub(super) const CASES: &[Case] = &[
     Case { name: "strava", token: "/www.strava.com/oauth/token", wire: Wire::Form, pkce: false },
     Case { name: "wordpress", token: "/public-api.wordpress.com/oauth2/token", wire: Wire::Form, pkce: false },
     Case { name: "zoom", token: "/zoom.us/oauth/token", wire: Wire::Basic, pkce: false },
+    Case {
+        name: "autodesk",
+        token: "/developer.api.autodesk.com/authentication/v2/token",
+        wire: Wire::Basic,
+        pkce: false,
+    },
+    Case { name: "bitly", token: "/api-ssl.bitly.com/oauth/access_token", wire: Wire::Form, pkce: false },
+    Case { name: "dailymotion", token: "/api.dailymotion.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "disqus", token: "/disqus.com/api/oauth/2.0/access_token/", wire: Wire::Form, pkce: false },
+    Case { name: "netlify", token: "/api.netlify.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "podio", token: "/api.podio.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "webflow", token: "/api.webflow.com/oauth/access_token", wire: Wire::Form, pkce: false },
+    Case { name: "yahoo", token: "/api.login.yahoo.com/oauth2/get_token", wire: Wire::Basic, pkce: false },
+    Case { name: "yandex", token: "/oauth.yandex.com/token", wire: Wire::Basic, pkce: false },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -145,7 +159,7 @@ impl Step {
 
 impl Case {
     pub(super) fn renews(&self) -> bool {
-        matches!(self.name, "line" | "spotify" | "reddit")
+        matches!(self.name, "bitly" | "line" | "podio" | "reddit" | "spotify")
     }
 
     fn client(&self) -> String {
@@ -162,6 +176,7 @@ impl Case {
     pub(super) fn access(&self) -> String {
         match self.name {
             "etsy" => "42.synthetic-access".to_owned(),
+            "bitly" => "access+bitly".to_owned(),
             "resend" => {
                 format!("synthetic.{}.signature", URL_SAFE_NO_PAD.encode(json!({"sub":self.subject()}).to_string()))
             }
@@ -187,14 +202,19 @@ impl Case {
             self.name,
             "appwrite"
                 | "atlassian"
+                | "autodesk"
                 | "bitbucket"
+                | "bitly"
+                | "dailymotion"
                 | "dropbox"
                 | "huggingface"
                 | "patreon"
+                | "podio"
                 | "railway"
                 | "vercel"
                 | "wordpress"
                 | "x"
+                | "yahoo"
                 | "zoom"
         )
     }
@@ -203,10 +223,10 @@ impl Case {
         let client = self.client();
         let callback = format!("{base}{PREFIX}/callback/{}/{PROJECT}", self.name);
         let mut params: BTreeMap<String, String> = BTreeMap::from([("code".into(), CODE.into())]);
-        if !matches!(self.name, "bitbucket" | "naver" | "roblox" | "strava") {
+        if !matches!(self.name, "bitbucket" | "naver" | "roblox" | "strava" | "yandex") {
             params.insert("redirect_uri".into(), callback);
         }
-        if self.wire != Wire::QueryGet {
+        if self.wire != Wire::QueryGet && self.name != "bitly" {
             params.insert("grant_type".into(), "authorization_code".into());
         }
         if self.wire != Wire::Basic || matches!(self.name, "huggingface" | "x") {
@@ -215,13 +235,19 @@ impl Case {
         if !matches!(self.wire, Wire::Basic | Wire::Public) {
             params.insert("client_secret".into(), SECRET.into());
         }
-        if self.name == "appwrite" {
-            params.insert("scope".into(), "openid profile email".into());
+        let scope = match self.name {
+            "appwrite" => Some("openid profile email"),
+            "dailymotion" => Some("userinfo email"),
+            "disqus" => Some("read email"),
+            _ => None,
+        };
+        if let Some(scope) = scope {
+            params.insert("scope".into(), scope.into());
         }
         if self.name == "vk" {
             params.insert("device_id".into(), VK_DEVICE.into());
         }
-        if matches!(self.name, "naver" | "vk") {
+        if matches!(self.name, "bitly" | "naver" | "vk") {
             params.insert("state".into(), state.into());
         }
         let access = self.access();
@@ -238,7 +264,7 @@ impl Case {
             if self.name == "slack" { json!({"ok":true,"authed_user":token}) } else { token },
         );
         step.challenge = challenge;
-        step.form_response = matches!(self.name, "cloudflare" | "huggingface");
+        step.form_response = matches!(self.name, "bitly" | "cloudflare" | "huggingface");
         if self.wire == Wire::Basic {
             let value = STANDARD.encode(format!("{client}:{SECRET}"));
             step.headers.push(("authorization", format!("Basic {value}")));
@@ -398,6 +424,68 @@ impl Case {
                 &access,
                 json!({"id":id,"first_name":"Fixture","last_name":"zoom","email":email,"verified":1}),
             )),
+            "autodesk" => steps.push(Step::bearer(
+                "/developer.api.autodesk.com/userprofile/v1/users/@me",
+                &access,
+                json!({"userId":id,"userName":name,"emailId":email,"emailVerified":true,
+                    "profileImages":{"sizeX20":"https://example.test/autodesk-small","sizeX176":"https://example.test/autodesk-large"}}),
+            )),
+            "bitly" => {
+                let mut user = Step::bearer(
+                    "/api-ssl.bitly.com/v4/user", "access%2Bbitly",
+                    json!({"login":id,"name":name,"emails":[
+                        {"email":"other@oauth-wire.example.test","is_verified":false},
+                        {"email":email,"is_verified":true}
+                    ]}),
+                );
+                user.headers.push(("accept", "application/json".into()));
+                steps.push(user);
+            }
+            "dailymotion" => {
+                let mut user = Step::bearer(
+                    "/api.dailymotion.com/user/me", &access,
+                    json!({"id":id,"fullname":name,"email":email,"verified":true,"avatar_720_url":"https://example.test/dailymotion"}),
+                );
+                user.query.insert("fields".into(), "email,id,fullname,verified,avatar_720_url".into());
+                steps.push(user);
+            }
+            "disqus" => {
+                let mut user = Step::new(
+                    "GET", "/disqus.com/api/3.0/users/details.json",
+                    json!({"response":{"id":id,"name":name,"email":email,"avatar":{"permalink":"https://example.test/disqus"}}}),
+                );
+                user.query.extend([("access_token".into(), access), ("api_key".into(), client), ("api_secret".into(), SECRET.into())]);
+                steps.push(user);
+            }
+            "netlify" => steps.push(Step::bearer(
+                "/api.netlify.com/api/v1/user", &access, json!({"id":id,"full_name":name,"email":email}),
+            )),
+            "podio" => steps.extend([
+                Step::bearer(
+                    "/api.podio.com/user", &access,
+                    json!({"user_id":id,"mail":email,"mails":[
+                        {"mail":"other@oauth-wire.example.test","verified":false},
+                        {"mail":email,"verified":true}
+                    ]}),
+                ),
+                Step::bearer("/api.podio.com/user/profile", &access, json!({"name":name})),
+            ]),
+            "webflow" => steps.push(Step::bearer(
+                "/api.webflow.com/v2/token/authorized_by", &access,
+                json!({"id":id,"firstName":"Fixture","lastName":"webflow","email":email}),
+            )),
+            "yahoo" => steps.push(Step::bearer(
+                "/api.login.yahoo.com/openid/v1/userinfo", &access,
+                json!({"sub":id,"name":name,"email":email,"email_verified":true}),
+            )),
+            "yandex" => {
+                let mut user = Step::new(
+                    "GET", "/login.yandex.ru/info",
+                    json!({"id":id,"display_name":name,"default_email":email,"is_avatar_empty":false,"default_avatar_id":"123/photo"}),
+                );
+                user.query.extend([("format".into(),"json".into()), ("oauth_token".into(), access)]);
+                steps.push(user);
+            }
             _ => steps.extend(pkce::profiles(self, &client, &access, &id, &name, &email)),
         }
         if self.renews() {
@@ -406,7 +494,7 @@ impl Case {
         steps
     }
 
-    fn renewal_steps(&self) -> [Step; 2] {
+    fn renewal_steps(&self) -> Vec<Step> {
         let client = self.client();
         let mut exchange = Step::new(
             "POST",
@@ -418,6 +506,14 @@ impl Case {
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        if matches!(self.name, "bitly" | "podio") {
+            exchange.form.extend([("client_id".into(), client), ("client_secret".into(), SECRET.into())]);
+            if self.name == "bitly" {
+                exchange.response.as_object_mut().expect("token object").remove("refresh_token");
+                exchange.form_response = true;
+            }
+            return vec![exchange];
+        }
         if self.name == "line" {
             const ID_TOKEN: &str = "synthetic-line-renewal-id-token";
             exchange.form.extend([("client_id".into(), client.clone()), ("client_secret".into(), SECRET.into())]);
@@ -432,7 +528,7 @@ impl Case {
             );
             verify.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
             verify.form.extend([("id_token".into(), ID_TOKEN.into()), ("client_id".into(), client)]);
-            return [exchange, verify];
+            return vec![exchange, verify];
         }
         exchange.headers.push(("authorization", format!("Basic {}", STANDARD.encode(format!("{client}:{SECRET}")))));
         let profile = if self.name == "reddit" {
@@ -453,6 +549,6 @@ impl Case {
                 }),
             )
         };
-        [exchange, profile]
+        vec![exchange, profile]
     }
 }

@@ -386,6 +386,169 @@
           "pattern": "^https://zoom\\.us/oauth/authorize\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_autodesk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/autodesk?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-autodesk-client",
+        "scope": "user-profile:read"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://developer\\.api\\.autodesk\\.com/authentication/v2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_bitly",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/bitly?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": null,
+        "client_id": "fixture-bitly-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://bitly\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_dailymotion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/dailymotion?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-dailymotion-client",
+        "scope": "userinfo email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.dailymotion\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_disqus",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/disqus?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-disqus-client",
+        "scope": "read,email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://disqus\\.com/api/oauth/2\\.0/authorize/\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_netlify",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/netlify?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-netlify-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://app\\.netlify\\.com/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_podio",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/podio?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": null,
+        "client_id": "fixture-podio-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://podio\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_webflow",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/webflow?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-webflow-client",
+        "scope": "authorized_user:read"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://webflow\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_yahoo",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/yahoo?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-yahoo-client",
+        "scope": "openid profile email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.login\\.yahoo\\.com/oauth2/request_auth\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_yandex",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/yandex?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-yandex-client",
+        "scope": "",
+        "redirect_uri": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://oauth\\.yandex\\.com/authorize\\?"
+        }
+      ]
     }
   ]
 }

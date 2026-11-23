@@ -189,7 +189,12 @@ impl fixtures::Case {
             })
             .ok_or("missing OAuth2 nonce cookie")?;
         let mut callback = form_urlencoded::Serializer::new(String::new());
-        callback.append_pair("code", CODE).append_pair("state", &state);
+        let returned_state = if matches!(self.name, "yahoo" | "yandex") {
+            state.replace('&', "&amp;").replace('"', "&quot;")
+        } else {
+            state.clone()
+        };
+        callback.append_pair("code", CODE).append_pair("state", &returned_state);
         if self.name == "vk" {
             callback.append_pair("device_id", VK_DEVICE);
         }
@@ -300,9 +305,8 @@ impl fixtures::Case {
             send(agent, base, "PATCH", path, &headers, 200)?;
             let mut readback = request(agent, base, path, &headers, 200)?;
             let readback: Value = serde_json::from_slice(&readback.body_mut().read_to_vec()?)?;
-            if readback["providerAccessToken"] != "rotated-access"
-                || readback["providerRefreshToken"] != "rotated-refresh"
-            {
+            let refresh = if self.name == "bitly" { self.refresh() } else { "rotated-refresh".into() };
+            if readback["providerAccessToken"] != "rotated-access" || readback["providerRefreshToken"] != refresh {
                 return Err(format!("{} session lost the committed renewal credentials", self.name).into());
             }
         }

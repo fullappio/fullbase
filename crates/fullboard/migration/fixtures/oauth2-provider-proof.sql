@@ -2,7 +2,7 @@ SELECT provider,
        json_extract(metadata,'$.photo') AS photo,
        json_type(credentials,'$.data')='text' AS credentials_sealed
 FROM platform_identities
-WHERE project_id='parity-oauth-wire' AND provider IN ('line','reddit','spotify')
+WHERE project_id='parity-oauth-wire' AND provider IN ('autodesk','line','reddit','spotify','yandex')
 ORDER BY provider;
 
 SELECT json_extract(payload,'$.provider') AS provider,
