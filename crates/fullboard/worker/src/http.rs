@@ -30,6 +30,14 @@ pub fn json_response(data: &impl Serialize) -> Result<Response> {
     Ok(response)
 }
 
+pub fn route_not_found() -> Result<Response> {
+    error(
+        404,
+        "general_route_not_found",
+        "Route not found. Please ensure the endpoint is configured correctly and that the API route is valid for this SDK version. Refer to the API docs for more details.",
+    )
+}
+
 pub fn error(status: u16, kind: &str, message: &str) -> Result<Response> {
     let mut response = json_response(&json!({
         "message": message,

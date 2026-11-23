@@ -2,6 +2,8 @@ use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
 
 #[path = "build/compute.rs"]
 mod compute;
+#[path = "build/console.rs"]
+mod console;
 #[path = "build/graphql.rs"]
 mod graphql;
 
@@ -9,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("../../..");
     let out = PathBuf::from(env::var("OUT_DIR")?);
     compute::generate(&root, &out)?;
+    console::generate(&root, &out)?;
     graphql::generate(&root, &out.join("graphql-metadata.json"))?;
     let phrase = root.join("packages/auth/src/Proofs/Phrase.php");
     println!("cargo:rerun-if-changed={}", phrase.display());

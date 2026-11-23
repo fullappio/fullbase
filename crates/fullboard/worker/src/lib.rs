@@ -9,6 +9,7 @@ mod compute_catalog;
 #[path = "../../compute_models.rs"]
 mod compute_models;
 mod compute_runtime;
+mod console;
 mod cors;
 mod database_queries;
 mod databases;
@@ -96,6 +97,9 @@ async fn dispatch(request: &mut Request, env: &Env) -> Result<Response> {
 
 async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     let path = request.path();
+    if let Some(route) = console::Route::lookup(&request.method(), &path) {
+        return route.respond(request, env).await;
+    }
     if let Some(route) = project::directory::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }
@@ -182,9 +186,5 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
         }
     }
 
-    error(
-        404,
-        "general_route_not_found",
-        "Route not found. Please ensure the endpoint is configured correctly and that the API route is valid for this SDK version. Refer to the API docs for more details.",
-    )
+    http::route_not_found()
 }

@@ -14,6 +14,7 @@ pub(crate) enum Kind<'a> {
     Email(&'a str),
     Mfa(&'static str, &'a str),
     AccountJwt(&'static str, &'a str),
+    ConsoleResource(&'a str),
     TeamInvitation(&'static str),
     Graphql(&'static str),
     EmailProofIssue(&'static str, &'a str, bool),
@@ -49,7 +50,11 @@ impl Reservation {
         trusted: bool,
         now: i64,
     ) -> Result<std::result::Result<Self, Response>> {
-        let window = if matches!(kind, Kind::AccountJwt(..) | Kind::Graphql(_)) { 60_000 } else { WINDOW_MS };
+        let window = if matches!(kind, Kind::AccountJwt(..) | Kind::Graphql(_) | Kind::ConsoleResource(_)) {
+            60_000
+        } else {
+            WINDOW_MS
+        };
         let expiry = (now / window + 1) * window;
         let mut reservation =
             Self { project: project.to_owned(), limits: "[]".to_owned(), expiry: expiry as f64, closest: None };
@@ -76,6 +81,7 @@ impl Reservation {
             }
             Kind::Mfa(action, identifier) => vec![(subject(action, identifier), 10 * multiplier)],
             Kind::AccountJwt(route, user) => vec![(subject(route, user), 120 * multiplier)],
+            Kind::ConsoleResource(user) => vec![(subject("console-resource", user), 120 * multiplier)],
             Kind::TeamInvitation(route) => vec![(subject(route, ip), 10 * multiplier)],
             Kind::Graphql(route) => vec![(subject(route, ip), 60 * multiplier)],
             Kind::EmailProofIssue(route, address, recovery) => {

@@ -1,0 +1,209 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "console_legacy_root_redirect",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Root/Get.php:GET",
+      "method": "GET",
+      "path": "/",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/"
+      }
+    },
+    {
+      "id": "console_legacy_login_preserves_destination",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Login/Get.php:GET",
+      "method": "GET",
+      "path": "/login?redirect=%2Fconsole",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/sign-in?redirect=%2Fconsole"
+      }
+    },
+    {
+      "id": "console_legacy_registration_uses_signup",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Register/Get.php:GET",
+      "method": "GET",
+      "path": "/register/old",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/sign-up"
+      }
+    },
+    {
+      "id": "console_legacy_recovery_without_proof",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Recover/Get.php:GET",
+      "method": "GET",
+      "path": "/recover",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/recovery"
+      }
+    },
+    {
+      "id": "console_legacy_recovery_with_proof",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Recover/Get.php:GET",
+      "method": "GET",
+      "path": "/recover?userId=synthetic-user&secret=synthetic-recovery",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/reset?userId=synthetic-user&secret=synthetic-recovery"
+      }
+    },
+    {
+      "id": "console_legacy_invite_uses_join",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Invite/Get.php:GET",
+      "method": "GET",
+      "path": "/invite?teamId=synthetic-team",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/join?teamId=synthetic-team"
+      }
+    },
+    {
+      "id": "console_legacy_oauth_callback_keeps_path",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Auth/Get.php:GET",
+      "method": "GET",
+      "path": "/auth/oauth2/success?provider=synthetic",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/auth/oauth2/success?provider=synthetic"
+      }
+    },
+    {
+      "id": "console_legacy_mfa_keeps_path",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/MFA/Get.php:GET",
+      "method": "GET",
+      "path": "/mfa?redirect=%2Fconsole",
+      "expected_status": 302,
+      "headers": {
+        "host": "api.contract.example.com"
+      },
+      "expect_headers": {
+        "Location": "http://console.contract.example.com/mfa?redirect=%2Fconsole"
+      }
+    },
+    {
+      "id": "console_redirect_does_not_loop_on_web_host",
+      "contract_id": "http_transport:src/Appwrite/Platform/Modules/Console/Http/Redirects/Login/Get.php:GET",
+      "method": "GET",
+      "path": "/login",
+      "expected_status": 404,
+      "headers": {
+        "host": "console.contract.example.com"
+      },
+      "expect_json": {
+        "/type": "general_route_not_found"
+      }
+    },
+    {
+      "id": "console_sdk_version_catalog",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Versions/Get.php:23:GET",
+      "method": "GET",
+      "path": "/versions",
+      "expected_status": 200,
+      "expect_json": {
+        "/server": "2.7.2",
+        "/client-web": "29.3.0",
+        "/server-rust": "0.24.0"
+      }
+    },
+    {
+      "id": "console_project_key_scope_catalog",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Scopes/Project/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/console/scopes/project",
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 117,
+        "/scopes/0/$id": "project.read"
+      }
+    },
+    {
+      "id": "console_organization_scope_catalog_total_false",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Scopes/Organization/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/console/scopes/organization?total=false",
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/scopes/0/$id": "projects.read",
+        "/scopes/3/$id": "organization.projects.keys.write"
+      }
+    },
+    {
+      "id": "console_domain_availability_for_unused_hostname",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/console/resources?type=rules&value=available.contract.example.com",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      }
+    },
+    {
+      "id": "console_domain_availability_for_reserved_hostname",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/console/resources?type=rules&value=api.contract.example.com",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "console_domain_availability_for_claimed_hostname",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/console/resources?type=rules&value=api.seed-proxy.example.com",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expect_json": {
+        "/type": "resource_already_exists"
+      }
+    },
+    {
+      "id": "console_variables_requires_active_console_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/Variables/Get.php:36:GET",
+      "method": "GET",
+      "path": "/v1/console/variables",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "console"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    }
+  ]
+}

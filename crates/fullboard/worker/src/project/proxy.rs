@@ -397,7 +397,7 @@ fn event(
     .bind_refs([grant.project, grant.actor, &event, &audit, &resource, payload, stamp].map(D1Type::Text).iter())
 }
 
-fn valid_domain(value: &str) -> bool {
+pub(crate) fn valid_domain(value: &str) -> bool {
     value.len() <= 253
         && value.split_once('.').is_some()
         && value.parse::<std::net::IpAddr>().is_err()
@@ -409,7 +409,7 @@ fn valid_domain(value: &str) -> bool {
         })
 }
 
-fn disposition(env: &Env, domain: &str, url: &Url) -> Option<bool> {
+pub(crate) fn disposition(env: &Env, domain: &str, url: &Url) -> Option<bool> {
     if origin::deployment_hosts(env, url).iter().any(|value| value.eq_ignore_ascii_case(domain)) {
         return None;
     }

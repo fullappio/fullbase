@@ -251,6 +251,21 @@ fn identity_target(source: &str) -> Option<&'static str> {
 
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
+        "src/Appwrite/Platform/Modules/Console/Http/Scopes/Project/XList.php"
+        | "src/Appwrite/Platform/Modules/Console/Http/Scopes/Organization/XList.php"
+        | "src/Appwrite/Platform/Modules/Console/Http/Versions/Get.php"
+        | "src/Appwrite/Platform/Modules/Console/Http/Variables/Get.php"
+        | "src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php" => {
+            Some("crates/fullboard/worker/src/console.rs")
+        }
+        "app/config/scopes/project.php" | "app/config/scopes/organization.php" | "app/config/sdks.php" => {
+            Some("crates/fullboard/worker/build/console.rs")
+        }
+        path if console_redirect(path).is_some()
+            || path == "src/Appwrite/Platform/Modules/Console/Http/Redirects/Base.php" =>
+        {
+            Some("crates/fullboard/worker/src/console/redirects.rs")
+        }
         "src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php"
         | "src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php"
         | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php" => {
@@ -504,6 +519,9 @@ fn port_state(source: &str) -> &'static str {
         "src/Appwrite/Transformation/Adapter/Preview.php" => "partially_implemented",
         "app/config/runtimes.php" | "app/config/runtimes-v2.php" => "partially_implemented",
         path if port_target(path).is_some_and(|target| target.contains("/graphql")) => "partially_implemented",
+        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/console")) => {
+            "partially_implemented"
+        }
         path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/project")) => {
             "partially_implemented"
         }
@@ -773,6 +791,19 @@ fn named_candidate(path: &str) -> Option<(&'static str, &str)> {
     }
 }
 
+fn console_redirect(path: &str) -> Option<&'static str> {
+    match path.strip_prefix("src/Appwrite/Platform/Modules/Console/Http/Redirects/")? {
+        "Root/Get.php" => Some("/"),
+        "Login/Get.php" => Some("/login"),
+        "Register/Get.php" => Some("/register/*"),
+        "Auth/Get.php" => Some("/auth/*"),
+        "Invite/Get.php" => Some("/invite"),
+        "Recover/Get.php" => Some("/recover"),
+        "MFA/Get.php" => Some("/mfa"),
+        _ => None,
+    }
+}
+
 fn realtime_contract(path: &str) -> Option<Contract<'_>> {
     let (kind, method, name) = match path {
         "app/realtime.php" => ("websocket", Some("GET".to_owned()), "/v1/realtime"),
@@ -918,6 +949,19 @@ fn main() -> Result<()> {
             });
         }
         contracts.extend(realtime_contract(path));
+        if let Some(redirect) = console_redirect(path) {
+            contracts.push(Contract {
+                id: format!("http_transport:{path}:GET"),
+                source_path: path,
+                line: None,
+                kind: "http_transport",
+                method: Some("GET".to_owned()),
+                path_or_name: Some(redirect.to_owned()),
+                source_expression: None,
+                blocker: None,
+                state: "partially_implemented",
+            });
+        }
         if path == "app/controllers/general.php" {
             for (line, operation, method) in [
                 (1197, "origin", None),
