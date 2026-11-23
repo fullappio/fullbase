@@ -130,12 +130,10 @@ impl<'a> Return<'a> {
         if !bound && !state.token {
             return failure(&targets, &project, &state, 401, "user_oauth2_state_invalid", INVALID_STATE);
         }
+        let caller = caller.filter(|_| bound);
         let provider_error = text(&params, "error");
         let provider_code = text(&params, "code");
         let has_code = provider_error.is_empty() && !provider_code.is_empty();
-        if has_code && state.token {
-            return http::error(501, "general_not_implemented", "OAuth2 login token issuance is not implemented.");
-        }
         if has_code {
             let mut callback = request_origin(request, env)?;
             callback.set_path(&format!("{CALLBACK}{provider}/{project}"));
@@ -221,8 +219,9 @@ impl<'a> Return<'a> {
                 access_token: issued.access,
                 refresh_token: &issued.refresh,
                 expires_in: issued.expires_in,
+                token_only: state.token,
             };
-            let mut response = finish_session(request, env, &db, &limiter, &targets, &state, login).await?;
+            let mut response = finish_login(request, env, &db, &limiter, &targets, &state, login).await?;
             limiter.headers(&mut response)?;
             return Ok(response);
         }
@@ -243,7 +242,7 @@ impl<'a> Return<'a> {
     }
 }
 
-async fn finish_session(
+async fn finish_login(
     request: &Request,
     env: &Env,
     db: &D1Database,
@@ -270,7 +269,16 @@ async fn finish_session(
     let mut url = Url::parse(&state.success)?;
     let console = Url::parse(&targets.console(SUCCESS)?)?;
     let mut params: std::collections::BTreeMap<String, String> = url.query_pairs().into_owned().collect();
-    if url.host_str() == console.host_str() && url.path() == SUCCESS {
+    if state.token {
+        let token: serde_json::Map<String, Value> = issued.json().await?;
+        for field in ["secret", "userId"] {
+            let value = text(&token, field);
+            if value.is_empty() {
+                return Err(worker::Error::RustError("OAuth2 login token response is incomplete".to_owned()));
+            }
+            params.insert(field.to_owned(), value.to_owned());
+        }
+    } else if url.host_str() == console.host_str() && url.path() == SUCCESS {
         let key = session::cookie_name(&project);
         let fallback: Value = serde_json::from_str(&issued.headers().get("X-Fallback-Cookies")?.unwrap_or_default())?;
         let credential = fallback[&key].as_str().ok_or_else(|| {

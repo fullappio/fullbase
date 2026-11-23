@@ -1,0 +1,284 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_login_session_starts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock?project=parity-oauth-login-a&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&state=local-session",
+      "expected_status": 301,
+      "capture_header_json": {
+        "session_state": {
+          "header": "Location",
+          "query": "state"
+        },
+        "oauth_nonce_cookie": {
+          "header": "Set-Cookie",
+          "cookie": "a_oauth2_parity-oauth-login-a"
+        }
+      }
+    },
+    {
+      "id": "oauth2_login_session_returns",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-a&code=abcdef&state={{session_state}}",
+      "expected_status": 301,
+      "headers": {
+        "user-agent": "UNKNOWN"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/done\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=local-session(?:&|$)"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_session_parity-oauth-login-a=[^;]+;.*httponly"
+        }
+      ],
+      "headers_from_capture": {
+        "cookie": "oauth_nonce_cookie"
+      },
+      "capture_header_json": {
+        "browser_session": {
+          "header": "X-Fallback-Cookies",
+          "pointer": "/a_session_parity-oauth-login-a"
+        }
+      }
+    },
+    {
+      "id": "oauth2_login_session_has_provider_credentials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-oauth-login-a",
+        "user-agent": "UNKNOWN"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "browser_session"
+      },
+      "expect_json": {
+        "/provider": "mock",
+        "/providerUid": "1",
+        "/providerAccessToken": "123456",
+        "/providerRefreshToken": "tuvwxyz",
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/current": true,
+        "/userName": "User Name",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/userId",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/providerAccessTokenExpiry"
+      ]
+    },
+    {
+      "id": "oauth2_login_token_starts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/tokens/oauth2/mock?project=parity-oauth-login-b&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&state=local-token",
+      "expected_status": 301,
+      "capture_header_json": {
+        "token_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      }
+    },
+    {
+      "id": "oauth2_login_token_returns",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-b&code=abcdef&state={{token_state}}",
+      "expected_status": 301,
+      "headers": {
+        "user-agent": "UNKNOWN"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/done\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=local-token(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]secret=[-A-Za-z0-9_]+\\.[-A-Za-z0-9_]+\\.[-A-Za-z0-9_]+(?:&|$)"
+        }
+      ],
+      "expect_headers": {
+        "set-cookie": null,
+        "x-fallback-cookies": null
+      },
+      "capture_header_json": {
+        "login_secret": {
+          "header": "Location",
+          "query": "secret"
+        },
+        "token_user": {
+          "header": "Location",
+          "query": "userId"
+        }
+      }
+    },
+    {
+      "id": "oauth2_login_token_rejected_in_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-oauth-login-a",
+        "user-agent": "UNKNOWN"
+      },
+      "json_body": {
+        "userId": "",
+        "secret": ""
+      },
+      "body_from_capture": {
+        "/secret": "login_secret",
+        "/userId": "token_user"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "oauth2_login_token_redeemed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-oauth-login-b",
+        "user-agent": "UNKNOWN"
+      },
+      "json_body": {
+        "userId": "",
+        "secret": ""
+      },
+      "body_from_capture": {
+        "/secret": "login_secret",
+        "/userId": "token_user"
+      },
+      "expect_json": {
+        "/provider": "mock",
+        "/providerUid": "1",
+        "/providerAccessToken": "123456",
+        "/providerRefreshToken": "tuvwxyz",
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/current": true,
+        "/userName": "User Name"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/userId",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/providerAccessTokenExpiry",
+        "/secret"
+      ],
+      "expect_json_patterns": {
+        "/secret": "^[A-Za-z0-9+/]+=*$"
+      },
+      "capture_header_json": {
+        "redeemed_session": {
+          "header": "X-Fallback-Cookies",
+          "pointer": "/a_session_parity-oauth-login-b"
+        }
+      },
+      "require_headers": [
+        "set-cookie"
+      ],
+      "expect_json_from_capture": {
+        "/userId": "token_user"
+      }
+    },
+    {
+      "id": "oauth2_login_token_cannot_be_redeemed_twice",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-oauth-login-b",
+        "user-agent": "UNKNOWN"
+      },
+      "json_body": {
+        "userId": "",
+        "secret": ""
+      },
+      "body_from_capture": {
+        "/secret": "login_secret",
+        "/userId": "token_user"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "oauth2_login_redeemed_session_has_provider_credentials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-oauth-login-b",
+        "user-agent": "UNKNOWN"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "redeemed_session"
+      },
+      "expect_json": {
+        "/provider": "mock",
+        "/providerUid": "1",
+        "/providerAccessToken": "123456",
+        "/providerRefreshToken": "tuvwxyz",
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/current": true,
+        "/userName": "User Name",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/userId",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/providerAccessTokenExpiry"
+      ]
+    }
+  ]
+}

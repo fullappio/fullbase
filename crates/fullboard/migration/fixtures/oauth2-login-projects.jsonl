@@ -1,0 +1,2 @@
+{"$id":"parity-oauth-login-a","$sequence":"9701","name":"parity-oauth-login-a","auths":{"duration":3600},"oAuthProviders":{"mockEnabled":true,"mockAppid":"1","mockSecret":"123456"}}
+{"$id":"parity-oauth-login-b","$sequence":"9702","name":"parity-oauth-login-b","auths":{"duration":3600},"oAuthProviders":{"mockEnabled":true,"mockAppid":"1","mockSecret":"123456"}}

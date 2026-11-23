@@ -52,6 +52,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::account::oauth2::prune(&env).await {
         worker::console_error!("Failed to prune expired OAuth2 flows: {error}");
     }
+    if let Err(error) = crate::account::prune_oauth2_proofs(&env).await {
+        worker::console_error!("Failed to prune expired OAuth2 login proofs: {error}");
+    }
     if let Err(error) = crate::project::prune_sessions(&env).await {
         worker::console_error!("Failed to remove revoked project sessions: {error}");
     }

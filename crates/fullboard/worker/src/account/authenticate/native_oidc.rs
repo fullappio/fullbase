@@ -138,9 +138,10 @@ pub(in crate::account) async fn respond(request: &mut Request, env: &Env) -> Res
         ip,
         device,
     };
-    let mut response = store::SignIn { snapshot, input, verified, active, grant, browser_refresh: None }
-        .issue(request, env, &db, &reservation)
-        .await?;
+    let mut response =
+        store::SignIn { snapshot, input, verified, active, grant, browser_refresh: None, token_only: false }
+            .issue(request, env, &db, &reservation)
+            .await?;
     reservation.headers(&mut response)?;
     Ok(response)
 }
@@ -155,6 +156,7 @@ pub(in crate::account) struct BrowserLogin<'a> {
     pub access_token: String,
     pub refresh_token: &'a str,
     pub expires_in: u32,
+    pub token_only: bool,
 }
 
 impl BrowserLogin<'_> {
@@ -167,7 +169,7 @@ impl BrowserLogin<'_> {
     ) -> Result<Response> {
         let policy: policy::Policy = serde_json::from_str(&self.snapshot.auth_policy)?;
         let grant = Grant {
-            device: devices::resolve(request, db, &self.project).await?,
+            device: if self.token_only { None } else { devices::resolve(request, db, &self.project).await? },
             policy_document: self.snapshot.auth_policy.clone(),
             project: self.project,
             key: None,
@@ -191,6 +193,7 @@ impl BrowserLogin<'_> {
             input,
             grant,
             browser_refresh: Some(self.refresh_token),
+            token_only: self.token_only,
         }
         .issue(request, env, db, reservation)
         .await

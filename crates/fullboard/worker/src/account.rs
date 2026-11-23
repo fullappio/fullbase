@@ -36,6 +36,7 @@ pub(crate) mod user_sessions;
 pub(crate) mod users;
 
 pub use abuse::prune as prune_attempts;
+pub(crate) use authenticate::oauth2_proofs::prune as prune_oauth2_proofs;
 pub use devices::prune as prune_devices;
 pub use passkeys::prune as prune_passkeys;
 

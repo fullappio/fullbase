@@ -1,5 +1,6 @@
 pub(super) mod login_tokens;
 pub(super) mod native_oidc;
+pub(super) mod oauth2_proofs;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -592,10 +593,23 @@ impl NewSession {
         attachment: Option<Attachment>,
         results: &[worker::d1::D1Result],
     ) -> Result<Response> {
+        self.response_with_secret(request, env, grant, name, attachment, results, grant.key.is_some())
+    }
+
+    fn response_with_secret(
+        &self,
+        request: &Request,
+        env: &Env,
+        grant: &Grant,
+        name: &str,
+        attachment: Option<Attachment>,
+        results: &[worker::d1::D1Result],
+        reveal: bool,
+    ) -> Result<Response> {
         let locale = env.var("APP_LOCALE")?.to_string();
         let data = self.model.as_object().expect("new session model is an object").clone();
         let mut data = sessions::render(request, &locale, &self.user, name, data, true)?;
-        if grant.key.is_some() {
+        if reveal {
             data["secret"] = json!(self.credential);
         }
         let mut response = sessions::private_json(&data, 201)?;

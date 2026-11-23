@@ -267,6 +267,16 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php" => {
             Some("crates/fullboard/worker/src/account/oauth2/complete.rs")
         }
+        "src/Appwrite/Auth/OAuth2/Apple.php"
+        | "src/Appwrite/Auth/OAuth2/Discord.php"
+        | "src/Appwrite/Auth/OAuth2/Github.php"
+        | "src/Appwrite/Auth/OAuth2/Google.php"
+        | "src/Appwrite/Auth/OAuth2/Mock.php"
+        | "src/Appwrite/Auth/OAuth2/MockLinkOnly.php"
+        | "src/Appwrite/Auth/OAuth2/MockNoEmail.php"
+        | "src/Appwrite/Auth/OAuth2/MockUnverified.php" => {
+            Some("crates/fullboard/worker/src/account/oauth2/complete/provider.rs")
+        }
         "src/Appwrite/Auth/OIDC/IdTokenVerifier.php"
         | "src/Appwrite/Auth/OIDC/Jwks.php"
         | "src/Appwrite/Auth/OIDC/JWT.php" => {

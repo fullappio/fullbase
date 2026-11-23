@@ -8,7 +8,7 @@ use worker::{
 
 use super::{
     Grant, NewSession, OPEN_PROJECT, account_profile, country_code, create_user, email_policy, env_list, inserted,
-    rejection,
+    oauth2_proofs, rejection,
 };
 use crate::{
     access::{self, Access, Denial, Scope},
@@ -333,7 +333,8 @@ async fn exchange(
     if !valid_id(user) {
         return invalid_parameter("userId", "Value is not a valid identifier");
     }
-    if request_body.secret.is_empty() || request_body.secret.len() > 256 {
+    let oauth2 = (!legacy).then(|| oauth2_proofs::Secret::open(env, &request_body.secret, grant.now)).flatten();
+    if request_body.secret.is_empty() || (request_body.secret.len() > 256 && oauth2.is_none()) {
         return invalid_parameter("secret", "Value must contain between 1 and 256 characters");
     }
     let route = if legacy { "magic-url-proof" } else { "session-token-proof" };
@@ -351,6 +352,11 @@ async fn exchange(
         Ok(value) => value,
         Err(response) => return Ok(response),
     };
+    if let Some(secret) = oauth2 {
+        let mut response = oauth2_proofs::redeem(request, env, db, grant, user, secret, &reservation).await?;
+        reservation.headers(&mut response)?;
+        return Ok(response);
+    }
     let proofs = [EmailToken::Code.kind(), EmailToken::MagicUrl.kind(), "generic", "passkey"]
         .map(|kind| (kind, tokens::fingerprints(env, &grant.project, user, kind, &request_body.secret)))
         .into_iter()

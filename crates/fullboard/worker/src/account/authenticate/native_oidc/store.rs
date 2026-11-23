@@ -10,8 +10,8 @@ use crate::{access::Denial, auth_secrets, http, identifiers, session::SessionUse
 
 use super::{
     super::{
-        NewSession, OPEN_PROJECT, account_profile, contact_target, devices, email_policy, inserted, iso, password,
-        valid_email,
+        NewSession, OPEN_PROJECT, account_profile, contact_target, devices, email_policy, inserted, iso,
+        oauth2_proofs::Proof, password, valid_email,
     },
     Grant, Input, OAuthSnapshot, Reservation,
     token::Verified,
@@ -78,6 +78,7 @@ pub(super) struct SignIn<'a> {
     pub active: Option<SessionUser>,
     pub grant: Grant,
     pub browser_refresh: Option<&'a str>,
+    pub token_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -269,18 +270,6 @@ impl SignIn<'_> {
                 }
             }
             profile["$updatedAt"] = json!(stamp);
-            let mut session = NewSession::with_provider(
-                request,
-                &self.grant,
-                &user,
-                (&self.input.provider, "email"),
-                Some(sub),
-                self.grant.policy.duration(),
-                false,
-            )?;
-            session.model["factors"] = json!(["email", "oauth2"]);
-            let name = profile["name"].as_str().unwrap_or_default();
-            session.model["userName"] = json!(name);
             let access_expiry = if self.browser_refresh.is_some()
                 || (!self.input.access_token.is_empty() && self.input.access_token_expiry > 0)
             {
@@ -288,7 +277,6 @@ impl SignIn<'_> {
             } else {
                 String::new()
             };
-            session.model["providerAccessTokenExpiry"] = json!(access_expiry);
             let identity = self.identity(
                 env,
                 account.as_ref(),
@@ -300,6 +288,24 @@ impl SignIn<'_> {
                 &stamp,
                 &access_expiry,
             )?;
+            let credential = if self.token_only {
+                LoginCredential::Token(Proof::issue(env, &self.input.provider, self.grant.now)?)
+            } else {
+                let mut session = NewSession::with_provider(
+                    request,
+                    &self.grant,
+                    &user,
+                    (&self.input.provider, "email"),
+                    Some(sub),
+                    self.grant.policy.duration(),
+                    false,
+                )?;
+                session.model["factors"] = json!(["email", "oauth2"]);
+                let name = profile["name"].as_str().unwrap_or_default();
+                session.model["userName"] = json!(name);
+                session.model["providerAccessTokenExpiry"] = json!(access_expiry);
+                LoginCredential::Session(session)
+            };
             let old_session = self
                 .active
                 .as_ref()
@@ -313,7 +319,8 @@ impl SignIn<'_> {
                 profile: &profile,
                 effective_email,
                 identity: &identity,
-                session: &mut session,
+                user: &user,
+                credential,
                 old_session,
                 valid_until_ms: self.verified.valid_until_ms,
                 claim,
@@ -421,6 +428,11 @@ struct Identity {
     credentials: String,
 }
 
+enum LoginCredential {
+    Session(NewSession),
+    Token(Proof),
+}
+
 struct Write<'a> {
     account: Option<&'a Account>,
     grant: &'a Grant,
@@ -429,7 +441,8 @@ struct Write<'a> {
     profile: &'a Value,
     effective_email: Option<&'a str>,
     identity: &'a Identity,
-    session: &'a mut NewSession,
+    user: &'a str,
+    credential: LoginCredential,
     old_session: Option<&'a str>,
     valid_until_ms: f64,
     claim: bool,
@@ -442,7 +455,7 @@ impl Write<'_> {
     fn begin(&self, db: &D1Database, mutation: &str) -> Result<D1PreparedStatement> {
         let account = self.account;
         let expected = json!({
-            "user":self.session.user, "origin":account.map(|user| user.origin),
+            "user":self.user, "origin":account.map(|user| user.origin),
             "profile":account.map(|user| &user.account_profile),
             "newProfile":self.profile.to_string(), "credentialVersion":account.and_then(|user| user.security_mutation_id.as_deref()),
             "sourceSequence":account.map(|user| user.source_sequence), "marker":mutation,
@@ -508,7 +521,7 @@ impl Write<'_> {
         reservation: &Reservation,
     ) -> Result<Option<Response>> {
         let mutation = identifiers::mutation_token()?;
-        let args = [self.grant.project.as_str(), self.session.user.as_str(), &mutation].map(D1Type::Text);
+        let args = [self.grant.project.as_str(), self.user, &mutation].map(D1Type::Text);
         let mut statements = vec![self.begin(db, &mutation)?];
         if self.claim {
             for table in ["platform_sessions", "platform_account_tokens", "platform_mfa_challenges"]
@@ -548,6 +561,14 @@ impl Write<'_> {
             &D1Type::Text(&identity.id),&D1Type::Text(self.subject),&identity.email.as_deref().map_or(D1Type::Null,D1Type::Text),
             &D1Type::Text(&identity.response),&D1Type::Text(&identity.metadata),&D1Type::Text(&identity.credentials),
         ]))?);
+        let mut session = match self.credential {
+            LoginCredential::Session(session) => session,
+            LoginCredential::Token(proof) => {
+                proof.prepare(db, &args, self.subject, self.stamp, &mut statements)?;
+                let results = db.batch(statements).await?;
+                return if inserted(&results)? { proof.response(self.user).map(Some) } else { Ok(None) };
+            }
+        };
         let session_secret = if self.access_token.is_empty() && self.browser_refresh.is_none() {
             None
         } else {
@@ -558,9 +579,9 @@ impl Write<'_> {
             Some(auth_secrets::seal(
                 env,
                 &self.grant.project,
-                &self.session.user,
+                self.user,
                 "session-provider",
-                &self.session.id,
+                &session.id,
                 &credentials.to_string(),
             )?)
         };
@@ -569,8 +590,8 @@ impl Write<'_> {
                  native_session,device_id,provider_credentials)
              SELECT ?1,?2,?4,?5,?6,?7,2,?8,1,?9,?10 WHERE EXISTS ({MARKER})"
         )).bind_refs(args.iter().chain([
-            &D1Type::Text(&self.session.id),&D1Type::Text(&self.session.digest),&D1Type::Real(self.grant.now as f64),
-            &D1Type::Real(self.session.expiry as f64),&D1Type::Text(&self.session.model.to_string()),
+            &D1Type::Text(&session.id),&D1Type::Text(&session.digest),&D1Type::Real(self.grant.now as f64),
+            &D1Type::Real(session.expiry as f64),&D1Type::Text(&session.model.to_string()),
             &self.grant.device.as_ref().map_or(D1Type::Null,|device| D1Type::Text(&device.id)),
             &session_secret.as_deref().map_or(D1Type::Null,D1Type::Text),
         ]))?);
@@ -582,20 +603,20 @@ impl Write<'_> {
                 .bind_refs(args.iter().chain([&D1Type::Text(old)]))?,
             );
         }
-        statements.push(reservation.release_with_session(db, &self.session.user, &self.session.id)?);
-        let attached = self.session.attach(db, self.grant, &mut statements)?;
+        statements.push(reservation.release_with_session(db, self.user, &session.id)?);
+        let attached = session.attach(db, self.grant, &mut statements)?;
         let results = db.batch(statements).await?;
         if !inserted(&results)? {
             return Ok(None);
         }
         if !self.access_token.is_empty() {
             // Restore the credential for the authorized caller once the redacted session and audit have committed.
-            self.session.model["providerAccessToken"] = json!(self.access_token);
+            session.model["providerAccessToken"] = json!(self.access_token);
         }
         if let Some(refresh) = self.browser_refresh {
-            self.session.model["providerRefreshToken"] = json!(refresh);
+            session.model["providerRefreshToken"] = json!(refresh);
         }
-        Ok(Some(self.session.response(
+        Ok(Some(session.response(
             request,
             env,
             self.grant,
