@@ -409,7 +409,7 @@ Le gestionnaire `connect()` du même Worker reçoit un flux TCP et assemble les 
 
 Miniflare réserve un port TCP éphémère sur `127.0.0.1` pour la recette finale. Le client vérifie le refus d’une session d’un autre projet, puis reprend en TCP une notification QoS 1 laissée sans acquittement sur WebSocket. Il envoie ensuite l’acquittement et deux pings dans la même écriture, contrôle le curseur D1 et attend la fermeture après révocation de la session. [Épreuve locale](../crates/fullboard/migration/fixtures/messaging-dispatch-proof.mjs)
 
-Le profil MQTT public sur 8883 exige une application Spectrum pointant vers ce Worker avec terminaison TLS à l’edge. Ce mode demande Spectrum Enterprise et un certificat Advanced ou personnalisé pour le nom d’hôte. La recette locale couvre le flux MQTT remis au Worker. Le certificat, le routage Spectrum et le port public restent des conditions de production à vérifier. [Routage TCP et terminaison TLS Spectrum](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/#terminate-tls-with-spectrum-enterprise)
+Le profil MQTT public sur 8883 exige une application Spectrum pointant vers ce Worker avec terminaison TLS à l’edge. Ce mode demande Spectrum Enterprise et un certificat Advanced ou personnalisé pour le nom d’hôte. La recette locale couvre le flux MQTT remis au Worker. Le registre relie les scénarios à leurs sources et garde deux écarts distincts pour le routage TLS Spectrum et le port WebSocket historique 8084. [Registre Rust](../crates/fullboard/migration/src/main.rs) · [Routage TCP et terminaison TLS Spectrum](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/#terminate-tls-with-spectrum-enterprise)
 
 ### GraphQL
 

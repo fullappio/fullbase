@@ -279,7 +279,8 @@ fn port_target(source: &str) -> Option<&'static str> {
         "bin/mqtt" => return Some("crates/fullboard/worker/src/mqtt/tcp.rs"),
         "app/mqtt.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
         "app/init/mqtt/connection.php" => return Some("crates/fullboard/worker/src/mqtt/auth.rs"),
-        "src/Appwrite/Mqtt/Handler.php" | "src/Appwrite/Mqtt/Event/Handler.php" => {
+        "src/Appwrite/Mqtt/Handler.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
+        "src/Appwrite/Mqtt/Event/Handler.php" => {
             return Some("crates/fullboard/worker/src/mqtt/subscriptions.rs");
         }
         "packages/mqtt/src/Packet/Specs/V5.php" => {
@@ -503,9 +504,7 @@ fn port_target(source: &str) -> Option<&'static str> {
         "bin/schedule-messages"
         | "src/Appwrite/Platform/Tasks/ScheduleMessages.php"
         | "src/Appwrite/Schedule/Source/Messages.php" => Some("crates/fullboard/worker/src/messaging/dispatch.rs"),
-        "src/Appwrite/Platform/Workers/Messaging.php" => {
-            Some("crates/fullboard/worker/src/messaging/dispatch/recipients.rs")
-        }
+        "src/Appwrite/Platform/Workers/Messaging.php" => Some("crates/fullboard/worker/src/messaging/dispatch.rs"),
         "src/Appwrite/Platform/Workers/Functions.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/event_dispatch.rs")
         }
@@ -1056,8 +1055,7 @@ fn named_candidate(path: &str) -> Option<(&'static str, &str)> {
         | "app/config/oAuthProviders.php"
         | "app/config/workers.php"
         | "docker-compose.yml"
-        | "docker-compose.separate.yml"
-        | "app/mqtt.php" => Some(("requires_expansion", path)),
+        | "docker-compose.separate.yml" => Some(("requires_expansion", path)),
         _ => None,
     }
 }
@@ -1097,6 +1095,30 @@ fn realtime_contract(path: &str) -> Option<Contract<'_>> {
         source_expression: None,
         blocker: None,
         state: if port_target(path).is_some() { port_state(path) } else { "discovered" },
+    })
+}
+
+fn mqtt_contracts(path: &str) -> impl Iterator<Item = Contract<'_>> {
+    let entries: &[(&str, &str, Option<&str>)] = match path {
+        "app/mqtt.php" => &[
+            ("tcp", "mqtts://<host>:8883", Some("spectrum_tls_edge_unverified")),
+            ("websocket", "wss://<host>:8084", Some("legacy_websocket_port_not_ported")),
+        ],
+        "src/Appwrite/Mqtt/Handler.php" => &[("session", "MQTT session authentication and authorizations", None)],
+        "src/Appwrite/Mqtt/Event/Handler.php" => &[("replay", "MQTT delivery and QoS 1 replay", None)],
+        "src/Appwrite/Platform/Workers/Messaging.php" => &[("result", "Native push delivery result", None)],
+        _ => &[],
+    };
+    entries.iter().map(move |&(operation, name, blocker)| Contract {
+        id: format!("mqtt:{path}:{operation}"),
+        source_path: path,
+        line: None,
+        kind: "mqtt",
+        method: None,
+        path_or_name: Some(name.to_owned()),
+        source_expression: None,
+        blocker,
+        state: "partially_implemented",
     })
 }
 
@@ -1203,6 +1225,15 @@ fn main() -> Result<()> {
     let mut prepared_tests = parity_realtime::scenario_ids()?;
     parity_http::append_scenario_ids(&mut prepared_tests)?;
     oauth2_provider_proof::append_test_ids(&mut prepared_tests);
+    for (contract, scenario) in [
+        ("mqtt:app/mqtt.php:tcp", "tcp_stream"),
+        ("mqtt:app/mqtt.php:websocket", "websocket_subprotocol"),
+        ("mqtt:src/Appwrite/Mqtt/Handler.php:session", "session_isolation_and_revocation"),
+        ("mqtt:src/Appwrite/Mqtt/Event/Handler.php:replay", "qos1_cross_transport_replay"),
+        ("mqtt:src/Appwrite/Platform/Workers/Messaging.php:result", "native_delivery_result_and_recovery"),
+    ] {
+        prepared_tests.entry(contract.to_owned()).or_default().push(format!("messaging-dispatch-proof:{scenario}"));
+    }
     let mut output = BufWriter::new(io::stdout().lock());
     for entry in tree.split_terminator('\0') {
         let source = parse_tree_entry(entry)?;
@@ -1228,6 +1259,7 @@ fn main() -> Result<()> {
             });
         }
         contracts.extend(realtime_contract(path));
+        contracts.extend(mqtt_contracts(path));
         if let Some(redirect) = console_redirect(path) {
             contracts.push(Contract {
                 id: format!("http_transport:{path}:GET"),
