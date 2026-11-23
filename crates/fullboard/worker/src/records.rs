@@ -6,14 +6,15 @@ use worker::{
 };
 
 use crate::{
-    access::{self, Access, Denial, Scope},
+    access::{self, Access, Denial},
     account::input_with_limit,
     catalog_page::{self, Page},
     collections::{collection_missing, database_missing, decode_id, invalid_id},
     database_queries::{Catalog, RecordColumn},
-    databases::valid_id,
+    databases::{Family, Grant, valid_id},
     http,
     permissions::{caller_roles, format as permission},
+    project,
 };
 
 pub(crate) mod schema;
@@ -23,7 +24,7 @@ pub struct Route<'a> {
     database: &'a str,
     collection: &'a str,
     record: Option<&'a str>,
-    tables: bool,
+    family: Family,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +58,11 @@ struct QueryBody {
 
 // Keep ACLs in this source so the same visibility rules cover returned
 // records, aggregates for pagination, and cursor lookups.
-const RECORDS: &str = r#"
+fn records(family: Family) -> String {
+    let types = family.allowed_types();
+    let authorized = privileged_gate();
+    format!(
+        r#"
     SELECT r.id AS cursor_key, r.response, coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
     FROM platform_data_records r
     JOIN platform_collection_catalog c
@@ -65,13 +70,20 @@ const RECORDS: &str = r#"
     JOIN platform_database_catalog d
       ON d.project_id = r.project_id AND d.id = r.database_id
     WHERE r.project_id = ?1 AND r.database_id = ?2 AND r.collection_id = ?3
-      AND d.type IN ('legacy', 'tablesdb')
-      AND (?5 = '1' OR (json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND (
+      AND d.type IN {types}
+      AND ({authorized} OR (json_extract(?5, '$.scopes') IS NULL
+        AND json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND (
         EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value)
         OR (json_extract(c.response, '$.documentSecurity') AND
           EXISTS (SELECT 1 FROM json_each(r.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value))
       )))
-"#;
+"#
+    )
+}
+
+fn privileged_gate() -> String {
+    project::GRANTED.replace("?3", "json_extract(?5, '$.scopes')").replace("?2", "?5")
+}
 
 const RELATIONSHIPS: &str = "SELECT 1 FROM platform_collection_schema
     WHERE project_id = ?1 AND database_id = ?2 AND kind = 'attribute'
@@ -79,15 +91,16 @@ const RELATIONSHIPS: &str = "SELECT 1 FROM platform_collection_schema
       AND (collection_id = ?3 OR json_extract(definition, '$.relatedCollection') = ?3)";
 
 impl<'a> Route<'a> {
+    fn tables(&self) -> bool {
+        self.family == Family::Tables
+    }
+
     pub fn lookup(path: &'a str) -> Option<Self> {
         let mut segments = path.strip_prefix("/v1/")?.split('/');
-        let (tables, parent, child) = match segments.next()? {
-            "databases" => (false, "collections", "documents"),
-            "tablesdb" => (true, "tables", "rows"),
-            _ => return None,
-        };
+        let family = Family::from_namespace(segments.next()?)?;
+        let child = if family == Family::Tables { "rows" } else { "documents" };
         let database = segments.next().filter(|part| !part.is_empty())?;
-        if segments.next()? != parent {
+        if segments.next()? != family.collection_segment() {
             return None;
         }
         let collection = segments.next().filter(|part| !part.is_empty())?;
@@ -98,7 +111,7 @@ impl<'a> Route<'a> {
         if record == Some("") || segments.next().is_some() {
             return None;
         }
-        Some(Self { database, collection, record, tables })
+        Some(Self { database, collection, record, family })
     }
 
     pub fn supports(&self, method: Method) -> bool {
@@ -118,21 +131,33 @@ impl<'a> Route<'a> {
             Method::Patch => "update",
             _ => "read",
         };
-        let scope = match (self.tables, action != "read") {
-            (true, true) => Scope::RowsWrite,
-            (true, false) => Scope::RowsRead,
-            (false, true) => Scope::DocumentsWrite,
-            (false, false) => Scope::DocumentsRead,
-        };
-        let (parent_parameter, record_parameter, entity, group, not_found) = if self.tables {
+        let scope = self.family.record_scope(action != "read");
+        let (parent_parameter, record_parameter, entity, group, not_found) = if self.tables() {
             ("tableId", "rowId", "Row", "rows", "row_not_found")
         } else {
             ("collectionId", "documentId", "Document", "documents", "document_not_found")
         };
-        let (project, session, project_key) = match access::require(request, env, scope).await? {
-            Access::Granted { project, session, key_digest } => (project, session, key_digest.is_some()),
-            Access::Denied(denial) => return denial.response(),
+        let db = env.d1("PLATFORM")?;
+        let project = access::request_project(request)?;
+        let (session, privilege, console_actor) = if access::admin_mode(request, &project)? {
+            let grant = match Grant::authenticate(request, env, &db, scope).await? {
+                Ok(grant) => grant,
+                Err(denial) => return denial.response(),
+            };
+            let mut proof: Map<String, Value> = serde_json::from_str(&grant.proof)?;
+            proof.insert("scopes".to_owned(), serde_json::from_str(&grant.scopes)?);
+            (None, Some(serde_json::to_string(&proof)?), Some(grant.actor))
+        } else {
+            match access::require_project(request, env, scope, &project).await? {
+                Access::Granted { session, key_digest, .. } => {
+                    let proof = key_digest.map(|key| json!({"key":key,"scopes":scope.names()}).to_string());
+                    (session, proof, None)
+                }
+                Access::Denied(denial) => return denial.response(),
+            }
         };
+        let privileged = privilege.is_some();
+        let actor = console_actor.as_deref().or_else(|| session.as_ref().map(|user| user.user_id.as_str()));
         let Some(database) = decode_id(self.database) else {
             return invalid_id("databaseId");
         };
@@ -148,18 +173,16 @@ impl<'a> Route<'a> {
         let roles = caller_roles(session.as_ref())?;
         let permissions: Vec<_> = roles.iter().map(|role| permission(action, role)).collect();
         let permissions = serde_json::to_string(&permissions)?;
-        let bypass = if project_key { "1" } else { "0" };
-        let db = env.d1("PLATFORM")?;
-        let fixed = [project.as_str(), &database, &collection, &permissions, bypass];
-        let parent = parent(&db, &fixed[..4]).await?;
-        let Some(parent) = parent.filter(|parent| project_key || parent.db_enabled != 0) else {
+        let fixed = [project.as_str(), &database, &collection, &permissions, privilege.as_deref().unwrap_or("{}")];
+        let parent = parent(&db, &fixed[..4], self.family).await?;
+        let Some(parent) = parent.filter(|parent| privileged || parent.db_enabled != 0) else {
             return database_missing(&database);
         };
         let Some(enabled) = parent.collection_enabled else {
-            return collection_missing(self.tables, &collection);
+            return collection_missing(self.tables(), &collection);
         };
-        if enabled == 0 && !project_key {
-            return collection_missing(self.tables, &collection);
+        if enabled == 0 && !privileged {
+            return collection_missing(self.tables(), &collection);
         }
         let missing_record = |id: &str| {
             http::error(404, not_found, &format!("{entity} with the requested ID '{id}' could not be found."))
@@ -167,8 +190,7 @@ impl<'a> Route<'a> {
         if action == "delete"
             && let Some(id) = &id
         {
-            let actor = session.as_ref().map_or("", |user| user.user_id.as_str());
-            return match self.delete(request, &db, fixed, id, actor).await? {
+            return match self.delete(request, &db, fixed, id, actor.unwrap_or("")).await? {
                 Some(response) => Ok(response),
                 None => missing_record(id),
             };
@@ -178,13 +200,14 @@ impl<'a> Route<'a> {
                 db: &db,
                 args: fixed,
                 roles: &roles,
-                actor: session.as_ref().map(|user| user.user_id.as_str()),
-                tables: self.tables,
+                actor,
+                family: self.family,
+                privileged,
                 collection_granted: parent.collection_granted != 0,
             };
             return target.respond(request, id.as_deref()).await;
         }
-        if id.is_none() && !project_key && parent.record_security != Some(1) && parent.collection_granted == 0 {
+        if id.is_none() && !privileged && parent.record_security != Some(1) && parent.collection_granted == 0 {
             return Denial::Unauthorized.response();
         }
         let normalized;
@@ -240,15 +263,16 @@ impl<'a> Route<'a> {
         }
 
         let columns = columns(&db, &fixed[..3]).await?;
-        let catalog = Catalog::Records(&columns);
+        let catalog = Catalog::Records(&columns, self.family);
+        let source = records(self.family);
         if let Some(id) = id {
-            return match catalog_page::first(request, &db, catalog, RECORDS, &fixed, &id).await? {
+            return match catalog_page::first(request, &db, catalog, &source, &fixed, &id).await? {
                 Page::Rejected(response) => Ok(response),
                 Page::Rows { mut documents, .. } => {
                     let Some(mut record) = documents.pop() else {
                         return missing_record(&id);
                     };
-                    record_model(&mut record, &columns, self.tables);
+                    record_model(&mut record, &columns, self.tables());
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
                     Ok(response)
@@ -256,11 +280,11 @@ impl<'a> Route<'a> {
             };
         }
 
-        match catalog_page::read(request, &db, catalog, RECORDS, &fixed, entity).await? {
+        match catalog_page::read(request, &db, catalog, &source, &fixed, entity).await? {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, mut documents } => {
                 for record in &mut documents {
-                    record_model(record, &columns, self.tables);
+                    record_model(record, &columns, self.tables());
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
             }
@@ -271,14 +295,15 @@ impl<'a> Route<'a> {
         &self,
         request: &mut Request,
         db: &D1Database,
-        [project, database, collection, permissions, bypass]: [&str; 5],
+        [project, database, collection, permissions, proof]: [&str; 5],
         id: &str,
         actor: &str,
     ) -> Result<Option<Response>> {
         if let Some(response) = unsupported_transaction(request).await? {
             return Ok(Some(response));
         }
-        let (parents, records, parent, record) = if self.tables {
+        let source = records(self.family);
+        let (parents, records, parent, record) = if self.tables() {
             ("tables", "rows", "table", "row")
         } else {
             ("collections", "documents", "collection", "document")
@@ -288,8 +313,8 @@ impl<'a> Route<'a> {
         let resource = format!("database/{database}/{parent}/{collection}/{record}/{id}");
 
         let record_key = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
-        let authorized = format!("SELECT response FROM ({RECORDS}) WHERE cursor_key = ?6");
-        let args = [project, database, collection, permissions, bypass, id].map(D1Type::Text);
+        let authorized = format!("SELECT response FROM ({source}) WHERE cursor_key = ?6");
+        let args = [project, database, collection, permissions, proof, id].map(D1Type::Text);
         let state = db
             .prepare(format!(
                 "SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
@@ -365,8 +390,9 @@ async fn unsupported_transaction(request: &mut Request) -> Result<Option<Respons
     Ok(None)
 }
 
-async fn parent(db: &D1Database, args: &[&str]) -> Result<Option<Parent>> {
-    db.prepare(
+async fn parent(db: &D1Database, args: &[&str], family: Family) -> Result<Option<Parent>> {
+    let types = family.allowed_types();
+    db.prepare(format!(
         r#"SELECT coalesce(json_extract(d.response, '$.enabled'), 0) AS db_enabled,
                   CASE WHEN c.id IS NOT NULL THEN coalesce(json_extract(c.response, '$.enabled'), 0) END AS collection_enabled,
                   json_extract(c.response, '$.documentSecurity') AS record_security,
@@ -374,8 +400,8 @@ async fn parent(db: &D1Database, args: &[&str]) -> Result<Option<Parent>> {
                           JOIN json_each(?4) a ON a.value = p.value) AS collection_granted
            FROM platform_database_catalog d
            LEFT JOIN platform_collection_catalog c ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
-           WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')"#,
-    )
+           WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN {types}"#,
+    ))
     .bind_refs(args.iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
     .first::<Parent>(None)
     .await

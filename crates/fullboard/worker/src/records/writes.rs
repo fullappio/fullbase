@@ -9,11 +9,11 @@ use worker::{
     js_sys::Date as JsDate,
 };
 
-use super::{RECORDS, schema};
+use super::{privileged_gate, records, schema};
 use crate::{
     access::Denial,
     collections::{collection_missing, invalid_id},
-    databases::valid_id,
+    databases::{Family, valid_id},
     http, identifiers,
     permissions::{self, format as permission},
 };
@@ -23,7 +23,8 @@ pub(super) struct Target<'a> {
     pub args: [&'a str; 5],
     pub roles: &'a [String],
     pub actor: Option<&'a str>,
-    pub tables: bool,
+    pub family: Family,
+    pub privileged: bool,
     pub collection_granted: bool,
 }
 
@@ -65,16 +66,23 @@ const SAME_SCHEMA: &str = "SELECT 1 FROM platform_collection_catalog
     WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
       AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = ?8";
 
-const CREATE_TARGET: &str = r#"
+fn create_target(family: Family) -> String {
+    let types = family.allowed_types();
+    let authorized = privileged_gate();
+    format!(
+        r#"
     SELECT coalesce(s.last_sequence, 0) + 1 AS sequence
     FROM platform_collection_catalog c
     JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
     LEFT JOIN platform_record_sequences s
       ON s.project_id = c.project_id AND s.database_id = c.database_id AND s.collection_id = c.id
-    WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND d.type IN ('legacy', 'tablesdb')
-      AND (?5 = '1' OR (json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND
+    WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND d.type IN {types}
+      AND ({authorized} OR (json_extract(?5, '$.scopes') IS NULL
+        AND json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND
         EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value)))
-"#;
+"#
+    )
+}
 
 // The target's unique index can contain several attributes. A different
 // value in any component, including NULL, makes the other row distinct.
@@ -101,11 +109,14 @@ const UNIQUE_COLLISION: &str = "
       )";
 
 impl Target<'_> {
+    fn tables(&self) -> bool {
+        self.family == Family::Tables
+    }
+
     pub async fn respond(&self, request: &mut Request, id: Option<&str>) -> Result<Response> {
         let creating = id.is_none();
         let item = self.item();
-        let [_, database, collection, _, bypass] = self.args;
-        let project_key = bypass == "1";
+        let [_, database, collection, _, _] = self.args;
         let body = match request.json::<Map<String, Value>>().await {
             Ok(body) => body,
             Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
@@ -134,7 +145,7 @@ impl Target<'_> {
             },
             _ => return invalid_data(),
         };
-        let group = if self.tables { "rows" } else { "documents" };
+        let group = if self.tables() { "rows" } else { "documents" };
         if creating && body.get(group).is_some_and(|value| !value.is_null()) {
             match body[group].as_array() {
                 Some(items) if items.is_empty() => {}
@@ -145,7 +156,7 @@ impl Target<'_> {
                         &format!("You can only send one of the following parameters: data, {group}"),
                     );
                 }
-                Some(_) if !project_key => {
+                Some(_) if !self.privileged => {
                     return http::error(
                         401,
                         "general_unauthorized_scope",
@@ -173,7 +184,7 @@ impl Target<'_> {
             );
             return http::error(400, &format!("{item}_missing_payload"), &message);
         }
-        let id_parameter = if self.tables { "rowId" } else { "documentId" };
+        let id_parameter = if self.tables() { "rowId" } else { "documentId" };
         let generated;
         let id = match id.or_else(|| body.get(id_parameter).and_then(Value::as_str)) {
             Some("unique()") if creating => {
@@ -182,7 +193,7 @@ impl Target<'_> {
             }
             Some(value) if valid_id(value) => value,
             None if creating && !body.contains_key(id_parameter) => {
-                let entity = if self.tables { "Row" } else { "Document" };
+                let entity = if self.tables() { "Row" } else { "Document" };
                 return http::error(
                     400,
                     &format!("{item}_missing_data"),
@@ -191,22 +202,22 @@ impl Target<'_> {
             }
             _ => return invalid_id(id_parameter),
         };
-        if creating && !project_key && !self.collection_granted {
+        if creating && !self.privileged && !self.collection_granted {
             return Denial::Unauthorized.response();
         }
-        let permissions = match self.grants(provided, creating, project_key) {
+        let permissions = match self.grants(provided, creating, self.privileged) {
             Ok(grants) => grants,
             Err(rejection) => return rejection,
         };
         let Some(schema) = self.schema().await? else {
-            return collection_missing(self.tables, collection);
+            return collection_missing(self.tables(), collection);
         };
         let attributes = &schema.attributes;
         let operation = if creating { "create" } else { "update" };
 
         if creating {
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
-            if let Err(problem) = schema::validate(attributes, &mut data, None, project_key) {
+            if let Err(problem) = schema::validate(self.family, attributes, &mut data, None, self.privileged) {
                 return problem.response(item);
             }
             data.insert("$id".to_owned(), Value::from(id));
@@ -234,7 +245,7 @@ impl Target<'_> {
         let read_grants = serde_json::to_string(&read_grants)?;
         for _ in 0..4 {
             let Some(snapshot) = self.snapshot(id, &read_grants).await? else {
-                let entity = if self.tables { "Row" } else { "Document" };
+                let entity = if self.tables() { "Row" } else { "Document" };
                 return http::error(
                     404,
                     &format!("{item}_not_found"),
@@ -246,7 +257,8 @@ impl Target<'_> {
             }
             let mut current: Map<String, Value> = serde_json::from_str(&snapshot.response)?;
             let mut patch = data.clone();
-            if let Err(problem) = schema::validate(attributes, &mut patch, Some(&current), project_key) {
+            if let Err(problem) = schema::validate(self.family, attributes, &mut patch, Some(&current), self.privileged)
+            {
                 return problem.response(item);
             }
             if let Some(permissions) = &permissions {
@@ -318,11 +330,12 @@ impl Target<'_> {
     }
 
     async fn snapshot(&self, id: &str, read_grants: &str) -> Result<Option<Snapshot>> {
-        let read = RECORDS.replace("?4", "?7");
+        let source = records(self.family);
+        let read = source.replace("?4", "?7");
         self.db
             .prepare(format!(
                 "SELECT stored.response, stored.mutation_token,
-                    EXISTS (SELECT 1 FROM ({RECORDS}) WHERE cursor_key = ?6) AS granted,
+                    EXISTS (SELECT 1 FROM ({source}) WHERE cursor_key = ?6) AS granted,
                     EXISTS (SELECT 1 FROM ({read}) WHERE cursor_key = ?6) AS read_granted
                  FROM platform_data_records stored WHERE {RECORD_KEY}"
             ))
@@ -344,7 +357,7 @@ impl Target<'_> {
         let item = self.item();
         let [project, database, collection, _, _] = self.args;
         let (parents, children, parent) =
-            if self.tables { ("tables", "rows", "table") } else { ("collections", "documents", "collection") };
+            if self.tables() { ("tables", "rows", "table") } else { ("collections", "documents", "collection") };
         let event = format!("databases.{database}.{parents}.{collection}.{children}.{id}.{operation}");
         let audit = format!("{item}.{operation}");
         let mut resource = format!("database/{database}/{parent}/{collection}");
@@ -367,13 +380,14 @@ impl Target<'_> {
         let eligible = if let Some(change) = change {
             args.push(change.previous.mutation_token.as_deref().map_or(D1Type::Null, D1Type::Text));
             args.push(D1Type::Text(&change.previous.response));
+            let source = records(self.family);
             format!(
                 "SELECT 1 FROM platform_data_records WHERE {RECORD_KEY}
                      AND mutation_token IS ?9 AND response = ?10
-                     AND EXISTS (SELECT 1 FROM ({RECORDS}) WHERE cursor_key = ?6)"
+                     AND EXISTS (SELECT 1 FROM ({source}) WHERE cursor_key = ?6)"
             )
         } else {
-            CREATE_TARGET.to_owned()
+            create_target(self.family)
         };
         let check = self
             .db
@@ -417,7 +431,7 @@ impl Target<'_> {
             for key in &schema.hidden {
                 data.remove(key);
             }
-            if self.tables {
+            if self.tables() {
                 data.remove("$collectionId");
                 data.insert("$tableId".to_owned(), Value::from(collection));
             }
@@ -434,14 +448,14 @@ impl Target<'_> {
                 return Ok(Some(self.update_conflict()?));
             }
             if check.duplicate_value != 0 {
-                let (entity, column) = if self.tables { ("Row", "column") } else { ("Document", "attribute") };
+                let (entity, column) = if self.tables() { ("Row", "column") } else { ("Document", "attribute") };
                 http::error(
                     409,
                     &format!("{item}_unique_constraint_violation"),
                     &format!("{entity} violates a unique {column} constraint. Try again with different value(s)."),
                 )?
             } else if creating {
-                let entity = if self.tables { "Row" } else { "Document" };
+                let entity = if self.tables() { "Row" } else { "Document" };
                 http::error(
                     409,
                     &format!("{item}_already_exists"),
@@ -457,7 +471,7 @@ impl Target<'_> {
     }
 
     fn item(&self) -> &'static str {
-        if self.tables { "row" } else { "document" }
+        if self.tables() { "row" } else { "document" }
     }
 
     fn update_conflict(&self) -> Result<Response> {

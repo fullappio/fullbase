@@ -66,11 +66,15 @@ pub enum Scope {
     DocumentsDbCollectionsRead,
     DocumentsDbCollectionsWrite,
     DocumentsDbIndexesRead,
+    DocumentsDbDocumentsRead,
+    DocumentsDbDocumentsWrite,
     VectorsDbRead,
     VectorsDbWrite,
     VectorsDbCollectionsRead,
     VectorsDbCollectionsWrite,
     VectorsDbIndexesRead,
+    VectorsDbDocumentsRead,
+    VectorsDbDocumentsWrite,
     CollectionsRead,
     CollectionsWrite,
     TablesRead,
@@ -145,11 +149,15 @@ impl Scope {
             Self::DocumentsDbCollectionsRead => &["documentsdb.collections.read"],
             Self::DocumentsDbCollectionsWrite => &["documentsdb.collections.write"],
             Self::DocumentsDbIndexesRead => &["documentsdb.indexes.read"],
+            Self::DocumentsDbDocumentsRead => &["documentsdb.documents.read"],
+            Self::DocumentsDbDocumentsWrite => &["documentsdb.documents.write"],
             Self::VectorsDbRead => &["vectorsdb.read"],
             Self::VectorsDbWrite => &["vectorsdb.write"],
             Self::VectorsDbCollectionsRead => &["vectorsdb.collections.read"],
             Self::VectorsDbCollectionsWrite => &["vectorsdb.collections.write"],
             Self::VectorsDbIndexesRead => &["vectorsdb.indexes.read"],
+            Self::VectorsDbDocumentsRead => &["vectorsdb.documents.read"],
+            Self::VectorsDbDocumentsWrite => &["vectorsdb.documents.write"],
             Self::CollectionsRead => &["collections.read"],
             Self::CollectionsWrite => &["collections.write"],
             Self::TablesRead => &["tables.read", "collections.read"],
@@ -393,6 +401,10 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::RowsRead
         | Scope::DocumentsWrite
         | Scope::RowsWrite
+        | Scope::DocumentsDbDocumentsRead
+        | Scope::DocumentsDbDocumentsWrite
+        | Scope::VectorsDbDocumentsRead
+        | Scope::VectorsDbDocumentsWrite
         | Scope::ExecutionsWrite
         | Scope::FilesRead
         | Scope::FilesWrite => true,

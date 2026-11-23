@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use worker::{Response, Result};
 
 use super::store_relation_ids;
-use crate::http;
+use crate::{databases::Family, http};
 
 #[derive(Deserialize)]
 pub(super) struct Attribute {
@@ -50,6 +50,7 @@ impl Problem {
 }
 
 pub(super) fn validate(
+    family: Family,
     attributes: &[Attribute],
     data: &mut Map<String, Value>,
     previous: Option<&Map<String, Value>>,
@@ -74,17 +75,19 @@ pub(super) fn validate(
     }
 
     for (key, value) in data.iter_mut().filter(|(key, _)| !matches!(key.as_str(), "$createdAt" | "$updatedAt")) {
-        let attribute = attributes
-            .iter()
-            .find(|attribute| attribute.key == *key)
-            .ok_or_else(|| Problem::Invalid(format!("Unknown attribute: \"{key}\"")))?;
+        if previous.is_some() && is_operator(value) {
+            return Err(Problem::Unsupported("Attribute mutation operators have not been ported."));
+        }
+        let Some(attribute) = attributes.iter().find(|attribute| attribute.key == *key) else {
+            if family == Family::Documents {
+                continue;
+            }
+            return Err(Problem::Invalid(format!("Unknown attribute: \"{key}\"")));
+        };
         if attribute.kind == "relationship" {
             return Err(Problem::Unsupported("Writes of relationship attributes have not been ported."));
         }
         let stored_as_null = previous.is_some_and(|document| document.get(key).is_none_or(Value::is_null));
-        if previous.is_some() && is_operator(value) {
-            return Err(Problem::Unsupported("Attribute mutation operators have not been ported."));
-        }
         attribute.validate(value, stored_as_null)?;
     }
 
@@ -176,6 +179,10 @@ impl Attribute {
             }),
             "bool" | "boolean" => value.is_boolean(),
             "object" => value.is_object(),
+            "vector" => value.as_array().is_some_and(|values| {
+                self.size == Some(values.len())
+                    && values.iter().all(|value| value.as_f64().is_some_and(|value| (value as f32).is_finite()))
+            }),
             "datetime" => {
                 if let Some(normalized) = value.as_str().and_then(timestamp) {
                     *value = Value::String(normalized);

@@ -65,6 +65,19 @@ impl Family {
         }
     }
 
+    pub(crate) fn record_scope(self, write: bool) -> Scope {
+        match (self, write) {
+            (Self::Legacy, false) => Scope::DocumentsRead,
+            (Self::Legacy, true) => Scope::DocumentsWrite,
+            (Self::Tables, false) => Scope::RowsRead,
+            (Self::Tables, true) => Scope::RowsWrite,
+            (Self::Documents, false) => Scope::DocumentsDbDocumentsRead,
+            (Self::Documents, true) => Scope::DocumentsDbDocumentsWrite,
+            (Self::Vectors, false) => Scope::VectorsDbDocumentsRead,
+            (Self::Vectors, true) => Scope::VectorsDbDocumentsWrite,
+        }
+    }
+
     fn read_scope(self) -> Scope {
         match self {
             Self::Legacy | Self::Tables => Scope::DatabasesRead,

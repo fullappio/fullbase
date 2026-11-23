@@ -4,7 +4,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use worker::Request;
 
-use crate::{compute_catalog::Kind, compute_models, databases::valid_id};
+use crate::{
+    compute_catalog::Kind,
+    compute_models,
+    databases::{Family, valid_id},
+};
 
 #[derive(Clone, Copy)]
 pub enum Catalog<'a> {
@@ -36,7 +40,7 @@ pub enum Catalog<'a> {
     Topics,
     Subscribers,
     Targets,
-    Records(&'a [RecordColumn]),
+    Records(&'a [RecordColumn], Family),
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +50,7 @@ enum ValueKind {
     Integer,
     Boolean,
     Real,
+    Dynamic,
 }
 
 #[derive(Clone)]
@@ -213,7 +218,7 @@ impl Field {
             (Attributes, "required") => ("json_extract(response, '$.required')", Boolean),
             (Attributes, "array") => ("json_extract(response, '$.array')", Boolean),
             (Indexes, "attributes") => return Err(QueryError::Unsupported),
-            (Records(columns), name) => return record_field(name, columns),
+            (Records(columns, family), name) => return record_field(name, columns, family),
             _ => return Err(QueryError::Invalid),
         };
         Ok(Self::new(sql, kind))
@@ -225,6 +230,7 @@ impl Field {
             ValueKind::Integer => value.is_i64(),
             ValueKind::Boolean => value.is_boolean(),
             ValueKind::Real => value.is_number(),
+            ValueKind::Dynamic => true,
         }
     }
 
@@ -252,7 +258,12 @@ impl RecordColumn {
 const STORED_FIELDS: &[&str] =
     &["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$createdAt", "$updatedAt", "$permissions"];
 
-fn record_field(name: &str, columns: &[RecordColumn]) -> Result<Field, QueryError> {
+fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<Field, QueryError> {
+    if family == Family::Documents || family == Family::Vectors && (name == "metadata" || name.starts_with("metadata."))
+    {
+        let path = document_path(name)?;
+        return Ok(Field { sql: Cow::Owned(format!("json_extract(response, '{path}')")), kind: ValueKind::Dynamic });
+    }
     let column = columns.iter().find(|column| column.key == name && column.available()).ok_or(QueryError::Invalid)?;
     // Only server-side schema keys from this alphabet can become SQL path
     // expressions. Filter values are bound independently as JSON.
@@ -267,6 +278,18 @@ fn record_field(name: &str, columns: &[RecordColumn]) -> Result<Field, QueryErro
         _ => return Err(QueryError::Unsupported),
     };
     Ok(Field { sql: Cow::Owned(format!("json_extract(response, '$.\"{name}\"')")), kind })
+}
+
+fn document_path(name: &str) -> Result<String, QueryError> {
+    if name.len() > 256
+        || name.split('.').any(|segment| {
+            segment.is_empty()
+                || !segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
+    {
+        return Err(QueryError::Invalid);
+    }
+    Ok(format!(r#"$."{}""#, name.replace('.', "\".\"")))
 }
 
 #[derive(Clone)]
@@ -467,7 +490,7 @@ impl<'a> QueryPlan<'a> {
                                     query.selections.push(name.to_owned());
                                 }
                             }
-                            Catalog::Records(columns) => {
+                            Catalog::Records(columns, family) => {
                                 if wire.values.is_empty() {
                                     return Err(QueryError::Invalid);
                                 }
@@ -478,6 +501,7 @@ impl<'a> QueryPlan<'a> {
                                     }
                                     if name != "*"
                                         && !STORED_FIELDS.contains(&name)
+                                        && !(family == Family::Documents && document_path(name).is_ok())
                                         && !columns.iter().any(|column| {
                                             column.key == name && column.available() && column.kind != "relationship"
                                         })
@@ -648,6 +672,19 @@ impl<'a> QueryPlan<'a> {
         if quantity > 100 || !query.values.iter().all(|value| field.validate_value(value)) {
             return Err(QueryError::Invalid);
         }
+        let dynamic_type = if matches!(field.kind, ValueKind::Dynamic) {
+            let path = document_path(&query.attribute)?;
+            let kind = format!("json_type(response, '{path}')");
+            if matches!(
+                query.method.as_str(),
+                "equal" | "notEqual" | "contains" | "containsAny" | "notContains" | "containsAll"
+            ) {
+                return self.dynamic_match(&query, column, &path, &kind);
+            }
+            Some(kind)
+        } else {
+            None
+        };
         if matches!(field.kind, ValueKind::TextArray) {
             if quantity == 0 {
                 return Err(QueryError::Invalid);
@@ -675,14 +712,22 @@ impl<'a> QueryPlan<'a> {
             _ => None,
         };
         if let Some(predicate) = text_predicate {
-            if quantity == 0 || !matches!(field.kind, ValueKind::Text) {
+            if quantity == 0
+                || !matches!(field.kind, ValueKind::Text | ValueKind::Dynamic)
+                || !query.values.iter().all(Value::is_string)
+            {
                 return Err(QueryError::Invalid);
             }
             let index = self.bind_values(&query.values)?;
             let negation = if query.method.starts_with("not") { "NOT " } else { "" };
-            return Ok(format!(
+            let predicate = format!(
                 "({column} IS NOT NULL AND {negation}EXISTS (SELECT 1 FROM json_each(?{index}) AS needle WHERE {predicate}))"
-            ));
+            );
+            return Ok(if let Some(kind) = dynamic_type {
+                format!("({kind}='text' AND {predicate})")
+            } else {
+                predicate
+            });
         }
         let operator = match query.method.as_str() {
             "isNull" if quantity == 0 => return Ok(format!("{column} IS NULL")),
@@ -698,12 +743,52 @@ impl<'a> QueryPlan<'a> {
             _ => return Err(QueryError::Invalid),
         };
         let index = self.bind_values(&query.values)?;
-        Ok(match operator {
+        let predicate = match operator {
             "IN" | "NOT IN" => format!("{column} {operator} (SELECT value FROM json_each(?{index}))"),
             "BETWEEN" | "NOT BETWEEN" => {
                 format!("{column} {operator} json_extract(?{index}, '$[0]') AND json_extract(?{index}, '$[1]')")
             }
             _ => format!("{column} {operator} json_extract(?{index}, '$[0]')"),
+        };
+        if let Some(kind) = dynamic_type {
+            let guard = if query.values.iter().all(Value::is_string) {
+                format!("{kind}='text'")
+            } else if query.values.iter().all(Value::is_number) {
+                format!("{kind} IN ('integer','real')")
+            } else {
+                return Err(QueryError::Invalid);
+            };
+            return Ok(format!("({guard} AND {predicate})"));
+        }
+        Ok(predicate)
+    }
+
+    fn dynamic_match(&mut self, query: &Wire, column: &str, path: &str, kind: &str) -> Result<String, QueryError> {
+        if query.values.is_empty() {
+            return Err(QueryError::Invalid);
+        }
+        let parameter = self.bind_values(&query.values)?;
+        let numeric = "('integer','real')";
+        let member = format!(
+            "({kind}='array' AND EXISTS (
+                SELECT 1 FROM json_each(response, '{path}') member
+                WHERE (member.type=wanted.type OR (member.type IN {numeric} AND wanted.type IN {numeric}))
+                  AND member.value IS wanted.value
+             ))"
+        );
+        let compare = if matches!(query.method.as_str(), "equal" | "notEqual") {
+            format!(
+                "(({kind}=wanted.type OR ({kind} IN {numeric} AND wanted.type IN {numeric})
+                    OR ({kind} IS NULL AND wanted.type='null')) AND {column} IS wanted.value) OR {member}"
+            )
+        } else {
+            format!("({kind}='text' AND wanted.type='text' AND instr({column}, wanted.value)>0) OR {member}")
+        };
+        let wanted = format!("SELECT 1 FROM json_each(?{parameter}) wanted");
+        Ok(match query.method.as_str() {
+            "containsAll" => format!("NOT EXISTS ({wanted} WHERE NOT coalesce(({compare}),0))"),
+            "notEqual" | "notContains" => format!("NOT EXISTS ({wanted} WHERE {compare})"),
+            _ => format!("EXISTS ({wanted} WHERE {compare})"),
         })
     }
     fn bind_values(&mut self, values: &[Value]) -> Result<usize, QueryError> {
