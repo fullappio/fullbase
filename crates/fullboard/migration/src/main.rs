@@ -10,6 +10,7 @@ mod devices;
 mod graphql_registry;
 mod local_wrangler;
 mod loopback_http;
+mod messaging;
 mod oauth2_provider_proof;
 mod oidc_mock;
 mod parity_http;
@@ -253,6 +254,32 @@ fn identity_target(source: &str) -> Option<&'static str> {
 }
 
 fn port_target(source: &str) -> Option<&'static str> {
+    match source {
+        "src/Appwrite/Utopia/Response/Model/Topic.php" => {
+            return Some("crates/fullboard/worker/migrations/0066_messaging_topics.sql");
+        }
+        "src/Appwrite/Utopia/Response/Model/Subscriber.php" => {
+            return Some("crates/fullboard/worker/migrations/0066_messaging_topics.sql");
+        }
+        "src/Appwrite/Utopia/Database/Validator/Queries/Topics.php" => {
+            return Some("crates/fullboard/worker/src/database_queries.rs");
+        }
+        "src/Appwrite/Utopia/Database/Validator/Queries/Subscribers.php" => {
+            return Some("crates/fullboard/worker/src/database_queries.rs");
+        }
+        _ => (),
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Topics/") {
+        return match action {
+            "Create.php" | "Get.php" | "Update.php" | "Delete.php" | "XList.php" => {
+                Some("crates/fullboard/worker/src/messaging/topics.rs")
+            }
+            "Subscribers/Create.php" | "Subscribers/Get.php" | "Subscribers/Delete.php" | "Subscribers/XList.php" => {
+                Some("crates/fullboard/worker/src/messaging/subscribers.rs")
+            }
+            _ => None,
+        };
+    }
     match source {
         "app/config/oAuthProviders.php" => Some("crates/fullboard/worker/build/console/oauth.rs"),
         "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php" => {
@@ -1049,7 +1076,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -1067,6 +1094,7 @@ fn main() -> Result<()> {
         "devices-sql" => Some(devices::write_sql as fn(_, _) -> _),
         "passkey-challenges-sql" => Some(passkey_challenges::write_sql as fn(_, _) -> _),
         "presences-sql" => Some(presences::write_sql as fn(_, _) -> _),
+        "messaging-sql" => Some(messaging::write_sql as fn(_, _) -> _),
         "databases-sql" => Some(databases::write_sql as fn(_, _) -> _),
         "collections-sql" => Some(collections::write_sql as fn(_, _) -> _),
         "records-sql" => Some(records::write_sql as fn(_, _) -> _),

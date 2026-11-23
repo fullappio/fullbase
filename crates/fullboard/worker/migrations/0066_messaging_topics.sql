@@ -7,6 +7,7 @@ CREATE TABLE platform_messaging_topics (
     subscribe TEXT NOT NULL DEFAULT '["users"]' CHECK (json_type(subscribe) = 'array'),
     qos INTEGER CHECK (qos IN (0, 1)),
     expiry INTEGER CHECK (expiry BETWEEN 0 AND 604800),
+    delivery_sequence INTEGER NOT NULL DEFAULT 0 CHECK (delivery_sequence >= 0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (project_id, id),
@@ -120,7 +121,17 @@ CREATE VIEW platform_messaging_targets AS
 SELECT u.project_id, u.id AS user_id, json_extract(target.value, '$."$id"') AS id,
        json_extract(target.value, '$.providerType') AS provider_type,
        coalesce(json_extract(u.account_profile, '$.name'), '') AS user_name,
-       json_set(target.value, '$.userId', u.id) AS response
+       json_object(
+          '$id', json_extract(target.value, '$."$id"'),
+          '$createdAt', coalesce(json_extract(target.value, '$."$createdAt"'), ''),
+          '$updatedAt', coalesce(json_extract(target.value, '$."$updatedAt"'), ''),
+          'name', coalesce(json_extract(target.value, '$.name'), ''),
+          'userId', u.id,
+          'providerId', json_extract(target.value, '$.providerId'),
+          'providerType', coalesce(json_extract(target.value, '$.providerType'), ''),
+          'identifier', coalesce(json_extract(target.value, '$.identifier'), ''),
+          'expired', json(CASE WHEN json_extract(target.value, '$.expired')=1 THEN 'true' ELSE 'false' END)
+       ) AS response
 FROM platform_users u, json_each(u.account_profile,'$.targets') target
 WHERE target.type='object' AND json_type(target.value, '$."$id"')='text';
 
@@ -149,7 +160,7 @@ SELECT s.project_id, s.id, s.topic_id, s.target_id, s.user_id, s.provider_type, 
            'topicId', s.topic_id, 'targetId', s.target_id, 'userId', s.user_id, 'providerType', s.provider_type,
            'userName', coalesce(t.user_name, ''),
            'target', json(coalesce(t.response, json_object(
-               '$id','','$createdAt','','$updatedAt','','name','','userId','','providerType','','identifier','',
+               '$id','','$createdAt','','$updatedAt','','name','','userId','','providerId',NULL,'providerType','','identifier','',
                'expired',json('false')
            )))
        ) AS response

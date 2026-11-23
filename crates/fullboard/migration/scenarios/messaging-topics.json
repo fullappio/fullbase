@@ -1,0 +1,517 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "messaging_imported_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/seed",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/name": "Reference seed",
+        "/pushTotal": 1,
+        "/qos": 1,
+        "/expiry": 3600
+      }
+    },
+    {
+      "id": "messaging_imported_subscriber",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/seed/subscribers/seed-sub",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/topicId": "seed",
+        "/target/identifier": "opaque-token-owner",
+        "/userName": "Fixture Owner"
+      }
+    },
+    {
+      "id": "messaging_same_id_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/seed",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-b"
+      },
+      "expect_json": {
+        "/name": "Tenant B only",
+        "/pushTotal": 0
+      }
+    },
+    {
+      "id": "messaging_create_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "topicId": "live",
+        "name": "North depot",
+        "description": "Packing updates",
+        "qos": 1,
+        "expiry": 604800
+      },
+      "expect_json": {
+        "/$id": "live",
+        "/subscribe": [
+          "users"
+        ],
+        "/qos": 1,
+        "/emailTotal": 0
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_duplicate_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "topicId": "live",
+        "name": "Duplicate"
+      },
+      "expect_json": {
+        "/type": "topic_already_exists"
+      }
+    },
+    {
+      "id": "messaging_key_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_readonly"
+      },
+      "json_body": {
+        "description": "Cannot update"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "messaging_reset_topic_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "qos": null,
+        "expiry": null,
+        "description": "Packing notices"
+      },
+      "expect_json": {
+        "/qos": null,
+        "/expiry": null,
+        "/description": "Packing notices"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_get_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/subscribe": [
+          "users"
+        ],
+        "/description": "Packing notices",
+        "/smsTotal": 0
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_search_topics_no_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics?search=North&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/topics/0/$id": "live"
+      },
+      "normalize_json_pointers": [
+        "/topics/0/$createdAt",
+        "/topics/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_count_filtered_topics",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22pushTotal%22%2C%22values%22%3A%5B1%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/topics/0/$id": "seed"
+      }
+    },
+    {
+      "id": "messaging_topic_cross_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-b"
+      },
+      "expect_json": {
+        "/type": "topic_not_found"
+      }
+    },
+    {
+      "id": "messaging_subscribe_role_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/restricted/subscribers",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-session": "eyJpZCI6Im1lc3NhZ2luZy1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1tZXNzYWdpbmctc2Vzc2lvbi1wYXJpdHktbWVzc2FnaW5nLWEtbWVzc2FnaW5nLW93bmVyIn0="
+      },
+      "json_body": {
+        "subscriberId": "blocked",
+        "targetId": "messaging-email"
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "messaging_subscribe_foreign_target_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-session": "eyJpZCI6Im1lc3NhZ2luZy1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1tZXNzYWdpbmctc2Vzc2lvbi1wYXJpdHktbWVzc2FnaW5nLWEtbWVzc2FnaW5nLW93bmVyIn0="
+      },
+      "json_body": {
+        "subscriberId": "foreign",
+        "targetId": "neighbor-email"
+      },
+      "expect_json": {
+        "/type": "user_target_not_found"
+      }
+    },
+    {
+      "id": "messaging_subscribe_owned_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-session": "eyJpZCI6Im1lc3NhZ2luZy1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1tZXNzYWdpbmctc2Vzc2lvbi1wYXJpdHktbWVzc2FnaW5nLWEtbWVzc2FnaW5nLW93bmVyIn0="
+      },
+      "json_body": {
+        "subscriberId": "email-sub",
+        "targetId": "messaging-email"
+      },
+      "expect_json": {
+        "/target/identifier": "owner@messaging.example.test",
+        "/userId": "messaging-owner",
+        "/providerType": "email"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_subscribe_duplicate_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "subscriberId": "email-duplicate",
+        "targetId": "messaging-email"
+      },
+      "expect_json": {
+        "/type": "subscriber_already_exists"
+      }
+    },
+    {
+      "id": "messaging_subscribe_sms_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "subscriberId": "sms-sub",
+        "targetId": "messaging-sms"
+      },
+      "expect_json": {
+        "/providerType": "sms"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_subscribe_concurrent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "subscriberId": "push-sub",
+        "targetId": "messaging-push"
+      },
+      "expect_json": {
+        "/providerType": "push"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "concurrent_status": 409
+    },
+    {
+      "id": "messaging_all_channel_counts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/emailTotal": 1,
+        "/smsTotal": 1,
+        "/pushTotal": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_get_subscriber",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live/subscribers/email-sub",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/topicId": "live",
+        "/target/identifier": "owner@messaging.example.test"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_get_subscriber_other_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/seed/subscribers/email-sub",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/type": "subscriber_not_found"
+      }
+    },
+    {
+      "id": "messaging_filter_subscribers",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live/subscribers?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22providerType%22%2C%22values%22%3A%5B%22sms%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/subscribers/0/$id": "sms-sub"
+      },
+      "normalize_json_pointers": [
+        "/subscribers/0/$createdAt",
+        "/subscribers/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_foreign_member_cannot_unsubscribe",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:34:DELETE",
+      "method": "DELETE",
+      "path": "/v1/messaging/topics/live/subscribers/email-sub",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-session": "eyJpZCI6Im1lc3NhZ2luZy1vdGhlciIsInNlY3JldCI6InN5bnRoZXRpYy1tZXNzYWdpbmctc2Vzc2lvbi1wYXJpdHktbWVzc2FnaW5nLWEtbWVzc2FnaW5nLW90aGVyIn0="
+      },
+      "expect_json": {
+        "/type": "subscriber_not_found"
+      }
+    },
+    {
+      "id": "messaging_delete_own_subscription",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:34:DELETE",
+      "method": "DELETE",
+      "path": "/v1/messaging/topics/live/subscribers/email-sub",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-session": "eyJpZCI6Im1lc3NhZ2luZy1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1tZXNzYWdpbmctc2Vzc2lvbi1wYXJpdHktbWVzc2FnaW5nLWEtbWVzc2FnaW5nLW93bmVyIn0="
+      }
+    },
+    {
+      "id": "messaging_count_after_unsubscribe",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/emailTotal": 0,
+        "/smsTotal": 1,
+        "/pushTotal": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_delete_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/messaging/topics/live",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      }
+    },
+    {
+      "id": "messaging_removed_topic_subscribers",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/type": "topic_not_found"
+      }
+    },
+    {
+      "id": "messaging_recreate_topic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "json_body": {
+        "topicId": "live",
+        "name": "North depot new"
+      },
+      "expect_json": {
+        "/emailTotal": 0,
+        "/smsTotal": 0,
+        "/pushTotal": 0
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_no_inherited_subscribers",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/live/subscribers",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/subscribers": []
+      }
+    }
+  ]
+}
