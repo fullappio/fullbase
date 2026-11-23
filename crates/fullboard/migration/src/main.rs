@@ -47,6 +47,16 @@ const DATABASE_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http
 const TABLES_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/XList.php";
 const DOCUMENTS_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/XList.php";
 const VECTORS_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/XList.php";
+const TYPED_COLLECTION_READ_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Indexes/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Indexes/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Indexes/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Indexes/XList.php",
+];
 const VERSION_ACTION: &str = "src/Appwrite/Platform/Modules/Health/Http/Health/Version/Get.php";
 const SCHEMA_LIST_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/XList.php",
@@ -85,6 +95,12 @@ const CATALOG_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Delete.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Delete.php",
@@ -726,7 +742,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php" => {
             Some("crates/fullboard/worker/src/collections.rs")
         }
-        path if SCHEMA_LIST_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/collections.rs"),
+        path if SCHEMA_LIST_ACTIONS.contains(&path) || TYPED_COLLECTION_READ_ACTIONS.contains(&path) => {
+            Some("crates/fullboard/worker/src/collections.rs")
+        }
         path if RECORD_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records.rs"),
         path if RECORD_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes.rs"),
         path if CATALOG_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/catalog_writes.rs"),
@@ -782,6 +800,7 @@ fn port_state(source: &str) -> &'static str {
             "partially_implemented"
         }
         path if SCHEMA_LIST_ACTIONS.contains(&path)
+            || TYPED_COLLECTION_READ_ACTIONS.contains(&path)
             || RECORD_ACTIONS.contains(&path)
             || RECORD_WRITE_ACTIONS.contains(&path)
             || CATALOG_WRITE_ACTIONS.contains(&path)
