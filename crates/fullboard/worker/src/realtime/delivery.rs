@@ -164,9 +164,10 @@ impl Outbox {
         let Some((parent, collection, resource)) = parts else {
             return Ok(None);
         };
-        let service = match family {
-            "file" => "storage",
-            "row" => "tablesdb",
+        let service = match (family, self.typed_record_namespace()) {
+            ("file", _) => "storage",
+            ("row", _) => "tablesdb",
+            (_, Some(namespace)) => namespace,
             _ => "databases",
         };
         if services[service] == false {
@@ -183,6 +184,9 @@ impl Outbox {
         let Some(acl) = acl else {
             return Ok(None);
         };
+        if self.typed_record_namespace().is_some_and(|namespace| namespace != acl.kind) {
+            return Ok(None);
+        }
         if acl
             .resource_version
             .as_deref()
@@ -250,7 +254,10 @@ impl Outbox {
                     .first::<String>(Some("fields"))
                     .await?
                     .unwrap_or_else(|| "[]".to_owned());
-                let kind = database_kind(db, project, parent).await?;
+                let kind = match self.typed_record_namespace() {
+                    Some(namespace) => namespace.to_owned(),
+                    None => database_kind(db, project, parent).await?,
+                };
                 let events = record_names(parent, collection, item, action, &kind, family == "row").1;
                 let fields = payload.as_object_mut().expect("validated outbox object");
                 for set in [hidden, &live_hidden] {
@@ -267,6 +274,11 @@ impl Outbox {
             events
         };
         Ok(Some((names, payload)))
+    }
+
+    fn typed_record_namespace(&self) -> Option<&str> {
+        let (namespace, _) = self.event.split_once('.')?;
+        matches!(namespace, "documentsdb" | "vectorsdb").then_some(namespace)
     }
 
     async fn catalog_function_events(
@@ -526,7 +538,7 @@ async fn current_record(db: &D1Database, ids: [&str; 4]) -> Result<Option<Curren
        FROM platform_collection_catalog c
        JOIN platform_database_catalog d ON (d.project_id,d.id) = (c.project_id,c.database_id)
        LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id) = (c.project_id,c.database_id,c.id) AND r.id = ?4
-       WHERE (c.project_id,c.database_id,c.id) = (?1,?2,?3) AND d.type IN ('legacy','tablesdb')
+       WHERE (c.project_id,c.database_id,c.id) = (?1,?2,?3) AND d.type IN ('legacy','tablesdb','documentsdb','vectorsdb')
          AND json_extract(c.response,'$.enabled') = 1 AND json_extract(d.response,'$.enabled') = 1"#)
         .bind_refs(ids.map(D1Type::Text).iter())?.first(None).await
 }
@@ -551,6 +563,15 @@ fn record_names(
     kind: &str,
     row: bool,
 ) -> (Vec<String>, Vec<String>) {
+    if matches!(kind, "documentsdb" | "vectorsdb") {
+        let base = format!("{kind}.{database}.collections.{collection}.documents");
+        let mut channels = vec!["documents".to_owned(), base.clone(), format!("{base}.{record}")];
+        with_action(&mut channels, action);
+        return (
+            channels,
+            names(&[vec![(kind, database), ("collections", collection), ("documents", record)]], action, None),
+        );
+    }
     let mut channels = vec!["documents".to_owned()];
     for (namespace, parents, items) in
         [("databases", "collections", "documents"), ("databases", "tables", "rows"), ("tablesdb", "tables", "rows")]

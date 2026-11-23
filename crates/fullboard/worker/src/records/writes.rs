@@ -9,7 +9,7 @@ use worker::{
     js_sys::Date as JsDate,
 };
 
-use super::{privileged_gate, records, schema};
+use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{
     access::Denial,
     collections::{collection_missing, invalid_id},
@@ -358,7 +358,8 @@ impl Target<'_> {
         let [project, database, collection, _, _] = self.args;
         let (parents, children, parent) =
             if self.tables() { ("tables", "rows", "table") } else { ("collections", "documents", "collection") };
-        let event = format!("databases.{database}.{parents}.{collection}.{children}.{id}.{operation}");
+        let namespace = record_event_namespace(self.family);
+        let event = format!("{namespace}.{database}.{parents}.{collection}.{children}.{id}.{operation}");
         let audit = format!("{item}.{operation}");
         let mut resource = format!("database/{database}/{parent}/{collection}");
         if !creating {

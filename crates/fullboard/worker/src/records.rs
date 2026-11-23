@@ -58,6 +58,13 @@ struct QueryBody {
 
 // Keep ACLs in this source so the same visibility rules cover returned
 // records, aggregates for pagination, and cursor lookups.
+fn record_event_namespace(family: Family) -> &'static str {
+    match family {
+        Family::Legacy | Family::Tables => "databases",
+        Family::Documents | Family::Vectors => family.name(),
+    }
+}
+
 fn records(family: Family) -> String {
     let types = family.allowed_types();
     let authorized = privileged_gate();
@@ -308,7 +315,8 @@ impl<'a> Route<'a> {
         } else {
             ("collections", "documents", "collection", "document")
         };
-        let event = format!("databases.{database}.{parents}.{collection}.{records}.{id}.delete");
+        let namespace = record_event_namespace(self.family);
+        let event = format!("{namespace}.{database}.{parents}.{collection}.{records}.{id}.delete");
         let audit = format!("{record}.delete");
         let resource = format!("database/{database}/{parent}/{collection}/{record}/{id}");
 
