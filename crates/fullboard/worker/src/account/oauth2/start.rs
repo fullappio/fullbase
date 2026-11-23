@@ -16,7 +16,7 @@ use crate::{
     session,
 };
 
-use super::{CALLBACK, SESSION, oauth_provider_ids, pkce, redirect, request_origin};
+use super::{CALLBACK, SESSION, oauth_provider_ids, oidc, pkce, redirect, request_origin, transport::Transport};
 use crate::account::{
     abuse::{Kind, Reservation},
     invalid_parameter, policy, tokens,
@@ -132,6 +132,16 @@ impl<'a> Start<'a> {
         let pkce = pkce::Provider::get(&provider)
             .map(|_| pkce::Proof::new(env, &project, actor.unwrap_or_default(), &provider, &nonce))
             .transpose()?;
+        let (oidc_authorization, sealed_oidc_endpoints) = if provider == "oidc" {
+            let transport = Transport::for_request(request, env)?;
+            let Some(discovered) = oidc::Discovery::resolve(&transport, app_id, secret).await else {
+                return http::error(400, "user_oauth2_bad_request", "Invalid OpenID Connect provider endpoints.");
+            };
+            let sealed = discovered.exchange.seal(env, &project, actor.unwrap_or_default(), &nonce)?;
+            (Some(discovered.authorization), Some(sealed))
+        } else {
+            (None, None)
+        };
         let state = State {
             success: if success.is_empty() { targets.console("/auth/oauth2/success")? } else { success },
             failure: if failure.is_empty() { targets.console("/auth/oauth2/failure")? } else { failure },
@@ -152,6 +162,7 @@ impl<'a> Start<'a> {
             &scopes,
             &wire,
             pkce.as_ref().map(|proof| proof.challenge.as_str()),
+            oidc_authorization,
         )?
         else {
             let message = if provider == "microsoft" {
@@ -170,8 +181,8 @@ impl<'a> Start<'a> {
         let rows = db
             .prepare(
                 "INSERT INTO platform_oauth2_flows(project_id,provider,nonce,state_digest,user_id,provider_revision,expires_at_ms,
-                                                   callback_uri,scopes,sealed_verifier)
-                 SELECT id,?2,?3,?4,?5,?6,?7,?10,?11,?12 FROM platform_projects
+                                                   callback_uri,scopes,sealed_verifier,sealed_oidc_endpoints)
+                 SELECT id,?2,?3,?4,?5,?6,?7,?10,?11,?12,?13 FROM platform_projects
                  WHERE id=?1 AND coalesce(CAST(json_extract(project_metadata,'$.sourceSequence') AS TEXT),'')=?8
                    AND (SELECT sealed_settings FROM platform_project_oauth2
                         WHERE project_id=?1 AND project_sequence=?8) IS ?9
@@ -190,6 +201,7 @@ impl<'a> Start<'a> {
                 &D1Type::Text(callback.as_str()),
                 &D1Type::Text(&serde_json::to_string(&scopes)?),
                 &pkce.as_ref().map_or(D1Type::Null,|proof| D1Type::Text(&proof.sealed)),
+                &sealed_oidc_endpoints.as_deref().map_or(D1Type::Null,D1Type::Text),
             ])?
             .first::<String>(Some("nonce"))
             .await?;

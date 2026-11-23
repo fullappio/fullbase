@@ -5,7 +5,12 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use crate::{account::tokens, auth_secrets, identifiers, jwt::Keys, session};
+use crate::{
+    account::{oauth2::oidc, tokens},
+    auth_secrets, identifiers,
+    jwt::Keys,
+    session,
+};
 
 use super::{Grant, NewSession, OPEN_PROJECT, devices, inserted};
 use crate::account::abuse::Reservation;
@@ -150,13 +155,17 @@ pub(super) async fn redeem(
         json!(identity_response["providerAccessTokenExpiry"].as_str().unwrap_or_default());
     let access = credentials["providerAccessToken"].as_str().unwrap_or_default();
     let refresh = credentials["providerRefreshToken"].as_str().unwrap_or_default();
+    let mut session_credentials = json!({"providerAccessToken":access,"providerRefreshToken":refresh});
+    if let Some(binding) = credentials.get(oidc::CREDENTIALS_FIELD) {
+        session_credentials[oidc::CREDENTIALS_FIELD] = binding.clone();
+    }
     let sealed = auth_secrets::seal(
         env,
         &grant.project,
         user,
         "session-provider",
         &session.id,
-        &json!({"providerAccessToken":access,"providerRefreshToken":refresh}).to_string(),
+        &session_credentials.to_string(),
     )?;
     let device = devices::login_guard(15);
     let update = db

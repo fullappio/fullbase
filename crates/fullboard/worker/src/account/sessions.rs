@@ -240,7 +240,7 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
         let Some(policy) = policy::policy_document(db, &user.project_id).await? else { return missing() };
         return save_renewal(request, env, db, user, id, &snapshot, &policy, None).await;
     };
-    let lease = match refresh::Refresh::reserve(request, env, db, user, id, &snapshot).await? {
+    let lease = match refresh::Refresh::reserve(request, env, db, user, id, &snapshot, &metadata).await? {
         Ok(lease) => lease,
         Err(response) => return Ok(response),
     };

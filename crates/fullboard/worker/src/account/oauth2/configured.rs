@@ -58,15 +58,19 @@ fn domain(value: &str) -> Option<Url> {
 }
 
 fn base_url(value: &str) -> Option<Url> {
+    let url = https_url(value.trim_end_matches('/'))?;
+    url.query().is_none().then_some(url)
+}
+
+pub(super) fn https_url(value: &str) -> Option<Url> {
     if value.len() > 2048 || !value.starts_with("https://") || value.chars().any(|ch| ch.is_control() || ch == '\\') {
         return None;
     }
-    let url = Url::parse(value.trim_end_matches('/')).ok()?;
+    let url = Url::parse(value).ok()?;
     let Host::Domain(host) = url.host()? else { return None };
     if !url.username().is_empty()
         || url.password().is_some()
         || url.port() == Some(0)
-        || url.query().is_some()
         || url.fragment().is_some()
         || !host.contains('.')
         || host.ends_with('.')

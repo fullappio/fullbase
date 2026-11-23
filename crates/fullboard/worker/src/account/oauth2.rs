@@ -10,6 +10,7 @@ use super::{body_bytes, input_named_fields, invalid_parameter};
 pub(super) mod apple;
 pub(super) mod complete;
 pub(super) mod configured;
+pub(super) mod oidc;
 pub(super) use complete::provider::{inline_token_photo, profile_photo};
 mod pkce;
 pub(super) mod start;

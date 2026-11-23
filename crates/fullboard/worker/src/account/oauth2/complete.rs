@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    CALLBACK, SESSION, decode_state, oauth_provider_ids, pkce, query_params, redirect, request_origin,
+    CALLBACK, SESSION, decode_state, oauth_provider_ids, oidc, pkce, query_params, redirect, request_origin,
     start::{State, Targets, nonces},
     transport::Transport,
     validate_fields,
@@ -41,6 +41,7 @@ struct Flow {
     scopes: String,
     expires_at_ms: f64,
     sealed_verifier: Option<String>,
+    sealed_oidc_endpoints: Option<String>,
 }
 
 impl<'a> Return<'a> {
@@ -101,7 +102,7 @@ impl<'a> Return<'a> {
         let values = [&project, provider.as_ref(), &state.nonce, &digest].map(D1Type::Text);
         let Some(flow) = db
             .prepare(format!(
-                "SELECT user_id,provider_revision,callback_uri,scopes,expires_at_ms,sealed_verifier
+                "SELECT user_id,provider_revision,callback_uri,scopes,expires_at_ms,sealed_verifier,sealed_oidc_endpoints
                 FROM platform_oauth2_flows WHERE {condition}"
             ))
             .bind_refs(values.iter())?
@@ -180,6 +181,20 @@ impl<'a> Return<'a> {
             } else {
                 None
             };
+            let oidc = if provider == "oidc" {
+                let Some(sealed) = flow.sealed_oidc_endpoints.as_deref() else {
+                    return failure(&targets, &project, &state, 401, "user_oauth2_state_invalid", INVALID_STATE);
+                };
+                Some(oidc::Exchange::open(
+                    env,
+                    &project,
+                    flow.user_id.as_deref().unwrap_or_default(),
+                    &state.nonce,
+                    sealed,
+                )?)
+            } else {
+                None
+            };
             let code = provider::Code {
                 provider: &provider,
                 code: provider_code,
@@ -190,6 +205,7 @@ impl<'a> Return<'a> {
                 user: text(&params, "user"),
                 transport: &transport,
                 verifier: verifier.as_deref(),
+                oidc: oidc.as_ref(),
                 device: text(&params, "device_id"),
                 wire_state: text(&params, "state"),
             };
@@ -240,6 +256,7 @@ impl<'a> Return<'a> {
                 valid_until_ms: flow.expires_at_ms,
                 access_token: issued.access,
                 refresh_token: &issued.refresh,
+                oidc_binding: oidc.as_ref().map(|exchange| &exchange.binding),
                 expires_in: issued.expires_in,
                 token_only: state.token,
             };
@@ -344,6 +361,7 @@ fn name(provider: &str) -> &str {
         "fusionauth" => "FusionAuth",
         "keycloak" => "Keycloak",
         "okta" => "Okta",
+        "oidc" => "OpenID Connect",
         "instagram" => "Instagram",
         "kakao" => "Kakao",
         "paypal" => "PayPal",

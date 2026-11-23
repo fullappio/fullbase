@@ -6,7 +6,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use crate::{access::Denial, auth_secrets, http, identifiers, session::SessionUser};
+use crate::{access::Denial, account::oauth2::oidc, auth_secrets, http, identifiers, session::SessionUser};
 
 use super::{
     super::{
@@ -78,6 +78,7 @@ pub(super) struct SignIn<'a> {
     pub active: Option<SessionUser>,
     pub grant: Grant,
     pub browser_refresh: Option<&'a str>,
+    pub oidc_binding: Option<&'a oidc::Binding>,
     pub token_only: bool,
 }
 
@@ -327,6 +328,7 @@ impl SignIn<'_> {
                 stamp: &stamp,
                 access_token: &self.input.access_token,
                 browser_refresh: self.browser_refresh,
+                oidc_binding: self.oidc_binding,
             };
             if let Some(response) = write.persist(request, env, db, reservation).await? {
                 return Ok(response);
@@ -388,6 +390,9 @@ impl SignIn<'_> {
         }
         if let Some(refresh) = self.browser_refresh {
             credentials["providerRefreshToken"] = json!(refresh);
+            if let Some(binding) = self.oidc_binding {
+                credentials[oidc::CREDENTIALS_FIELD] = serde_json::to_value(binding)?;
+            }
         } else {
             credentials["providerIdToken"] = json!(self.input.id_token);
         }
@@ -449,6 +454,7 @@ struct Write<'a> {
     stamp: &'a str,
     access_token: &'a str,
     browser_refresh: Option<&'a str>,
+    oidc_binding: Option<&'a oidc::Binding>,
 }
 
 impl Write<'_> {
@@ -575,6 +581,9 @@ impl Write<'_> {
             let mut credentials = json!({"providerAccessToken":self.access_token});
             if let Some(refresh) = self.browser_refresh {
                 credentials["providerRefreshToken"] = json!(refresh);
+            }
+            if let Some(binding) = self.oidc_binding {
+                credentials[oidc::CREDENTIALS_FIELD] = serde_json::to_value(binding)?;
             }
             Some(auth_secrets::seal(
                 env,

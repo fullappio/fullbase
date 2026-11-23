@@ -7,6 +7,7 @@ use worker::{
 };
 
 use crate::{
+    account::oauth2::oidc,
     auth_secrets, http, identifiers,
     project::OAuthSnapshot,
     session::{ACTIVE_ACCOUNT, SessionUser},
@@ -67,6 +68,7 @@ impl Refresh {
         user: &SessionUser,
         id: &str,
         old: &RenewalSnapshot,
+        credentials: &Value,
     ) -> Result<std::result::Result<Self, Response>> {
         let Some(config) = OAuthSnapshot::read(db, &user.project_id).await? else { return Ok(Err(missing()?)) };
         let settings = config.settings(env, &user.project_id)?;
@@ -74,7 +76,14 @@ impl Refresh {
         let provider = metadata["provider"].as_str().unwrap_or_default();
         let application = settings.get(&format!("{provider}Appid")).and_then(Value::as_str).unwrap_or_default();
         let secret = settings.get(&format!("{provider}Secret")).and_then(Value::as_str).unwrap_or("{}");
-        let adapter = match adapter::Adapter::new(request, env, provider, application, secret)? {
+        let adapter = match adapter::Adapter::new(
+            request,
+            env,
+            provider,
+            application,
+            secret,
+            credentials.get(oidc::CREDENTIALS_FIELD),
+        )? {
             Ok(adapter) => adapter,
             Err(reason) => return Ok(Err(reason.response()?)),
         };
@@ -127,14 +136,12 @@ impl Refresh {
             .checked_add(tokens.expires_in.saturating_mul(1000))
             .and_then(|ms| iso(ms).ok());
         let Some(expiry) = stamp else { return Ok(Err(adapter::Rejection::Provider.response()?)) };
-        let sealed = auth_secrets::seal(
-            env,
-            &user.project_id,
-            &user.user_id,
-            PROVIDER_PURPOSE,
-            id,
-            &json!({"providerAccessToken":tokens.access,"providerRefreshToken":tokens.refresh}).to_string(),
-        )?;
+        let mut credentials = json!({"providerAccessToken":tokens.access,"providerRefreshToken":tokens.refresh});
+        if let Some(binding) = tokens.oidc_binding {
+            credentials[oidc::CREDENTIALS_FIELD] = serde_json::to_value(binding)?;
+        }
+        let sealed =
+            auth_secrets::seal(env, &user.project_id, &user.user_id, PROVIDER_PURPOSE, id, &credentials.to_string())?;
         Ok(Ok(Applied {
             lease: self,
             sealed,

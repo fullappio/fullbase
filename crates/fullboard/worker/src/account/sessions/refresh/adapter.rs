@@ -1,9 +1,11 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use worker::{Env, Headers, Method, Request, RequestInit, RequestRedirect, Response, Result, Url};
+use worker::{
+    Env, Headers, Method, Request, RequestInit, RequestRedirect, Response, Result, Url, url::form_urlencoded,
+};
 
 use crate::{
-    account::oauth2::{apple, microsoft_endpoint, transport},
+    account::oauth2::{apple, microsoft_endpoint, oidc, transport},
     http, identifiers, oauth2_mock,
 };
 
@@ -32,6 +34,7 @@ pub(super) struct Adapter {
     provider: String,
     id: String,
     stored_secret: String,
+    oidc_binding: Option<oidc::Binding>,
     transport: transport::Transport,
 }
 
@@ -41,6 +44,7 @@ pub(super) struct Tokens {
     pub expires_in: i64,
     pub photo: Option<String>,
     pub id_token: Option<String>,
+    pub oidc_binding: Option<oidc::Binding>,
 }
 
 pub(super) enum Rejection {
@@ -74,8 +78,25 @@ impl Adapter {
         provider: &str,
         id: &str,
         secret: &str,
+        binding: Option<&Value>,
     ) -> Result<std::result::Result<Self, Rejection>> {
         use Wire::*;
+        let oidc_binding = if provider == "oidc" {
+            match binding {
+                Some(value) => {
+                    let Ok(binding) = serde_json::from_value::<oidc::Binding>(value.clone()) else {
+                        return Ok(Err(Rejection::Invalid("Invalid OpenID Connect session binding.")));
+                    };
+                    if !binding.matches_client(id, secret) {
+                        return Ok(Err(Rejection::Invalid("The OpenID Connect client changed. Sign in again.")));
+                    }
+                    Some(binding)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         let endpoint = if crate::account::oauth2::configured::handles(provider) {
             let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
             let Some(endpoints) = crate::account::oauth2::configured::Endpoints::resolve(provider, &settings) else {
@@ -105,7 +126,7 @@ impl Adapter {
             "figma" => ("https://api.figma.com/v1/oauth/refresh", BasicRefreshOnly),
             "github" => ("https://github.com/login/oauth/access_token", Form),
             "gitlab" => ("", QueryPost),
-            "auth0" | "authentik" | "fusionauth" | "keycloak" | "okta" => ("", Form),
+            "auth0" | "authentik" | "fusionauth" | "keycloak" | "oidc" | "okta" => ("", Form),
             "google" => ("https://oauth2.googleapis.com/token", QueryPost),
             "huggingface" => ("https://huggingface.co/oauth/token", BasicId),
             "instagram" => ("https://graph.instagram.com/refresh_access_token", Instagram),
@@ -162,6 +183,7 @@ impl Adapter {
             provider: provider.to_owned(),
             id: id.to_owned(),
             stored_secret: secret.to_owned(),
+            oidc_binding,
             transport: transport::Transport::for_request(request, env)?,
         }))
     }
@@ -178,12 +200,33 @@ impl Adapter {
                 expires_in: 0,
                 photo: None,
                 id_token: None,
+                oidc_binding: None,
             });
         }
-        let mut url = Url::parse(&self.endpoint).map_err(|_| Rejection::Unsupported)?;
+        let oidc_binding = if self.provider == "oidc" {
+            let binding = match &self.oidc_binding {
+                Some(binding) => binding.clone(),
+                None => oidc::Binding::for_imported_session(&self.transport, &self.id, &self.stored_secret)
+                    .await
+                    .ok_or(Rejection::Provider)?,
+            };
+            Some(binding)
+        } else {
+            None
+        };
+        let mut url = if let Some(binding) = &oidc_binding {
+            binding.token().ok_or(Rejection::Provider)?
+        } else {
+            Url::parse(&self.endpoint).map_err(|_| Rejection::Unsupported)?
+        };
         let decoded = serde_json::from_str::<Value>(&self.stored_secret).unwrap_or(Value::Null);
         let client_secret = match self.provider.as_str() {
             "apple" => apple::client_secret(&self.id, &decoded).await.ok_or(Rejection::Provider)?,
+            "oidc" => decoded["clientSecret"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or(Rejection::Invalid("OpenID Connect client secret is required."))?
+                .to_owned(),
             "auth0" | "authentik" | "discord" | "fusionauth" | "github" | "gitlab" | "google" | "kakao"
             | "keycloak" | "microsoft" | "okta" | "salesforce" | "zoho" => {
                 decoded["clientSecret"].as_str().unwrap_or(&self.stored_secret).to_owned()
@@ -245,13 +288,11 @@ impl Adapter {
             Mock | NoExchange => unreachable!("handled before constructing the request"),
         }
 
-        let original_query = url.query().map(str::to_owned);
-        url.query_pairs_mut().extend_pairs(params);
-        let query = matches!(self.wire, QueryGet | QueryPost | Instagram);
         let mut init = RequestInit::new();
-        if !query {
-            let body = url.query().unwrap_or_default().to_owned();
-            url.set_query(original_query.as_deref());
+        if matches!(self.wire, QueryGet | QueryPost | Instagram) {
+            url.query_pairs_mut().extend_pairs(params);
+        } else {
+            let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
             let content_type = match self.provider.as_str() {
                 "amazon" => "application/x-www-form-urlencoded;charset=UTF-8",
                 "kakao" => "application/x-www-form-urlencoded;charset=utf-8",
@@ -284,7 +325,7 @@ impl Adapter {
         }
         let id_token = tokens["id_token"].as_str().filter(|value| value.len() <= 8192).map(str::to_owned);
         let photo = crate::account::oauth2::inline_token_photo(&self.provider, &tokens);
-        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo, id_token })
+        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo, id_token, oidc_binding })
     }
 
     pub(super) async fn profile_photo(&self, access: &str, id_token: Option<&str>) -> Option<String> {
@@ -342,6 +383,7 @@ impl Adapter {
             expires_in: i64::from(tokens.expires_in),
             photo: photo.map(str::to_owned),
             id_token: None,
+            oidc_binding: None,
         })
     }
 }

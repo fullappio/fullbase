@@ -85,6 +85,7 @@ impl Profile {
             "authentik" => ("authentik", "", configured::OPENID_OFFLINE),
             "fusionauth" => ("fusionauth", "", configured::OPENID_OFFLINE),
             "keycloak" => ("keycloak", "", configured::OPENID_OFFLINE),
+            "oidc" => ("oidc", "", &["openid", "profile", "email"]),
             "okta" => ("okta", "", configured::OPENID_OFFLINE),
             "google" => (
                 "google",
@@ -121,9 +122,20 @@ impl Profile {
         scopes: &[&str],
         state: &str,
         challenge: Option<&str>,
+        discovered_authorization: Option<Url>,
     ) -> Result<Option<Url>> {
         let settings: Value = serde_json::from_str(secret).unwrap_or_default();
-        let mut url = if self.name == "microsoft" {
+        let mut url = if let Some(endpoint) = discovered_authorization {
+            if endpoint.query_pairs().any(|(key, _)| {
+                matches!(
+                    key.as_ref(),
+                    "client_id" | "redirect_uri" | "scope" | "state" | "response_type" | "prompt" | "max_age"
+                )
+            }) {
+                return Ok(None);
+            }
+            endpoint
+        } else if self.name == "microsoft" {
             let Some(url) = microsoft_endpoint(&settings, "authorize") else { return Ok(None) };
             url
         } else if configured::handles(self.name) {
@@ -189,6 +201,11 @@ impl Profile {
             if matches!(self.name, "atlassian" | "railway") {
                 query.append_pair("prompt", "consent");
             }
+            if self.name == "oidc"
+                && let Some(seconds) = settings["maxAge"].as_u64().or_else(|| settings["maxAge"].as_str()?.parse().ok())
+            {
+                query.append_pair("max_age", &seconds.to_string());
+            }
             if self.name == "apple" {
                 query.append_pair("response_mode", "form_post");
             }
@@ -206,7 +223,16 @@ impl Profile {
             }
             if matches!(
                 self.name,
-                "auth0" | "discord" | "github" | "google" | "kakao" | "microsoft" | "okta" | "salesforce" | "zoho"
+                "auth0"
+                    | "discord"
+                    | "github"
+                    | "google"
+                    | "kakao"
+                    | "microsoft"
+                    | "oidc"
+                    | "okta"
+                    | "salesforce"
+                    | "zoho"
             ) {
                 let prompt = settings["prompt"]
                     .as_array()

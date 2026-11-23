@@ -8,7 +8,7 @@ use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Data
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
 use super::super::{
-    apple, configured, microsoft_endpoint, pkce,
+    apple, configured, microsoft_endpoint, oidc, pkce,
     transport::{self, Transport},
     vipps_credentials,
 };
@@ -23,6 +23,7 @@ pub(super) struct Code<'a> {
     pub user: &'a str,
     pub transport: &'a Transport,
     pub verifier: Option<&'a str>,
+    pub oidc: Option<&'a oidc::Exchange>,
     pub device: &'a str,
     pub wire_state: &'a str,
 }
@@ -69,9 +70,20 @@ impl Code<'_> {
         } else {
             None
         };
-        let endpoint = match (pkce_provider.as_ref(), configured.as_ref()) {
-            (Some(provider), _) => provider.token,
-            (_, Some(endpoints)) => endpoints.token.as_str(),
+        let oidc_token = if let Some(binding) = self.oidc {
+            let Some(token) =
+                binding.binding.token().filter(|_| binding.binding.matches_client(self.app_id, self.secret))
+            else {
+                return Ok(Err(Failure::Rejected("Invalid OpenID Connect provider endpoint")));
+            };
+            Some(token)
+        } else {
+            None
+        };
+        let endpoint = match (pkce_provider.as_ref(), configured.as_ref(), oidc_token.as_ref()) {
+            (Some(provider), _, _) => provider.token,
+            (_, Some(endpoints), _) => endpoints.token.as_str(),
+            (_, _, Some(endpoint)) => endpoint.as_str(),
             _ => match self.provider {
                 "amazon" => "https://api.amazon.com/auth/o2/token",
                 "apple" => "https://appleid.apple.com/auth/token",
@@ -136,6 +148,11 @@ impl Code<'_> {
                 return Ok(Err(Failure::Rejected("Invalid client secret")));
             };
             secret
+        } else if self.oidc.is_some() {
+            let Some(secret) = settings["clientSecret"].as_str().filter(|secret| !secret.is_empty()) else {
+                return Ok(Err(Failure::Rejected("OpenID Connect client secret is required")));
+            };
+            secret.to_owned()
         } else {
             settings["clientSecret"].as_str().unwrap_or(self.secret).to_owned()
         };
@@ -147,7 +164,9 @@ impl Code<'_> {
         if access.is_empty() {
             return Ok(Err(Failure::Rejected("Missing provider access token")));
         }
-        let claims = if let Some(endpoints) = &configured {
+        let claims = if let Some(binding) = self.oidc {
+            oidc_profile(self.transport, binding, &access).await
+        } else if let Some(endpoints) = &configured {
             fixed::configured_profile(self.transport, self.provider, endpoints, &access).await
         } else {
             match self.provider {
@@ -225,7 +244,7 @@ impl Code<'_> {
         if !matches!(self.provider, "bitly" | "facebook" | "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
-        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft" | "zoho")
+        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft" | "oidc" | "zoho")
             || configured::handles(self.provider) && self.provider != "gitlab"
         {
             fields.push(("scope", self.scopes));
@@ -360,6 +379,21 @@ impl Code<'_> {
     }
 }
 
+async fn oidc_profile(
+    transport: &Transport,
+    exchange: &oidc::Exchange,
+    access: &str,
+) -> std::result::Result<Value, Failure> {
+    let endpoint = exchange.userinfo().ok_or_else(unavailable)?;
+    let mut user = user_info(transport, endpoint.as_str(), "Bearer", &super::super::form_component(access)).await?;
+    if !user.is_object() {
+        return Err(unavailable());
+    }
+    user["email_verified"] = json!(user["email_verified"] == true);
+    user["picture"] = Value::Null;
+    Ok(user)
+}
+
 async fn linkedin(transport: &Transport, access: &str) -> std::result::Result<Value, Failure> {
     let mut claims = user_info(transport, "https://api.linkedin.com/v2/userinfo", "Bearer", access).await?;
     if let Some(profile) = claims.as_object_mut()
@@ -448,7 +482,7 @@ pub(in crate::account) async fn profile_photo(
             "picture",
         ),
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
-        "authentik" | "fusionauth" | "keycloak" | "okta" => return Some(String::new()),
+        "authentik" | "fusionauth" | "keycloak" | "oidc" | "okta" => return Some(String::new()),
         "auth0" | "gitlab" => {
             let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
             let endpoints = configured::Endpoints::resolve(provider, &settings)?;

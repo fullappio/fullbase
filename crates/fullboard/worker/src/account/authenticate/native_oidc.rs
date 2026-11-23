@@ -7,6 +7,7 @@ use worker::{Date, Env, Method, Request, Response, Result, d1::D1Database};
 
 use crate::{
     access::{self, Access, Denial, Scope},
+    account::oauth2::oidc,
     http,
     project::OAuthSnapshot,
     session::SessionUser,
@@ -138,10 +139,18 @@ pub(in crate::account) async fn respond(request: &mut Request, env: &Env) -> Res
         ip,
         device,
     };
-    let mut response =
-        store::SignIn { snapshot, input, verified, active, grant, browser_refresh: None, token_only: false }
-            .issue(request, env, &db, &reservation)
-            .await?;
+    let mut response = store::SignIn {
+        snapshot,
+        input,
+        verified,
+        active,
+        grant,
+        browser_refresh: None,
+        oidc_binding: None,
+        token_only: false,
+    }
+    .issue(request, env, &db, &reservation)
+    .await?;
     reservation.headers(&mut response)?;
     Ok(response)
 }
@@ -155,6 +164,7 @@ pub(in crate::account) struct BrowserLogin<'a> {
     pub valid_until_ms: f64,
     pub access_token: String,
     pub refresh_token: &'a str,
+    pub oidc_binding: Option<&'a oidc::Binding>,
     pub expires_in: u32,
     pub token_only: bool,
 }
@@ -193,6 +203,7 @@ impl BrowserLogin<'_> {
             input,
             grant,
             browser_refresh: Some(self.refresh_token),
+            oidc_binding: self.oidc_binding,
             token_only: self.token_only,
         }
         .issue(request, env, db, reservation)
