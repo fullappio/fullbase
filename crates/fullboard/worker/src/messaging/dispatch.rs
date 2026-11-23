@@ -1,3 +1,4 @@
+mod mqtt;
 mod recipients;
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,7 @@ use worker::{
 };
 
 use crate::events;
+pub(crate) use mqtt::prune as prune_push_ledger;
 
 const NOW_MS: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const NEXT_CRON_WINDOW_MS: i64 = 65_000;
@@ -58,6 +60,18 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
             .await?
             .results::<Wake>()?;
         wakes.extend(pending.into_iter().map(|wake| (wake, 0)));
+        let native = db
+            .prepare(
+                "SELECT DISTINCT r.project_id,r.message_id,CAST(r.message_sequence AS TEXT) AS message_sequence
+                 FROM platform_messaging_delivery_recipients r
+                 JOIN platform_messaging_delivery_plans p USING(project_id,message_id,message_sequence)
+                 WHERE r.mqtt_state='pending' AND r.kind IN ('mqtt-topic','mqtt-user') AND p.phase='ready'
+                 ORDER BY r.project_id,r.message_id LIMIT 32",
+            )
+            .all()
+            .await?
+            .results::<Wake>()?;
+        wakes.extend(native.into_iter().map(|wake| (wake, 0)));
     }
     events::send_message_plans(env, wakes).await
 }
@@ -66,7 +80,11 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &Wake) -> Result<(
     claim(db, wake).await?;
     for _ in 0..PAGES_PER_WAKE {
         if !recipients::advance(db, wake).await? {
-            return Ok(());
+            return if mqtt::record(db, wake).await? {
+                events::send_message_plans(env, vec![(wake.clone(), 0)]).await
+            } else {
+                Ok(())
+            };
         }
     }
     // A failed enqueue leaves the committed cursor available to the next Cron.
