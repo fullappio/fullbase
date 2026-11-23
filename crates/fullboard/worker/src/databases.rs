@@ -1,51 +1,172 @@
-use percent_encoding::percent_decode_str;
-use serde_json::Value;
-use worker::{Env, Request, Response, Result, d1::D1Type};
-
-use crate::{
-    access::{self, Access, Scope},
-    catalog_page::{self, Page},
-    database_queries::Catalog,
-    http,
+use serde_json::{Value, json};
+use worker::{
+    Env, Request, Response, Result,
+    d1::{D1Database, D1Type},
 };
 
-pub fn lookup(path: &str) -> Option<&str> {
-    let id = path.strip_prefix("/v1/databases/").or_else(|| path.strip_prefix("/v1/tablesdb/"))?;
-    if id.is_empty() || id.contains('/') {
-        return None;
-    }
-    Some(id)
+use crate::{
+    access::{self, Access, Denial, Scope},
+    catalog_page::{self, Page},
+    collections::{database_missing, decode_id},
+    database_queries::Catalog,
+    http, project,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Family {
+    Legacy,
+    Tables,
+    Documents,
+    Vectors,
 }
 
-pub async fn get(request: &Request, env: &Env, encoded_id: &str) -> Result<Response> {
-    let project = match access::require(request, env, Scope::DatabasesRead).await? {
-        Access::Granted { project, .. } => project,
-        Access::Denied(denial) => return denial.response(),
-    };
-    let id = percent_decode_str(encoded_id).decode_utf8();
-    let Some(id) = id.ok().filter(|id| valid_id(id)) else {
-        return http::error(
-            400,
-            "general_argument_invalid",
-            "Invalid `databaseId` param: Expected a valid database ID",
+impl Family {
+    pub(crate) fn from_namespace(namespace: &str) -> Option<Self> {
+        match namespace {
+            "databases" => Some(Self::Legacy),
+            "tablesdb" => Some(Self::Tables),
+            "documentsdb" => Some(Self::Documents),
+            "vectorsdb" => Some(Self::Vectors),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Tables => "tablesdb",
+            Self::Documents => "documentsdb",
+            Self::Vectors => "vectorsdb",
+        }
+    }
+
+    pub(crate) fn allowed_types(self) -> &'static str {
+        match self {
+            Self::Legacy | Self::Tables => "('legacy', 'tablesdb')",
+            Self::Documents => "('documentsdb')",
+            Self::Vectors => "('vectorsdb')",
+        }
+    }
+
+    fn read_scope(self) -> Scope {
+        match self {
+            Self::Legacy | Self::Tables => Scope::DatabasesRead,
+            Self::Documents => Scope::DocumentsDbRead,
+            Self::Vectors => Scope::VectorsDbRead,
+        }
+    }
+
+    pub(crate) fn write_scope(self) -> Scope {
+        match self {
+            Self::Legacy | Self::Tables => Scope::DatabasesWrite,
+            Self::Documents => Scope::DocumentsDbWrite,
+            Self::Vectors => Scope::VectorsDbWrite,
+        }
+    }
+}
+
+pub(crate) struct Grant {
+    pub(crate) project: String,
+    pub(crate) proof: String,
+    pub(crate) scopes: String,
+    pub(crate) actor: String,
+}
+
+impl Grant {
+    pub(crate) async fn authenticate(
+        request: &Request,
+        env: &Env,
+        db: &D1Database,
+        scope: Scope,
+    ) -> Result<std::result::Result<Self, Denial>> {
+        let project = access::request_project(request)?;
+        let (proof, actor) = if access::admin_mode(request, &project)? {
+            match project::console_proof(request, db).await? {
+                Ok(proof) => proof,
+                Err(denial) => return Ok(Err(denial)),
+            }
+        } else {
+            match access::require_project(request, env, scope, &project).await? {
+                Access::Granted { key_digest: Some(key), .. } => (json!({"key":key}).to_string(), String::new()),
+                Access::Denied(denial) => return Ok(Err(denial)),
+                Access::Granted { .. } => return Ok(Err(Denial::Unauthorized)),
+            }
+        };
+        let scopes = serde_json::to_string(scope.names())?;
+        let grant = Self { project, proof, scopes, actor };
+        let gate = project::GRANTED;
+        if db
+            .prepare(format!("SELECT 1 AS allowed WHERE {gate}"))
+            .bind_refs(grant.args().map(D1Type::Text).iter())?
+            .first::<u8>(Some("allowed"))
+            .await?
+            .is_none()
+        {
+            return Ok(Err(Denial::Unauthorized));
+        }
+        Ok(Ok(grant))
+    }
+
+    fn args(&self) -> [&str; 3] {
+        [&self.project, &self.proof, &self.scopes]
+    }
+}
+
+pub(crate) struct Route<'a> {
+    family: Family,
+    id: Option<&'a str>,
+}
+
+impl<'a> Route<'a> {
+    pub(crate) fn lookup(path: &'a str) -> Option<Self> {
+        let mut segments = path.strip_prefix("/v1/")?.splitn(2, '/');
+        let namespace = segments.next()?;
+        let id = segments.next();
+        if id.is_some_and(|id| id.is_empty() || id.contains('/')) {
+            return None;
+        }
+        Some(Self { family: Family::from_namespace(namespace)?, id })
+    }
+
+    pub(crate) async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
+        let db = env.d1("PLATFORM")?;
+        let grant = match Grant::authenticate(request, env, &db, self.family.read_scope()).await? {
+            Ok(grant) => grant,
+            Err(denial) => return denial.response(),
+        };
+        let gate = project::GRANTED;
+        let args = grant.args();
+        let types = self.family.allowed_types();
+        if let Some(encoded) = self.id {
+            let Some(id) = decode_id(encoded) else {
+                return http::error(
+                    400,
+                    "general_argument_invalid",
+                    "Invalid `databaseId` param: Expected a valid database ID",
+                );
+            };
+            let item = db
+                .prepare(format!(
+                    "SELECT response FROM platform_database_catalog
+                 WHERE project_id=?1 AND id=?4 AND type IN {types} AND {gate}"
+                ))
+                .bind_refs(args.map(D1Type::Text).iter().chain([&D1Type::Text(&id)]))?
+                .first::<String>(Some("response"))
+                .await?;
+            return match item {
+                Some(item) => http::json_response(&serde_json::from_str::<Value>(&item)?),
+                None => database_missing(&id),
+            };
+        }
+        let source = format!(
+            "SELECT id AS cursor_key, response, coalesce(source_sequence, rowid) AS sequence,
+                    type IN {types} AS eligible
+             FROM platform_database_catalog WHERE project_id=?1 AND {gate}"
         );
-    };
-    let db = env.d1("PLATFORM")?;
-    let item = db
-        .prepare(
-            "SELECT response FROM platform_database_catalog
-             WHERE project_id = ?1 AND id = ?2 AND type IN ('legacy', 'tablesdb')",
-        )
-        .bind_refs([&D1Type::Text(&project), &D1Type::Text(&id)])?
-        .first::<String>(Some("response"))
-        .await?;
-    match item {
-        Some(item) => http::json_response(&serde_json::from_str::<Value>(&item)?),
-        None => http::error(
-            404,
-            "database_not_found",
-            &format!("Database with the requested ID '{id}' could not be found."),
-        ),
+        match catalog_page::read(request, &db, Catalog::Databases, &source, &args, "Database").await? {
+            Page::Rows { total, documents } => http::json_response(&json!({"total":total,"databases":documents})),
+            Page::Rejected(response) => Ok(response),
+        }
     }
 }
 
@@ -53,21 +174,4 @@ pub fn valid_id(id: &str) -> bool {
     id.len() <= 36
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-}
-
-pub async fn list(request: &Request, env: &Env) -> Result<Response> {
-    let project = match access::require(request, env, Scope::DatabasesRead).await? {
-        Access::Granted { project, .. } => project,
-        Access::Denied(denial) => return denial.response(),
-    };
-    let db = env.d1("PLATFORM")?;
-    let source = "SELECT id AS cursor_key, response, coalesce(source_sequence, rowid) AS sequence,
-                      type IN ('legacy', 'tablesdb') AS eligible
-                  FROM platform_database_catalog WHERE project_id = ?1";
-    match catalog_page::read(request, &db, Catalog::Databases, source, &[&project], "Database").await? {
-        Page::Rows { total, documents } => {
-            http::json_response(&serde_json::json!({ "total": total, "databases": documents }))
-        }
-        Page::Rejected(response) => Ok(response),
-    }
 }

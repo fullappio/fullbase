@@ -198,14 +198,11 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     }
 
     if request.method() == Method::Get {
-        if matches!(path.as_str(), "/v1/databases" | "/v1/tablesdb") {
-            return databases::list(request, env).await;
-        }
         if let Some(route) = collections::Route::lookup(&path) {
             return route.respond(request, env).await;
         }
-        if let Some(database_id) = databases::lookup(&path) {
-            return databases::get(request, env, database_id).await;
+        if let Some(route) = databases::Route::lookup(&path) {
+            return route.respond(request, env).await;
         }
         if let Some(route) = locale::Route::lookup(&path) {
             if let Access::Denied(denial) = access::require(request, env, Scope::LocaleRead).await? {

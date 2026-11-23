@@ -7,10 +7,10 @@ use worker::{
 };
 
 use crate::{
-    access::{self, Access, Denial, Scope},
+    access::{Denial, Scope},
     collections::{COLLECTION_RESPONSE, collection_missing, database_missing, decode_id, invalid_id},
-    databases::valid_id,
-    http, identifiers, permissions,
+    databases::{Family, Grant, valid_id},
+    http, identifiers, permissions, project,
 };
 
 pub(crate) mod schema;
@@ -35,7 +35,7 @@ impl Operation {
 pub struct Route<'a> {
     id: Option<&'a str>,
     database: Option<&'a str>,
-    tables: bool,
+    family: Family,
     operation: Operation,
 }
 
@@ -52,10 +52,6 @@ struct Event {
     payload: String,
 }
 
-const KEY_AUTH: &str = "SELECT 1 FROM platform_project_keys k
-    JOIN json_each(k.scopes) held JOIN json_each(?4) required ON required.value = held.value
-    WHERE k.project_id = ?1 AND k.secret_digest = ?3
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?6 AS INTEGER))";
 const PARENT: &str = "SELECT 1 FROM platform_database_catalog
                       WHERE project_id = ?1 AND id = ?5 AND type IN ('legacy', 'tablesdb')";
 const LINKS: &str = "SELECT 1 FROM platform_collection_schema
@@ -75,6 +71,10 @@ const TABLE_PAYLOAD: &str = "
           ELSE value END)) FROM json_each(payload, '$.indexes'))))";
 
 impl<'a> Route<'a> {
+    fn tables(&self) -> bool {
+        self.family == Family::Tables
+    }
+
     pub fn lookup(path: &'a str, method: Method) -> Option<Self> {
         let operation = match method {
             Method::Post => Operation::Create,
@@ -83,15 +83,16 @@ impl<'a> Route<'a> {
             _ => return None,
         };
         let mut segments = path.strip_prefix("/v1/")?.split('/');
-        let (tables, collection_segment) = match segments.next()? {
-            "databases" => (false, "collections"),
-            "tablesdb" => (true, "tables"),
-            _ => return None,
+        let family = Family::from_namespace(segments.next()?)?;
+        let collection_segment = match family {
+            Family::Legacy => Some("collections"),
+            Family::Tables => Some("tables"),
+            Family::Documents | Family::Vectors => None,
         };
         let first_id = segments.next();
         let (database, id) = match segments.next() {
             None => (None, first_id),
-            Some(segment) if segment == collection_segment => (first_id, segments.next()),
+            Some(segment) if Some(segment) == collection_segment => (first_id, segments.next()),
             _ => return None,
         };
         if segments.next().is_some()
@@ -101,19 +102,19 @@ impl<'a> Route<'a> {
         {
             return None;
         }
-        Some(Self { id, database, tables, operation })
+        Some(Self { id, database, family, operation })
     }
 
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
-        let scope = match (self.database.is_some(), self.tables) {
-            (false, _) => Scope::DatabasesWrite,
+        let scope = match (self.database.is_some(), self.tables()) {
+            (false, _) => self.family.write_scope(),
             (true, false) => Scope::CollectionsWrite,
             (true, true) => Scope::TablesWrite,
         };
-        let (project, digest) = match access::require(request, env, scope).await? {
-            Access::Granted { project, key_digest: Some(digest), .. } => (project, digest),
-            Access::Granted { .. } => return Denial::Unauthorized.response(),
-            Access::Denied(denial) => return denial.response(),
+        let db = env.d1("PLATFORM")?;
+        let grant = match Grant::authenticate(request, env, &db, scope).await? {
+            Ok(grant) => grant,
+            Err(denial) => return denial.response(),
         };
         let database = match self.database {
             Some(encoded) => match decode_id(encoded) {
@@ -134,7 +135,7 @@ impl<'a> Route<'a> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
-        let (id_parameter, entity) = match (self.database.is_some(), self.tables) {
+        let (id_parameter, entity) = match (self.database.is_some(), self.tables()) {
             (false, _) => ("databaseId", "database"),
             (true, false) => ("collectionId", "collection"),
             (true, true) => ("tableId", "table"),
@@ -151,15 +152,13 @@ impl<'a> Route<'a> {
                 _ => return invalid_id(id_parameter),
             }
         };
-        let clock = Date::now();
-        let milliseconds = clock.as_millis().to_string();
-        let now = String::from(JsDate::from(clock).to_iso_string());
+        let now = String::from(JsDate::from(Date::now()).to_iso_string());
         let data = match self.parameters(&body, &id, &database, &now) {
             Ok(data) => data,
             Err(problem) => return problem.response(),
         };
         let definitions = if creating && self.database.is_some() {
-            match schema::parse(&body, self.tables, &now) {
+            match schema::parse(&body, self.tables(), &now) {
                 Ok(definitions) => definitions,
                 Err(problem) => return problem.response(),
             }
@@ -167,12 +166,10 @@ impl<'a> Route<'a> {
             Vec::new()
         };
 
-        let scopes = serde_json::to_string(scope.names())?;
-        let db = env.d1("PLATFORM")?;
         let target = Target {
             route: self,
             db: &db,
-            parameters: [&project, &id, &digest, &scopes, &database, &milliseconds],
+            parameters: [&grant.project, &id, &grant.proof, &grant.scopes, &database, &grant.actor],
             entity,
         };
         target.apply(data, definitions, &now).await
@@ -202,7 +199,7 @@ impl<'a> Route<'a> {
         }
         output.insert("enabled".to_owned(), Value::from(flag(body, "enabled", true)?));
         if self.database.is_some() {
-            let field = if self.tables { "rowSecurity" } else { "documentSecurity" };
+            let field = if self.tables() { "rowSecurity" } else { "documentSecurity" };
             output.insert("documentSecurity".to_owned(), Value::from(flag(body, field, false)?));
             flag(body, "purge", false)?;
             if let Some(value) = body.get("permissions").filter(|value| !value.is_null()) {
@@ -220,7 +217,7 @@ impl<'a> Route<'a> {
                 output.insert("bytesMax".to_owned(), Value::from(0));
                 output.insert("bytesUsed".to_owned(), Value::from(0));
             } else {
-                output.insert("type".to_owned(), Value::from(if self.tables { "tablesdb" } else { "legacy" }));
+                output.insert("type".to_owned(), Value::from(self.family.name()));
                 output.insert("status".to_owned(), Value::from("ready"));
             }
         }
@@ -250,22 +247,27 @@ impl Target<'_> {
         let (table, identity, response) = if collection {
             (
                 "platform_collection_catalog",
-                "c.project_id = ?1 AND c.id = ?2 AND c.database_id = ?5",
+                "c.project_id = ?1 AND c.id = ?2 AND c.database_id = ?5".to_owned(),
                 COLLECTION_RESPONSE,
             )
         } else {
             (
                 "platform_database_catalog",
-                "c.project_id = ?1 AND c.id = ?2 AND ?5 = '' AND c.type IN ('legacy', 'tablesdb')",
+                format!(
+                    "c.project_id = ?1 AND c.id = ?2 AND ?5 = '' AND c.type IN {}",
+                    self.route.family.allowed_types()
+                ),
                 "c.response",
             )
         };
         let parent = if collection { format!("EXISTS ({PARENT})") } else { "?5 = ''".to_owned() };
         let links = if collection && deleting { format!("EXISTS ({LINKS})") } else { "0".to_owned() };
-        let target = format!("{identity} AND ({parent}) AND NOT ({links}) AND EXISTS ({KEY_AUTH})");
+        let grant = project::GRANTED.replace("?3", "?4").replace("?2", "?3");
+        let authorized = format!("({grant} AND ?6 = coalesce(json_extract(?3, '$.user'), ''))");
+        let target = format!("{identity} AND ({parent}) AND NOT ({links}) AND {authorized}");
         let check = self.bind(
             format!(
-                "SELECT EXISTS ({KEY_AUTH}) AS authorized, ({parent}) AS parent, ({links}) AS linked,
+                "SELECT {authorized} AS authorized, ({parent}) AS parent, ({links}) AS linked,
                             EXISTS (SELECT 1 FROM {table} c WHERE {identity}) AS present"
             ),
             &[],
@@ -274,7 +276,7 @@ impl Target<'_> {
         let token = if deleting { String::new() } else { identifiers::mutation_token()? };
         let name = operation.name();
         let event = if collection {
-            let group = if self.route.tables { "tables" } else { "collections" };
+            let group = if self.route.tables() { "tables" } else { "collections" };
             format!("databases.{database}.{group}.{id}.{name}")
         } else {
             format!("databases.{id}.{name}")
@@ -282,14 +284,14 @@ impl Target<'_> {
         let audit = format!("{}.{name}", self.entity);
         let resource =
             if collection { format!("database/{database}/{}/{id}", self.entity) } else { format!("database/{id}") };
-        let payload = if self.route.tables && collection { TABLE_PAYLOAD } else { "payload" };
+        let payload = if self.route.tables() && collection { TABLE_PAYLOAD } else { "payload" };
         let outbox = self.bind(
             format!("WITH model AS (
                          SELECT {response} AS payload FROM {table} c
                          WHERE {target} AND (?7 = '' OR c.mutation_token = ?7)
                      )
                      INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-                     SELECT ?1, '', ?8, ?9, ?10, {payload}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM model
+                     SELECT ?1, ?6, ?8, ?9, ?10, {payload}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM model
                      RETURNING payload"),
             &[&token, &event, &audit, &resource],
         )?;
@@ -313,7 +315,7 @@ impl Target<'_> {
             statements.push(self.bind(
                 format!(
                     "INSERT INTO {table} ({fields}) SELECT {values}
-                         WHERE ({parent}) AND EXISTS ({KEY_AUTH})
+                         WHERE ({parent}) AND {authorized}
                          ON CONFLICT ({identity}) DO NOTHING"
                 ),
                 &[&payload, &token],
@@ -392,7 +394,7 @@ impl Target<'_> {
                     ),
                 );
             }
-            return if collection { collection_missing(self.route.tables, id) } else { database_missing(id) };
+            return if collection { collection_missing(self.route.tables(), id) } else { database_missing(id) };
         };
         if deleting {
             return Ok(Response::empty()?.with_status(204));
