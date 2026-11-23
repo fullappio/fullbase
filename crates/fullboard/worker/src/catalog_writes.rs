@@ -7,7 +7,7 @@ use worker::{
 };
 
 use crate::{
-    access::{Denial, Scope},
+    access::Denial,
     collections::{COLLECTION_RESPONSE, collection_missing, database_missing, decode_id, invalid_id},
     databases::{Family, Grant, valid_id},
     http, identifiers, permissions, project,
@@ -52,8 +52,6 @@ struct Event {
     payload: String,
 }
 
-const PARENT: &str = "SELECT 1 FROM platform_database_catalog
-                      WHERE project_id = ?1 AND id = ?5 AND type IN ('legacy', 'tablesdb')";
 const LINKS: &str = "SELECT 1 FROM platform_collection_schema
     WHERE project_id = ?1 AND database_id = ?5 AND kind = 'attribute'
       AND json_extract(definition, '$.type') = 'relationship'
@@ -84,15 +82,10 @@ impl<'a> Route<'a> {
         };
         let mut segments = path.strip_prefix("/v1/")?.split('/');
         let family = Family::from_namespace(segments.next()?)?;
-        let collection_segment = match family {
-            Family::Legacy => Some("collections"),
-            Family::Tables => Some("tables"),
-            Family::Documents | Family::Vectors => None,
-        };
         let first_id = segments.next();
         let (database, id) = match segments.next() {
             None => (None, first_id),
-            Some(segment) if Some(segment) == collection_segment => (first_id, segments.next()),
+            Some(segment) if segment == family.collection_segment() => (first_id, segments.next()),
             _ => return None,
         };
         if segments.next().is_some()
@@ -106,11 +99,8 @@ impl<'a> Route<'a> {
     }
 
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
-        let scope = match (self.database.is_some(), self.tables()) {
-            (false, _) => self.family.write_scope(),
-            (true, false) => Scope::CollectionsWrite,
-            (true, true) => Scope::TablesWrite,
-        };
+        let scope =
+            if self.database.is_some() { self.family.collection_scope(true) } else { self.family.write_scope() };
         let db = env.d1("PLATFORM")?;
         let grant = match Grant::authenticate(request, env, &db, scope).await? {
             Ok(grant) => grant,
@@ -158,7 +148,7 @@ impl<'a> Route<'a> {
             Err(problem) => return problem.response(),
         };
         let definitions = if creating && self.database.is_some() {
-            match schema::parse(&body, self.tables(), &now) {
+            match schema::parse(&body, self.family, &data, &now) {
                 Ok(definitions) => definitions,
                 Err(problem) => return problem.response(),
             }
@@ -197,7 +187,20 @@ impl<'a> Route<'a> {
         if let Some(description) = text(body, "description", 1024)?.or(creating.then_some("")) {
             output.insert("description".to_owned(), Value::from(description));
         }
-        output.insert("enabled".to_owned(), Value::from(flag(body, "enabled", true)?));
+        let vectors = self.database.is_some() && self.family == Family::Vectors;
+        if !(vectors && !creating && body.get("enabled").is_some_and(Value::is_null)) {
+            output.insert("enabled".to_owned(), Value::from(flag(body, "enabled", true)?));
+        }
+        if vectors {
+            let dimension = body.get("dimension").filter(|value| !value.is_null());
+            if creating || dimension.is_some() {
+                let dimension =
+                    dimension.and_then(Value::as_u64).filter(|dimension| (1..=16_000).contains(dimension)).ok_or_else(
+                        || Input::invalid("Invalid `dimension` param: Expected an integer between 1 and 16000"),
+                    )?;
+                output.insert("dimension".to_owned(), Value::from(dimension));
+            }
+        }
         if self.database.is_some() {
             let field = if self.tables() { "rowSecurity" } else { "documentSecurity" };
             output.insert("documentSecurity".to_owned(), Value::from(flag(body, field, false)?));
@@ -260,7 +263,14 @@ impl Target<'_> {
                 "c.response",
             )
         };
-        let parent = if collection { format!("EXISTS ({PARENT})") } else { "?5 = ''".to_owned() };
+        let parent = if collection {
+            format!(
+                "EXISTS (SELECT 1 FROM platform_database_catalog WHERE project_id=?1 AND id=?5 AND type IN {})",
+                self.route.family.allowed_types()
+            )
+        } else {
+            "?5 = ''".to_owned()
+        };
         let links = if collection && deleting { format!("EXISTS ({LINKS})") } else { "0".to_owned() };
         let grant = project::GRANTED.replace("?3", "?4").replace("?2", "?3");
         let authorized = format!("({grant} AND ?6 = coalesce(json_extract(?3, '$.user'), ''))");

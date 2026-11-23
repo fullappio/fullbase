@@ -37,6 +37,8 @@ struct Collection {
     description: String,
     enabled: bool,
     document_security: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimension: Option<u32>,
     bytes_max: u64,
     bytes_used: u64,
     #[serde(skip_serializing)]

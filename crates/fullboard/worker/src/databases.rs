@@ -48,6 +48,23 @@ impl Family {
         }
     }
 
+    pub(crate) fn collection_segment(self) -> &'static str {
+        if self == Self::Tables { "tables" } else { "collections" }
+    }
+
+    pub(crate) fn collection_scope(self, write: bool) -> Scope {
+        match (self, write) {
+            (Self::Legacy, false) => Scope::CollectionsRead,
+            (Self::Legacy, true) => Scope::CollectionsWrite,
+            (Self::Tables, false) => Scope::TablesRead,
+            (Self::Tables, true) => Scope::TablesWrite,
+            (Self::Documents, false) => Scope::DocumentsDbCollectionsRead,
+            (Self::Documents, true) => Scope::DocumentsDbCollectionsWrite,
+            (Self::Vectors, false) => Scope::VectorsDbCollectionsRead,
+            (Self::Vectors, true) => Scope::VectorsDbCollectionsWrite,
+        }
+    }
+
     fn read_scope(self) -> Scope {
         match self {
             Self::Legacy | Self::Tables => Scope::DatabasesRead,
@@ -107,7 +124,7 @@ impl Grant {
         Ok(Ok(grant))
     }
 
-    fn args(&self) -> [&str; 3] {
+    pub(crate) fn args(&self) -> [&str; 3] {
         [&self.project, &self.proof, &self.scopes]
     }
 }

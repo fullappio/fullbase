@@ -7,17 +7,17 @@ use worker::{
 };
 
 use crate::{
-    access::{self, Access, Scope},
+    access::Scope,
     catalog_page::{self, Page},
     database_queries::Catalog,
-    databases::valid_id,
-    http,
+    databases::{Family, Grant, valid_id},
+    http, project,
 };
 
 pub struct Route<'a> {
     database: &'a str,
     collection: Option<&'a str>,
-    tables: bool,
+    family: Family,
     child: Option<(Kind, Option<&'a str>)>,
 }
 
@@ -54,15 +54,20 @@ impl Kind {
 }
 
 impl<'a> Route<'a> {
+    fn tables(&self) -> bool {
+        self.family == Family::Tables
+    }
+
     pub fn lookup(path: &'a str) -> Option<Self> {
         let mut segments = path.strip_prefix("/v1/")?.split('/');
-        let (tables, parent_segment, field_segment) = match segments.next()? {
-            "databases" => (false, "collections", "attributes"),
-            "tablesdb" => (true, "tables", "columns"),
-            _ => return None,
+        let family = Family::from_namespace(segments.next()?)?;
+        let field_segment = match family {
+            Family::Legacy => Some("attributes"),
+            Family::Tables => Some("columns"),
+            Family::Documents | Family::Vectors => None,
         };
         let database = nonempty(segments.next()?)?;
-        if segments.next()? != parent_segment {
+        if segments.next()? != family.collection_segment() {
             return None;
         }
         let collection = match segments.next() {
@@ -73,7 +78,7 @@ impl<'a> Route<'a> {
             None => None,
             Some(segment) => {
                 let kind = match segment {
-                    value if value == field_segment => Kind::Attribute,
+                    value if Some(value) == field_segment => Kind::Attribute,
                     "indexes" => Kind::Index,
                     _ => return None,
                 };
@@ -87,53 +92,66 @@ impl<'a> Route<'a> {
         if segments.next().is_some() {
             return None;
         }
-        Some(Self { database, collection, tables, child })
+        Some(Self { database, collection, family, child })
     }
 
     fn scope(&self) -> Scope {
-        match (self.tables, self.child) {
-            (false, _) => Scope::CollectionsRead,
-            (true, None) => Scope::TablesRead,
-            (true, Some((Kind::Attribute, _))) => Scope::ColumnsRead,
-            (true, Some((Kind::Index, _))) => Scope::IndexesRead,
+        match (self.family, self.child) {
+            (Family::Tables, Some((Kind::Attribute, _))) => Scope::ColumnsRead,
+            (Family::Tables, Some((Kind::Index, _))) => Scope::IndexesRead,
+            (Family::Documents, Some((Kind::Index, _))) => Scope::DocumentsDbIndexesRead,
+            (Family::Vectors, Some((Kind::Index, _))) => Scope::VectorsDbIndexesRead,
+            (family, _) => family.collection_scope(false),
         }
     }
 
+    fn database_filter(&self) -> String {
+        format!("d.project_id=?1 AND d.id=?4 AND d.type IN {} AND {}", self.family.allowed_types(), project::GRANTED)
+    }
+
     pub async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
-        let project = match access::require(request, env, self.scope()).await? {
-            Access::Granted { project, .. } => project,
-            Access::Denied(denial) => return denial.response(),
+        let db = env.d1("PLATFORM")?;
+        let grant = match Grant::authenticate(request, env, &db, self.scope()).await? {
+            Ok(grant) => grant,
+            Err(denial) => return denial.response(),
         };
         let Some(database) = decode_id(self.database) else {
             return invalid_id("databaseId");
         };
-        let db = env.d1("PLATFORM")?;
+        let [project, proof, scopes] = grant.args();
+        let database_args = [project, proof, scopes, &database];
         let Some(raw_collection) = self.collection else {
-            return self.list(request, &db, &project, &database).await;
+            return self.list(request, &db, database_args).await;
         };
         let Some(collection) = decode_id(raw_collection) else {
-            return invalid_id(if self.tables { "tableId" } else { "collectionId" });
+            return invalid_id(if self.tables() { "tableId" } else { "collectionId" });
         };
-        let parent_args = [&D1Type::Text(&project), &D1Type::Text(&database), &D1Type::Text(&collection)];
+        let parent_args = [project, proof, scopes, &database, &collection];
+        let filter = self.database_filter();
         if let Some((kind, key)) = self.child {
             let Some(encoded_key) = key else {
-                return self.list_schema(request, &db, &project, &database, &collection, kind).await;
+                return self.list_schema(request, &db, parent_args, kind).await;
             };
             let Some(key) = decode_id(encoded_key) else {
                 return invalid_id("key");
             };
             let row = db
-                .prepare(
+                .prepare(format!(
                     "SELECT c.id AS collection_id, coalesce(s.detail, s.definition) AS entry
                      FROM platform_database_catalog AS d
                      LEFT JOIN platform_collection_catalog AS c
-                       ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
+                       ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?5
                      LEFT JOIN platform_collection_schema AS s
                        ON s.project_id = c.project_id AND s.database_id = c.database_id
-                      AND s.collection_id = c.id AND s.kind = ?4 AND s.key = ?5
-                     WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')",
-                )
-                .bind_refs(parent_args.into_iter().chain([&D1Type::Text(kind.stored_name()), &D1Type::Text(&key)]))?
+                      AND s.collection_id = c.id AND s.kind = ?6 AND s.key = ?7
+                     WHERE {filter}",
+                ))
+                .bind_refs(
+                    parent_args
+                        .map(D1Type::Text)
+                        .iter()
+                        .chain([&D1Type::Text(kind.stored_name()), &D1Type::Text(&key)]),
+                )?
                 .first::<SchemaRow>(None)
                 .await?;
             let Some(row) = row else { return database_missing(&database) };
@@ -141,11 +159,11 @@ impl<'a> Route<'a> {
                 return self.collection_missing(&collection);
             }
             let Some(value) = row.entry else {
-                let (code, name) = kind.not_found(self.tables);
+                let (code, name) = kind.not_found(self.tables());
                 return http::error(404, code, &format!("{name} with the requested key '{key}' could not be found."));
             };
             let mut entry: Map<String, Value> = serde_json::from_str(&value)?;
-            if self.tables {
+            if self.tables() {
                 kind.to_table_model(&mut entry);
             }
             return http::json_response(&entry);
@@ -156,47 +174,47 @@ impl<'a> Route<'a> {
                 "SELECT {COLLECTION_RESPONSE} AS response
                  FROM platform_database_catalog AS d
                  LEFT JOIN platform_collection_catalog AS c
-                   ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
-                 WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')",
+                   ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?5
+                 WHERE {filter}",
             ))
-            .bind_refs(parent_args)?
+            .bind_refs(parent_args.map(D1Type::Text).iter())?
             .first::<CollectionRow>(None)
             .await?;
         let Some(parent) = parent else { return database_missing(&database) };
         let Some(value) = parent.response else { return self.collection_missing(&collection) };
         let mut base: Map<String, Value> = serde_json::from_str(&value)?;
-        if self.tables {
+        if self.tables() {
             to_table_model(&mut base);
         }
         http::json_response(&base)
     }
 
-    async fn list(&self, request: &Request, db: &D1Database, project: &str, database: &str) -> Result<Response> {
+    async fn list(&self, request: &Request, db: &D1Database, args: [&str; 4]) -> Result<Response> {
+        let filter = self.database_filter();
         let exists = db
-            .prepare(
-                "SELECT 1 AS present FROM platform_database_catalog WHERE project_id = ?1
-                      AND id = ?2 AND type IN ('legacy', 'tablesdb')",
-            )
-            .bind_refs([&D1Type::Text(project), &D1Type::Text(database)])?
+            .prepare(format!("SELECT 1 AS present FROM platform_database_catalog d WHERE {filter}"))
+            .bind_refs(args.map(D1Type::Text).iter())?
             .first::<u8>(Some("present"))
             .await?
             .is_some();
         if !exists {
-            return database_missing(database);
+            return database_missing(args[3]);
         }
         let source = format!(
             "SELECT c.id AS cursor_key, {COLLECTION_RESPONSE} AS response,
                     coalesce(c.source_sequence, c.rowid) AS sequence, 1 AS eligible
-             FROM platform_collection_catalog AS c WHERE c.project_id = ?1 AND c.database_id = ?2"
+             FROM platform_collection_catalog AS c
+             JOIN platform_database_catalog AS d ON (d.project_id,d.id)=(c.project_id,c.database_id)
+             WHERE {filter}"
         );
-        let (catalog, entity, group) = if self.tables {
+        let (catalog, entity, group) = if self.tables() {
             (Catalog::Tables, "Table", "tables")
         } else {
             (Catalog::Collections, "Collection", "collections")
         };
-        match catalog_page::read(request, db, catalog, &source, &[project, database], entity).await? {
+        match catalog_page::read(request, db, catalog, &source, &args, entity).await? {
             Page::Rows { total, mut documents } => {
-                if self.tables {
+                if self.tables() {
                     for item in &mut documents {
                         to_table_model(item);
                     }
@@ -207,50 +225,39 @@ impl<'a> Route<'a> {
         }
     }
 
-    async fn list_schema(
-        &self,
-        request: &Request,
-        db: &D1Database,
-        project: &str,
-        database: &str,
-        collection: &str,
-        kind: Kind,
-    ) -> Result<Response> {
+    async fn list_schema(&self, request: &Request, db: &D1Database, args: [&str; 5], kind: Kind) -> Result<Response> {
+        let filter = self.database_filter();
         let parent = db
-            .prepare(
+            .prepare(format!(
                 "SELECT c.id AS collection_id FROM platform_database_catalog AS d
                  LEFT JOIN platform_collection_catalog AS c
-                   ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
-                 WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')",
-            )
-            .bind_refs([&D1Type::Text(project), &D1Type::Text(database), &D1Type::Text(collection)])?
+                   ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?5
+                 WHERE {filter}",
+            ))
+            .bind_refs(args.map(D1Type::Text).iter())?
             .first::<SchemaParent>(None)
             .await?;
-        let Some(parent) = parent else { return database_missing(database) };
+        let Some(parent) = parent else { return database_missing(args[3]) };
         if parent.collection_id.is_none() {
-            return self.collection_missing(collection);
+            return self.collection_missing(args[4]);
         }
 
-        let source = "SELECT key AS cursor_key, definition AS response, position AS sequence, 1 AS eligible
-                      FROM platform_collection_schema WHERE project_id = ?1 AND database_id = ?2
-                      AND collection_id = ?3 AND kind = ?4";
-        let (catalog, entity, group) = match (kind, self.tables) {
+        let source = format!(
+            "SELECT s.key AS cursor_key, s.definition AS response, s.position AS sequence, 1 AS eligible
+             FROM platform_collection_schema AS s
+             JOIN platform_database_catalog AS d ON (d.project_id,d.id)=(s.project_id,s.database_id)
+             WHERE {filter} AND s.collection_id=?5 AND s.kind=?6"
+        );
+        let (catalog, entity, group) = match (kind, self.tables()) {
             (Kind::Attribute, false) => (Catalog::Attributes, "Attribute", "attributes"),
             (Kind::Attribute, true) => (Catalog::Attributes, "Column", "columns"),
             (Kind::Index, _) => (Catalog::Indexes, "Index", "indexes"),
         };
-        match catalog_page::read(
-            request,
-            db,
-            catalog,
-            source,
-            &[project, database, collection, kind.stored_name()],
-            entity,
-        )
-        .await?
-        {
+        let [project, proof, scopes, database, collection] = args;
+        let fixed = [project, proof, scopes, database, collection, kind.stored_name()];
+        match catalog_page::read(request, db, catalog, &source, &fixed, entity).await? {
             Page::Rows { total, mut documents } => {
-                if self.tables {
+                if self.tables() {
                     for item in &mut documents {
                         kind.to_table_model(item);
                     }
@@ -262,7 +269,7 @@ impl<'a> Route<'a> {
     }
 
     fn collection_missing(&self, id: &str) -> Result<Response> {
-        collection_missing(self.tables, id)
+        collection_missing(self.tables(), id)
     }
 }
 

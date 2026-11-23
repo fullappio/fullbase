@@ -201,7 +201,13 @@ impl<'a> Route<'a> {
                             body.remove(field);
                         }
                     }
-                    schema::index(&body, &columns, 0, &now, self.tables)
+                    schema::index(
+                        &body,
+                        &columns,
+                        0,
+                        &now,
+                        if self.tables { crate::databases::Family::Tables } else { crate::databases::Family::Legacy },
+                    )
                 };
                 match definition {
                     Ok(definition) => context.create(definition, env).await,

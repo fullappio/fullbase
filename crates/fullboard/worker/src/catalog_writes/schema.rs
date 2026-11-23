@@ -4,7 +4,10 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::{Input, flag, text};
-use crate::{databases::valid_id, records::schema::normalize_default};
+use crate::{
+    databases::{Family, valid_id},
+    records::schema::normalize_default,
+};
 
 #[derive(Serialize)]
 pub(crate) struct Definition {
@@ -15,9 +18,22 @@ pub(crate) struct Definition {
     pub(crate) validation: Option<Map<String, Value>>,
 }
 
-pub(super) fn parse(body: &Map<String, Value>, tables: bool, now: &str) -> Result<Vec<Definition>, Input> {
-    let field = if tables { "columns" } else { "attributes" };
+pub(super) fn parse(
+    body: &Map<String, Value>,
+    family: Family,
+    data: &Map<String, Value>,
+    now: &str,
+) -> Result<Vec<Definition>, Input> {
+    if family == Family::Vectors {
+        let dimension =
+            data.get("dimension").and_then(Value::as_u64).ok_or_else(|| Input::invalid("Invalid `dimension` param"))?;
+        return Ok(vector_defaults(dimension, now));
+    }
+    let field = if family == Family::Tables { "columns" } else { "attributes" };
     let columns = list(body, field)?;
+    if family == Family::Documents && !columns.is_empty() {
+        return Err(Input::invalid("Attributes are not supported by the current database"));
+    }
     let indexes = list(body, "indexes")?;
     let mut attributes = BTreeMap::new();
     let mut entries = Vec::with_capacity(columns.len() + indexes.len());
@@ -37,13 +53,48 @@ pub(super) fn parse(body: &Map<String, Value>, tables: bool, now: &str) -> Resul
         let entry = entry
             .as_object()
             .ok_or_else(|| Input::invalid(format!("Index at position {position} must be an object")))?;
-        let definition = index(entry, &attributes, position, now, tables)?;
+        let definition = index(entry, &attributes, position, now, family)?;
         if !keys.insert(definition.key.clone()) {
             return Err(Input::invalid(format!("Duplicate index key: {}", definition.key)));
         }
         entries.push(definition);
     }
     Ok(entries)
+}
+
+fn vector_defaults(dimension: u64, now: &str) -> Vec<Definition> {
+    let mut output = Vec::with_capacity(3);
+    for (position, (key, kind, required)) in
+        [("embeddings", "vector", true), ("metadata", "object", false)].into_iter().enumerate()
+    {
+        let mut definition = map(json!({
+            "key": key, "type": kind, "description": "", "status": "available", "error": "",
+            "required": required, "array": false, "$createdAt": now, "$updatedAt": now
+        }));
+        if kind == "vector" {
+            definition.insert("size".into(), Value::from(dimension));
+        }
+        let mut validation = definition.clone();
+        validation.insert("default".into(), if required { Value::Null } else { json!({}) });
+        output.push(Definition {
+            kind: "attribute",
+            key: key.into(),
+            position,
+            definition,
+            validation: Some(validation),
+        });
+    }
+    output.push(Definition {
+        kind: "index",
+        key: "_key_metadata".into(),
+        position: 0,
+        definition: map(json!({
+            "key": "_key_metadata", "type": "object", "description": "", "status": "available", "error": "",
+            "attributes": ["metadata"], "orders": [], "lengths": [], "$createdAt": now, "$updatedAt": now
+        })),
+        validation: None,
+    });
+    output
 }
 
 pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) -> Result<Definition, Input> {
@@ -190,7 +241,7 @@ pub(crate) fn index(
     known: &BTreeMap<String, bool>,
     position: usize,
     now: &str,
-    tables: bool,
+    family: Family,
 ) -> Result<Definition, Input> {
     let key = key(entry, "index")?;
     let field = text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Index '{key}' must have a type")))?;
@@ -199,7 +250,7 @@ pub(crate) fn index(
         "fulltext" | "spatial" | "trigram" => return Err(Input::unsupported("This index type has not been ported.")),
         _ => return Err(Input::invalid(format!("Invalid type for index '{key}': {field}"))),
     }
-    let names = if tables && entry.contains_key("columns") { "columns" } else { "attributes" };
+    let names = if family == Family::Tables && entry.contains_key("columns") { "columns" } else { "attributes" };
     let attributes = list(entry, names)?;
     if attributes.is_empty() {
         return Err(Input::invalid(format!("Index '{key}' must have at least one attribute")));
@@ -217,6 +268,7 @@ pub(crate) fn index(
                 Some(true) => {
                     return Err(Input::invalid("Creating indexes on array attributes is not currently supported."));
                 }
+                None if family == Family::Documents && valid_id(attribute) => {}
                 None => return Err(Input::invalid(format!("Unknown attribute '{attribute}' in index '{key}'"))),
             }
         }
