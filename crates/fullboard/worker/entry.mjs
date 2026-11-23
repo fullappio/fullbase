@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import RustWorker, { Realtime } from "./build/worker/shim.mjs";
+import RustWorker, { MqttBroker, Realtime } from "./build/worker/shim.mjs";
 
-export { Realtime };
+export { MqttBroker, Realtime };
 
 export class AppwriteApi extends RustWorker {
   constructor(ctx, env) {

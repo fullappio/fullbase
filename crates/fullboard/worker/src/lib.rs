@@ -22,6 +22,7 @@ mod identifiers;
 mod jwt;
 mod locale;
 mod messaging;
+mod mqtt;
 mod oauth2_mock;
 mod oidc_mock;
 mod origin;
@@ -48,6 +49,7 @@ use worker::{Context, Env, Method, Request, Response, Result, event};
 use access::{Access, Scope};
 pub use compute_runtime::runtime_gateway_request;
 use http::error;
+pub use mqtt::MqttBroker;
 pub use realtime::Realtime;
 
 #[event(fetch)]
@@ -57,6 +59,9 @@ pub async fn fetch(mut request: Request, env: Env, context: Context) -> Result<R
         Ok(Some(response)) => return Ok(response),
         Ok(None) => (),
         Err(_) => return internal_error(),
+    }
+    if mqtt::matches(&request)? {
+        return mqtt::forward(&request, &env).await.or_else(|_| internal_error());
     }
     if request.method() == Method::Options {
         return cors::Cors::preflight(&request);

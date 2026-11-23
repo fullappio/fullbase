@@ -60,3 +60,11 @@ class_name = "Realtime"
 [[migrations]]
 tag = "realtime-v1"
 new_sqlite_classes = ["Realtime"]
+
+[[durable_objects.bindings]]
+name = "MQTT"
+class_name = "MqttBroker"
+
+[[migrations]]
+tag = "mqtt-v1"
+new_sqlite_classes = ["MqttBroker"]

@@ -43,6 +43,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = dispatch::prune_push_ledger(&env).await {
         worker::console_error!("Failed to prune expired MQTT notifications: {error}");
     }
+    if let Err(error) = crate::mqtt::prune(&env).await {
+        worker::console_error!("Failed to prune expired MQTT connection state: {error}");
+    }
     if let Err(error) = publish_schema_pending(&env).await {
         worker::console_error!("Failed to schedule pending schema changes: {error}");
     }
