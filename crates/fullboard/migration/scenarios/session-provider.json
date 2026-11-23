@@ -1,0 +1,88 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "session_provider_owner_reads_historical_access_and_refresh",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-session-provider-a",
+        "cookie": "a_session_parity-session-provider-a=eyJpZCI6InBhcml0eS1wcm92aWRlci11c2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcHJvdmlkZXItcHJvb2YtYSJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-provider-session",
+        "/current": true,
+        "/providerUid": "local-provider-subject-a",
+        "/providerAccessToken": "synthetic-session-provider-access-a",
+        "/providerRefreshToken": "synthetic-session-provider-refresh-a",
+        "/secret": ""
+      }
+    },
+    {
+      "id": "session_provider_owner_list_reads_resealed_refresh",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions",
+      "headers": {
+        "x-appwrite-project": "parity-session-provider-b",
+        "cookie": "a_session_parity-session-provider-b=eyJpZCI6InBhcml0eS1wcm92aWRlci11c2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcHJvdmlkZXItcHJvb2YtYiJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/sessions/0/$id": "parity-provider-session",
+        "/sessions/0/current": true,
+        "/sessions/0/providerUid": "local-provider-subject-b",
+        "/sessions/0/providerAccessToken": "synthetic-session-provider-access-b",
+        "/sessions/0/providerRefreshToken": "synthetic-session-provider-refresh-b",
+        "/sessions/0/secret": ""
+      }
+    },
+    {
+      "id": "session_provider_minted_key_lists_authorized_credentials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/XList.php:31:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-provider-user/sessions",
+      "headers": {
+        "x-appwrite-project": "parity-session-provider-a",
+        "x-appwrite-key": "standard_synthetic_session_provider_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/sessions/0/$id": "parity-provider-session",
+        "/sessions/0/current": false,
+        "/sessions/0/providerUid": "local-provider-subject-a",
+        "/sessions/0/providerAccessToken": "synthetic-session-provider-access-a",
+        "/sessions/0/providerRefreshToken": "synthetic-session-provider-refresh-a",
+        "/sessions/0/secret": ""
+      }
+    },
+    {
+      "id": "session_provider_key_respects_project_boundary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/XList.php:31:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-provider-user/sessions",
+      "headers": {
+        "x-appwrite-project": "parity-session-provider-b",
+        "x-appwrite-key": "standard_synthetic_session_provider_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {}
+    },
+    {
+      "id": "session_provider_session_respects_project_boundary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/parity-provider-session",
+      "headers": {
+        "x-appwrite-project": "parity-session-provider-b",
+        "cookie": "a_session_parity-session-provider-a=eyJpZCI6InBhcml0eS1wcm92aWRlci11c2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcHJvdmlkZXItcHJvb2YtYSJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {}
+    }
+  ]
+}

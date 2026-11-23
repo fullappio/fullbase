@@ -1,0 +1,2 @@
+{"$id":"parity-session-provider-a","name":"parity-session-provider-a","keys":[{"secret":"standard_synthetic_session_provider_a_read","scopes":["users.read","sessions.read"]}]}
+{"$id":"parity-session-provider-b","name":"parity-session-provider-b","keys":[{"secret":"standard_synthetic_session_provider_b_read","scopes":["users.read","sessions.read"]}]}

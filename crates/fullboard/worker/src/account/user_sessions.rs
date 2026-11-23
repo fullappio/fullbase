@@ -167,7 +167,7 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>) 
     };
     let rows = db
         .prepare(format!(
-            "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response,
+            "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response, s.provider_credentials,
                 coalesce(json_extract(u.account_profile, '$.name'), '') AS user_name
          FROM platform_sessions s JOIN platform_users u ON (u.project_id, u.id) = (s.project_id, s.user_id)
          WHERE s.project_id = ?1 AND s.user_id = ?2 AND {KEY}
@@ -181,7 +181,9 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>) 
     let count = if total { rows.len() } else { 0 };
     let sessions = rows
         .into_iter()
-        .map(|row| sessions::render_record(request, &locale, grant.user, None, row))
+        .map(|row| {
+            sessions::render_with_provider_credentials(request, env, &locale, grant.project, grant.user, None, row)
+        })
         .collect::<Result<Vec<_>>>()?;
     sessions::private_json(&json!({"total": count, "sessions": sessions}), 200)
 }

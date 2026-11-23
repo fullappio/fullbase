@@ -8,12 +8,15 @@ use worker::{
 use super::{input, invalid_parameter, iso, policy};
 use crate::{
     access::Denial,
+    auth_secrets,
     collections::decode_id,
     http, locale,
     session::{self, ACTIVE_ACCOUNT, SessionUser},
 };
 
 const SESSIONS: &str = "/v1/account/sessions";
+const PROVIDER_PURPOSE: &str = "session-provider";
+const PROVIDER_CREDENTIALS: &[&str] = &["providerAccessToken", "providerRefreshToken"];
 const SESSION_FIELDS: &[&str] = &[
     "provider",
     "providerUid",
@@ -43,6 +46,7 @@ pub(super) struct StoredSession {
     created_at_ms: i64,
     pub(super) expires_at_ms: i64,
     response: String,
+    provider_credentials: Option<String>,
     user_name: String,
     device_id: Option<String>,
 }
@@ -88,7 +92,7 @@ async fn read(
     total: bool,
 ) -> Result<Response> {
     let sql = format!(
-        "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response,
+        "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response, s.provider_credentials,
           coalesce(json_extract(u.account_profile, '$.name'), '') AS user_name
          FROM platform_sessions s JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
          WHERE s.project_id = ?1 AND s.user_id = ?2 AND (?7 IS NULL OR s.id = ?7) AND EXISTS ({ACTIVE_ACCOUNT})
@@ -102,7 +106,17 @@ async fn read(
         .await?
         .results::<StoredSession>()?;
     let default_locale = env.var("APP_LOCALE")?.to_string();
-    let model = |record| render_record(request, &default_locale, &user.user_id, Some(&user.session_id), record);
+    let model = |record| {
+        render_with_provider_credentials(
+            request,
+            env,
+            &default_locale,
+            &user.project_id,
+            &user.user_id,
+            Some(&user.session_id),
+            record,
+        )
+    };
     if id.is_some() {
         return match rows.into_iter().next() {
             Some(row) => private_json(&model(row)?, 200),
@@ -142,20 +156,63 @@ pub(super) fn render_record(
     render(request, default_locale, user, &record.user_name, stored, Some(record.id.as_str()) == current_session_id)
 }
 
+pub(super) fn render_with_provider_credentials(
+    request: &Request,
+    env: &Env,
+    default_locale: &str,
+    project: &str,
+    user: &str,
+    current_session_id: Option<&str>,
+    mut record: StoredSession,
+) -> Result<Value> {
+    let sealed = record.provider_credentials.take();
+    let mut model = render_record(request, default_locale, user, current_session_id, record)?;
+    for header in
+        ["x-appwrite-impersonate-user-id", "x-appwrite-impersonate-user-email", "x-appwrite-impersonate-user-phone"]
+    {
+        if request.headers().get(header)?.is_some_and(|value| !value.is_empty()) {
+            return Ok(model);
+        }
+    }
+    if let Some(sealed) = sealed {
+        let id = model["$id"].as_str().unwrap_or_default();
+        let credentials = provider_credentials(env, project, user, id, &sealed)?;
+        for field in PROVIDER_CREDENTIALS {
+            model[*field] = json!(credentials[*field].as_str().unwrap_or_default());
+        }
+    }
+    Ok(model)
+}
+
+fn provider_credentials(env: &Env, project: &str, user: &str, session: &str, sealed: &str) -> Result<Value> {
+    let decoded = auth_secrets::open(env, project, user, PROVIDER_PURPOSE, session, sealed)?;
+    Ok(serde_json::from_str(&decoded)?)
+}
+
+#[derive(Deserialize)]
+struct RenewalSnapshot {
+    response: String,
+    provider_credentials: Option<String>,
+}
+
 async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
     let device = super::devices::resolve(request, db, &user.project_id).await?;
     let now = Date::now().as_millis();
     let mut bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
     let target = format!("project_id = ?1 AND user_id = ?2 AND id = ?7 AND EXISTS ({ACTIVE_ACCOUNT})");
     let snapshot = db
-        .prepare(format!("SELECT response FROM platform_sessions WHERE {target}"))
+        .prepare(format!("SELECT response, provider_credentials FROM platform_sessions WHERE {target}"))
         .bind_refs(bindings.iter())?
-        .first::<String>(Some("response"))
+        .first::<RenewalSnapshot>(None)
         .await?;
     let Some(snapshot) = snapshot else {
         return missing();
     };
-    let metadata: Value = serde_json::from_str(&snapshot)?;
+    let metadata: Value = if let Some(sealed) = &snapshot.provider_credentials {
+        provider_credentials(env, &user.project_id, &user.user_id, id, sealed)?
+    } else {
+        serde_json::from_str(&snapshot.response)?
+    };
     if metadata["providerRefreshToken"].as_str().is_some_and(|token| !token.is_empty()) {
         return http::error(
             400,
@@ -176,10 +233,10 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
         .prepare(format!(
             r#"UPDATE platform_sessions SET expires_at_ms = ?8,
                  response = json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10)
-               WHERE {target} AND response = ?11 AND EXISTS (
+               WHERE {target} AND response = ?11 AND provider_credentials IS ?13 AND EXISTS (
                    SELECT 1 FROM platform_projects WHERE id = ?1 AND auth_policy = ?12
                )
-               RETURNING id, created_at_ms, expires_at_ms, response, device_id,
+               RETURNING id, created_at_ms, expires_at_ms, response, device_id, provider_credentials,
                  (SELECT coalesce(json_extract(account_profile, '$.name'), '') FROM platform_users
                   WHERE project_id = ?1 AND id = ?2) AS user_name"#,
         ))
@@ -187,8 +244,9 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
             &D1Type::Real(expires as f64),
             &D1Type::Text(&expiry),
             &D1Type::Text(&stamp),
-            &D1Type::Text(&snapshot),
+            &D1Type::Text(&snapshot.response),
             &D1Type::Text(&policy),
+            &snapshot.provider_credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
         ]))?;
     let event = db
         .prepare(
@@ -214,8 +272,16 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));
-    let mut response =
-        private_json(&render_record(request, &locale, &user.user_id, Some(&user.session_id), record)?, 200)?;
+    let model = render_with_provider_credentials(
+        request,
+        env,
+        &locale,
+        &user.project_id,
+        &user.user_id,
+        Some(&user.session_id),
+        record,
+    )?;
+    let mut response = private_json(&model, 200)?;
     if let Some(device) = device {
         device.refresh(db, request, &mut response, &user.project_id).await?;
     }

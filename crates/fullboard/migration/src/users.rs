@@ -129,6 +129,7 @@ struct SessionRow {
     expires_at: i64,
     factors: usize,
     response: String,
+    provider_credentials: Option<String>,
     mfa_checked_at: Option<i64>,
     device_id: String,
     source_sequence: Option<i64>,
@@ -271,12 +272,14 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             let expires_at = session.expires_at;
             let factors = session.factors;
             let response = literal(&session.response);
+            let provider_credentials =
+                session.provider_credentials.as_deref().map_or_else(|| "NULL".to_owned(), literal);
             let mfa_checked_at = nullable_number(session.mfa_checked_at);
             let device_id = optional_literal(&session.device_id);
             let sequence = nullable_number(session.source_sequence);
             writeln!(
                 output,
-                "INSERT INTO platform_sessions (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors, response, mfa_checked_at_ms, device_id, source_session_sequence) VALUES ({project}, {id}, {session_id}, '{digest}', {created_at}, {expires_at}, {factors}, {response}, {mfa_checked_at}, {device_id}, {sequence});"
+                "INSERT INTO platform_sessions (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors, response, mfa_checked_at_ms, device_id, source_session_sequence, provider_credentials) VALUES ({project}, {id}, {session_id}, '{digest}', {created_at}, {expires_at}, {factors}, {response}, {mfa_checked_at}, {device_id}, {sequence}, {provider_credentials});"
             )?;
         }
     }
@@ -326,6 +329,8 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
         let created_at = timestamp(&session.created_at).map_err(|_| problem("invalid creation timestamp"))?;
         let expires_at = timestamp(&session.expire).map_err(|_| problem("invalid expiration timestamp"))?;
         let response = session_response(&session, line)?;
+        let provider_credentials = session_credentials(&record.project_id, &record.user.id, &session)
+            .map_err(|error| problem(&error.to_string()))?;
         let device_id = string_field(&session.fields, "deviceId", line)?;
         if device_id.contains('\0') {
             return Err(problem("invalid device ID").into());
@@ -347,6 +352,7 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
             expires_at,
             factors: session.factors.len(),
             response,
+            provider_credentials,
             mfa_checked_at,
             device_id: device_id.to_owned(),
             source_sequence,
@@ -499,6 +505,23 @@ fn session_response(session: &Session, line: usize) -> Result<String> {
         }
     }
     Ok(serde_json::to_string(&model)?)
+}
+
+fn session_credentials(project: &str, user: &str, session: &Session) -> Result<Option<String>> {
+    let mut credentials = Map::new();
+    for field in ["providerAccessToken", "providerRefreshToken"] {
+        if let Some(value) = session.fields.get(field).filter(|value| !value.is_null()) {
+            let token = secrets::decoded_text(value).map_err(|_| format!("could not open historical {field}"))?;
+            if !token.is_empty() {
+                credentials.insert(field.to_owned(), Value::String(token));
+            }
+        }
+    }
+    if credentials.is_empty() {
+        return Ok(None);
+    }
+    let sealed = secrets::seal(project, user, "session-provider", &session.id, &serde_json::to_string(&credentials)?)?;
+    Ok(Some(sealed))
 }
 
 fn optional_literal(value: &str) -> String {
