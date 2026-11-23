@@ -5,12 +5,9 @@ use base64::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use worker::{
-    Url,
-    js_sys::{Array, JSON, Object, Reflect, Uint8Array, global},
-    wasm_bindgen::{JsCast, JsValue},
-    wasm_bindgen_futures::JsFuture,
-};
+use worker::Url;
+
+use crate::public_keys::PublicKey;
 
 use super::cbor::{self, Value as Cbor};
 
@@ -174,8 +171,8 @@ pub(super) async fn registration(
     }
     let start = tail;
     let public = cbor::parse(&mut tail)?;
-    let key = Cose::parse(&public)?;
-    if key.import().await.is_none() {
+    let key = cose_key(&public)?;
+    if !key.is_usable().await {
         return None;
     }
     data.extensions(tail)?;
@@ -216,14 +213,22 @@ pub(super) async fn authenticate(party: &Party, challenge: &str, credential: &Va
     let public = decode(record["credentialPublicKey"].as_str()?)?;
     let mut input = public.as_slice();
     let object = cbor::parse(&mut input)?;
-    let key = Cose::parse(&object)?;
+    let key = cose_key(&object)?;
     if !input.is_empty() {
         return None;
     }
-    let signature = decode(credential["response"]["signature"].as_str()?)?;
+    let raw_signature = decode(credential["response"]["signature"].as_str()?)?;
+    let es256;
+    let signature: &[u8] = match key {
+        PublicKey::Es256(..) => {
+            es256 = ecdsa(&raw_signature)?;
+            &es256
+        }
+        PublicKey::Rs256(..) => &raw_signature,
+    };
     let mut message = authenticator.clone();
     message.extend(client_hash);
-    if !key.verify(&signature, &message).await {
+    if !key.verify(signature, &message).await {
         return None;
     }
     let mut record = record.clone();
@@ -234,83 +239,11 @@ pub(super) async fn authenticate(party: &Party, challenge: &str, credential: &Va
     Some(record)
 }
 
-enum Cose<'a> {
-    Es256(&'a [u8], &'a [u8]),
-    Rs256(&'a [u8], &'a [u8]),
-}
-
-impl<'a> Cose<'a> {
-    fn parse(value: &Cbor<'a>) -> Option<Self> {
-        match (value.get(1)?.integer()?, value.get(3)?.integer()?) {
-            (2, -7) if value.get(-1)?.integer()? == 1 => {
-                let x = value.get(-2)?.bytes()?;
-                let y = value.get(-3)?.bytes()?;
-                (x.len() == 32 && y.len() == 32).then_some(Self::Es256(x, y))
-            }
-            (3, -257) => {
-                let n = value.get(-1)?.bytes()?;
-                let e = value.get(-2)?.bytes()?;
-                ((256..=512).contains(&n.len())
-                    && n[0] >= 128
-                    && (1..=4).contains(&e.len())
-                    && e[0] != 0
-                    && e.last()? & 1 != 0
-                    && (e.len() > 1 || e[0] >= 3))
-                    .then_some(Self::Rs256(n, e))
-            }
-            _ => None,
-        }
-    }
-
-    async fn import(&self) -> Option<(web_sys::SubtleCrypto, web_sys::CryptoKey)> {
-        let (algorithm, jwk) = match self {
-            Self::Es256(x, y) => (
-                json!({"name":"ECDSA","namedCurve":"P-256"}),
-                json!({"kty":"EC","crv":"P-256","x":encode(x),"y":encode(y),"ext":false}),
-            ),
-            Self::Rs256(n, e) => (
-                json!({"name":"RSASSA-PKCS1-v1_5","hash":"SHA-256"}),
-                json!({"kty":"RSA","n":encode(n),"e":encode(e),"ext":false}),
-            ),
-        };
-        let crypto = Reflect::get(&global(), &JsValue::from_str("crypto")).ok()?;
-        if !crypto.is_object() {
-            return None;
-        }
-        let crypto: web_sys::Crypto = crypto.unchecked_into();
-        let subtle = crypto.subtle();
-        let algorithm: Object = JSON::parse(&algorithm.to_string()).ok()?.dyn_into().ok()?;
-        let jwk: Object = JSON::parse(&jwk.to_string()).ok()?.dyn_into().ok()?;
-        let usages = Array::of1(&JsValue::from_str("verify"));
-        let promise = subtle.import_key_with_object("jwk", &jwk, &algorithm, false, &usages).ok()?;
-        let key = JsFuture::from(promise).await.ok()?.unchecked_into();
-        Some((subtle, key))
-    }
-
-    async fn verify(&self, raw: &[u8], message: &[u8]) -> bool {
-        let Some((subtle, key)) = self.import().await else { return false };
-        let der;
-        let (algorithm, signature) = match self {
-            Self::Es256(..) => {
-                let Some(decoded) = ecdsa(raw) else { return false };
-                der = decoded;
-                (json!({"name":"ECDSA","hash":"SHA-256"}), der.as_slice())
-            }
-            Self::Rs256(n, _) if n.len() == raw.len() => (json!({"name":"RSASSA-PKCS1-v1_5"}), raw),
-            _ => return false,
-        };
-        let Ok(algorithm) = JSON::parse(&algorithm.to_string()).and_then(|value| value.dyn_into::<Object>()) else {
-            return false;
-        };
-        let Ok(promise) = subtle.verify_with_object_and_js_u8_array_and_js_u8_array(
-            &algorithm,
-            &key,
-            &Uint8Array::from(signature),
-            &Uint8Array::from(message),
-        ) else {
-            return false;
-        };
-        JsFuture::from(promise).await.ok().and_then(|value| value.as_bool()) == Some(true)
+fn cose_key<'a>(value: &Cbor<'a>) -> Option<PublicKey<'a>> {
+    match (value.get(1)?.integer()?, value.get(3)?.integer()?) {
+        (2, -7) if value.get(-1)?.integer()? == 1 => PublicKey::es256(value.get(-2)?.bytes()?, value.get(-3)?.bytes()?),
+        (3, -257) => PublicKey::rs256(value.get(-1)?.bytes()?, value.get(-2)?.bytes()?),
+        _ => None,
     }
 }
 

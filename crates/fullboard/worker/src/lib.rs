@@ -25,6 +25,7 @@ mod origin;
 mod permissions;
 mod presences;
 mod project;
+mod public_keys;
 mod realtime;
 mod records;
 mod runtimes;
