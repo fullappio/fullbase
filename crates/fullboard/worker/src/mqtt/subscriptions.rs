@@ -256,7 +256,14 @@ pub(super) async fn flush(db: &D1Database, ws: &WebSocket, socket: &mut Socket) 
     let mut sent = 0;
     let mut used: Vec<u16> = socket.filters.values().flat_map(|sub| sub.pending.iter().map(|item| item.id)).collect();
     let mut revoked = Vec::new();
-    for (wire, sub) in &mut socket.filters {
+    let names: Vec<_> = socket.filters.keys().cloned().collect();
+    let first = names.partition_point(|wire| wire <= &socket.scan_after);
+    for wire in names[first..].iter().chain(&names[..first]) {
+        if sent >= PAGE {
+            break;
+        }
+        socket.scan_after.clone_from(wire);
+        let sub = socket.filters.get_mut(wire).expect("known subscribed topic");
         let Some(topic) = lookup(db, &identity, wire).await? else {
             revoked.push(wire.clone());
             continue;
@@ -274,7 +281,7 @@ pub(super) async fn flush(db: &D1Database, ws: &WebSocket, socket: &mut Socket) 
             sub.replay_after = 0;
             sub.replay_to = 0;
         }
-        if sub.generation.is_empty() || sent >= PAGE || (sub.qos > 0 && slots == 0) {
+        if sub.generation.is_empty() || (sub.qos > 0 && slots == 0) {
             continue;
         }
         let start = sub.cursor;

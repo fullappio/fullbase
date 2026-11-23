@@ -276,6 +276,14 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Messaging/Adapter/Push/Appwrite.php" => {
             return Some("crates/fullboard/worker/src/messaging/dispatch/mqtt.rs");
         }
+        "bin/mqtt" | "app/mqtt.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
+        "app/init/mqtt/connection.php" => return Some("crates/fullboard/worker/src/mqtt/auth.rs"),
+        "src/Appwrite/Mqtt/Handler.php" | "src/Appwrite/Mqtt/Event/Handler.php" => {
+            return Some("crates/fullboard/worker/src/mqtt/subscriptions.rs");
+        }
+        "packages/mqtt/src/Packet/Specs/V5.php" => {
+            return Some("crates/fullboard/worker/src/mqtt/packet.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
@@ -745,6 +753,9 @@ fn port_state(source: &str) -> &'static str {
         path if port_target(path)
             .is_some_and(|target| target.starts_with("crates/fullboard/worker/src/messaging/dispatch")) =>
         {
+            "partially_implemented"
+        }
+        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/mqtt")) => {
             "partially_implemented"
         }
         path if port_target(path) == Some("crates/fullboard/worker/src/presences.rs") => "partially_implemented",

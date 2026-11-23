@@ -40,6 +40,7 @@ struct Socket {
     maximum_packet: u32,
     receive_maximum: u16,
     next_packet: u16,
+    scan_after: String,
     encrypted_fragment: Option<String>,
     filters: BTreeMap<String, Subscription>,
 }
