@@ -63,6 +63,19 @@ impl Format {
     pub(super) fn before(self, bound: (u32, u32, u32)) -> bool {
         self.0.is_some_and(|version| version < bound)
     }
+
+    pub(super) fn shape(self, output: &mut Value) {
+        if let Some(methods) = output["authMethods"].as_array_mut() {
+            methods.retain(|method| match method["$id"].as_str() {
+                Some("ldap") => !self.before((2, 8, 0)),
+                Some("passkey") => !self.before((2, 4, 0)),
+                _ => true,
+            });
+        }
+        if self.before((2, 3, 0)) && !self.before((1, 7, 0)) {
+            output["devKeys"] = json!([]);
+        }
+    }
 }
 
 impl Project {
@@ -75,16 +88,7 @@ impl Project {
         format: Format,
     ) -> Result<Response> {
         let mut output = self.view(auth)?;
-        if let Some(methods) = output["authMethods"].as_array_mut() {
-            methods.retain(|method| match method["$id"].as_str() {
-                Some("ldap") => !format.before((2, 8, 0)),
-                Some("passkey") => !format.before((2, 4, 0)),
-                _ => true,
-            });
-        }
-        if format.before((2, 3, 0)) && !format.before((1, 7, 0)) {
-            output["devKeys"] = json!([]);
-        }
+        format.shape(&mut output);
         if format.before((1, 9, 5)) {
             let metadata = serde_json::from_str(&self.project_metadata)?;
             legacy_project(output.as_object_mut().expect("project model is an object"), auth, &metadata, format);

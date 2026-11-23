@@ -1,0 +1,387 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "project_directory_requires_console_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/projects",
+      "headers": {
+        "x-appwrite-project": "console"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "legacy_project_directory_rejects_application_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/projects",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_access_forbidden"
+      }
+    },
+    {
+      "id": "legacy_project_directory_has_only_acl_visible_projects",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/projects?queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22values%22%3A%5B%5D%2C%22attribute%22%3A%22name%22%7D",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2
+      }
+    },
+    {
+      "id": "organization_project_directory_has_only_one_organization",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLXN0cmFuZ2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctc3RyYW5nZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-b"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/projects/0/$id": "parity-catalog-blue"
+      }
+    },
+    {
+      "id": "organization_project_directory_rejects_unconfirmed_membership",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLXBlbmRpbmciLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktY2F0YWxvZy1wZW5kaW5nIn0=",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "organization_project_directory_rejects_nonmember",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-b"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "organization_project_directory_preserves_exact_project_roles",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLWRldmVsb3BlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1jYXRhbG9nLWRldmVsb3BlciJ9",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/projects/0/$id": "parity-catalog-red"
+      }
+    },
+    {
+      "id": "organization_project_directory_prioritizes_cursor_after_order",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects?queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22values%22%3A%5B%5D%2C%22attribute%22%3A%22name%22%7D&queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22values%22%3A%5B%22parity-catalog-amber%22%5D%7D&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/projects/0/$id": "parity-catalog-red"
+      }
+    },
+    {
+      "id": "legacy_project_directory_combines_label_and_search",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/projects?search=Garnet&queries%5B%5D=%7B%22method%22%3A%22contains%22%2C%22values%22%3A%5B%22steady%22%5D%2C%22attribute%22%3A%22labels%22%7D",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/projects/0/$id": "parity-catalog-red"
+      }
+    },
+    {
+      "id": "organization_project_directory_select_and_total_false",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22values%22%3A%5B%22Garnet+Workspace%22%5D%2C%22attribute%22%3A%22name%22%7D&queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22%24id%22%2C%22name%22%5D%7D&total=false",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/projects/0/name": "Garnet Workspace"
+      }
+    },
+    {
+      "id": "organization_project_detail_visible_to_scoped_member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-catalog-red",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLWRldmVsb3BlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1jYXRhbG9nLWRldmVsb3BlciJ9",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-catalog-red"
+      }
+    },
+    {
+      "id": "organization_project_detail_does_not_cross_org",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-catalog-blue",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "organization_project_create_requires_team_role",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLWRldmVsb3BlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1jYXRhbG9nLWRldmVsb3BlciJ9",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "projectId": "parity-catalog-created",
+        "name": "Created"
+      }
+    },
+    {
+      "id": "organization_project_creation_sets_owner_and_defaults",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "parity-catalog-created",
+        "/teamId": "parity-catalog-org-a",
+        "/status": "active",
+        "/region": "default"
+      },
+      "json_body": {
+        "projectId": "parity-catalog-created",
+        "name": "Created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "organization_project_creation_refuses_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "project_already_exists"
+      },
+      "json_body": {
+        "projectId": "parity-catalog-created",
+        "name": "Unavailable"
+      }
+    },
+    {
+      "id": "legacy_project_creation_sets_team",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/projects",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "parity-catalog-legacy-created",
+        "/teamId": "parity-catalog-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-catalog-legacy-created",
+        "name": "Legacy",
+        "teamId": "parity-catalog-org-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "legacy_project_rename_keeps_same_identity",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/Update.php:26:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-catalog-legacy-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-catalog-legacy-created",
+        "/name": "Legacy Renamed"
+      },
+      "json_body": {
+        "name": "Legacy Renamed",
+        "description": "Description"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "organization_project_rename_updates_the_search_index",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/organization/projects/parity-catalog-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-catalog-created",
+        "/name": "Catalog Quartz",
+        "/teamId": "parity-catalog-org-a"
+      },
+      "json_body": {
+        "name": "Catalog Quartz"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "organization_project_rename_is_searchable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php:42:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects?search=Quartz",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/projects/0/$id": "parity-catalog-created"
+      },
+      "normalize_json_pointers": [
+        "/projects/0/$createdAt",
+        "/projects/0/$updatedAt",
+        "/projects/0/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "organization_project_delete_rejects_other_org",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/organization/projects/parity-catalog-blue",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "organization_project_delete_removes_owned_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/organization/projects/parity-catalog-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "organization_project_deleted_project_is_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-catalog-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-organization": "parity-catalog-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    }
+  ]
+}

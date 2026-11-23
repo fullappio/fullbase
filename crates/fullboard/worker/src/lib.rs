@@ -96,6 +96,9 @@ async fn dispatch(request: &mut Request, env: &Env) -> Result<Response> {
 
 async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     let path = request.path();
+    if let Some(route) = project::directory::Route::lookup(&request.method(), &path) {
+        return route.respond(request, env).await;
+    }
     if let Some(route) = project::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }

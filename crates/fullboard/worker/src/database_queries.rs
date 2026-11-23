@@ -19,6 +19,7 @@ pub enum Catalog<'a> {
     Users,
     Identities,
     Passkeys,
+    Projects,
     ProjectKeys,
     ProjectPlatforms,
     ProxyRules,
@@ -63,7 +64,9 @@ impl Field {
             (Attributes, "$id" | "$sequence") | (Indexes, "$sequence") => return Err(QueryError::Unsupported),
             (Indexes, "$id") => ("json_extract(response, '$.\"$id\"')", Text),
             (_, "$id") => ("cursor_key", Text),
+            (Projects, "$createdAt") => ("project_created_at", Text),
             (_, "$createdAt") => ("json_extract(response, '$.\"$createdAt\"')", Text),
+            (Projects, "$updatedAt") => ("project_updated_at", Text),
             (_, "$updatedAt") => ("json_extract(response, '$.\"$updatedAt\"')", Text),
             (_, "$sequence") => ("sequence", Integer),
             (Databases | Collections | Tables | Buckets | Files, "name") => ("json_extract(response, '$.name')", Text),
@@ -92,6 +95,10 @@ impl Field {
             (Users, "impersonator") => ("coalesce(json_extract(response, '$.impersonator'), 0)", Boolean),
             (Users, "accessedAt") => ("nullif(json_extract(response, '$.accessedAt'), '')", Text),
             (Users, "labels") => ("json_extract(response, '$.labels')", TextArray),
+            (Projects, "name") => ("project_name", Text),
+            (Projects, "teamId") => ("team_id", Text),
+            (Projects, "labels") => ("project_labels", TextArray),
+            (Projects, "accessedAt") => ("accessed_at", Text),
             (Identities, "userId") => ("identity_owner", Text),
             (Identities, "provider") => ("identity_provider", Text),
             (Identities, "providerUid") => ("identity_uid", Text),
@@ -346,6 +353,7 @@ impl<'a> QueryPlan<'a> {
                     if !matches!(
                         catalog,
                         Catalog::Users
+                            | Catalog::Projects
                             | Catalog::Teams
                             | Catalog::Memberships
                             | Catalog::ProxyRules
@@ -402,6 +410,18 @@ impl<'a> QueryPlan<'a> {
                             }
                         }
                         "select" => match catalog {
+                            Catalog::Projects => {
+                                if wire.values.is_empty() {
+                                    return Err(QueryError::Invalid);
+                                }
+                                for value in &wire.values {
+                                    let name = value
+                                        .as_str()
+                                        .filter(|name| !name.is_empty() && !name.contains('.') && name.len() <= 128)
+                                        .ok_or(QueryError::Invalid)?;
+                                    query.selections.push(name.to_owned());
+                                }
+                            }
                             Catalog::ComputeDeployments => {
                                 if wire.values.is_empty() {
                                     return Err(QueryError::Invalid);
@@ -566,7 +586,7 @@ impl<'a> QueryPlan<'a> {
             if matches!(self.catalog, Catalog::Identities) {
                 return Err(QueryError::Invalid);
             }
-            if matches!(self.catalog, Catalog::Users | Catalog::Teams | Catalog::Memberships)
+            if matches!(self.catalog, Catalog::Users | Catalog::Teams | Catalog::Memberships | Catalog::Projects)
                 && matches!(query.method.as_str(), "search" | "notSearch")
             {
                 let [Value::String(terms)] = query.values.as_slice() else {
@@ -660,6 +680,7 @@ impl<'a> QueryPlan<'a> {
         let (record, table) = match self.catalog {
             Catalog::Users => ("user_rowid", "platform_users_search"),
             Catalog::Teams => ("team_rowid", "platform_teams_search"),
+            Catalog::Projects => ("project_rowid", "platform_projects_search"),
             Catalog::Memberships => ("membership_rowid", "platform_memberships_search"),
             Catalog::ProxyRules => ("sequence", "platform_proxy_rules_search"),
             Catalog::ComputeResources(_) => ("resource_rowid", "platform_compute_search"),

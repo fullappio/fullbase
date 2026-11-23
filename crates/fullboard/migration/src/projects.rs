@@ -358,6 +358,7 @@ fn project_metadata(mut raw: Map<String, Value>, apis: &BTreeMap<String, bool>) 
         "$createdAt",
         "$updatedAt",
         "teamId",
+        "teamInternalId",
         "region",
         "pingCount",
         "pingedAt",

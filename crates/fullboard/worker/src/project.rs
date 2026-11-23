@@ -1,5 +1,6 @@
 mod compute;
 mod controls;
+pub(crate) mod directory;
 pub(crate) mod function_executions;
 pub(crate) mod keys;
 mod metadata;
@@ -41,12 +42,15 @@ const GRANTED: &str = r#"(EXISTS (
       JOIN platform_projects target ON target.id=?1
       JOIN platform_memberships m ON (m.project_id,m.user_id,m.team_id)=
         (s.project_id,s.user_id,json_extract(target.project_metadata,'$.teamId'))
+      JOIN platform_teams team ON (team.project_id,team.id)=(m.project_id,m.team_id)
       JOIN json_each(m.roles) role
       WHERE s.project_id='console' AND target.id<>'console' AND s.user_id=json_extract(?2,'$.user')
         AND s.id=json_extract(?2,'$.session') AND s.secret_digest=json_extract(?2,'$.digest')
         AND s.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER) AND
         (console.sessions_invalidated_at_ms IS NULL OR s.created_at_ms>console.sessions_invalidated_at_ms)
         AND u.enabled=1 AND u.password_reset_required=0 AND s.factors>=u.minimum_factors AND m.confirmed=1
+        AND (coalesce(json_extract(target.project_metadata,'$.teamInternalId'),'')=''
+             OR CAST(json_extract(target.project_metadata,'$.teamInternalId') AS TEXT)=CAST(team.source_sequence AS TEXT))
         AND role.value IN ('owner','admin','developer','project-'||target.id||'-owner',
                            'project-'||target.id||'-admin','project-'||target.id||'-developer')
         AND (

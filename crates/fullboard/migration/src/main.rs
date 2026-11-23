@@ -251,6 +251,18 @@ fn identity_target(source: &str) -> Option<&'static str> {
 
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
+        "src/Appwrite/Platform/Modules/Projects/Http/Projects/XList.php"
+        | "src/Appwrite/Platform/Modules/Organization/Http/Projects/XList.php"
+        | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php" => {
+            Some("crates/fullboard/worker/src/project/directory.rs")
+        }
+        "src/Appwrite/Platform/Modules/Projects/Http/Projects/Create.php"
+        | "src/Appwrite/Platform/Modules/Projects/Http/Projects/Update.php"
+        | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Create.php"
+        | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Update.php"
+        | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Delete.php" => {
+            Some("crates/fullboard/worker/src/project/directory/write.rs")
+        }
         "bin/schedule-functions"
         | "src/Appwrite/Platform/Tasks/ScheduleFunctions.php"
         | "src/Appwrite/Schedule/Source/Functions.php" => {

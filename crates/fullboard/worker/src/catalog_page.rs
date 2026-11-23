@@ -70,6 +70,18 @@ pub async fn read_bound(
     fixed_args: &[D1Type<'_>],
     entity: &'static str,
 ) -> Result<Page> {
+    read_mapped(request, db, catalog, source, fixed_args, entity, |response| Ok(serde_json::from_str(response)?)).await
+}
+
+pub async fn read_mapped(
+    request: &Request,
+    db: &D1Database,
+    catalog: Catalog<'_>,
+    source: &str,
+    fixed_args: &[D1Type<'_>],
+    entity: &'static str,
+    model: impl Fn(&str) -> Result<Map<String, Value>>,
+) -> Result<Page> {
     let plan = match QueryPlan::parse(request, catalog, fixed_args.len()) {
         Ok(plan) => plan,
         Err(error) => return rejected(error),
@@ -157,7 +169,14 @@ pub async fn read_bound(
     } else {
         (page.all().await?.results::<CatalogRow>()?, 0)
     };
-    let mut documents = rows.into_iter().map(|row| project(row, &plan)).collect::<Result<Vec<_>>>()?;
+    let mut documents = rows
+        .into_iter()
+        .map(|row| {
+            let mut record = model(&row.response)?;
+            plan.project(&mut record);
+            Ok(record)
+        })
+        .collect::<Result<Vec<_>>>()?;
     if before {
         documents.reverse();
     }
