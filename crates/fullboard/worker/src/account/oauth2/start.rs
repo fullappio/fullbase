@@ -16,7 +16,7 @@ use crate::{
     session,
 };
 
-use super::{CALLBACK, SESSION, oauth_provider_ids, redirect, request_origin};
+use super::{CALLBACK, SESSION, oauth_provider_ids, pkce, redirect, request_origin};
 use crate::account::{
     abuse::{Kind, Reservation},
     invalid_parameter, policy, tokens,
@@ -132,6 +132,9 @@ impl<'a> Start<'a> {
         }
         let actor = user.as_ref().map(|user| user.user_id.as_str());
         let nonce = identifiers::mutation_token()?;
+        let pkce = pkce::Provider::get(&provider)
+            .map(|_| pkce::Proof::new(env, &project, actor.unwrap_or_default(), &provider, &nonce))
+            .transpose()?;
         let state = State {
             success: if success.is_empty() { targets.console("/auth/oauth2/success")? } else { success },
             failure: if failure.is_empty() { targets.console("/auth/oauth2/failure")? } else { failure },
@@ -144,21 +147,29 @@ impl<'a> Start<'a> {
         if wire.chars().count() > 2560 {
             return invalid_parameter("state", "Login state params exceed 2560 chars");
         }
-        if provider == "amazon" && super::form_component(&wire).len() > 2560 {
-            return invalid_parameter("state", "Login state params exceed 2560 chars");
-        }
         let scopes = profile.scopes(&scopes);
-        let Some(location) = profile.url(app_id, secret, &callback, &scopes.join(" "), &wire)? else {
+        let Some(location) = profile.url(
+            app_id,
+            secret,
+            &callback,
+            &scopes,
+            &wire,
+            pkce.as_ref().map(|proof| proof.challenge.as_str()),
+        )?
+        else {
             return http::error(400, "user_oauth2_bad_request", "Microsoft tenant is required.");
         };
+        if location.query_pairs().any(|(key, value)| key == "state" && value.chars().count() > 2560) {
+            return invalid_parameter("state", "Login state params exceed 2560 chars");
+        }
         let mut response = redirect(location.as_str())?;
         write_nonce_cookie(&mut response, request, &project, &state.nonce, secure, now + TTL_MS)?;
         limiter.headers(&mut response)?;
         let rows = db
             .prepare(
                 "INSERT INTO platform_oauth2_flows(project_id,provider,nonce,state_digest,user_id,provider_revision,expires_at_ms,
-                                                   callback_uri,scopes)
-                 SELECT id,?2,?3,?4,?5,?6,?7,?10,?11 FROM platform_projects
+                                                   callback_uri,scopes,sealed_verifier)
+                 SELECT id,?2,?3,?4,?5,?6,?7,?10,?11,?12 FROM platform_projects
                  WHERE id=?1 AND coalesce(CAST(json_extract(project_metadata,'$.sourceSequence') AS TEXT),'')=?8
                    AND (SELECT sealed_settings FROM platform_project_oauth2
                         WHERE project_id=?1 AND project_sequence=?8) IS ?9
@@ -176,6 +187,7 @@ impl<'a> Start<'a> {
                 &snapshot.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text),
                 &D1Type::Text(callback.as_str()),
                 &D1Type::Text(&serde_json::to_string(&scopes)?),
+                &pkce.as_ref().map_or(D1Type::Null,|proof| D1Type::Text(&proof.sealed)),
             ])?
             .first::<String>(Some("nonce"))
             .await?;

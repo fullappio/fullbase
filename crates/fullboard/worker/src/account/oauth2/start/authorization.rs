@@ -1,7 +1,7 @@
 use serde_json::Value;
 use worker::{Env, Result, Url};
 
-use super::super::{form_component, microsoft_endpoint};
+use super::super::{form_component, microsoft_endpoint, pkce};
 use crate::oauth2_mock;
 
 const MOCK: &[&str] = &["mock", "mock-unverified", "mock-no-email", "mock-link-only"];
@@ -14,6 +14,9 @@ pub(super) struct Profile {
 
 impl Profile {
     pub(super) fn get(env: &Env, request: &Url, provider: &str) -> Option<Self> {
+        if let Some(profile) = pkce::Provider::get(provider) {
+            return Some(Self { name: profile.id, endpoint: profile.authorization, scopes: profile.scopes });
+        }
         let (name, endpoint, scopes): (_, _, &[_]) = match provider {
             "amazon" => ("amazon", "https://www.amazon.com/ap/oa", &["profile"]),
             "apple" => ("apple", "https://appleid.apple.com/auth/authorize", &["name", "email"]),
@@ -62,8 +65,9 @@ impl Profile {
         app_id: &str,
         secret: &str,
         callback: &Url,
-        scope: &str,
+        scopes: &[&str],
         state: &str,
+        challenge: Option<&str>,
     ) -> Result<Option<Url>> {
         let settings: Value = serde_json::from_str(secret).unwrap_or_default();
         let mut url = if self.name == "microsoft" {
@@ -78,16 +82,29 @@ impl Profile {
             if self.name != "bitbucket" {
                 query.append_pair("redirect_uri", callback.as_str());
             }
-            if self.name != "box" || !scope.is_empty() {
-                query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, scope);
+            if self.name == "etsy" {
+                for (index, scope) in scopes.iter().enumerate() {
+                    query.append_pair(&format!("scope[{index}]"), scope);
+                }
+            } else if self.name != "box" || !scopes.is_empty() {
+                let separator = if self.name == "linear" { "," } else { " " };
+                query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, &scopes.join(separator));
             }
             if self.name == "amazon" {
                 query.append_pair("state", &form_component(state));
+            } else if pkce::encodes_state(self.name) {
+                query.append_pair("state", &pkce::encode_state(state));
             } else {
                 query.append_pair("state", state);
             }
             if !matches!(self.name, "github" | "slack" | "mock") {
                 query.append_pair("response_type", "code");
+            }
+            if let Some(challenge) = challenge {
+                query.append_pair("code_challenge", challenge).append_pair("code_challenge_method", "S256");
+            }
+            if self.name == "railway" {
+                query.append_pair("prompt", "consent");
             }
             if self.name == "apple" {
                 query.append_pair("response_mode", "form_post");

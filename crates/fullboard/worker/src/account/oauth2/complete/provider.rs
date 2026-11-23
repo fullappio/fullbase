@@ -1,4 +1,5 @@
 mod fixed;
+mod pkce_profile;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -7,7 +8,7 @@ use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Data
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
 use super::super::{
-    apple, hosted_gitlab, microsoft_endpoint,
+    apple, hosted_gitlab, microsoft_endpoint, pkce,
     transport::{self, Transport},
 };
 
@@ -20,6 +21,9 @@ pub(super) struct Code<'a> {
     pub scopes: &'a str,
     pub user: &'a str,
     pub transport: &'a Transport,
+    pub verifier: Option<&'a str>,
+    pub device: &'a str,
+    pub wire_state: &'a str,
 }
 
 pub(super) struct Identity {
@@ -48,22 +52,32 @@ impl Code<'_> {
             }
             return Ok(self.mock());
         }
-        let endpoint = match self.provider {
-            "amazon" => "https://api.amazon.com/auth/o2/token",
-            "apple" => "https://appleid.apple.com/auth/token",
-            "bitbucket" => "https://bitbucket.org/site/oauth2/access_token",
-            "box" => "https://account.box.com/api/oauth2/token",
-            "discord" => "https://discordapp.com/api/oauth2/token",
-            "github" => "https://github.com/login/oauth/access_token",
-            "gitlab" => "https://gitlab.com/oauth/token",
-            "google" => "https://oauth2.googleapis.com/token",
-            "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
-            "microsoft" => "https://login.microsoftonline.com/",
-            "reddit" => "https://www.reddit.com/api/v1/access_token",
-            "slack" => "https://slack.com/api/oauth.v2.access",
-            "spotify" => "https://accounts.spotify.com/api/token",
-            "twitch" => "https://id.twitch.tv/oauth2/token",
-            _ => return Ok(Err(Failure::Unsupported)),
+        let pkce_provider = pkce::Provider::get(self.provider);
+        if pkce_provider.is_some() && self.verifier.is_none() {
+            return Ok(Err(Failure::Rejected("Missing OAuth2 code verifier")));
+        }
+        if self.provider == "vk" && (self.device.is_empty() || self.device.contains(':')) {
+            return Ok(Err(Failure::Rejected("Missing or invalid device_id")));
+        }
+        let endpoint = match pkce_provider.as_ref() {
+            Some(provider) => provider.token,
+            None => match self.provider {
+                "amazon" => "https://api.amazon.com/auth/o2/token",
+                "apple" => "https://appleid.apple.com/auth/token",
+                "bitbucket" => "https://bitbucket.org/site/oauth2/access_token",
+                "box" => "https://account.box.com/api/oauth2/token",
+                "discord" => "https://discordapp.com/api/oauth2/token",
+                "github" => "https://github.com/login/oauth/access_token",
+                "gitlab" => "https://gitlab.com/oauth/token",
+                "google" => "https://oauth2.googleapis.com/token",
+                "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
+                "microsoft" => "https://login.microsoftonline.com/",
+                "reddit" => "https://www.reddit.com/api/v1/access_token",
+                "slack" => "https://slack.com/api/oauth.v2.access",
+                "spotify" => "https://accounts.spotify.com/api/token",
+                "twitch" => "https://id.twitch.tv/oauth2/token",
+                _ => return Ok(Err(Failure::Unsupported)),
+            },
         };
         let settings = serde_json::from_str::<Value>(self.secret).unwrap_or_default();
         if self.provider == "gitlab" && !hosted_gitlab(&settings) {
@@ -94,6 +108,7 @@ impl Code<'_> {
             return Ok(Err(Failure::Rejected("Missing provider access token")));
         }
         let claims = match self.provider {
+            _ if pkce_provider.is_some() => pkce_profile::read(self, &token, &access).await,
             "apple" => {
                 let id_token = token["id_token"].as_str().unwrap_or_default();
                 if id_token.len() > 8192 {
@@ -132,31 +147,44 @@ impl Code<'_> {
             .or_else(|| token["expires_in"].as_str()?.parse().ok())
             .unwrap_or_default()
             .min(31_536_000) as u32;
-        Ok(Ok(Identity {
-            claims,
-            access,
-            refresh: token["refresh_token"].as_str().unwrap_or_default().to_owned(),
-            expires_in,
-        }))
+        let refresh = token["refresh_token"].as_str().unwrap_or_default();
+        let refresh = if self.provider == "vk" && !refresh.is_empty() {
+            format!("{}:{refresh}", self.device)
+        } else {
+            refresh.to_owned()
+        };
+        Ok(Ok(Identity { claims, access, refresh, expires_in }))
     }
 
     async fn tokens(&self, endpoint: &str, secret: &str) -> std::result::Result<Value, Failure> {
         let headers = provider_headers()?;
         let mut fields = vec![("code", self.code)];
-        if self.provider != "bitbucket" {
+        if !matches!(self.provider, "bitbucket" | "roblox") {
             fields.push(("redirect_uri", self.callback));
         }
         if !matches!(self.provider, "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
-        if matches!(self.provider, "discord" | "microsoft") {
+        if matches!(self.provider, "appwrite" | "discord" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
-        if matches!(self.provider, "bitbucket" | "reddit" | "spotify") {
+        if matches!(self.provider, "bitbucket" | "railway" | "reddit" | "spotify" | "x") {
             let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
             headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
+            if self.provider == "x" {
+                fields.push(("client_id", self.app_id));
+            }
         } else {
-            fields.extend([("client_id", self.app_id), ("client_secret", secret)]);
+            fields.push(("client_id", self.app_id));
+            if self.provider != "etsy" {
+                fields.push(("client_secret", secret));
+            }
+        }
+        if let Some(verifier) = self.verifier {
+            fields.push(("code_verifier", verifier));
+        }
+        if self.provider == "vk" {
+            fields.extend([("device_id", self.device), ("state", self.wire_state)]);
         }
         if self.provider == "reddit" {
             headers.set("User-Agent", &fixed::reddit_agent(self.app_id)).map_err(|_| unavailable())?;
@@ -177,7 +205,19 @@ impl Code<'_> {
             init.with_body(Some(payload.into()));
         }
         init.with_headers(headers);
-        let mut token = provider_json(self.transport, url.as_str(), init).await?;
+        let bytes = provider_bytes(self.transport, &url, init).await?;
+        let mut token: Value = match serde_json::from_slice(&bytes) {
+            Ok(token) => token,
+            Err(_) if self.provider == "cloudflare" => Value::Object(
+                form_urlencoded::parse(&bytes)
+                    .map(|(key, value)| (key.into_owned(), Value::String(value.into_owned())))
+                    .collect(),
+            ),
+            Err(_) => return Err(unavailable()),
+        };
+        if !token["error"].is_null() {
+            return Err(Failure::Rejected("The provider refused the authorization code"));
+        }
         if self.provider == "slack" {
             token = token["authed_user"].take();
         }
@@ -343,9 +383,13 @@ async fn provider_json(
     init: RequestInit,
 ) -> std::result::Result<Value, Failure> {
     let url = Url::parse(endpoint).map_err(|_| unavailable())?;
-    let bytes = transport.send(&url, init).await.map_err(|error| match error {
+    let bytes = provider_bytes(transport, &url, init).await?;
+    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+}
+
+async fn provider_bytes(transport: &Transport, url: &Url, init: RequestInit) -> std::result::Result<Vec<u8>, Failure> {
+    transport.send(url, init).await.map_err(|error| match error {
         transport::Error::Status(400 | 401) => Failure::Rejected("The provider refused the authorization code"),
         _ => unavailable(),
-    })?;
-    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+    })
 }

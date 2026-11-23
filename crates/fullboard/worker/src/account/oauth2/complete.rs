@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    CALLBACK, SESSION, decode_state, oauth_provider_ids, query_params, redirect, request_origin,
+    CALLBACK, SESSION, decode_state, oauth_provider_ids, pkce, query_params, redirect, request_origin,
     start::{State, Targets, nonces},
     transport::Transport,
     validate_fields,
@@ -40,6 +40,7 @@ struct Flow {
     callback_uri: String,
     scopes: String,
     expires_at_ms: f64,
+    sealed_verifier: Option<String>,
 }
 
 impl<'a> Return<'a> {
@@ -100,7 +101,7 @@ impl<'a> Return<'a> {
         let values = [&project, provider.as_ref(), &state.nonce, &digest].map(D1Type::Text);
         let Some(flow) = db
             .prepare(format!(
-                "SELECT user_id,provider_revision,callback_uri,scopes,expires_at_ms
+                "SELECT user_id,provider_revision,callback_uri,scopes,expires_at_ms,sealed_verifier
                 FROM platform_oauth2_flows WHERE {condition}"
             ))
             .bind_refs(values.iter())?
@@ -164,6 +165,21 @@ impl<'a> Return<'a> {
         if has_code {
             let transport = Transport::for_request(request, env)?;
             let scopes = serde_json::from_str::<Vec<String>>(&flow.scopes)?.join(" ");
+            let verifier = if pkce::Provider::get(&provider).is_some() {
+                let Some(sealed) = flow.sealed_verifier.as_deref() else {
+                    return failure(&targets, &project, &state, 401, "user_oauth2_state_invalid", INVALID_STATE);
+                };
+                Some(pkce::open(
+                    env,
+                    &project,
+                    flow.user_id.as_deref().unwrap_or_default(),
+                    &provider,
+                    &state.nonce,
+                    sealed,
+                )?)
+            } else {
+                None
+            };
             let code = provider::Code {
                 provider: &provider,
                 code: provider_code,
@@ -173,6 +189,9 @@ impl<'a> Return<'a> {
                 scopes: &scopes,
                 user: text(&params, "user"),
                 transport: &transport,
+                verifier: verifier.as_deref(),
+                device: text(&params, "device_id"),
+                wire_state: text(&params, "state"),
             };
             let issued = match code.exchange(request, env, &db).await? {
                 Ok(identity) => identity,
@@ -202,7 +221,7 @@ impl<'a> Return<'a> {
                     return failure(&targets, &project, &state, 424, "user_oauth2_provider_failure", &message);
                 }
             };
-            if provider == "mock-link-only" && caller.is_none() {
+            if matches!(provider.as_ref(), "mock-link-only" | "bird") && caller.is_none() {
                 return failure(
                     &targets,
                     &project,
@@ -314,6 +333,9 @@ fn text<'a>(params: &'a serde_json::Map<String, serde_json::Value>, key: &str) -
 }
 
 fn name(provider: &str) -> &str {
+    if let Some(profile) = pkce::Provider::get(provider) {
+        return profile.name;
+    }
     match provider {
         "amazon" => "Amazon",
         "apple" => "Apple",

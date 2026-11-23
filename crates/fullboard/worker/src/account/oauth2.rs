@@ -10,6 +10,7 @@ use super::{body_bytes, input_named_fields, invalid_parameter};
 pub(super) mod apple;
 pub(super) mod complete;
 pub(super) use complete::provider::profile_photo;
+mod pkce;
 pub(super) mod start;
 pub(super) mod transport;
 pub(crate) use start::prune;
@@ -26,6 +27,9 @@ fn form_component(value: &str) -> String {
 }
 
 fn decode_state<'a>(provider: &str, state: &'a str) -> Cow<'a, str> {
+    if pkce::encodes_state(provider) {
+        return Cow::Owned(pkce::decode_state(state).unwrap_or_default());
+    }
     if provider != "amazon" || state.starts_with('{') {
         return Cow::Borrowed(state);
     }
