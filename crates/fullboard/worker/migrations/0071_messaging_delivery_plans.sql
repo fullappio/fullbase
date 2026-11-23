@@ -5,6 +5,10 @@ CREATE INDEX platform_messaging_messages_project_dispatch
     ON platform_messaging_messages (project_id,dispatch_due_at_ms,id)
     WHERE dispatch_due_at_ms IS NOT NULL;
 
+CREATE INDEX platform_messaging_enabled_providers
+    ON platform_messaging_provider_catalog (project_id,channel,sequence)
+    WHERE enabled=1;
+
 CREATE TABLE platform_messaging_delivery_plans (
     project_id TEXT NOT NULL,
     message_id TEXT NOT NULL,
@@ -15,7 +19,7 @@ CREATE TABLE platform_messaging_delivery_plans (
     appwrite_provider_id TEXT,
     appwrite_provider_sequence INTEGER,
     phase TEXT NOT NULL DEFAULT 'topics'
-        CHECK (phase IN ('topics','users','targets','emails','targetless','ready','failed')),
+        CHECK (phase IN ('topics','users','targets','emails','targetless','classify','wakes','ready','failed')),
     cursor TEXT NOT NULL DEFAULT '',
     revision INTEGER NOT NULL DEFAULT 0,
     touched_at_ms INTEGER NOT NULL,
@@ -40,11 +44,24 @@ CREATE TABLE platform_messaging_delivery_recipients (
     provider TEXT NOT NULL,
     user_id TEXT NOT NULL,
     topic_id TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'full' CHECK (mode IN ('full','wake','suppressed')),
     delivery_key TEXT NOT NULL,
     PRIMARY KEY (project_id,message_id,message_sequence,delivery_key),
     FOREIGN KEY (project_id,message_id,message_sequence)
         REFERENCES platform_messaging_delivery_plans (project_id,message_id,message_sequence) ON DELETE CASCADE
 ) STRICT;
 
-CREATE INDEX platform_messaging_delivery_recipients_by_user
-    ON platform_messaging_delivery_recipients (project_id,message_id,message_sequence,user_id,kind);
+CREATE INDEX platform_messaging_delivery_apns
+    ON platform_messaging_delivery_recipients (project_id,message_id,message_sequence,delivery_key)
+    WHERE kind='target' AND provider='apns';
+
+CREATE TABLE platform_messaging_delivery_mqtt_users (
+    project_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    message_sequence INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    topic_id TEXT NOT NULL,
+    PRIMARY KEY (project_id,message_id,message_sequence,user_id,topic_id),
+    FOREIGN KEY (project_id,message_id,message_sequence)
+        REFERENCES platform_messaging_delivery_plans (project_id,message_id,message_sequence) ON DELETE CASCADE
+) STRICT;

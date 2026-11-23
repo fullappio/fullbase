@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{
     Result,
-    d1::{D1Database, D1Type},
+    d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
 use super::{NOW_MS, STAMP, Wake};
@@ -23,6 +23,8 @@ enum Phase {
     Targets,
     Emails,
     Targetless,
+    Classify,
+    Wakes,
     Ready,
     Failed,
 }
@@ -35,6 +37,8 @@ impl Phase {
             Self::Targets => "targets",
             Self::Emails => "emails",
             Self::Targetless => "targetless",
+            Self::Classify => "classify",
+            Self::Wakes => "wakes",
             Self::Ready => "ready",
             Self::Failed => "failed",
         }
@@ -46,7 +50,9 @@ impl Phase {
             Self::Users => Self::Targets,
             Self::Targets => Self::Emails,
             Self::Emails => Self::Targetless,
-            Self::Targetless => Self::Ready,
+            Self::Targetless => Self::Classify,
+            Self::Classify => Self::Wakes,
+            Self::Wakes => Self::Ready,
             terminal => terminal,
         }
     }
@@ -81,6 +87,7 @@ struct Recipient<'a> {
     provider: &'a str,
     user_id: &'a str,
     topic_id: &'a str,
+    mode: &'static str,
     key: String,
 }
 
@@ -94,6 +101,7 @@ impl Row {
             _ => ("target", self.identifier.clone(), source.as_str(), self.provider_id.as_str()),
         };
         // JSON tuple encoding prevents collisions regardless of destination syntax.
+        let mode = if matches!(phase, Phase::Wakes) { "wake" } else { "full" };
         let key = serde_json::to_string(&(kind, scope, purpose, &destination))?;
         Ok(Recipient {
             kind,
@@ -104,6 +112,7 @@ impl Row {
             provider: &self.provider,
             user_id: &self.user_id,
             topic_id: &self.topic_id,
+            mode,
             key,
         })
     }
@@ -124,7 +133,10 @@ pub(super) async fn advance(db: &D1Database, wake: &Wake) -> Result<bool> {
     };
 
     if plan.default_provider_id.is_none() {
-        return commit(db, wake, &plan, &[], Phase::Failed, "", "No enabled provider found.").await;
+        return commit(db, wake, &plan, Vec::new(), Phase::Failed, "", "No enabled provider found.").await;
+    }
+    if matches!(plan.phase, Phase::Classify) {
+        return classify(db, wake, &plan).await;
     }
     let rows = page(db, wake, &plan).await?;
     let recipients = rows.iter().map(|row| row.recipient(plan.phase)).collect::<Result<Vec<_>>>()?;
@@ -133,7 +145,8 @@ pub(super) async fn advance(db: &D1Database, wake: &Wake) -> Result<bool> {
     } else {
         (plan.phase.next(), "")
     };
-    commit(db, wake, &plan, &recipients, next, cursor, "No valid recipients found.").await
+    let statements = stage(db, wake, &plan, &recipients)?;
+    commit(db, wake, &plan, statements, next, cursor, "No valid recipients found.").await
 }
 
 async fn page(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<Vec<Row>> {
@@ -175,6 +188,16 @@ async fn page(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<Vec<Row>> {
                   AND coalesce(json_extract(t.response,'$.expired'),0)=0
             )"
         .into(),
+        Phase::Wakes => target_source(
+            "t.user_id || ':' || t.id",
+            "''",
+            "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
+            "j.provider_type='push' AND coalesce(p.provider,j.default_provider)='apns' AND EXISTS (
+                SELECT 1 FROM platform_messaging_delivery_mqtt_users reached
+                WHERE (reached.project_id,reached.message_id,reached.message_sequence,reached.user_id,reached.topic_id)
+                    =(j.project_id,j.message_id,j.message_sequence,t.user_id,'')
+            )",
+        ),
         _ => unreachable!("only a planning phase can supply a page"),
     };
     let sql = format!(
@@ -208,39 +231,111 @@ fn target_source(cursor: &str, topic: &str, joins: &str, filter: &str) -> String
     )
 }
 
+fn stage(db: &D1Database, wake: &Wake, plan: &Plan, recipients: &[Recipient<'_>]) -> Result<Vec<D1PreparedStatement>> {
+    if recipients.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = wake.args();
+    let revision = D1Type::Text(&plan.revision);
+    let body = serde_json::to_string(recipients)?;
+    let data = D1Type::Text(&body);
+    let insert = db
+        .prepare(format!(
+            "INSERT INTO platform_messaging_delivery_recipients
+             (project_id,message_id,message_sequence,kind,source,destination,provider_id,provider_sequence,
+              provider,user_id,topic_id,mode,delivery_key)
+         SELECT ?1,?2,CAST(?3 AS INTEGER),json_extract(r.value,'$.kind'),json_extract(r.value,'$.source'),
+             json_extract(r.value,'$.destination'),json_extract(r.value,'$.provider_id'),
+             CAST(json_extract(r.value,'$.provider_sequence') AS INTEGER),json_extract(r.value,'$.provider'),
+             json_extract(r.value,'$.user_id'),json_extract(r.value,'$.topic_id'),json_extract(r.value,'$.mode'),
+             json_extract(r.value,'$.key')
+         FROM json_each(?5) r WHERE ({CURRENT})
+         ON CONFLICT(project_id,message_id,message_sequence,delivery_key) DO NOTHING"
+        ))
+        .bind_refs(args.iter().chain([&revision, &data]))?;
+    let mut statements = vec![insert];
+    if recipients.iter().any(|recipient| recipient.kind.starts_with("mqtt-")) {
+        let reach = db
+            .prepare(format!(
+                "INSERT INTO platform_messaging_delivery_mqtt_users
+                (project_id,message_id,message_sequence,user_id,topic_id)
+             SELECT ?1,?2,CAST(?3 AS INTEGER),json_extract(r.value,'$.user_id'),json_extract(r.value,'$.topic_id')
+             FROM json_each(?5) r
+             WHERE ({CURRENT}) AND json_extract(r.value,'$.kind') IN ('mqtt-user','mqtt-topic')
+             ON CONFLICT(project_id,message_id,message_sequence,user_id,topic_id) DO NOTHING"
+            ))
+            .bind_refs(args.iter().chain([&revision, &data]))?;
+        statements.push(reach);
+    }
+    Ok(statements)
+}
+
+async fn classify(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<bool> {
+    #[derive(Deserialize, Serialize)]
+    struct Classification {
+        key: String,
+        mode: String,
+    }
+
+    let args = wake.args();
+    let revision = D1Type::Text(&plan.revision);
+    let classification = db
+        .prepare(format!(
+            "SELECT r.delivery_key AS key, CASE
+            WHEN EXISTS (
+                SELECT 1 FROM platform_messaging_delivery_mqtt_users reached
+                WHERE (reached.project_id,reached.message_id,reached.message_sequence,reached.user_id,reached.topic_id)
+                    =(r.project_id,r.message_id,r.message_sequence,r.user_id,'')
+            ) THEN 'suppressed'
+            WHEN r.topic_id<>'' AND EXISTS (
+                SELECT 1 FROM platform_messaging_delivery_mqtt_users reached
+                WHERE (reached.project_id,reached.message_id,reached.message_sequence,reached.user_id)
+                    =(r.project_id,r.message_id,r.message_sequence,r.user_id)
+            ) THEN 'wake' ELSE 'full' END AS mode
+         FROM platform_messaging_delivery_recipients r
+         WHERE {INSTANCE} AND ({CURRENT}) AND r.kind='target' AND r.provider='apns' AND r.delivery_key>?5
+         ORDER BY r.delivery_key LIMIT {PAGE}"
+        ))
+        .bind_refs(args.iter().chain([&revision, &D1Type::Text(&plan.cursor)]))?
+        .all()
+        .await?
+        .results::<Classification>()?;
+    let mut statements = Vec::new();
+    if classification.iter().any(|row| row.mode != "full") {
+        let changes = serde_json::to_string(&classification)?;
+        let update = db
+            .prepare(format!(
+                "UPDATE platform_messaging_delivery_recipients AS r SET mode=json_extract(change.value,'$.mode')
+             FROM json_each(?5) change
+             WHERE (r.project_id,r.message_id,r.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+               AND r.delivery_key=json_extract(change.value,'$.key') AND ({CURRENT})"
+            ))
+            .bind_refs(args.iter().chain([&revision, &D1Type::Text(&changes)]))?;
+        statements.push(update);
+    }
+    let (next, cursor) = if classification.len() == PAGE {
+        (Phase::Classify, classification.last().map_or("", |row| row.key.as_str()))
+    } else {
+        (Phase::Wakes, "")
+    };
+    commit(db, wake, plan, statements, next, cursor, "No valid recipients found.").await
+}
+
 async fn commit(
     db: &D1Database,
     wake: &Wake,
     plan: &Plan,
-    recipients: &[Recipient<'_>],
+    mut statements: Vec<D1PreparedStatement>,
     next: Phase,
     cursor: &str,
     failure: &str,
 ) -> Result<bool> {
     let args = wake.args();
     let revision = D1Type::Text(&plan.revision);
-    let mut statements = Vec::new();
-    if !recipients.is_empty() {
-        let body = serde_json::to_string(recipients)?;
-        let insert = db
-            .prepare(format!(
-                "INSERT INTO platform_messaging_delivery_recipients
-                 (project_id,message_id,message_sequence,kind,source,destination,provider_id,provider_sequence,
-                  provider,user_id,topic_id,delivery_key)
-             SELECT ?1,?2,CAST(?3 AS INTEGER),json_extract(r.value,'$.kind'),json_extract(r.value,'$.source'),
-                 json_extract(r.value,'$.destination'),json_extract(r.value,'$.provider_id'),
-                 CAST(json_extract(r.value,'$.provider_sequence') AS INTEGER),json_extract(r.value,'$.provider'),
-                 json_extract(r.value,'$.user_id'),json_extract(r.value,'$.topic_id'),json_extract(r.value,'$.key')
-             FROM json_each(?5) r WHERE ({CURRENT})
-             ON CONFLICT(project_id,message_id,message_sequence,delivery_key) DO NOTHING"
-            ))
-            .bind_refs(args.iter().chain([&revision, &D1Type::Text(&body)]))?;
-        statements.push(insert);
-    }
     let advance = db
         .prepare(format!(
             "UPDATE platform_messaging_delivery_plans SET phase=CASE WHEN ?5='ready' AND NOT EXISTS (
-                 SELECT 1 FROM platform_messaging_delivery_recipients WHERE {INSTANCE}
+                 SELECT 1 FROM platform_messaging_delivery_recipients WHERE {INSTANCE} AND mode<>'suppressed'
              ) THEN 'failed' ELSE ?5 END,cursor=?6,revision=revision+1,touched_at_ms={NOW_MS}
          WHERE {INSTANCE} AND revision=CAST(?4 AS INTEGER) RETURNING phase"
         ))

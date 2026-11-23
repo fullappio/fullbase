@@ -9,7 +9,9 @@ use worker::{
 use crate::events;
 
 const NOW_MS: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
+const NEXT_CRON_WINDOW_MS: i64 = 65_000;
 const STAMP: &str = "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')";
+const PAGES_PER_WAKE: u8 = 4;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Wake {
@@ -25,17 +27,26 @@ impl Wake {
 }
 
 pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Announcement {
+        #[serde(flatten)]
+        wake: Wake,
+        delay_seconds: u32,
+    }
+
     let db = env.d1("PLATFORM")?;
     let due = format!(
-        "SELECT project_id,id AS message_id,CAST(sequence AS TEXT) AS message_sequence
+        "SELECT project_id,id AS message_id,CAST(sequence AS TEXT) AS message_sequence,
+                max(0,(dispatch_due_at_ms-{NOW_MS}+999)/1000) AS delay_seconds
          FROM platform_messaging_messages
-         WHERE dispatch_due_at_ms<={NOW_MS} AND status IN ('processing','scheduled')
+         WHERE dispatch_due_at_ms<={NOW_MS}+{NEXT_CRON_WINDOW_MS} AND status IN ('processing','scheduled')
          {} ORDER BY dispatch_due_at_ms,project_id,id LIMIT 32",
         if project.is_some() { "AND project_id=?1" } else { "" }
     );
     let due = db.prepare(due);
     let due = if let Some(project) = project { due.bind_refs([&D1Type::Text(project)])? } else { due };
-    let mut wakes = due.all().await?.results::<Wake>()?;
+    let mut wakes: Vec<_> =
+        due.all().await?.results::<Announcement>()?.into_iter().map(|row| (row.wake, row.delay_seconds)).collect();
     if project.is_none() {
         let pending = db
             .prepare(
@@ -46,18 +57,20 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
             .all()
             .await?
             .results::<Wake>()?;
-        wakes.extend(pending);
+        wakes.extend(pending.into_iter().map(|wake| (wake, 0)));
     }
     events::send_message_plans(env, wakes).await
 }
 
 pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &Wake) -> Result<()> {
     claim(db, wake).await?;
-    if recipients::advance(db, wake).await? {
-        // A failed enqueue leaves the committed cursor available to the next Cron.
-        events::send_message_plans(env, vec![wake.clone()]).await?;
+    for _ in 0..PAGES_PER_WAKE {
+        if !recipients::advance(db, wake).await? {
+            return Ok(());
+        }
     }
-    Ok(())
+    // A failed enqueue leaves the committed cursor available to the next Cron.
+    events::send_message_plans(env, vec![(wake.clone(), 0)]).await
 }
 
 async fn claim(db: &D1Database, wake: &Wake) -> Result<()> {

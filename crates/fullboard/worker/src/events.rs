@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{
-    Context, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext, ScheduledEvent, d1::D1Type, event,
+    BatchMessageBuilder, Context, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext,
+    ScheduledEvent, d1::D1Type, event,
 };
 
 use crate::project::function_executions::{
@@ -161,10 +162,14 @@ pub(crate) async fn defer_function_schedule(env: &Env, schedule: ScheduleWake, d
     env.queue("EVENTS")?.send(MessageBuilder::new(wake).delay_seconds(delay).build()).await
 }
 
-pub(crate) async fn send_message_plans(env: &Env, wakes: Vec<MessageWake>) -> Result<()> {
-    let deliveries =
-        wakes.into_iter().map(|wake| Delivery { message_plan: Some(wake), ..Delivery::default() }).collect();
-    publish_deliveries(env, deliveries).await
+pub(crate) async fn send_message_plans(env: &Env, wakes: Vec<(MessageWake, u32)>) -> Result<()> {
+    if wakes.is_empty() {
+        return Ok(());
+    }
+    let deliveries = wakes.into_iter().map(|(wake, delay)| {
+        MessageBuilder::new(Delivery { message_plan: Some(wake), ..Delivery::default() }).delay_seconds(delay).build()
+    });
+    env.queue("EVENTS")?.send_batch(BatchMessageBuilder::new().messages(deliveries).build()).await
 }
 
 async fn publish_pending(env: &Env) -> Result<()> {
