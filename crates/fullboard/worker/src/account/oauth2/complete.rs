@@ -316,6 +316,8 @@ fn name(provider: &str) -> &str {
         "discord" => "Discord",
         "github" => "GitHub",
         "google" => "Google",
+        "linkedin" => "LinkedIn",
+        "microsoft" => "Microsoft",
         "mock" => "Mock",
         "mock-link-only" => "MockLinkOnly",
         "mock-no-email" => "MockNoEmail",

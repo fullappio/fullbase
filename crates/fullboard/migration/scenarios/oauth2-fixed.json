@@ -1,0 +1,67 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_fixed_linkedin_authorization",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/linkedin?project=parity-oauth-fixed&scopes%5B0%5D=fixture",
+      "expected_status": 301,
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.linkedin\\.com/oauth/v2/authorization\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]client_id=synthetic-linkedin-id(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]scope=openid\\+profile\\+email\\+fixture(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]response_type=code(?:&|$)"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-fixed=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_fixed_microsoft_authorization",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/microsoft?project=parity-oauth-fixed&scopes%5B0%5D=fixture",
+      "expected_status": 301,
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://login\\.microsoftonline\\.com/fixture\\.onmicrosoft\\.test/oauth2/v2\\.0/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]client_id=synthetic-microsoft-id(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]scope=offline_access\\+user\\.read\\+fixture(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]response_mode=query(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]prompt=select_account(?:&|$)"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-fixed=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    }
+  ]
+}

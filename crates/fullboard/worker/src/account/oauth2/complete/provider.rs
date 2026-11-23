@@ -3,7 +3,7 @@ use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Data
 
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
-use super::super::{apple, transport};
+use super::super::{apple, microsoft_endpoint, transport};
 
 pub(super) struct Code<'a> {
     pub provider: &'a str,
@@ -46,9 +46,19 @@ impl Code<'_> {
             "discord" => "https://discordapp.com/api/oauth2/token",
             "github" => "https://github.com/login/oauth/access_token",
             "google" => "https://oauth2.googleapis.com/token",
+            "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
+            "microsoft" => "https://login.microsoftonline.com/",
             _ => return Ok(Err(Failure::Unsupported)),
         };
         let settings = serde_json::from_str::<Value>(self.secret).unwrap_or_default();
+        let microsoft = if self.provider == "microsoft" {
+            let Some(url) = microsoft_endpoint(&settings, "token") else {
+                return Ok(Err(Failure::Rejected("Microsoft tenant is required")));
+            };
+            Some(url)
+        } else {
+            None
+        };
         let secret = if self.provider == "apple" {
             let Some(secret) = apple::client_secret(self.app_id, &settings).await else {
                 return Ok(Err(Failure::Rejected("Invalid client secret")));
@@ -57,7 +67,7 @@ impl Code<'_> {
         } else {
             settings["clientSecret"].as_str().unwrap_or(self.secret).to_owned()
         };
-        let token = match self.tokens(endpoint, &secret).await {
+        let token = match self.tokens(microsoft.as_ref().map_or(endpoint, Url::as_str), &secret).await {
             Ok(token) => token,
             Err(error) => return Ok(Err(error)),
         };
@@ -86,6 +96,8 @@ impl Code<'_> {
             "google" => user_info("https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", &access).await,
             "github" => github(&access).await,
             "discord" => discord(&access).await,
+            "linkedin" => linkedin(&access).await,
+            "microsoft" => microsoft_claims(&access).await,
             _ => unreachable!("authorization endpoint checked before exchange"),
         };
         let claims = match claims {
@@ -118,7 +130,7 @@ impl Code<'_> {
         if self.provider != "github" {
             fields.push(("grant_type", "authorization_code"));
         }
-        if self.provider == "discord" {
+        if matches!(self.provider, "discord" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
         let payload = form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
@@ -151,6 +163,27 @@ impl Code<'_> {
             expires_in: tokens.expires_in,
         })
     }
+}
+
+async fn linkedin(access: &str) -> std::result::Result<Value, Failure> {
+    let mut claims = user_info("https://api.linkedin.com/v2/userinfo", "Bearer", access).await?;
+    if let Some(profile) = claims.as_object_mut()
+        && profile.get("name").and_then(Value::as_str).is_none()
+    {
+        let names =
+            ["given_name", "family_name"].map(|key| profile.get(key).and_then(Value::as_str).unwrap_or_default());
+        let name = names.into_iter().filter(|name| !name.is_empty()).collect::<Vec<_>>().join(" ");
+        profile.insert("name".to_owned(), json!(name));
+    }
+    Ok(claims)
+}
+
+async fn microsoft_claims(access: &str) -> std::result::Result<Value, Failure> {
+    let profile = user_info("https://graph.microsoft.com/v1.0/me", "Bearer", access).await?;
+    Ok(json!({
+        "sub":identifier(&profile["id"]), "name":profile["displayName"],
+        "email":profile["userPrincipalName"], "email_verified":false,
+    }))
 }
 
 async fn github(access: &str) -> std::result::Result<Value, Failure> {

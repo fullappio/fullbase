@@ -271,6 +271,8 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Auth/OAuth2/Discord.php"
         | "src/Appwrite/Auth/OAuth2/Github.php"
         | "src/Appwrite/Auth/OAuth2/Google.php"
+        | "src/Appwrite/Auth/OAuth2/Linkedin.php"
+        | "src/Appwrite/Auth/OAuth2/Microsoft.php"
         | "src/Appwrite/Auth/OAuth2/Mock.php"
         | "src/Appwrite/Auth/OAuth2/MockLinkOnly.php"
         | "src/Appwrite/Auth/OAuth2/MockNoEmail.php"

@@ -18,6 +18,17 @@ const CACHE_CONTROL: &str = "no-store, no-cache, must-revalidate, max-age=0";
 const CALLBACK_FIELDS: [(&str, usize); 5] =
     [("code", 2048), ("state", 2560), ("error", 2048), ("error_description", 2048), ("device_id", 256)];
 
+pub(super) fn microsoft_endpoint(settings: &Value, operation: &str) -> Option<Url> {
+    let tenant = settings["tenantID"].as_str().filter(|tenant| {
+        !matches!(*tenant, "" | "." | "..")
+            && tenant.len() <= 256
+            && tenant.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    })?;
+    let mut endpoint = Url::parse("https://login.microsoftonline.com/").expect("Microsoft OAuth2 origin");
+    endpoint.path_segments_mut().ok()?.clear().extend([tenant, "oauth2", "v2.0", operation]);
+    Some(endpoint)
+}
+
 pub(crate) struct Callback<'a> {
     provider: &'a str,
     project: &'a str,

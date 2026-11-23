@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use worker::{Env, Headers, Method, Request, RequestInit, RequestRedirect, Response, Result, Url};
 
 use crate::{
-    account::oauth2::{apple, transport},
+    account::oauth2::{apple, microsoft_endpoint, transport},
     http, identifiers, oauth2_mock,
 };
 
@@ -178,18 +178,7 @@ impl Adapter {
             _ => self.stored_secret.clone(),
         };
         if self.provider == "microsoft" {
-            let tenant = decoded["tenantID"]
-                .as_str()
-                .filter(|tenant| {
-                    !matches!(*tenant, "" | "." | "..")
-                        && tenant.len() <= 256
-                        && tenant.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-                })
-                .ok_or(Rejection::Invalid("Microsoft tenant is required."))?;
-            url.path_segments_mut()
-                .map_err(|_| Rejection::Unsupported)?
-                .clear()
-                .extend([tenant, "oauth2", "v2.0", "token"]);
+            url = microsoft_endpoint(&decoded, "token").ok_or(Rejection::Invalid("Microsoft tenant is required."))?;
         }
         let headers = Headers::new();
         if self.provider == "reddit" {

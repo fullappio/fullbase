@@ -142,7 +142,9 @@ impl<'a> Start<'a> {
             return invalid_parameter("state", "Login state params exceed 2560 chars");
         }
         let scopes = profile.scopes(&scopes);
-        let location = profile.url(app_id, secret, &callback, &scopes.join(" "), &wire)?;
+        let Some(location) = profile.url(app_id, secret, &callback, &scopes.join(" "), &wire)? else {
+            return http::error(400, "user_oauth2_bad_request", "Microsoft tenant is required.");
+        };
         let mut response = redirect(location.as_str())?;
         write_nonce_cookie(&mut response, request, &project, &state.nonce, secure, now + TTL_MS)?;
         limiter.headers(&mut response)?;
