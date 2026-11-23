@@ -118,7 +118,7 @@ impl Adapter {
             "patreon" => ("https://www.patreon.com/api/oauth2/token", Form),
             "paypal" => ("https://api.paypal.com/v1/oauth2/token", Basic),
             "paypalSandbox" => ("https://api.sandbox.paypal.com/v1/oauth2/token", Basic),
-            "podio" => ("https://podio.com/oauth/oauth/token", Form),
+            "podio" => ("https://api.podio.com/oauth/token", Form),
             "railway" => ("https://backboard.railway.com/oauth/token", Basic),
             "reddit" => ("https://www.reddit.com/api/v1/access_token", Basic),
             "resend" => ("https://api.resend.com/oauth/token", Form),

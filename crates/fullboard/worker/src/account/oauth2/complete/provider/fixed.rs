@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use worker::{Method, RequestInit, Url};
 
-use crate::account::oauth2::html_entities;
+use crate::account::oauth2::{form_component, html_entities};
 
 use super::{Failure, Transport, identifier, provider_headers, provider_json, unavailable, user_info, user_info_with};
 
@@ -9,16 +9,14 @@ pub(super) async fn profile(
     transport: &Transport,
     provider: &str,
     client: &str,
+    secret: &str,
     access: &str,
 ) -> Result<Value, Failure> {
     match provider {
         "amazon" => {
-            let mut url = Url::parse("https://api.amazon.com/user/profile").expect("static Amazon profile endpoint");
-            url.query_pairs_mut().append_pair("access_token", access);
-            let mut init = RequestInit::new();
-            init.with_method(Method::Get).with_headers(provider_headers()?);
-            let profile = provider_json(transport, url.as_str(), init).await?;
-            Ok(claims(&profile["user_id"], &profile["name"], &profile["email"], &Value::Null))
+            let user =
+                query_profile(transport, "https://api.amazon.com/user/profile", &[("access_token", access)]).await?;
+            Ok(claims(&user["user_id"], &user["name"], &user["email"], &Value::Null))
         }
         "atlassian" => {
             let user = user_info(transport, "https://api.atlassian.com/me", "Bearer", access).await?;
@@ -71,11 +69,12 @@ pub(super) async fn profile(
             Ok(claims(&profile["id"], &profile["name"], &profile["login"], &profile["avatar_url"]))
         }
         "facebook" => {
-            let mut url = Url::parse("https://graph.facebook.com/v2.8/me").expect("static Facebook profile endpoint");
-            url.query_pairs_mut().append_pair("fields", "email,name,picture").append_pair("access_token", access);
-            let mut init = RequestInit::new();
-            init.with_method(Method::Get).with_headers(provider_headers()?);
-            let user = provider_json(transport, url.as_str(), init).await?;
+            let user = query_profile(
+                transport,
+                "https://graph.facebook.com/v2.8/me",
+                &[("fields", "email,name,picture"), ("access_token", access)],
+            )
+            .await?;
             Ok(claims(&user["id"], &user["name"], &user["email"], &user["picture"]["data"]["url"]))
         }
         "huggingface" => {
@@ -110,6 +109,101 @@ pub(super) async fn profile(
             let name = profile_name(&user, "first_name", "last_name");
             let verified = json!(user["verified"].as_i64() == Some(1));
             Ok(attested(&user["id"], &json!(name), &user["email"], &user["pic_url"], &verified))
+        }
+        "autodesk" => {
+            let user = user_info(
+                transport,
+                "https://developer.api.autodesk.com/userprofile/v1/users/@me",
+                "Bearer",
+                &form_component(access),
+            )
+            .await?;
+            let picture = [
+                "sizeX360", "sizeX240", "sizeX176", "sizeX160", "sizeX120", "sizeX80", "sizeX58", "sizeX50", "sizeX40",
+                "sizeX20",
+            ]
+            .into_iter()
+            .find_map(|size| user["profileImages"][size].as_str());
+            Ok(attested(&user["userId"], &user["userName"], &user["emailId"], &json!(picture), &user["emailVerified"]))
+        }
+        "bitly" => {
+            let user =
+                user_info(transport, "https://api-ssl.bitly.com/v4/user", "Bearer", &form_component(access)).await?;
+            let email = user["emails"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["is_verified"] == true)
+                .and_then(|row| row["email"].as_str());
+            Ok(attested(&user["login"], &user["name"], &json!(email), &Value::Null, &json!(email.is_some())))
+        }
+        "dailymotion" => {
+            let user = user_info(
+                transport,
+                "https://api.dailymotion.com/user/me?fields=email,id,fullname,verified,avatar_720_url",
+                "Bearer",
+                &form_component(access),
+            )
+            .await?;
+            Ok(attested(&user["id"], &user["fullname"], &user["email"], &user["avatar_720_url"], &user["verified"]))
+        }
+        "disqus" => {
+            let envelope = query_profile(
+                transport,
+                "https://disqus.com/api/3.0/users/details.json",
+                &[("access_token", access), ("api_key", client), ("api_secret", secret)],
+            )
+            .await?;
+            let user = &envelope["response"];
+            Ok(claims(&user["id"], &user["name"], &user["email"], &user["avatar"]["permalink"]))
+        }
+        "netlify" => {
+            let user =
+                user_info(transport, "https://api.netlify.com/api/v1/user", "Bearer", &form_component(access)).await?;
+            Ok(claims(&user["id"], &user["full_name"], &user["email"], &user["avatar_url"]))
+        }
+        "podio" => {
+            let token = form_component(access);
+            let user = user_info(transport, "https://api.podio.com/user", "Bearer", &token).await?;
+            let profile = user_info(transport, "https://api.podio.com/user/profile", "Bearer", &token).await?;
+            let main = &user["mail"];
+            let verified = main.as_str().is_some_and(|email| {
+                !email.is_empty()
+                    && user["mails"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|row| row["mail"] == email)
+                        .is_some_and(|row| row["verified"] == true)
+            });
+            Ok(attested(&user["user_id"], &profile["name"], main, &Value::Null, &json!(verified)))
+        }
+        "webflow" => {
+            let user = user_info(transport, "https://api.webflow.com/v2/token/authorized_by", "Bearer", access).await?;
+            let name = profile_name(&user, "firstName", "lastName");
+            Ok(claims(&user["id"], &json!(name.trim()), &user["email"], &Value::Null))
+        }
+        "yahoo" => {
+            let user = user_info(
+                transport,
+                "https://api.login.yahoo.com/openid/v1/userinfo",
+                "Bearer",
+                &form_component(access),
+            )
+            .await?;
+            Ok(attested(&user["sub"], &user["name"], &user["email"], &user["picture"], &user["email_verified"]))
+        }
+        "yandex" => {
+            let user = query_profile(
+                transport,
+                "https://login.yandex.ru/info",
+                &[("format", "json"), ("oauth_token", access)],
+            )
+            .await?;
+            let id = user["default_avatar_id"].as_str().unwrap_or_default();
+            let picture = (user["is_avatar_empty"] != true && !id.is_empty())
+                .then(|| format!("https://avatars.yandex.net/get-yapic/{id}/islands-200"));
+            Ok(claims(&user["id"], &user["display_name"], &user["default_email"], &json!(picture)))
         }
         "gitlab" => gitlab(transport, access).await,
         "reddit" => {
@@ -151,6 +245,14 @@ pub(super) async fn profile(
         }
         _ => Err(Failure::Unsupported),
     }
+}
+
+async fn query_profile(transport: &Transport, endpoint: &str, fields: &[(&str, &str)]) -> Result<Value, Failure> {
+    let mut url = Url::parse(endpoint).map_err(|_| unavailable())?;
+    url.query_pairs_mut().extend_pairs(fields.iter().copied());
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(provider_headers()?);
+    provider_json(transport, url.as_str(), init).await
 }
 
 fn profile_name(user: &Value, first: &str, last: &str) -> String {

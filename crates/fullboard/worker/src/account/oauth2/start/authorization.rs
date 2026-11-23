@@ -44,6 +44,17 @@ impl Profile {
             "strava" => ("strava", "https://www.strava.com/oauth/authorize", &["read"]),
             "wordpress" => ("wordpress", "https://public-api.wordpress.com/oauth2/authorize", &["auth"]),
             "zoom" => ("zoom", "https://zoom.us/oauth/authorize", &["user_info:read"]),
+            "autodesk" => {
+                ("autodesk", "https://developer.api.autodesk.com/authentication/v2/authorize", &["user-profile:read"])
+            }
+            "bitly" => ("bitly", "https://bitly.com/oauth/authorize", &[]),
+            "dailymotion" => ("dailymotion", "https://www.dailymotion.com/oauth/authorize", &["userinfo", "email"]),
+            "disqus" => ("disqus", "https://disqus.com/api/oauth/2.0/authorize/", &["read", "email"]),
+            "netlify" => ("netlify", "https://app.netlify.com/authorize", &[]),
+            "podio" => ("podio", "https://podio.com/oauth/authorize", &[]),
+            "webflow" => ("webflow", "https://webflow.com/oauth/authorize", &["authorized_user:read"]),
+            "yahoo" => ("yahoo", "https://api.login.yahoo.com/oauth2/request_auth", &["openid", "profile", "email"]),
+            "yandex" => ("yandex", "https://oauth.yandex.com/authorize", &[]),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -90,16 +101,17 @@ impl Profile {
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("client_id", app_id);
-            if self.name != "bitbucket" {
+            if !matches!(self.name, "bitbucket" | "yandex") {
                 query.append_pair("redirect_uri", callback.as_str());
             }
             if matches!(self.name, "etsy" | "wordpress") {
                 for (index, scope) in scopes.iter().enumerate() {
                     query.append_pair(&format!("scope[{index}]"), scope);
                 }
-            } else if !matches!(self.name, "dropbox" | "naver" | "notion") && (self.name != "box" || !scopes.is_empty())
+            } else if !matches!(self.name, "bitly" | "dropbox" | "naver" | "netlify" | "notion" | "podio")
+                && (self.name != "box" || !scopes.is_empty())
             {
-                let separator = if matches!(self.name, "linear" | "strava") { "," } else { " " };
+                let separator = if matches!(self.name, "disqus" | "linear" | "strava") { "," } else { " " };
                 query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, &scopes.join(separator));
             }
             if self.name == "amazon" {
@@ -109,7 +121,7 @@ impl Profile {
             } else {
                 query.append_pair("state", state);
             }
-            if !matches!(self.name, "facebook" | "github" | "slack" | "mock") {
+            if !matches!(self.name, "bitly" | "facebook" | "github" | "mock" | "podio" | "slack") {
                 query.append_pair("response_type", "code");
             }
             if let Some(challenge) = challenge {

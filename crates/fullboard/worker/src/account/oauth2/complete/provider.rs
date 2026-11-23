@@ -80,6 +80,15 @@ impl Code<'_> {
                 "strava" => "https://www.strava.com/oauth/token",
                 "wordpress" => "https://public-api.wordpress.com/oauth2/token",
                 "zoom" => "https://zoom.us/oauth/token",
+                "autodesk" => "https://developer.api.autodesk.com/authentication/v2/token",
+                "bitly" => "https://api-ssl.bitly.com/oauth/access_token",
+                "dailymotion" => "https://api.dailymotion.com/oauth/token",
+                "disqus" => "https://disqus.com/api/oauth/2.0/access_token/",
+                "netlify" => "https://api.netlify.com/oauth/token",
+                "podio" => "https://api.podio.com/oauth/token",
+                "webflow" => "https://api.webflow.com/oauth/access_token",
+                "yahoo" => "https://api.login.yahoo.com/oauth2/get_token",
+                "yandex" => "https://oauth.yandex.com/token",
                 "google" => "https://oauth2.googleapis.com/token",
                 "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
                 "microsoft" => "https://login.microsoftonline.com/",
@@ -144,7 +153,7 @@ impl Code<'_> {
             "discord" => discord(self.transport, &access).await,
             "linkedin" => linkedin(self.transport, &access).await,
             "microsoft" => microsoft_claims(self.transport, &access).await,
-            _ => fixed::profile(self.transport, self.provider, self.app_id, &access).await,
+            _ => fixed::profile(self.transport, self.provider, self.app_id, &secret, &access).await,
         };
         let claims = match claims {
             Ok(value) => value,
@@ -170,18 +179,29 @@ impl Code<'_> {
     async fn tokens(&self, endpoint: &str, secret: &str) -> std::result::Result<Value, Failure> {
         let headers = provider_headers()?;
         let mut fields = vec![("code", self.code)];
-        if !matches!(self.provider, "bitbucket" | "naver" | "roblox" | "strava") {
+        if !matches!(self.provider, "bitbucket" | "naver" | "roblox" | "strava" | "yandex") {
             fields.push(("redirect_uri", self.callback));
         }
-        if !matches!(self.provider, "facebook" | "github" | "slack") {
+        if !matches!(self.provider, "bitly" | "facebook" | "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
-        if matches!(self.provider, "appwrite" | "discord" | "microsoft") {
+        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
         if matches!(
             self.provider,
-            "bitbucket" | "figma" | "huggingface" | "notion" | "railway" | "reddit" | "spotify" | "x" | "zoom"
+            "autodesk"
+                | "bitbucket"
+                | "figma"
+                | "huggingface"
+                | "notion"
+                | "railway"
+                | "reddit"
+                | "spotify"
+                | "x"
+                | "yahoo"
+                | "yandex"
+                | "zoom"
         ) {
             let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
             headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
@@ -200,7 +220,7 @@ impl Code<'_> {
         if self.provider == "vk" {
             fields.extend([("device_id", self.device), ("state", self.wire_state)]);
         }
-        if self.provider == "naver" {
+        if matches!(self.provider, "bitly" | "naver") {
             fields.push(("state", self.wire_state));
         }
         if self.provider == "reddit" {
@@ -225,7 +245,7 @@ impl Code<'_> {
         let bytes = provider_bytes(self.transport, &url, init).await?;
         let mut token: Value = match serde_json::from_slice(&bytes) {
             Ok(token) => token,
-            Err(_) if matches!(self.provider, "cloudflare" | "huggingface") => Value::Object(
+            Err(_) if matches!(self.provider, "bitly" | "cloudflare" | "huggingface") => Value::Object(
                 form_urlencoded::parse(&bytes)
                     .map(|(key, value)| (key.into_owned(), Value::String(value.into_owned())))
                     .collect(),
@@ -338,7 +358,8 @@ pub(in crate::account) async fn profile_photo(
         return None;
     }
     let (profile, photo_key) = match provider {
-        "amazon" | "apple" | "appwrite" | "bird" | "cloudflare" | "microsoft" | "resend" => return Some(String::new()),
+        "amazon" | "apple" | "appwrite" | "bird" | "bitly" | "cloudflare" | "microsoft" | "podio" | "resend"
+        | "webflow" => return Some(String::new()),
         "bitbucket" => {
             let profile = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await.ok()?;
             return photo(&profile["links"]["avatar"]["href"]);
@@ -350,9 +371,15 @@ pub(in crate::account) async fn profile_photo(
             "picture",
         ),
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
-        "atlassian" | "box" | "dropbox" | "facebook" | "figma" | "gitlab" | "huggingface" | "naver" | "notion"
-        | "patreon" | "reddit" | "slack" | "spotify" | "strava" | "twitch" | "wordpress" | "zoom" => {
-            (fixed::profile(transport, provider, client, access).await.ok()?, "picture")
+        "disqus" => {
+            let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
+            let secret = settings["clientSecret"].as_str().unwrap_or(secret);
+            (fixed::profile(transport, provider, client, secret, access).await.ok()?, "picture")
+        }
+        "atlassian" | "autodesk" | "box" | "dailymotion" | "dropbox" | "facebook" | "figma" | "gitlab"
+        | "huggingface" | "naver" | "netlify" | "notion" | "patreon" | "reddit" | "slack" | "spotify" | "strava"
+        | "twitch" | "wordpress" | "yahoo" | "yandex" | "zoom" => {
+            (fixed::profile(transport, provider, client, "", access).await.ok()?, "picture")
         }
         _ if pkce::Provider::get(provider).is_some() => {
             let token = json!({"id_token":id_token});

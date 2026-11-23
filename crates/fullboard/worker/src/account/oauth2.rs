@@ -30,6 +30,11 @@ fn decode_state<'a>(provider: &str, state: &'a str) -> Cow<'a, str> {
     if pkce::encodes_state(provider) {
         return Cow::Owned(pkce::decode_state(state).unwrap_or_default());
     }
+    if matches!(provider, "yahoo" | "yandex") && state.contains("&quot;") {
+        if serde_json::from_str::<Value>(state).is_err() {
+            return Cow::Owned(html_entities(state));
+        }
+    }
     if provider != "amazon" || state.starts_with('{') {
         return Cow::Borrowed(state);
     }
