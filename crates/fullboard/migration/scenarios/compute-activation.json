@@ -1,0 +1,247 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_activation_rejects_read_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Deployment/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/functions/shared-job/deployment",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_read"
+      },
+      "expect_json": {},
+      "json_body": {
+        "deploymentId": "candidate-build"
+      }
+    },
+    {
+      "id": "compute_activation_rejects_build_in_progress",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Deployment/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/functions/shared-job/deployment",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/type": "build_not_ready"
+      },
+      "json_body": {
+        "deploymentId": "recent-build"
+      }
+    },
+    {
+      "id": "compute_activation_rejects_other_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Deployment/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/functions/shared-job/deployment",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      },
+      "json_body": {
+        "deploymentId": "foreign-build"
+      }
+    },
+    {
+      "id": "compute_activation_choose_main",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Deployment/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/functions/shared-job/deployment",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "candidate-build",
+        "/deploymentCreatedAt": "2026-01-02T00:00:00.000+00:00"
+      },
+      "json_body": {
+        "deploymentId": "candidate-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_default_domain_follows",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-default",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "candidate-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_main_domain_follows",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-main",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "candidate-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_other_branch_keeps_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-other",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "shared-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_preview_keeps_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-preview",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "shared-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_archive_via_legacy_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Functions/Http/Functions/Deployment/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/functions/shared-job/deployments/archive-build",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "archive-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_default_accepts_non_branch_artifact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-default",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "archive-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_branch_keeps_vcs_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-main",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "candidate-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_second_project_active_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_activation_other_project"
+      },
+      "expect_json": {
+        "/deploymentId": "shared-build"
+      }
+    },
+    {
+      "id": "compute_activation_site_repoints_with_screenshots",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Deployment/Update.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/sites/shared-site/deployment",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "new-site-build",
+        "/deploymentScreenshotLight": "new-light",
+        "/deploymentScreenshotDark": "new-dark"
+      },
+      "json_body": {
+        "deploymentId": "new-site-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_activation_site_domain_follows",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/deploymentId": "new-site-build"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    }
+  ]
+}

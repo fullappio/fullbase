@@ -1,0 +1,2 @@
+{"$id":"parity-compute-a","$sequence":"1901","name":"Compute catalog A","keys":[{"secret":"standard_synthetic_activation_write","scopes":["functions.read","sites.read","functions.write","sites.write","rules.read"]},{"secret":"standard_synthetic_activation_read","scopes":["functions.read"]}]}
+{"$id":"parity-compute-b","$sequence":"1902","name":"Compute catalog B","keys":[{"secret":"standard_synthetic_activation_other_project","scopes":["functions.read"]}]}

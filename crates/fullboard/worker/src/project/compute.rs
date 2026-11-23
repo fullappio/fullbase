@@ -21,11 +21,12 @@ pub(crate) enum Route<'a> {
     List(Kind),
     Get(Kind, &'a str),
     Deployments(Kind, &'a str, Option<&'a str>),
+    Activate(Kind, &'a str, Option<&'a str>),
 }
 
 impl<'a> Route<'a> {
     pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
-        if *method != Method::Get {
+        if !matches!(method, Method::Get | Method::Patch) {
             return None;
         }
         let tail = path.strip_prefix("/v1/")?;
@@ -36,11 +37,18 @@ impl<'a> Route<'a> {
             _ => return None,
         };
         if suffix.is_empty() {
-            return Some(Self::List(kind));
+            return (*method == Method::Get).then_some(Self::List(kind));
         }
         let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
         if id.is_empty() {
             return None;
+        }
+        if *method == Method::Patch {
+            if operation == "deployment" {
+                return Some(Self::Activate(kind, id, None));
+            }
+            let deployment = operation.strip_prefix("deployments/").filter(|id| !id.is_empty() && !id.contains('/'))?;
+            return matches!(kind, Kind::Function).then_some(Self::Activate(kind, id, Some(deployment)));
         }
         if operation.is_empty() {
             if matches!(id, "templates" | "specifications")
@@ -60,18 +68,22 @@ impl<'a> Route<'a> {
 
     fn kind(self) -> Kind {
         match self {
-            Self::List(kind) | Self::Get(kind, _) | Self::Deployments(kind, _, _) => kind,
+            Self::List(kind) | Self::Get(kind, _) | Self::Deployments(kind, _, _) | Self::Activate(kind, _, _) => kind,
         }
     }
 
     pub fn scope(self) -> Scope {
-        match self.kind() {
-            Kind::Function => Scope::FunctionsRead,
-            Kind::Site => Scope::SitesRead,
+        match self {
+            Self::Activate(Kind::Function, _, _) => Scope::FunctionsWrite,
+            Self::Activate(Kind::Site, _, _) => Scope::SitesWrite,
+            other => match other.kind() {
+                Kind::Function => Scope::FunctionsRead,
+                Kind::Site => Scope::SitesRead,
+            },
         }
     }
 
-    pub(super) async fn respond(self, request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+    pub(super) async fn respond(self, request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
         let Some(project) = grant.read(db).await? else {
             return grant.denied(db).await;
         };
@@ -88,6 +100,12 @@ impl<'a> Route<'a> {
         let kind = self.kind();
         let scopes = grant.scopes()?;
         let base = [grant.project, grant.proof, &scopes, kind.name()];
+        if let Self::Activate(_, resource, alias) = self {
+            let Some(resource) = decode_id(resource) else {
+                return invalid_parameter(parameter, "Value is not a valid identifier");
+            };
+            return activation::respond(request, db, grant, kind, &resource, alias, &scopes).await;
+        }
         if let Self::Deployments(_, parent, deployment) = self {
             let Some(parent) = decode_id(parent) else {
                 return invalid_parameter(parameter, "Value is not a valid identifier");
@@ -207,3 +225,4 @@ fn resource_missing(kind: Kind) -> Result<Response> {
         Kind::Site => http::error(404, "site_not_found", "Site with the requested ID could not be found."),
     }
 }
+mod activation;
