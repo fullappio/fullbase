@@ -124,8 +124,7 @@ impl<'a> Route<'a> {
     pub fn supports(&self, method: Method) -> bool {
         match method {
             Method::Get => true,
-            Method::Patch | Method::Delete => true,
-            Method::Put => self.record.is_some(),
+            Method::Patch | Method::Delete | Method::Put => true,
             Method::Post => self.record.is_none() || self.record == Some("query"),
             _ => false,
         }
@@ -177,7 +176,7 @@ impl<'a> Route<'a> {
         if record.is_some() && id.is_none() {
             return invalid_id(record_parameter);
         }
-        let bulk = id.is_none() && matches!(request.method(), Method::Patch | Method::Delete);
+        let bulk = id.is_none() && matches!(request.method(), Method::Patch | Method::Delete | Method::Put);
         if bulk && !privileged {
             return http::error(
                 401,
@@ -221,7 +220,7 @@ impl<'a> Route<'a> {
                 privileged,
                 collection_granted: parent.collection_granted != 0,
             };
-            if bulk {
+            if bulk && request.method() != Method::Put {
                 return target.bulk_mutate(request, env, action).await;
             }
             return target.respond(request, env, id.as_deref()).await;

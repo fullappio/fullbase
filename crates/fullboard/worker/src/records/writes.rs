@@ -149,6 +149,9 @@ impl Target<'_> {
             }
             return unsupported("Transactional writes have not been ported.");
         }
+        if creating && request.method() == Method::Put {
+            return self.bulk_upsert(env, &body).await;
+        }
         let Some(mut data) = object_data(body.get("data")) else {
             return invalid_data();
         };
