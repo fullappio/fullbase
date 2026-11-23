@@ -736,6 +736,78 @@
           "pattern": "^https://accounts\\.zoho\\.com/oauth/v2/auth\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_tradeshift",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/tradeshift?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-tradeshift-client",
+        "scope": "openid offline"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.tradeshift\\.com/tradeshift/auth/login\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_tradeshiftBox",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/tradeshiftBox?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-tradeshiftBox-client",
+        "scope": "openid offline"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api-sandbox\\.tradeshift\\.com/tradeshift/auth/login\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_vipps",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/vipps?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-vipps-client+",
+        "scope": "openid name email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.vipps\\.no/access-management-1\\.0/access/oauth2/auth\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_vippsSandbox",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/vippsSandbox?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-vippsSandbox-client+",
+        "scope": "openid name email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://apitest\\.vipps\\.no/access-management-1\\.0/access/oauth2/auth\\?"
+        }
+      ]
     }
   ]
 }

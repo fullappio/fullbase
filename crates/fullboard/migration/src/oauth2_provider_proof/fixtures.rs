@@ -76,6 +76,25 @@ pub(super) const CASES: &[Case] = &[
     Case { name: "workos", token: "/api.workos.com/user_management/authenticate", wire: Wire::Form, pkce: false },
     Case { name: "yammer", token: "/www.yammer.com/oauth2/access_token", wire: Wire::Form, pkce: false },
     Case { name: "zoho", token: "/accounts.zoho.com/oauth/v2/token", wire: Wire::Form, pkce: false },
+    Case { name: "tradeshift", token: "/api.tradeshift.com/tradeshift/auth/token", wire: Wire::Basic, pkce: false },
+    Case {
+        name: "tradeshiftBox",
+        token: "/api-sandbox.tradeshift.com/tradeshift/auth/token",
+        wire: Wire::Basic,
+        pkce: false,
+    },
+    Case {
+        name: "vipps",
+        token: "/api.vipps.no/access-management-1.0/access/oauth2/token",
+        wire: Wire::Basic,
+        pkce: false,
+    },
+    Case {
+        name: "vippsSandbox",
+        token: "/apitest.vipps.no/access-management-1.0/access/oauth2/token",
+        wire: Wire::Basic,
+        pkce: false,
+    },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -171,12 +190,36 @@ impl Step {
 
 impl Case {
     pub(super) fn renews(&self) -> bool {
-        matches!(self.name, "bitly" | "instagram" | "line" | "podio" | "reddit" | "spotify" | "workos" | "zoho")
+        matches!(
+            self.name,
+            "bitly"
+                | "instagram"
+                | "line"
+                | "podio"
+                | "reddit"
+                | "spotify"
+                | "vipps"
+                | "vippsSandbox"
+                | "workos"
+                | "zoho"
+        )
     }
 
     fn client(&self) -> String {
-        format!("fixture-{}-client", self.name)
+        let marker = if matches!(self.name, "vipps" | "vippsSandbox") { "+" } else { "" };
+        format!("fixture-{}-client{marker}", self.name)
     }
+
+    fn basic_authorization(&self) -> String {
+        let client = self.client();
+        let credentials = if matches!(self.name, "vipps" | "vippsSandbox") {
+            format!("{}%2B:fixture+secret%2B%2A", client.trim_end_matches('+'))
+        } else {
+            format!("{client}:{SECRET}")
+        };
+        format!("Basic {}", STANDARD.encode(credentials))
+    }
+
     pub(super) fn subject(&self) -> String {
         match self.name {
             "etsy" => "42".into(),
@@ -212,7 +255,7 @@ impl Case {
         if matches!(self.name, "instagram" | "reddit" | "resend" | "roblox" | "strava" | "tiktok") {
             String::new()
         } else {
-            format!("{}@oauth-wire.example.test", self.name)
+            format!("{}@oauth-wire.example.test", self.name.to_ascii_lowercase())
         }
     }
 
@@ -235,6 +278,8 @@ impl Case {
                 | "railway"
                 | "salesforce"
                 | "vercel"
+                | "vipps"
+                | "vippsSandbox"
                 | "wordpress"
                 | "workos"
                 | "x"
@@ -257,6 +302,8 @@ impl Case {
                 | "roblox"
                 | "strava"
                 | "stripe"
+                | "tradeshift"
+                | "tradeshiftBox"
                 | "workos"
                 | "yammer"
                 | "yandex"
@@ -309,10 +356,7 @@ impl Case {
         step.challenge = challenge;
         step.form_response = matches!(self.name, "bitly" | "cloudflare" | "huggingface");
         match self.wire {
-            Wire::Basic => {
-                let value = STANDARD.encode(format!("{client}:{SECRET}"));
-                step.headers.push(("authorization", format!("Basic {value}")));
-            }
+            Wire::Basic => step.headers.push(("authorization", self.basic_authorization())),
             Wire::Bearer => step.headers.push(("authorization", format!("Bearer {SECRET}"))),
             _ => (),
         }
@@ -559,6 +603,10 @@ impl Case {
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        if matches!(self.name, "vipps" | "vippsSandbox") {
+            exchange.headers.push(("authorization", self.basic_authorization()));
+            return vec![exchange];
+        }
         if matches!(self.name, "instagram" | "workos" | "zoho") {
             return special::renewal_steps(self, exchange);
         }

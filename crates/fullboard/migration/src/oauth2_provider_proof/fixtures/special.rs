@@ -90,6 +90,28 @@ pub(super) fn profile_steps(case: &Case, access: &str) -> Option<Vec<Step>> {
             step.query.insert("fields".into(), "open_id,union_id,display_name,avatar_url".into());
             vec![step]
         }
+        "tradeshift" | "tradeshiftBox" => {
+            let path = if case.name == "tradeshiftBox" {
+                "/api-sandbox.tradeshift.com/tradeshift/rest/external/account/info/user"
+            } else {
+                "/api.tradeshift.com/tradeshift/rest/external/account/info/user"
+            };
+            let mut user = Step::bearer(
+                path,
+                access,
+                json!({"Id":id,"Username":email,"FirstName":"Fixture","LastName":case.name}),
+            );
+            user.headers.push(("content-type", "application/json".into()));
+            vec![user]
+        }
+        "vipps" | "vippsSandbox" => {
+            let path = if case.name == "vippsSandbox" {
+                "/apitest.vipps.no/vipps-userinfo-api/userinfo"
+            } else {
+                "/api.vipps.no/vipps-userinfo-api/userinfo"
+            };
+            vec![Step::bearer(path, access, json!({"sub":id,"name":name,"email":email,"email_verified":true}))]
+        }
         "workos" | "zoho" => Vec::new(),
         "yammer" => vec![Step::bearer(
             "/www.yammer.com/api/v1/users/current.json",
