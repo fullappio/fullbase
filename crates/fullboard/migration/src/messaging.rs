@@ -1,3 +1,5 @@
+mod message;
+
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -11,6 +13,8 @@ use crate::{
     projects::{literal, timestamp},
     users::secrets::{decoded_text, seal},
 };
+
+use message::Message;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +30,7 @@ enum Item {
     Topic(Topic),
     Subscriber(Subscriber),
     Provider(Provider),
+    Message(Message),
 }
 
 #[derive(Deserialize)]
@@ -93,6 +98,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut topics = Vec::new();
     let mut subscribers = Vec::new();
     let mut providers = Vec::new();
+    let mut messages = Vec::new();
     let mut ids = BTreeSet::new();
     let mut sequences = BTreeSet::new();
     let mut memberships = BTreeSet::new();
@@ -102,12 +108,12 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             continue;
         }
         let invalid = |reason| format!("messaging record {}: {reason}", index + 1);
-        let record: Record =
-            serde_json::from_str(&line).map_err(|_| invalid("invalid topic or subscriber document"))?;
+        let record: Record = serde_json::from_str(&line).map_err(|_| invalid("invalid messaging document"))?;
         let (kind, document) = match &record.item {
             Item::Topic(topic) => ("topic", &topic.document),
             Item::Subscriber(subscriber) => ("subscriber", &subscriber.document),
             Item::Provider(provider) => ("provider", &provider.document),
+            Item::Message(message) => ("message", &message.document),
         };
         let project = &record.project_id;
         if !identifier(project)
@@ -161,6 +167,9 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             Item::Provider(provider) => {
                 provider.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?
             }
+            Item::Message(message) => {
+                message.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?
+            }
             Item::Subscriber(subscriber) => {
                 if ![&subscriber.topic_id, &subscriber.target_id, &subscriber.user_id].iter().all(|id| identifier(id))
                     || !matches!(subscriber.provider_type.as_str(), "email" | "sms" | "push")
@@ -187,11 +196,12 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let group = match kind {
             "provider" => &mut providers,
             "topic" => &mut topics,
+            "message" => &mut messages,
             _ => &mut subscribers,
         };
         group.push(Prepared { project: record.project_id, sequence, created, id: document.id.clone(), sql });
     }
-    for group in [&mut providers, &mut topics, &mut subscribers] {
+    for group in [&mut providers, &mut topics, &mut subscribers, &mut messages] {
         group.sort_by(|a, b| {
             (&a.project, a.sequence.is_none(), a.sequence, a.created, &a.id).cmp(&(
                 &b.project,
