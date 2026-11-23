@@ -140,6 +140,7 @@ struct AccountToken {
     kind: &'static str,
     proof: String,
     expiry: i64,
+    created_at: i64,
     model: String,
 }
 
@@ -242,11 +243,26 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if let Some(tokens) = &rows.tokens {
             writeln!(output, "DELETE FROM platform_account_tokens WHERE project_id={project} AND user_id={id};")?;
             writeln!(output, "DELETE FROM platform_passkey_tokens WHERE project_id={project} AND user_id={id};")?;
+            writeln!(
+                output,
+                "DELETE FROM platform_oauth2_login_proofs WHERE project_id={project} AND user_id={id}
+                AND provider IS NULL AND consumed_at_ms IS NULL;"
+            )?;
             for token in tokens {
                 let token_id = literal(&token.id);
                 let kind = literal(token.kind);
                 let proof = literal(&token.proof);
                 let expiry = token.expiry;
+                if token.kind == "oauth2" {
+                    let created = token.created_at;
+                    let expiry = expiry.min(created.saturating_add(60_000));
+                    writeln!(
+                        output,
+                        "INSERT INTO platform_oauth2_login_proofs(project_id,user_id,id,proof_digest,created_at_ms,expires_at_ms)
+                         VALUES ({project},{id},{token_id},{proof},{created},{expiry}) ON CONFLICT DO NOTHING;"
+                    )?;
+                    continue;
+                }
                 if token.kind == "passkey" {
                     writeln!(
                         output,
@@ -396,6 +412,7 @@ fn account_tokens(user: &User, email: &str, line: usize) -> Result<Option<Vec<Ac
             Some(2) => "verification",
             Some(3) => "recovery",
             Some(5) => "magicUrl",
+            Some(7) => "oauth2",
             Some(8) => "generic",
             Some(9) => "loginOtp",
             Some(10) => "verificationOtp",
@@ -407,7 +424,7 @@ fn account_tokens(user: &User, email: &str, line: usize) -> Result<Option<Vec<Ac
         let id = string_field(row, "$id", line)?;
         let owner = string_field(row, "userId", line)?;
         let destination = string_field(row, "destination", line)?;
-        let valid_destination = if matches!(kind, "generic" | "passkey") {
+        let valid_destination = if matches!(kind, "generic" | "passkey" | "oauth2") {
             destination.is_empty()
         } else {
             !email.is_empty() && (destination.is_empty() || destination.eq_ignore_ascii_case(email))
@@ -424,13 +441,20 @@ fn account_tokens(user: &User, email: &str, line: usize) -> Result<Option<Vec<Ac
         let expire = string_field(row, "expire", line)?;
         let stamp = string_field(row, "$createdAt", line)?;
         let expiry = timestamp(expire).map_err(|_| problem("invalid expiration date"))?;
-        timestamp(stamp).map_err(|_| problem("invalid creation date"))?;
+        let created_at = timestamp(stamp).map_err(|_| problem("invalid creation date"))?;
         let phrase = string_field(row, "phrase", line)?;
         let model = serde_json::json!({
             "$id":id, "$createdAt":stamp, "userId":user.id, "secret":"", "expire":expire, "phrase":phrase
         })
         .to_string();
-        tokens.push(AccountToken { id: id.to_owned(), kind, proof: digest.to_ascii_lowercase(), expiry, model });
+        tokens.push(AccountToken {
+            id: id.to_owned(),
+            kind,
+            proof: digest.to_ascii_lowercase(),
+            expiry,
+            created_at,
+            model,
+        });
     }
     Ok(Some(tokens))
 }

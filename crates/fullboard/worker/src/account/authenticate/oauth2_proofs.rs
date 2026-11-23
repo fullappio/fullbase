@@ -116,10 +116,12 @@ pub(super) async fn redeem(
             "SELECT t.id,i.id AS identity_id,i.provider_uid,i.response AS identity_response,i.credentials,u.account_profile
              FROM platform_oauth2_login_proofs t
              JOIN platform_users u ON (u.project_id,u.id)=(t.project_id,t.user_id)
-             JOIN platform_identities i ON (i.project_id,i.user_id,i.provider,i.provider_uid)=
-                (t.project_id,t.user_id,t.provider,t.provider_uid)
-             WHERE t.project_id=?1 AND t.user_id=?2 AND t.proof_digest=?3 AND t.provider=?4
-               AND t.expires_at_ms>{CLOCK_MS} AND u.enabled=1 AND u.password_reset_required=0"
+             JOIN platform_identities i ON (i.project_id,i.user_id,i.provider)=(t.project_id,t.user_id,?4)
+             WHERE t.project_id=?1 AND t.user_id=?2 AND t.proof_digest=?3
+               AND (t.provider IS NULL OR (t.provider,t.provider_uid)=(i.provider,i.provider_uid))
+               AND t.consumed_at_ms IS NULL AND t.expires_at_ms>{CLOCK_MS}
+               AND u.enabled=1 AND u.password_reset_required=0
+             ORDER BY coalesce(i.source_sequence,i.rowid),i.id LIMIT 1"
         ))
         .bind_refs([grant.project.as_str(), user, &digest, &secret.provider].map(D1Type::Text).iter())?
         .first::<Stored>(None)
@@ -157,29 +159,45 @@ pub(super) async fn redeem(
         &json!({"providerAccessToken":access,"providerRefreshToken":refresh}).to_string(),
     )?;
     let device = devices::login_guard(15);
-    let update = db.prepare(format!(
+    let update = db
+        .prepare(format!(
         "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors,response,
               native_session,device_id,provider_credentials)
          SELECT p.id,u.id,?6,?7,?4,?8,2,?9,1,?15,?10
          FROM platform_projects p JOIN platform_users u ON u.project_id=p.id
          JOIN platform_oauth2_login_proofs t ON (t.project_id,t.user_id)=(u.project_id,u.id)
-         JOIN platform_identities i ON (i.project_id,i.user_id,i.provider,i.provider_uid)=(t.project_id,t.user_id,t.provider,t.provider_uid)
+         JOIN platform_identities i ON (i.project_id,i.user_id,i.provider)=(t.project_id,t.user_id,?18)
          WHERE {OPEN_PROJECT} AND {device} AND u.id=?5 AND u.enabled=1 AND u.password_reset_required=0
            AND (p.sessions_invalidated_at_ms IS NULL OR p.sessions_invalidated_at_ms<t.created_at_ms)
-           AND t.id=?11 AND t.proof_digest=?12 AND t.expires_at_ms>{CLOCK_MS}
+           AND t.id=?11 AND t.proof_digest=?12 AND t.consumed_at_ms IS NULL AND t.expires_at_ms>{CLOCK_MS}
+           AND (t.provider IS NULL OR (t.provider,t.provider_uid)=(i.provider,i.provider_uid))
            AND i.id=?13 AND i.credentials IS ?14 AND i.response=?17
          RETURNING id",
-    )).bind_refs(grant.bindings().iter().chain([
-        &D1Type::Text(user), &D1Type::Text(&session.id), &D1Type::Text(&session.digest),
-        &D1Type::Real(session.expiry as f64), &D1Type::Text(&session.model.to_string()), &D1Type::Text(&sealed),
-        &D1Type::Text(&record.id), &D1Type::Text(&digest), &D1Type::Text(&record.identity_id),
-        &record.credentials.as_deref().map_or(D1Type::Null,D1Type::Text),
-    ]).chain(devices::login_bindings(grant.device.as_ref()).iter()).chain([&D1Type::Text(&record.identity_response)]))?;
+    ))
+        .bind_refs(
+            grant
+                .bindings()
+                .iter()
+                .chain([
+                    &D1Type::Text(user),
+                    &D1Type::Text(&session.id),
+                    &D1Type::Text(&session.digest),
+                    &D1Type::Real(session.expiry as f64),
+                    &D1Type::Text(&session.model.to_string()),
+                    &D1Type::Text(&sealed),
+                    &D1Type::Text(&record.id),
+                    &D1Type::Text(&digest),
+                    &D1Type::Text(&record.identity_id),
+                    &record.credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
+                ])
+                .chain(devices::login_bindings(grant.device.as_ref()).iter())
+                .chain([&D1Type::Text(&record.identity_response), &D1Type::Text(&secret.provider)]),
+        )?;
     let consume = db
-        .prepare(
-            "DELETE FROM platform_oauth2_login_proofs WHERE (project_id,user_id,id)=(?1,?2,?3)
-         AND EXISTS (SELECT 1 FROM platform_sessions WHERE (project_id,user_id,id)=(?1,?2,?4))",
-        )
+        .prepare(format!(
+            "UPDATE platform_oauth2_login_proofs SET consumed_at_ms={CLOCK_MS} WHERE (project_id,user_id,id)=(?1,?2,?3)
+             AND EXISTS (SELECT 1 FROM platform_sessions WHERE (project_id,user_id,id)=(?1,?2,?4))",
+        ))
         .bind_refs([grant.project.as_str(), user, &record.id, &session.id].map(D1Type::Text).iter())?;
     let release = reservation.release_with_session(db, user, &session.id)?;
     let mut statements = vec![update, consume, release];

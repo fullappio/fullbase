@@ -26,4 +26,4 @@ GROUP BY project_id,audit_event ORDER BY project_id,audit_event;
 SELECT (SELECT count(*) FROM platform_oauth2_flows
          WHERE project_id IN ('parity-oauth-login-a','parity-oauth-login-b')) AS outstanding_flows,
        (SELECT count(*) FROM platform_oauth2_login_proofs
-         WHERE project_id IN ('parity-oauth-login-a','parity-oauth-login-b')) AS reusable_proofs;
+         WHERE consumed_at_ms IS NULL AND project_id IN ('parity-oauth-login-a','parity-oauth-login-b')) AS reusable_proofs;
