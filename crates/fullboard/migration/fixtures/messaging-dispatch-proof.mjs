@@ -26,6 +26,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   compatibilityFlags: ["enable_ctx_exports"],
   d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
   resourcePersistencePath: resolve(dataDirectory),
+  connectHandlers: [{ protocol: "tcp", address: "127.0.0.1", port: 0 }],
   queueProducers: { EVENTS: "parity-dispatch-events" },
   queueConsumers: { "parity-dispatch-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
   durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
@@ -302,6 +303,46 @@ try {
     return data.subarray(offset);
   }
 
+  function connectFrame(project, client, clean) {
+    const properties = Buffer.concat([
+      Buffer.from([0x26]), text("projectId"), text(project),
+      Buffer.from([0x15]), text("appwrite-session"),
+      Buffer.from([0x16]), text(credential),
+    ]);
+    return pack(0x10, text("MQTT"), [5, clean ? 2 : 0, 0, 60, ...length(properties.length)],
+      properties, text(client));
+  }
+
+  function receiver(inbox, closed = () => false) {
+    return async (type) => {
+      const deadline = Date.now() + 20_000;
+      do {
+        const frame = inbox.shift();
+        if (frame) {
+          assert.equal(frame[0] >> 4, type, "unexpected MQTT packet");
+          return frame;
+        }
+        assert.equal(closed(), false, "MQTT connection closed before receiving packet " + type);
+        await wait(50);
+      } while (Date.now() < deadline);
+      throw new Error("MQTT packet was not received: " + type);
+    };
+  }
+
+  async function handshake(peer, project, client, clean, fragmented, reason) {
+    const connect = connectFrame(project, client, clean);
+    if (fragmented) {
+      await peer.send(connect.subarray(0, 5));
+      await wait(80);
+      await peer.send(connect.subarray(5));
+    } else {
+      await peer.send(connect);
+    }
+    const connack = packetBody(await peer.receive(2));
+    assert.equal(connack[1], reason, "MQTT CONNACK");
+    return peer;
+  }
+
   async function socket(project, client, clean, fragmented, reason = 0) {
     const response = await runtime.dispatchFetch("http://127.0.0.1/v1/mqtt", {
       headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": "mqtt" },
@@ -313,40 +354,50 @@ try {
     const inbox = [];
     ws.addEventListener("message", (event) => inbox.push(Buffer.from(event.data)));
     ws.accept();
-    const properties = Buffer.concat([
-      Buffer.from([0x26]), text("projectId"), text(project),
-      Buffer.from([0x15]), text("appwrite-session"),
-      Buffer.from([0x16]), text(credential),
-    ]);
-    const connect = pack(0x10, text("MQTT"), [5, clean ? 2 : 0, 0, 60, ...length(properties.length)],
-      properties, text(client));
-    if (fragmented) {
-      ws.send(connect.subarray(0, 5));
-      await wait(80);
-      ws.send(connect.subarray(5));
-    } else {
-      ws.send(connect);
-    }
-    async function receive(type) {
-      const deadline = Date.now() + 20_000;
-      do {
-        const frame = inbox.shift();
-        if (frame) {
-          assert.equal(frame[0] >> 4, type, "unexpected MQTT packet");
-          return frame;
-        }
-        await wait(50);
-      } while (Date.now() < deadline);
-      throw new Error("MQTT packet was not received: " + type);
-    }
-    const connack = packetBody(await receive(2));
-    assert.equal(connack[1], reason, "MQTT CONNACK");
-    return { ws, receive };
+    const peer = { ws, send: (bytes) => ws.send(bytes), receive: receiver(inbox) };
+    return handshake(peer, project, client, clean, fragmented, reason);
+  }
+
+  async function tcpSocket(project, client, clean, reason = 0) {
+    const stream = await runtime.dispatchConnect({ protocol: "tcp" });
+    stream.setNoDelay(true);
+    const inbox = [];
+    let pending = Buffer.alloc(0);
+    let closed = false;
+    let failure;
+    stream.on("error", (error) => { failure = error; });
+    stream.on("close", () => { closed = true; });
+    stream.on("data", (bytes) => {
+      pending = Buffer.concat([pending, bytes]);
+      while (pending.length >= 2) {
+        let size = 0;
+        let offset = 1;
+        let digit;
+        do {
+          if (offset >= pending.length) return;
+          assert.ok(offset <= 4, "invalid remaining length on TCP");
+          digit = pending[offset];
+          size += (digit & 127) * 128 ** (offset++ - 1);
+        } while ((digit & 128) !== 0);
+        if (pending.length < offset + size) return;
+        inbox.push(pending.subarray(0, offset + size));
+        pending = pending.subarray(offset + size);
+      }
+    });
+    const peer = {
+      send: (bytes) => new Promise((resolveWrite, reject) =>
+        stream.write(bytes, (error) => error ? reject(error) : resolveWrite())),
+      receive: receiver(inbox, () => {
+        if (failure) throw failure;
+        return closed;
+      }),
+    };
+    return handshake(peer, project, client, clean, true, reason);
   }
 
   async function subscribeWire(peer, filters) {
     const parts = filters.flatMap((filter) => [text(filter), [1]]);
-    peer.ws.send(pack(0x82, [0, 1, 0], ...parts));
+    await peer.send(pack(0x82, [0, 1, 0], ...parts));
     const reply = packetBody(await peer.receive(9));
     assert.deepEqual([...reply.subarray(0, 3)], [0, 1, 0]);
     return [...reply.subarray(3)];
@@ -362,13 +413,14 @@ try {
     };
   }
   async function ack(peer, id) {
-    peer.ws.send(pack(0x40, [id >>> 8, id & 255]));
-    peer.ws.send(pack(0xc0));
+    await peer.send(pack(0x40, [id >>> 8, id & 255]));
+    await peer.send(pack(0xc0));
     assert.deepEqual(await peer.receive(13), Buffer.from([0xd0, 0]));
   }
   const wire = "users/owner";
   const device = "mqtt-proof-device";
   await socket(other, device, true, false, 0x87);
+  await tcpSocket(other, device, true, 0x87);
   const first = await socket(tenant, device, true, true);
   assert.deepEqual(await subscribeWire(first, [wire, "users/neighbor", "users/+", "#", "broadcast",
     createHash("md5").update(wire).digest("hex")]), [1, 0x80, 0x80, 0x80, 0x80, 0x80]);
@@ -392,15 +444,17 @@ try {
   await ack(first, incoming[0].id);
   assert.equal((await cursor()).delivery_sequence, before + 2);
   first.ws.close(1000);
-  const second = await socket(tenant, device, false, false);
-  assert.deepEqual(await subscribeWire(second, [wire]), [1]);
+  const second = await tcpSocket(tenant, device, false);
+  assert.deepEqual(await subscribeWire(second, [wire, "users/neighbor"]), [1, 0x80]);
   const replay = decodePublish(await second.receive(3));
   assert.equal(replay.value.messageId, incoming[2].value.messageId);
   assert.equal(replay.dup, true);
-  await ack(second, replay.id);
+  await second.send(Buffer.concat([pack(0x40, [replay.id >>> 8, replay.id & 255]), pack(0xc0), pack(0xc0)]));
+  assert.deepEqual(await second.receive(13), Buffer.from([0xd0, 0]));
+  assert.deepEqual(await second.receive(13), Buffer.from([0xd0, 0]));
   assert.equal((await cursor()).delivery_sequence, before + 3);
   await stmt("DELETE FROM platform_sessions WHERE (project_id,id)=(?,?)", tenant, "mqtt-proof-session").run();
-  assert.equal(packetBody(await second.receive(14))[0], 0x87, "revoked session was disconnected");
+  assert.equal(packetBody(await second.receive(14))[0], 0x87, "revoked TCP session was disconnected");
 
   await stmt("DELETE FROM platform_messaging_topics WHERE (project_id,id)=(?,?)", tenant, "broadcast").run();
   await stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",

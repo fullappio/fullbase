@@ -276,7 +276,8 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Messaging/Adapter/Push/Appwrite.php" => {
             return Some("crates/fullboard/worker/src/messaging/dispatch/mqtt.rs");
         }
-        "bin/mqtt" | "app/mqtt.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
+        "bin/mqtt" => return Some("crates/fullboard/worker/src/mqtt/tcp.rs"),
+        "app/mqtt.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
         "app/init/mqtt/connection.php" => return Some("crates/fullboard/worker/src/mqtt/auth.rs"),
         "src/Appwrite/Mqtt/Handler.php" | "src/Appwrite/Mqtt/Event/Handler.php" => {
             return Some("crates/fullboard/worker/src/mqtt/subscriptions.rs");
