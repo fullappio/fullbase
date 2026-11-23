@@ -1,3 +1,4 @@
+pub(crate) mod dispatch;
 pub(crate) mod messages;
 pub(crate) mod providers;
 mod subscribers;

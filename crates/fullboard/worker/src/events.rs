@@ -3,13 +3,16 @@ use worker::{
     Context, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext, ScheduledEvent, d1::D1Type, event,
 };
 
-use crate::compute_builds::BuildWake;
 use crate::project::function_executions::{
     event_dispatch,
     recurring::{self, ScheduleWake},
 };
+use crate::{
+    compute_builds::BuildWake,
+    messaging::dispatch::{self, Wake as MessageWake},
+};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct Delivery {
     id: String,
     #[serde(default)]
@@ -20,6 +23,8 @@ pub struct Delivery {
     function_schedule: Option<ScheduleWake>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     build: Option<BuildWake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message_plan: Option<MessageWake>,
 }
 
 #[event(scheduled)]
@@ -30,6 +35,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     }
     if let Err(error) = publish_pending(&env).await {
         worker::console_error!("Failed to schedule pending platform events: {error}");
+    }
+    if let Err(error) = dispatch::announce(&env, None).await {
+        worker::console_error!("Failed to enqueue due messaging deliveries: {error}");
     }
     if let Err(error) = publish_schema_pending(&env).await {
         worker::console_error!("Failed to schedule pending schema changes: {error}");
@@ -122,20 +130,12 @@ pub async fn announce_schema(env: &Env, id: String) {
 }
 
 async fn send_schema(env: &Env, id: String) -> Result<()> {
-    env.queue("EVENTS")?
-        .send(Delivery { id, schema: true, function_project: None, function_schedule: None, build: None })
-        .await
+    env.queue("EVENTS")?.send(Delivery { id, schema: true, ..Delivery::default() }).await
 }
 
 pub(crate) async fn send_function_execution(env: &Env, project: &str, id: &str) -> Result<()> {
     env.queue("EVENTS")?
-        .send(Delivery {
-            id: id.to_owned(),
-            schema: false,
-            function_project: Some(project.to_owned()),
-            function_schedule: None,
-            build: None,
-        })
+        .send(Delivery { id: id.to_owned(), function_project: Some(project.to_owned()), ..Delivery::default() })
         .await
 }
 
@@ -146,40 +146,25 @@ pub(crate) async fn send_function_executions<'a>(
 ) -> Result<()> {
     let deliveries = ids
         .into_iter()
-        .map(|id| Delivery {
-            id: id.to_owned(),
-            schema: false,
-            function_project: Some(project.to_owned()),
-            function_schedule: None,
-            build: None,
-        })
+        .map(|id| Delivery { id: id.to_owned(), function_project: Some(project.to_owned()), ..Delivery::default() })
         .collect();
     publish_deliveries(env, deliveries).await
 }
 
 pub(crate) async fn send_builds(env: &Env, builds: Vec<BuildWake>) -> Result<()> {
-    let pending = builds
-        .into_iter()
-        .map(|build| Delivery {
-            id: String::new(),
-            schema: false,
-            function_project: None,
-            function_schedule: None,
-            build: Some(build),
-        })
-        .collect();
+    let pending = builds.into_iter().map(|build| Delivery { build: Some(build), ..Delivery::default() }).collect();
     publish_deliveries(env, pending).await
 }
 
 pub(crate) async fn defer_function_schedule(env: &Env, schedule: ScheduleWake, delay: u32) -> Result<()> {
-    let wake = Delivery {
-        id: String::new(),
-        schema: false,
-        function_project: None,
-        function_schedule: Some(schedule),
-        build: None,
-    };
+    let wake = Delivery { function_schedule: Some(schedule), ..Delivery::default() };
     env.queue("EVENTS")?.send(MessageBuilder::new(wake).delay_seconds(delay).build()).await
+}
+
+pub(crate) async fn send_message_plans(env: &Env, wakes: Vec<MessageWake>) -> Result<()> {
+    let deliveries =
+        wakes.into_iter().map(|wake| Delivery { message_plan: Some(wake), ..Delivery::default() }).collect();
+    publish_deliveries(env, deliveries).await
 }
 
 async fn publish_pending(env: &Env) -> Result<()> {
@@ -203,7 +188,8 @@ pub async fn publish_project(env: &Env, project: &str) -> Result<()> {
         .all()
         .await?
         .results::<Delivery>()?;
-    publish_deliveries(env, pending).await
+    publish_deliveries(env, pending).await?;
+    dispatch::announce(env, Some(project)).await
 }
 
 async fn publish_deliveries(env: &Env, pending: Vec<Delivery>) -> Result<()> {
@@ -222,6 +208,16 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             worker::console_error!("Invalid platform event delivery");
             continue;
         };
+        if let Some(wake) = &message.body().message_plan {
+            match dispatch::consume(&env, &db, wake).await {
+                Ok(()) => message.ack(),
+                Err(error) => {
+                    worker::console_error!("Failed to prepare a messaging delivery: {error}");
+                    message.retry();
+                }
+            }
+            continue;
+        }
         if let Some(build) = &message.body().build {
             match crate::compute_builds::consume(&env, &db, build).await {
                 Ok(()) => message.ack(),

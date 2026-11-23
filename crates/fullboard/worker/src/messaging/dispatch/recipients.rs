@@ -1,0 +1,273 @@
+use serde::{Deserialize, Serialize};
+use worker::{
+    Result,
+    d1::{D1Database, D1Type},
+};
+
+use super::{NOW_MS, STAMP, Wake};
+
+const PAGE: usize = 64;
+
+const INSTANCE: &str = "(project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))";
+const CURRENT: &str = "EXISTS (
+    SELECT 1 FROM platform_messaging_delivery_plans
+     WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+       AND revision=CAST(?4 AS INTEGER)
+)";
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Topics,
+    Users,
+    Targets,
+    Emails,
+    Targetless,
+    Ready,
+    Failed,
+}
+
+impl Phase {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Topics => "topics",
+            Self::Users => "users",
+            Self::Targets => "targets",
+            Self::Emails => "emails",
+            Self::Targetless => "targetless",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Topics => Self::Users,
+            Self::Users => Self::Targets,
+            Self::Targets => Self::Emails,
+            Self::Emails => Self::Targetless,
+            Self::Targetless => Self::Ready,
+            terminal => terminal,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Plan {
+    phase: Phase,
+    cursor: String,
+    revision: String,
+    default_provider_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Row {
+    cursor: String,
+    identifier: String,
+    user_id: String,
+    topic_id: String,
+    provider_id: String,
+    provider_sequence: String,
+    provider: String,
+}
+
+#[derive(Serialize)]
+struct Recipient<'a> {
+    kind: &'static str,
+    source: String,
+    destination: String,
+    provider_id: &'a str,
+    provider_sequence: &'a str,
+    provider: &'a str,
+    user_id: &'a str,
+    topic_id: &'a str,
+    key: String,
+}
+
+impl Row {
+    fn recipient(&self, phase: Phase) -> Result<Recipient<'_>> {
+        let source = if self.topic_id.is_empty() { phase.name().to_owned() } else { self.topic_id.clone() };
+        let (kind, destination, scope, purpose) = match (self.provider.as_str(), self.topic_id.as_str(), phase) {
+            ("appwrite", "", _) => ("mqtt-user", format!("users/{}", self.user_id), "", ""),
+            ("appwrite", topic, _) => ("mqtt-topic", topic.to_owned(), "", ""),
+            (_, _, Phase::Emails) => ("email", self.identifier.clone(), source.as_str(), self.provider_id.as_str()),
+            _ => ("target", self.identifier.clone(), source.as_str(), self.provider_id.as_str()),
+        };
+        // JSON tuple encoding prevents collisions regardless of destination syntax.
+        let key = serde_json::to_string(&(kind, scope, purpose, &destination))?;
+        Ok(Recipient {
+            kind,
+            source,
+            destination,
+            provider_id: &self.provider_id,
+            provider_sequence: &self.provider_sequence,
+            provider: &self.provider,
+            user_id: &self.user_id,
+            topic_id: &self.topic_id,
+            key,
+        })
+    }
+}
+
+pub(super) async fn advance(db: &D1Database, wake: &Wake) -> Result<bool> {
+    let args = wake.args();
+    let Some(plan) = db
+        .prepare(format!(
+            "SELECT phase,cursor,CAST(revision AS TEXT) AS revision,default_provider_id
+         FROM platform_messaging_delivery_plans WHERE {INSTANCE} AND phase NOT IN ('ready','failed')"
+        ))
+        .bind_refs(args.iter())?
+        .first::<Plan>(None)
+        .await?
+    else {
+        return Ok(false);
+    };
+
+    if plan.default_provider_id.is_none() {
+        return commit(db, wake, &plan, &[], Phase::Failed, "", "No enabled provider found.").await;
+    }
+    let rows = page(db, wake, &plan).await?;
+    let recipients = rows.iter().map(|row| row.recipient(plan.phase)).collect::<Result<Vec<_>>>()?;
+    let (next, cursor) = if rows.len() == PAGE {
+        (plan.phase, rows.last().map_or("", |row| row.cursor.as_str()))
+    } else {
+        (plan.phase.next(), "")
+    };
+    commit(db, wake, &plan, &recipients, next, cursor, "No valid recipients found.").await
+}
+
+async fn page(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<Vec<Row>> {
+    let source = match plan.phase {
+        Phase::Topics => target_source(
+            "printf('%020d',s.sequence)",
+            "s.topic_id",
+            "JOIN platform_messaging_subscribers s ON s.project_id=j.project_id
+                AND s.provider_type=j.provider_type AND s.topic_id IN (SELECT value FROM json_each(j.topics))
+             JOIN platform_messaging_targets t ON (t.project_id,t.user_id,t.id)=(s.project_id,s.user_id,s.target_id)",
+            "1",
+        ),
+        Phase::Users => target_source(
+            "t.user_id || ':' || t.id",
+            "''",
+            "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
+            "t.user_id IN (SELECT value FROM json_each(j.users))",
+        ),
+        Phase::Targets => target_source(
+            "t.user_id || ':' || t.id",
+            "''",
+            "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
+            "t.id IN (SELECT value FROM json_each(j.targets))",
+        ),
+        Phase::Emails => "SELECT printf('%020d',CAST(e.key AS INTEGER)) AS cursor,e.value AS identifier,
+            '' AS user_id,'' AS topic_id,j.default_provider_id AS provider_id,
+            CAST(j.default_provider_sequence AS TEXT) AS provider_sequence,j.default_provider AS provider
+          FROM job j JOIN json_each(j.data,'$.emails') e
+          WHERE j.provider_type='email' AND e.type='text' AND e.value<>''"
+            .into(),
+        Phase::Targetless => "SELECT u.id AS cursor,u.id AS identifier,u.id AS user_id,'' AS topic_id,
+            j.appwrite_provider_id AS provider_id,CAST(j.appwrite_provider_sequence AS TEXT) AS provider_sequence,
+            'appwrite' AS provider
+          FROM job j JOIN platform_users u ON u.project_id=j.project_id
+          WHERE j.appwrite_provider_id IS NOT NULL AND u.id IN (SELECT value FROM json_each(j.users))
+            AND NOT EXISTS (
+                SELECT 1 FROM platform_messaging_targets t
+                WHERE (t.project_id,t.user_id,t.provider_type)=(j.project_id,u.id,'push')
+                  AND coalesce(json_extract(t.response,'$.expired'),0)=0
+            )"
+        .into(),
+        _ => unreachable!("only a planning phase can supply a page"),
+    };
+    let sql = format!(
+        "WITH job AS (
+            SELECT p.*,m.provider_type,m.topics,m.users,m.targets,m.data
+            FROM platform_messaging_delivery_plans p JOIN platform_messaging_messages m
+             ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
+            WHERE (p.project_id,p.message_id,p.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+              AND p.revision=CAST(?4 AS INTEGER) AND m.status='processing'
+         )
+         SELECT * FROM ({source}) WHERE cursor>?5 ORDER BY cursor LIMIT {PAGE}"
+    );
+    db.prepare(sql)
+        .bind_refs(wake.args().iter().chain([&D1Type::Text(&plan.revision), &D1Type::Text(&plan.cursor)]))?
+        .all()
+        .await?
+        .results::<Row>()
+}
+
+fn target_source(cursor: &str, topic: &str, joins: &str, filter: &str) -> String {
+    format!(
+        "SELECT {cursor} AS cursor,t.identifier,t.user_id,{topic} AS topic_id,
+                coalesce(p.id,j.default_provider_id) AS provider_id,
+                CAST(coalesce(p.sequence,j.default_provider_sequence) AS TEXT) AS provider_sequence,
+                coalesce(p.provider,j.default_provider) AS provider
+         FROM job j {joins}
+         LEFT JOIN platform_messaging_provider_catalog p ON (p.project_id,p.id)=(t.project_id,t.provider_id)
+           AND p.channel=j.provider_type AND p.enabled=1
+         WHERE ({filter}) AND t.provider_type=j.provider_type AND coalesce(t.identifier,'')<>''
+           AND coalesce(json_extract(t.response,'$.expired'),0)=0"
+    )
+}
+
+async fn commit(
+    db: &D1Database,
+    wake: &Wake,
+    plan: &Plan,
+    recipients: &[Recipient<'_>],
+    next: Phase,
+    cursor: &str,
+    failure: &str,
+) -> Result<bool> {
+    let args = wake.args();
+    let revision = D1Type::Text(&plan.revision);
+    let mut statements = Vec::new();
+    if !recipients.is_empty() {
+        let body = serde_json::to_string(recipients)?;
+        let insert = db
+            .prepare(format!(
+                "INSERT INTO platform_messaging_delivery_recipients
+                 (project_id,message_id,message_sequence,kind,source,destination,provider_id,provider_sequence,
+                  provider,user_id,topic_id,delivery_key)
+             SELECT ?1,?2,CAST(?3 AS INTEGER),json_extract(r.value,'$.kind'),json_extract(r.value,'$.source'),
+                 json_extract(r.value,'$.destination'),json_extract(r.value,'$.provider_id'),
+                 CAST(json_extract(r.value,'$.provider_sequence') AS INTEGER),json_extract(r.value,'$.provider'),
+                 json_extract(r.value,'$.user_id'),json_extract(r.value,'$.topic_id'),json_extract(r.value,'$.key')
+             FROM json_each(?5) r WHERE ({CURRENT})
+             ON CONFLICT(project_id,message_id,message_sequence,delivery_key) DO NOTHING"
+            ))
+            .bind_refs(args.iter().chain([&revision, &D1Type::Text(&body)]))?;
+        statements.push(insert);
+    }
+    let advance = db
+        .prepare(format!(
+            "UPDATE platform_messaging_delivery_plans SET phase=CASE WHEN ?5='ready' AND NOT EXISTS (
+                 SELECT 1 FROM platform_messaging_delivery_recipients WHERE {INSTANCE}
+             ) THEN 'failed' ELSE ?5 END,cursor=?6,revision=revision+1,touched_at_ms={NOW_MS}
+         WHERE {INSTANCE} AND revision=CAST(?4 AS INTEGER) RETURNING phase"
+        ))
+        .bind_refs(args.iter().chain([&revision, &D1Type::Text(next.name()), &D1Type::Text(cursor)]))?;
+    let index = statements.len();
+    statements.push(advance);
+    if matches!(next, Phase::Ready | Phase::Failed) {
+        let fail = db
+            .prepare(format!(
+                "UPDATE platform_messaging_messages SET status='failed',delivery_errors=json_array(?5),
+                    updated_at={STAMP},revision=revision+1
+             WHERE (project_id,id,sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND status='processing'
+               AND changes()=1 AND EXISTS (
+                 SELECT 1 FROM platform_messaging_delivery_plans WHERE {INSTANCE} AND revision=CAST(?4 AS INTEGER)+1
+                    AND phase='failed'
+               )"
+            ))
+            .bind_refs(args.iter().chain([&revision, &D1Type::Text(failure)]))?;
+        statements.push(fail);
+    }
+    #[derive(Deserialize)]
+    struct Transition {
+        phase: Phase,
+    }
+    let result = db.batch(statements).await?;
+    Ok(result[index]
+        .results::<Transition>()?
+        .first()
+        .is_some_and(|row| !matches!(row.phase, Phase::Ready | Phase::Failed)))
+}
