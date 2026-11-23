@@ -124,7 +124,8 @@ impl<'a> Route<'a> {
     pub fn supports(&self, method: Method) -> bool {
         match method {
             Method::Get => true,
-            Method::Patch | Method::Put | Method::Delete => self.record.is_some(),
+            Method::Patch | Method::Delete => true,
+            Method::Put => self.record.is_some(),
             Method::Post => self.record.is_none() || self.record == Some("query"),
             _ => false,
         }
@@ -176,6 +177,14 @@ impl<'a> Route<'a> {
         if record.is_some() && id.is_none() {
             return invalid_id(record_parameter);
         }
+        let bulk = id.is_none() && matches!(request.method(), Method::Patch | Method::Delete);
+        if bulk && !privileged {
+            return http::error(
+                401,
+                "general_unauthorized_scope",
+                "The current user is not authorized to perform the requested action.",
+            );
+        }
 
         let roles = caller_roles(session.as_ref())?;
         let permissions: Vec<_> = roles.iter().map(|role| permission(action, role)).collect();
@@ -202,7 +211,7 @@ impl<'a> Route<'a> {
                 None => missing_record(id),
             };
         }
-        if matches!(action, "create" | "update") {
+        if bulk || matches!(action, "create" | "update") {
             let target = writes::Target {
                 db: &db,
                 args: fixed,
@@ -212,6 +221,9 @@ impl<'a> Route<'a> {
                 privileged,
                 collection_granted: parent.collection_granted != 0,
             };
+            if bulk {
+                return target.bulk_mutate(request, env, action).await;
+            }
             return target.respond(request, env, id.as_deref()).await;
         }
         if id.is_none() && !privileged && parent.record_security != Some(1) && parent.collection_granted == 0 {

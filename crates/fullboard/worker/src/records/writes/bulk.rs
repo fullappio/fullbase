@@ -20,8 +20,7 @@ impl Target<'_> {
         let id_parameter = if self.tables() { "rowId" } else { "documentId" };
         let item = self.item();
         let [project, database, collection, _, _] = self.args;
-        let max_items = origin::variable(env, "_APP_LIMIT_DATABASE_BATCH")
-            .map_or(100, |value| value.parse::<isize>().unwrap_or_default().max(1) as usize);
+        let max_items = batch_size(env);
         if items.len() > max_items {
             return http::error(
                 400,
@@ -78,9 +77,8 @@ impl Target<'_> {
         let actor = self.actor.unwrap_or("");
         let now = String::from(JsDate::from(Date::now()).to_iso_string());
         let token = identifiers::mutation_token()?;
-        let stage = self
-            .db
-            .prepare("INSERT INTO platform_record_create_batch (token, position, id, response) VALUES (?1,?2,?3,?4)");
+        let stage =
+            self.db.prepare("INSERT INTO platform_record_batch (token, position, id, response) VALUES (?1,?2,?3,?4)");
         let mut statements = Vec::with_capacity(items.len() + 5);
 
         for (position, value) in items.iter().enumerate() {
@@ -110,7 +108,7 @@ impl Target<'_> {
                 }
             };
             let provided = document.remove("$permissions");
-            let permissions = match batch_permissions(provided) {
+            let permissions = match batch_permissions(provided, true) {
                 Ok(permissions) => permissions,
                 Err(message) => return http::error(400, "general_bad_request", message),
             };
@@ -144,9 +142,9 @@ impl Target<'_> {
         let staged_values = same_unique_values("candidate.response", "prior.response");
         statements.push(self.db.prepare(format!(r#"
             WITH candidates AS MATERIALIZED (
-                SELECT position, id, response FROM platform_record_create_batch WHERE token=?6
+                SELECT position, id, response FROM platform_record_batch WHERE token=?6
             ), eligible AS MATERIALIZED ({eligible})
-            UPDATE platform_record_create_batch
+            UPDATE platform_record_batch
             SET first_sequence=(SELECT sequence FROM eligible),
                 rejection=CASE
                   WHEN NOT EXISTS(SELECT 1 FROM eligible) THEN 'unauthorized'
@@ -175,13 +173,13 @@ impl Target<'_> {
             INSERT INTO platform_data_records (project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
             SELECT ?1,?2,?3,item.id,decision.first_sequence+item.position,
                    json_set(item.response,'$."$sequence"',CAST(decision.first_sequence+item.position AS TEXT)),?4
-            FROM platform_record_create_batch item
-            JOIN platform_record_create_batch decision ON decision.token=item.token AND decision.position=0
+            FROM platform_record_batch item
+            JOIN platform_record_batch decision ON decision.token=item.token AND decision.position=0
             WHERE item.token=?4 AND decision.rejection IS NULL AND decision.first_sequence IS NOT NULL
             ORDER BY item.position
         "#).bind_refs(scope.iter())?);
         let written = r#"
-            FROM platform_record_create_batch item
+            FROM platform_record_batch item
             JOIN platform_data_records stored
               ON (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,?2,?3,item.id)
             WHERE item.token=?4 AND stored.mutation_token=?4
@@ -205,7 +203,7 @@ impl Target<'_> {
         statements.push(self.db.prepare(format!("SELECT stored.response {written}")).bind_refs(scope.iter())?);
         statements.push(
             self.db
-                .prepare("DELETE FROM platform_record_create_batch WHERE token=?1")
+                .prepare("DELETE FROM platform_record_batch WHERE token=?1")
                 .bind_refs([D1Type::Text(&token)].iter())?,
         );
 
@@ -240,7 +238,15 @@ impl Target<'_> {
     }
 }
 
-fn batch_permissions(provided: Option<Value>) -> std::result::Result<Vec<String>, &'static str> {
+pub(super) fn batch_size(env: &Env) -> usize {
+    origin::variable(env, "_APP_LIMIT_DATABASE_BATCH")
+        .map_or(100, |value| value.parse::<isize>().unwrap_or_default().max(1) as usize)
+}
+
+pub(super) fn batch_permissions(
+    provided: Option<Value>,
+    aggregate: bool,
+) -> std::result::Result<Vec<String>, &'static str> {
     let grants = match provided {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(grants)) => grants,
@@ -250,6 +256,10 @@ fn batch_permissions(provided: Option<Value>) -> std::result::Result<Vec<String>
     for grant in grants {
         let grant = grant.as_str().ok_or("Every permission must be of type string.")?;
         let (action, role) = permissions::parse(grant, true).ok_or("Expected a valid permission")?;
+        if !aggregate {
+            result.push(grant.to_owned());
+            continue;
+        }
         let actions: &[&str] = if action == "write" { &["update", "delete"] } else { &[action] };
         for action in actions {
             let permission = permissions::format(action, role);

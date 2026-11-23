@@ -56,6 +56,26 @@ pub(super) fn validate(
     previous: Option<&Map<String, Value>>,
     allow_timestamps: bool,
 ) -> std::result::Result<(), Problem> {
+    validate_fields(family, attributes, data, previous, allow_timestamps)?;
+    if previous.is_none() {
+        for attribute in attributes {
+            if !data.contains_key(&attribute.key) {
+                let mut value = attribute.default.clone();
+                attribute.validate(&mut value, false)?;
+                data.insert(attribute.key.clone(), value);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_fields(
+    family: Family,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+) -> std::result::Result<(), Problem> {
     for field in
         ["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$permissions", "$tenant", "$collection"]
     {
@@ -91,15 +111,6 @@ pub(super) fn validate(
         attribute.validate(value, stored_as_null)?;
     }
 
-    if previous.is_none() {
-        for attribute in attributes {
-            if !data.contains_key(&attribute.key) {
-                let mut value = attribute.default.clone();
-                attribute.validate(&mut value, false)?;
-                data.insert(attribute.key.clone(), value);
-            }
-        }
-    }
     Ok(())
 }
 

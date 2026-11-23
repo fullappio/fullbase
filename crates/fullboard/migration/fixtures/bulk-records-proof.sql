@@ -14,4 +14,4 @@ LEFT JOIN platform_realtime_acl a ON a.outbox_id = o.id
 WHERE o.project_id IN ('parity-bulk-red', 'parity-bulk-blue')
 ORDER BY o.id;
 
-SELECT count(*) AS staged_rows FROM platform_record_create_batch;
+SELECT count(*) AS staged_rows FROM platform_record_batch;

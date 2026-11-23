@@ -132,7 +132,7 @@ pub async fn read_mapped(
         cursor_values = Some(values);
         let cursor_parameter = page_args.len() + 1;
         where_clause.push_str(" AND ");
-        where_clause.push_str(&cursor_gate(&plan.order, cursor_parameter, before));
+        where_clause.push_str(&cursor_gate(&plan.order, &format!("?{cursor_parameter}"), before));
     }
     let cursor_binding = cursor_values.as_deref().map(D1Type::Text);
     if let Some(binding) = &cursor_binding {
@@ -203,12 +203,12 @@ fn rejected(error: QueryError) -> Result<Page> {
     Ok(Page::Rejected(response))
 }
 
-fn cursor_gate(order: &[Order], parameter: usize, before: bool) -> String {
+pub(crate) fn cursor_gate(order: &[Order], anchor_json: &str, before: bool) -> String {
     let mut equal = Vec::new();
     let mut clauses = Vec::with_capacity(order.len());
     for (index, item) in order.iter().enumerate() {
         let field = item.field.sql();
-        let anchor = format!("json_extract(?{parameter}, '$[{index}]')");
+        let anchor = format!("json_extract({anchor_json}, '$[{index}]')");
         let comparison = if item.descending != before { "<" } else { ">" };
         let mut parts = equal.clone();
         parts.push(format!("{field} {comparison} {anchor}"));

@@ -10,6 +10,7 @@ use worker::{
 };
 
 mod bulk;
+mod mutations;
 mod upsert;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
@@ -148,15 +149,8 @@ impl Target<'_> {
             }
             return unsupported("Transactional writes have not been ported.");
         }
-        let mut data = match body.get("data") {
-            None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(data)) => data.clone(),
-            Some(Value::Array(data)) if data.is_empty() => Map::new(),
-            Some(Value::String(data)) => match serde_json::from_str(data) {
-                Ok(data) => data,
-                Err(_) => return invalid_data(),
-            },
-            _ => return invalid_data(),
+        let Some(mut data) = object_data(body.get("data")) else {
+            return invalid_data();
         };
         let group = if self.tables() { "rows" } else { "documents" };
         if creating && body.get(group).is_some_and(|value| !value.is_null()) {
@@ -587,4 +581,14 @@ fn unsupported(reason: &str) -> Result<Response> {
 
 fn invalid_data() -> Result<Response> {
     http::error(400, "general_argument_invalid", "Invalid `data` param: Expected a JSON object")
+}
+
+fn object_data(raw: Option<&Value>) -> Option<Map<String, Value>> {
+    match raw {
+        None | Some(Value::Null) => Some(Map::new()),
+        Some(Value::Object(data)) => Some(data.clone()),
+        Some(Value::Array(data)) if data.is_empty() => Some(Map::new()),
+        Some(Value::String(data)) => serde_json::from_str(data).ok(),
+        _ => None,
+    }
 }

@@ -255,7 +255,7 @@ impl RecordColumn {
     }
 }
 
-const STORED_FIELDS: &[&str] =
+pub(crate) const STORED_FIELDS: &[&str] =
     &["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$createdAt", "$updatedAt", "$permissions"];
 
 fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<Field, QueryError> {
@@ -370,6 +370,20 @@ pub fn pagination(request: &Request, default_limit: usize) -> Result<(usize, usi
 impl<'a> QueryPlan<'a> {
     pub fn parse(request: &Request, catalog: Catalog<'a>, fixed_parameters: usize) -> Result<Self, QueryError> {
         let url = request.url().map_err(|_| QueryError::Invalid)?;
+        let limit = if matches!(catalog, Catalog::ProjectKeys) { 5000 } else { 25 };
+        Self::parse_pairs(url.query_pairs(), catalog, fixed_parameters, limit)
+    }
+
+    pub fn mutation(filters: &[String], catalog: Catalog<'a>, fixed_parameters: usize) -> Result<Self, QueryError> {
+        Self::parse_pairs(filters.iter().map(|filter| ("queries", filter.as_str())), catalog, fixed_parameters, -1)
+    }
+
+    fn parse_pairs<K: AsRef<str>, V: AsRef<str>>(
+        pairs: impl Iterator<Item = (K, V)>,
+        catalog: Catalog<'a>,
+        fixed_parameters: usize,
+        limit: i32,
+    ) -> Result<Self, QueryError> {
         let mut query = Self {
             catalog,
             fixed_parameters,
@@ -377,7 +391,7 @@ impl<'a> QueryPlan<'a> {
             values: Vec::new(),
             order: Vec::new(),
             cursor: None,
-            limit: if matches!(catalog, Catalog::ProjectKeys) { 5000 } else { 25 },
+            limit,
             offset: 0,
             include_total: true,
             selections: Vec::new(),
@@ -387,10 +401,11 @@ impl<'a> QueryPlan<'a> {
         let mut limit_set = false;
         let mut offset_set = false;
         let mut expands_failed_logs = false;
-        for (key, value) in url.query_pairs() {
+        for (key, value) in pairs {
+            let value = value.as_ref();
             match key.as_ref() {
                 "total" => {
-                    query.include_total = match value.as_ref() {
+                    query.include_total = match value {
                         "true" | "1" => true,
                         "false" | "0" => false,
                         _ => return Err(QueryError::Invalid),
@@ -416,7 +431,7 @@ impl<'a> QueryPlan<'a> {
                     ) {
                         return Err(QueryError::Unsupported);
                     }
-                    let condition = query.search(&value)?;
+                    let condition = query.search(value)?;
                     query.predicates.push(condition);
                 }
                 name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
@@ -424,7 +439,7 @@ impl<'a> QueryPlan<'a> {
                     if count > 100 || value.len() > 4096 {
                         return Err(QueryError::Invalid);
                     }
-                    let wire = serde_json::from_str::<Wire>(&value).map_err(|_| QueryError::Invalid)?;
+                    let wire = serde_json::from_str::<Wire>(value).map_err(|_| QueryError::Invalid)?;
                     match wire.method.as_str() {
                         "limit" => {
                             let limit = integer(&wire, 1)?;
