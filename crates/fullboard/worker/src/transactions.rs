@@ -296,3 +296,56 @@ async fn read_body(request: &mut Request) -> Result<std::result::Result<Map<Stri
         Err(_) => Ok(Err(http::error(400, "general_argument_invalid", "Invalid JSON object")?)),
     }
 }
+
+pub(crate) async fn readable(
+    db: &D1Database,
+    project: &str,
+    proof: &str,
+    id: &str,
+    family: Family,
+    is_privileged: bool,
+) -> Result<Option<Response>> {
+    let owner = owned("?2", "t");
+    let families = family.allowed_types();
+    let matches = db
+        .prepare(format!(
+            "SELECT coalesce(nullif(t.database_type,''),'legacy') IN {families} AS matches_family
+         FROM platform_transactions t WHERE t.project_id=?1 AND t.id=?3 AND {owner}"
+        ))
+        .bind_refs([project, proof, id].map(D1Type::Text).iter())?
+        .first::<u8>(Some("matches_family"))
+        .await?;
+    if matches == Some(0) || is_privileged && matches.is_none() {
+        return missing(id).map(Some);
+    }
+    Ok(None)
+}
+
+pub(crate) fn staged_source(committed: &str, family: Family) -> String {
+    let owner = owned("?5", "t");
+    let families = family.allowed_types();
+    format!(
+        r#"
+        WITH staged AS MATERIALIZED (
+            SELECT o.record_id AS cursor_key,
+                json_insert(o.payload,'$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
+                coalesce(s.last_sequence,0)+o.position AS sequence, 1 AS eligible
+            FROM platform_transaction_operations o
+            JOIN platform_transactions t ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+            JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
+            LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
+            WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?6)
+                AND t.status='pending' AND {owner}
+                AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
+                AND o.action='create' AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
+                AND NOT EXISTS (SELECT 1 FROM platform_transaction_operations successor
+                    WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
+                      (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position)
+        )
+        SELECT cursor_key,response,sequence,eligible FROM staged
+        UNION ALL
+        SELECT cursor_key,response,sequence,eligible FROM ({committed}) committed
+        WHERE NOT EXISTS (SELECT 1 FROM staged WHERE staged.cursor_key=committed.cursor_key)
+    "#
+    )
+}

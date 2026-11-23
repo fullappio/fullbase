@@ -14,7 +14,7 @@ use crate::{
     databases::{Family, Grant, valid_id},
     http,
     permissions::{caller_roles, format as permission},
-    project,
+    project, transactions,
 };
 
 pub(crate) mod schema;
@@ -258,12 +258,14 @@ impl<'a> Route<'a> {
         } else {
             request
         };
+        let mut transaction = None;
         for (name, value) in request.url()?.query_pairs() {
             if name == "transactionId" {
                 if !valid_id(&value) {
                     return invalid_id("transactionId");
                 }
-                return http::error(501, "general_query_unsupported", "Transactional reads have not been ported.");
+                transaction = Some(value.into_owned());
+                continue;
             }
             if name == "ttl" && id.is_none() {
                 match value.parse::<u32>() {
@@ -284,9 +286,22 @@ impl<'a> Route<'a> {
 
         let columns = columns(&db, &fixed[..3]).await?;
         let catalog = Catalog::Records(&columns, self.family);
-        let source = records(self.family);
+        let mut source = records(self.family);
+        let mut bindings = fixed.to_vec();
+        let transaction_proof;
+        if let Some(transaction) = &transaction {
+            transaction_proof = transactions::with_client(serde_json::from_str(fixed[4])?, session.as_ref())?;
+            if let Some(response) =
+                transactions::readable(&db, &project, &transaction_proof, transaction, self.family, privileged).await?
+            {
+                return Ok(response);
+            }
+            source = transactions::staged_source(&source, self.family);
+            bindings[4] = &transaction_proof;
+            bindings.push(transaction);
+        }
         if let Some(id) = id {
-            return match catalog_page::first(request, &db, catalog, &source, &fixed, &id).await? {
+            return match catalog_page::first(request, &db, catalog, &source, &bindings, &id).await? {
                 Page::Rejected(response) => Ok(response),
                 Page::Rows { mut documents, .. } => {
                     let Some(mut record) = documents.pop() else {
@@ -300,7 +315,7 @@ impl<'a> Route<'a> {
             };
         }
 
-        match catalog_page::read(request, &db, catalog, &source, &fixed, entity).await? {
+        match catalog_page::read(request, &db, catalog, &source, &bindings, entity).await? {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, mut documents } => {
                 for record in &mut documents {

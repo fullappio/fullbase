@@ -22,6 +22,7 @@ pub(crate) struct StagedCreate<'a> {
     pub record: &'a str,
     pub revision: &'a str,
     pub data: &'a Map<String, Value>,
+    pub validation_error: Option<&'a str>,
 }
 
 pub(crate) async fn stage_create(db: &D1Database, stage: StagedCreate<'_>) -> Result<Option<Response>> {
@@ -42,6 +43,7 @@ pub(crate) async fn stage_create(db: &D1Database, stage: StagedCreate<'_>) -> Re
         .into_iter()
         .chain([stage.transaction, stage.record, stage.revision, &payload, &token, stage.family.name()])
         .map(D1Type::Text)
+        .chain([stage.validation_error.map_or(D1Type::Null, D1Type::Text)])
         .collect();
     let state = db
         .prepare(format!(
@@ -49,8 +51,8 @@ pub(crate) async fn stage_create(db: &D1Database, stage: StagedCreate<'_>) -> Re
         ))
         .bind_refs(args[..6].iter())?;
     let insert = db.prepare(format!(
-        "INSERT INTO platform_transaction_operations (project_id,transaction_id,position,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload)
-         SELECT ?1,?6,t.operations+1,?10,?2,?3,?7,?11,?8,'create',?9 FROM platform_transactions t
+        "INSERT INTO platform_transaction_operations (project_id,transaction_id,position,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error)
+         SELECT ?1,?6,t.operations+1,?10,?2,?3,?7,?11,?8,'create',?9,?12 FROM platform_transactions t
          WHERE {gate} AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations<{MAX_OPERATIONS}
            AND EXISTS({eligible}) AND EXISTS({schema}) RETURNING position"
     )).bind_refs(args.iter())?;
@@ -123,6 +125,8 @@ pub(super) async fn commit(
                    JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
                    WHERE coalesce(json_extract(d.response,'$.enabled'),0)=0 OR coalesce(json_extract(c.response,'$.enabled'),0)=0
                      OR NOT EXISTS(SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value)) THEN 'unauthorized'
+              WHEN EXISTS(SELECT 1 FROM ops WHERE validation_error IS NOT NULL) THEN
+                (SELECT 'invalid:' || validation_error FROM ops WHERE validation_error IS NOT NULL ORDER BY position LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM ops operation
                    WHERE EXISTS(SELECT 1 FROM platform_data_records stored
                            WHERE (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id))
@@ -156,7 +160,7 @@ pub(super) async fn commit(
         )
         INSERT INTO platform_data_records (project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
         SELECT project_id,database_id,collection_id,record_id,sequence,
-               json_insert(payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},'$."$sequence"',CAST(sequence AS TEXT)),?4
+               json_set(payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},'$."$sequence"',CAST(sequence AS TEXT)),?4
         FROM records ORDER BY position
     "#)).bind_refs(bindings[..4].iter())?;
     let events = db.prepare(format!(r#"
@@ -194,6 +198,11 @@ pub(super) async fn commit(
             "The transaction has a conflict. Please resolve the conflict and try again.",
         ),
         Some("unauthorized") => Denial::Unauthorized.response(),
+        Some(failure) if failure.starts_with("invalid:") => http::error(
+            400,
+            "document_invalid_structure",
+            &format!("Invalid document structure: {}", &failure["invalid:".len()..]),
+        ),
         _ => http::error(
             400,
             "transaction_failed",

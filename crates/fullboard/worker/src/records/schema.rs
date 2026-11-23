@@ -76,11 +76,7 @@ pub(super) fn validate_fields(
     previous: Option<&Map<String, Value>>,
     allow_timestamps: bool,
 ) -> std::result::Result<(), Problem> {
-    for field in
-        ["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$permissions", "$tenant", "$collection"]
-    {
-        data.remove(field);
-    }
+    strip_generated_fields(data);
     for field in ["$createdAt", "$updatedAt"] {
         if let Some(value) = data.remove(field)
             && allow_timestamps
@@ -112,6 +108,14 @@ pub(super) fn validate_fields(
     }
 
     Ok(())
+}
+
+pub(super) fn strip_generated_fields(data: &mut Map<String, Value>) {
+    for field in
+        ["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$permissions", "$tenant", "$collection"]
+    {
+        data.remove(field);
+    }
 }
 
 pub(super) fn normalize_relationships(attributes: &[Attribute], data: &mut Map<String, Value>) {

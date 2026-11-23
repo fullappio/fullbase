@@ -229,14 +229,24 @@ impl Target<'_> {
         if creating {
             if let Some(transaction) = transaction {
                 let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
-                if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), "", &schema) {
-                    return problem.response(item);
-                }
-                for key in ["$createdAt", "$updatedAt"] {
-                    if data[key] == "" {
-                        data.remove(key);
-                    }
-                }
+                let mut checked = data.clone();
+                let validation_error =
+                    match schema::validate(self.family, attributes, &mut checked, None, self.privileged) {
+                        Ok(()) => {
+                            data = checked;
+                            None
+                        }
+                        Err(schema::Problem::Invalid(message)) => {
+                            schema::strip_generated_fields(&mut data);
+                            if !self.privileged {
+                                data.remove("$createdAt");
+                                data.remove("$updatedAt");
+                            }
+                            Some(message)
+                        }
+                        Err(problem) => return problem.response(item),
+                    };
+                self.stamp_create(&mut data, id, permissions.unwrap_or_default());
                 let mut args = self.args;
                 args[4] = &proof;
                 let result = transactions::stage_create(
@@ -248,6 +258,7 @@ impl Target<'_> {
                         record: id,
                         revision: &schema.revision,
                         data: &data,
+                        validation_error: validation_error.as_deref(),
                     },
                 )
                 .await?;
@@ -345,15 +356,19 @@ impl Target<'_> {
         now: &str,
         schema: &Schema,
     ) -> std::result::Result<(), schema::Problem> {
-        let [_, database, collection, _, _] = self.args;
         schema::validate(self.family, &schema.attributes, document, None, self.privileged)?;
+        self.stamp_create(document, id, permissions);
+        document.entry("$createdAt").or_insert_with(|| Value::from(now));
+        document.entry("$updatedAt").or_insert_with(|| Value::from(now));
+        Ok(())
+    }
+
+    fn stamp_create(&self, document: &mut Map<String, Value>, id: &str, permissions: Vec<String>) {
+        let [_, database, collection, _, _] = self.args;
         document.insert("$id".to_owned(), Value::from(id));
         document.insert("$databaseId".to_owned(), Value::from(database));
         document.insert("$collectionId".to_owned(), Value::from(collection));
         document.insert("$permissions".to_owned(), Value::from(permissions));
-        document.entry("$createdAt").or_insert_with(|| Value::from(now));
-        document.entry("$updatedAt").or_insert_with(|| Value::from(now));
-        Ok(())
     }
 
     async fn schema(&self) -> Result<Option<Schema>> {
