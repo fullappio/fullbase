@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use worker::{
@@ -6,7 +6,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{GRANTED, Grant, downloads, private_json, resource_missing, uploads};
+use super::{GRANTED, Grant, downloads, private_json, resource_missing, sequence, uploads};
 use crate::{
     account::{input, invalid_parameter, iso},
     collections::decode_id,
@@ -23,6 +23,11 @@ struct CopyPart {
     object_key: String,
     sha256: String,
     size: u64,
+}
+
+#[derive(Deserialize)]
+struct Created {
+    source_sequence: String,
 }
 
 pub(super) async fn respond(
@@ -82,17 +87,12 @@ pub(super) async fn respond(
         Err(response) => return response,
     };
     options["activate"] = json!(true);
-    let now = Date::now().as_millis() as i64;
-    let stamp = iso(now)?;
     let deployment = identifiers::unique()?;
-    let sequence = format!("upload-{}", identifiers::unique()?);
     let mut model = Value::Object(compute_models::defaults("deployment").clone());
     if let Some(prior) = previous.as_object() {
         model.as_object_mut().expect("deployment model is an object").extend(prior.clone());
     }
     model["$id"] = deployment.as_str().into();
-    model["$createdAt"] = stamp.as_str().into();
-    model["$updatedAt"] = stamp.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();
     model["sourceSize"] = size.into();
     model["totalSize"] = size.into();
@@ -125,13 +125,18 @@ pub(super) async fn respond(
             return compute_runtime::deployment_missing();
         }
         let object_key = format!("compute-source/{}", identifiers::unique()?);
+        let expires = Date::now().as_millis() + 15 * 60 * 1000;
         db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
-            .bind_refs([&D1Type::Text(&object_key), &D1Type::Real((now + 15 * 60 * 1000) as f64)])?
+            .bind_refs([&D1Type::Text(&object_key), &D1Type::Real(expires as f64)])?
             .run()
             .await?;
         bucket.put(&object_key, bytes).execute().await?;
         copied.push(CopyPart { number: offset + 1, object_key, sha256: part.sha256, size: part.size });
     }
+    let now = Date::now().as_millis() as i64;
+    let stamp = iso(now)?;
+    model["$createdAt"] = stamp.as_str().into();
+    model["$updatedAt"] = stamp.as_str().into();
     let encoded = model.to_string();
     let options = options.to_string();
     let parts = serde_json::to_string(&copied)?;
@@ -146,23 +151,29 @@ pub(super) async fn respond(
         &original,
         generation,
         &deployment,
-        &sequence,
     ]
     .map(D1Type::Text);
+    let owner_guard = format!(
+        "{GRANTED} AND EXISTS (
+             SELECT 1 FROM platform_compute_resources r
+             JOIN platform_compute_deployments d ON (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence)=
+                 (r.project_id,r.kind,r.id,r.source_sequence)
+             WHERE (r.project_id,r.kind,r.id,r.source_sequence,r.revision)=(?1,?4,?5,?6,?7)
+               AND (d.id,d.source_sequence)=(?8,?9)
+        ) AND NOT EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?10))"
+    );
+    let allocate = sequence::allocate(db, &owner_guard).bind_refs(base.iter())?;
+    let allocated_sequence = sequence::CURRENT;
     let insert = db
         .prepare(format!(
             "INSERT INTO platform_compute_deployments(
             project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,
             created_at_ms,status,document,adapter,fallback_file
          )
-         SELECT ?1,?10,?4,?5,?6,?11,?12,'waiting',?13,
-            coalesce(json_extract(?14,'$.adapter'),''),coalesce(json_extract(?14,'$.fallbackFile'),'')
-         FROM platform_compute_resources r
-         JOIN platform_compute_deployments d ON (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence)=
-              (r.project_id,r.kind,r.id,r.source_sequence)
-         WHERE (r.project_id,r.kind,r.id,r.source_sequence,r.revision)=(?1,?4,?5,?6,?7)
-            AND (d.id,d.source_sequence)=(?8,?9) AND {GRANTED}
-         RETURNING id"
+         SELECT ?1,?10,?4,?5,?6,{allocated_sequence},?11,'waiting',?12,
+            coalesce(json_extract(?13,'$.adapter'),''),coalesce(json_extract(?13,'$.fallbackFile'),'')
+         WHERE {owner_guard}
+         RETURNING source_sequence"
         ))
         .bind_refs(base.iter().chain([&D1Type::Real(now as f64), &D1Type::Text(&encoded), &D1Type::Text(&options)]))?;
     let common = [D1Type::Text(grant.project), D1Type::Text(&deployment)];
@@ -221,16 +232,19 @@ pub(super) async fn respond(
            AND EXISTS (SELECT 1 FROM platform_compute_upload_parts WHERE object_key=platform_storage_gc.object_key)",
         )
         .bind_refs([&D1Type::Text(&parts)])?;
-    let results = db.batch(vec![insert, upload, copy, queue, outbox, latest, deactivate, release]).await?;
-    if results[0].results::<Value>()?.is_empty() {
+    let results = db.batch(vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release]).await?;
+    let Some(Created { source_sequence }) = results[1].results::<Created>()?.into_iter().next() else {
         return if grant.read(db).await?.is_some() {
             http::error(409, "general_conflict", "Deployment or resource changed while copying the source archive.")
         } else {
             grant.denied(db).await
         };
-    }
-    let build =
-        BuildWake { project_id: grant.project.to_owned(), deployment_id: deployment, deployment_sequence: sequence };
+    };
+    let build = BuildWake {
+        project_id: grant.project.to_owned(),
+        deployment_id: deployment,
+        deployment_sequence: source_sequence,
+    };
     if let Err(error) = crate::events::send_builds(env, vec![build]).await {
         worker::console_error!("Failed to enqueue duplicate build; the scheduler will recover it: {error}");
     }

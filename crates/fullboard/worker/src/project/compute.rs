@@ -361,5 +361,6 @@ pub(super) mod descriptors;
 mod downloads;
 mod duplicates;
 mod mutations;
+mod sequence;
 mod uploads;
 pub(super) mod variables;

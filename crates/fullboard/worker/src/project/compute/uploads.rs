@@ -6,7 +6,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{GRANTED, Grant, private_json, resource_missing};
+use super::{GRANTED, Grant, private_json, resource_missing, sequence};
 use crate::{
     account::{invalid_parameter, iso},
     compute_catalog::Kind,
@@ -136,7 +136,6 @@ pub(super) async fn respond(
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
     let event = format!("{}s.{resource_id}.deployments.{deployment}.create", kind.name());
-    let source_sequence = format!("upload-{}", identifiers::unique()?);
     let expected = stored.as_ref().map_or(D1Type::Null, |stored| D1Type::Text(&stored.source_sequence));
     let mut model = Value::Object(compute_models::defaults("deployment").clone());
     model["$id"] = json!(deployment);
@@ -164,30 +163,37 @@ pub(super) async fn respond(
     let mut statements = Vec::new();
     let parent = [D1Type::Text(&deployment), D1Type::Text(&row.source_sequence)];
     let common = base.iter().chain(parent.iter());
+    let new = format!(
+        "{GRANTED} AND ?8 IS NULL AND EXISTS (
+             SELECT 1 FROM platform_compute_resources WHERE (project_id,kind,id,source_sequence)=(?1,?4,?5,?7)
+         ) AND NOT EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?6))"
+    );
+    statements.push(sequence::allocate(db, &new).bind_refs(common.clone().chain([&expected]))?);
+    let allocated_sequence = sequence::CURRENT;
     statements.push(db.prepare(format!(
         "INSERT INTO platform_compute_deployments(
              project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status,document,adapter,fallback_file
          )
-         SELECT ?1,?6,?4,?5,?7,?8,?9,'waiting',?10,
+         SELECT ?1,?6,?4,?5,?7,{allocated_sequence},?9,'waiting',?10,
              coalesce(json_extract(?11,'$.adapter'),''),coalesce(json_extract(?11,'$.fallbackFile'),'')
-         WHERE {GRANTED} AND ?12 IS NULL AND EXISTS (
-             SELECT 1 FROM platform_compute_resources WHERE (project_id,kind,id,source_sequence)=(?1,?4,?5,?7)
-         )
-         ON CONFLICT(project_id,id) DO NOTHING"
+         WHERE {new}"
     )).bind_refs(common.clone().chain([
-        &D1Type::Text(&source_sequence), &D1Type::Real(now as f64), &D1Type::Text(&encoded),
-        &D1Type::Text(&options), &expected,
+        &expected, &D1Type::Real(now as f64), &D1Type::Text(&encoded), &D1Type::Text(&options),
     ]))?);
-    statements.push(db.prepare(format!(
-        "INSERT INTO platform_compute_uploads(project_id,deployment_id,source_size,parts,options,created_at_ms)
-         SELECT ?1,?6,?9,?10,?11,?12 FROM platform_compute_deployments d
-         WHERE (d.project_id,d.id,d.resource_kind,d.resource_id,d.resource_sequence,d.source_sequence)=(?1,?6,?4,?5,?7,?8)
-           AND {GRANTED} AND d.status='waiting'
-         ON CONFLICT(project_id,deployment_id) DO NOTHING"
-    )).bind_refs(common.clone().chain([
-        &D1Type::Text(&source_sequence), &D1Type::Real(range.total as f64), &D1Type::Integer(range.count as i32),
-        &D1Type::Text(&options), &D1Type::Real(now as f64),
-    ]))?);
+    statements.push(
+        db.prepare(
+            "INSERT INTO platform_compute_uploads(project_id,deployment_id,source_size,parts,options,created_at_ms)
+         SELECT ?1,?2,?3,?4,?5,?6 WHERE changes()=1",
+        )
+        .bind_refs([
+            &base[0],
+            &D1Type::Text(&deployment),
+            &D1Type::Real(range.total as f64),
+            &D1Type::Integer(range.count as i32),
+            &D1Type::Text(&options),
+            &D1Type::Real(now as f64),
+        ])?,
+    );
     statements.push(db.prepare(format!(
         "INSERT INTO platform_compute_upload_parts(project_id,deployment_id,number,object_key,sha256,size)
          SELECT ?1,?6,?8,?9,?10,?11 FROM platform_compute_uploads u
