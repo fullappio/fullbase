@@ -426,6 +426,12 @@ try {
         if (failure) throw failure;
         return closed;
       }),
+      async waitClosed() {
+        const deadline = Date.now() + 5_000;
+        while (!closed && Date.now() < deadline) await wait(50);
+        assert.equal(closed, true, "MQTT broker did not close the TCP connection");
+        assert.equal(pending.length, 0, "TCP connection closed with an incomplete MQTT packet");
+      },
     };
     return handshake(peer, project, client, clean, true, reason);
   }
@@ -455,7 +461,8 @@ try {
   const wire = "users/owner";
   const device = "mqtt-proof-device";
   await socket(other, device, true, false, 0x87);
-  await tcpSocket(other, device, true, 0x87);
+  const refused = await tcpSocket(other, device, true, 0x87);
+  await refused.waitClosed();
   const first = await socket(tenant, device, true, true);
   assert.deepEqual(await subscribeWire(first, [wire, "users/neighbor", "users/+", "#", "broadcast",
     createHash("md5").update(wire).digest("hex")]), [1, 0x80, 0x80, 0x80, 0x80, 0x80]);
@@ -490,6 +497,7 @@ try {
   assert.equal((await cursor()).delivery_sequence, before + 3);
   await stmt("DELETE FROM platform_sessions WHERE (project_id,id)=(?,?)", tenant, "mqtt-proof-session").run();
   assert.equal(packetBody(await second.receive(14))[0], 0x87, "revoked TCP session was disconnected");
+  await second.waitClosed();
 
   await stmt("DELETE FROM platform_messaging_topics WHERE (project_id,id)=(?,?)", tenant, "broadcast").run();
   await stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
