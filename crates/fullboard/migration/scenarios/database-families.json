@@ -1,0 +1,360 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "typed_catalog_legacy_lists_both_legacy_and_tables",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/databases",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2
+      }
+    },
+    {
+      "id": "typed_catalog_tables_lists_both_legacy_and_tables",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/XList.php:27:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2
+      }
+    },
+    {
+      "id": "typed_catalog_documents_list_isolated_by_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/XList.php:27:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_documents_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/databases/0/$id": "typed-shared-doc",
+        "/databases/0/type": "documentsdb"
+      }
+    },
+    {
+      "id": "typed_catalog_vectors_list_isolated_by_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/XList.php:27:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/databases/0/$id": "typed-shared-vector",
+        "/databases/0/type": "vectorsdb"
+      }
+    },
+    {
+      "id": "typed_catalog_reads_disabled_database_with_scoped_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_documents_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "documentsdb",
+        "/name": "Documents rouges",
+        "/enabled": false
+      }
+    },
+    {
+      "id": "typed_catalog_reuses_id_in_another_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-blue",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "documentsdb",
+        "/name": "Documents bleus",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "typed_catalog_rejects_key_without_vectors_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-shared-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_documents_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "typed_catalog_rejects_vector_get_through_documents_route",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    },
+    {
+      "id": "typed_catalog_reads_vector_with_console_membership",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-shared-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "vectorsdb",
+        "/name": "Vecteurs rouges"
+      }
+    },
+    {
+      "id": "typed_catalog_rejects_document_create_with_read_only_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Create.php:28:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_documents_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "databaseId": "typed-new-doc",
+        "name": "Nouveau document"
+      }
+    },
+    {
+      "id": "typed_catalog_document_create_is_atomic_on_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Create.php:28:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "typed-new-doc",
+        "/type": "documentsdb",
+        "/status": "ready",
+        "/enabled": false
+      },
+      "json_body": {
+        "databaseId": "typed-new-doc",
+        "name": "Nouveau document",
+        "enabled": false
+      },
+      "concurrent_status": 409,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "typed_catalog_vector_create_uses_distinct_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Create.php:27:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "typed-new-vector",
+        "/type": "vectorsdb",
+        "/status": "ready"
+      },
+      "json_body": {
+        "databaseId": "typed-new-vector",
+        "name": "Nouveau vecteur"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "typed_catalog_id_is_unique_across_database_types",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Create.php:27:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "database_already_exists"
+      },
+      "json_body": {
+        "databaseId": "typed-new-doc",
+        "name": "Collision"
+      }
+    },
+    {
+      "id": "typed_catalog_vectors_update_rejects_document_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Update.php:28:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      },
+      "json_body": {
+        "name": "Collision"
+      }
+    },
+    {
+      "id": "typed_catalog_document_update_by_console",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "documentsdb",
+        "/name": "Documents mis à jour",
+        "/description": "Mise à jour Console",
+        "/enabled": false
+      },
+      "json_body": {
+        "name": "Documents mis à jour",
+        "description": "Mise à jour Console",
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "typed_catalog_vector_update_by_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Update.php:28:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "vectorsdb",
+        "/name": "Vecteurs mis à jour",
+        "/description": "Mise à jour par clé"
+      },
+      "json_body": {
+        "name": "Vecteurs mis à jour",
+        "description": "Mise à jour par clé"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "typed_catalog_document_delete_rejects_vector_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Delete.php:26:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    },
+    {
+      "id": "typed_catalog_document_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Delete.php:26:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_catalog_vector_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Delete.php:25:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vectorsdb/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_catalog_document_read_observes_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    },
+    {
+      "id": "typed_catalog_vector_read_observes_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    }
+  ]
+}

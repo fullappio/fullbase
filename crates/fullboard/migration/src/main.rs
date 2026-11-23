@@ -45,6 +45,8 @@ const REFERENCE: &str = "f5ceb0b92ad128b13f81110b85f63d044d426654";
 const NTP_ACTION: &str = "src/Appwrite/Platform/Modules/Health/Http/Health/Time/Get.php";
 const DATABASE_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/Databases/XList.php";
 const TABLES_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/XList.php";
+const DOCUMENTS_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/XList.php";
+const VECTORS_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/XList.php";
 const VERSION_ACTION: &str = "src/Appwrite/Platform/Modules/Health/Http/Health/Version/Get.php";
 const SCHEMA_LIST_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/XList.php",
@@ -77,6 +79,12 @@ const CATALOG_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Delete.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Delete.php",
@@ -704,8 +712,12 @@ fn port_target(source: &str) -> Option<&'static str> {
         }
         "src/Appwrite/Platform/Modules/Databases/Http/Databases/Get.php"
         | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Get.php"
         | DATABASE_LIST_ACTION
-        | TABLES_LIST_ACTION => Some("crates/fullboard/worker/src/databases.rs"),
+        | TABLES_LIST_ACTION
+        | DOCUMENTS_LIST_ACTION
+        | VECTORS_LIST_ACTION => Some("crates/fullboard/worker/src/databases.rs"),
         "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Get.php"
         | "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Get.php"
         | "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Indexes/Get.php"
@@ -737,7 +749,9 @@ fn port_target(source: &str) -> Option<&'static str> {
 
 fn port_state(source: &str) -> &'static str {
     match source {
-        DATABASE_LIST_ACTION | TABLES_LIST_ACTION => "partially_implemented",
+        DATABASE_LIST_ACTION | TABLES_LIST_ACTION | DOCUMENTS_LIST_ACTION | VECTORS_LIST_ACTION => {
+            "partially_implemented"
+        }
         "app/controllers/general.php" | "app/config/platform.php" | "src/Appwrite/Network/Validator/Origin.php" => {
             "partially_implemented"
         }
