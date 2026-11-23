@@ -23,6 +23,7 @@ pub(crate) enum Route<'a> {
     Get(Kind, &'a str),
     Variables(Kind, &'a str, variables::Route<'a>),
     Deployments(Kind, &'a str, Option<&'a str>),
+    Download(Kind, &'a str, &'a str),
     Upload(Kind, &'a str),
     Activate(Kind, &'a str, Option<&'a str>),
     ChangeDeployment(Kind, &'a str, &'a str, deployment_mutation::Operation),
@@ -57,6 +58,11 @@ impl<'a> Route<'a> {
         if let Some(deployment_path) = operation.strip_prefix("deployments/") {
             let (deployment, action) = deployment_path.split_once('/').unwrap_or((deployment_path, ""));
             if !deployment.is_empty() {
+                if *method == Method::Get
+                    && (action == "download" || kind == Kind::Function && action == "build/download")
+                {
+                    return Some(Self::Download(kind, id, deployment));
+                }
                 if *method == Method::Delete && action.is_empty() {
                     return Some(Self::ChangeDeployment(kind, id, deployment, deployment_mutation::Operation::Delete));
                 }
@@ -106,6 +112,7 @@ impl<'a> Route<'a> {
             | Self::Get(kind, _)
             | Self::Variables(kind, _, _)
             | Self::Deployments(kind, _, _)
+            | Self::Download(kind, _, _)
             | Self::Upload(kind, _)
             | Self::Activate(kind, _, _)
             | Self::ChangeDeployment(kind, _, _, _)
@@ -180,6 +187,15 @@ impl<'a> Route<'a> {
                     return invalid_parameter(parameter, "Value is not a valid identifier");
                 };
                 return uploads::respond(request, env, db, grant, kind, &id, &scopes).await;
+            }
+            Self::Download(_, id, deployment) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                let Some(deployment) = decode_id(deployment) else {
+                    return invalid_parameter("deploymentId", "Value is not a valid identifier");
+                };
+                return downloads::respond(request, env, db, grant, kind, &id, &deployment, &scopes).await;
             }
             Self::ChangeDeployment(_, id, deployment, action) => {
                 let Some(id) = decode_id(id) else {
@@ -321,6 +337,7 @@ mod activation;
 pub(super) mod cron;
 mod deployment_mutation;
 pub(super) mod descriptors;
+mod downloads;
 mod mutations;
 mod uploads;
 pub(super) mod variables;

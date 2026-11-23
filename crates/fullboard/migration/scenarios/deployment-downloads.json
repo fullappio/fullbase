@@ -1,0 +1,138 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_source_download_returns_original_archive",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a/download",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expected_body_sha256": "8153df4e90f5d347c379af313f593c5c4e157346753ac542ca408fcdaad36ab1",
+      "expect_headers": {
+        "content-disposition": "attachment; filename=\"source-complete-a-source.tar.gz\"",
+        "content-type": "application/gzip",
+        "cache-control": "private, max-age=3888000"
+      }
+    },
+    {
+      "id": "site_source_download_returns_original_archive",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/source-site-a/download",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expected_body_sha256": "c90114b1279eb1a4fef44b917679d813cb1b38def827ee05aa74e868ced1857b",
+      "expect_headers": {
+        "content-disposition": "attachment; filename=\"source-site-a-source.tar.gz\"",
+        "content-type": "application/gzip",
+        "cache-control": "private, max-age=3888000"
+      }
+    },
+    {
+      "id": "function_download_alias_supports_range",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a/build/download",
+      "expected_status": 206,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "range": "bytes=0-7"
+      },
+      "expected_body_sha256": "87bcdd44f7d4d2605074cefe3f0a5e41dfdab2700c027148a4e8273fb1d4284a",
+      "expect_headers": {
+        "content-disposition": "attachment; filename=\"source-complete-a-source.tar.gz\"",
+        "content-type": "application/gzip",
+        "cache-control": "private, max-age=3888000",
+        "content-range": "bytes 0-7/151",
+        "content-length": "8",
+        "accept-ranges": "bytes"
+      }
+    },
+    {
+      "id": "site_source_download_clamps_range_to_archive_end",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/source-site-a/download",
+      "expected_status": 206,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "range": "bytes=3-2000"
+      },
+      "expected_body_sha256": "a104728c167bdc4e5b4c7ab9e55481686f52b1bef1f10b2b0068d7f6e912f9a5",
+      "expect_headers": {
+        "content-disposition": "attachment; filename=\"source-site-a-source.tar.gz\"",
+        "content-type": "application/gzip",
+        "cache-control": "private, max-age=3888000",
+        "content-range": "bytes 3-148/149",
+        "content-length": "146",
+        "accept-ranges": "bytes"
+      }
+    },
+    {
+      "id": "function_source_download_rejects_out_of_bounds",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a/download",
+      "expected_status": 416,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "range": "bytes=2000-3000"
+      },
+      "expect_json": {
+        "/type": "storage_invalid_range"
+      }
+    },
+    {
+      "id": "function_source_download_waits_for_upload_completion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-pending-a/download",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    },
+    {
+      "id": "function_source_download_requires_read_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a/download",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "function_source_download_keeps_tenant_boundary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a/download",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_compute_other"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    }
+  ]
+}

@@ -256,6 +256,9 @@ impl<'a> Route<'a> {
         } else {
             match access::require_project(request, env, scope, &target).await? {
                 Access::Granted { key_digest: Some(key), .. } => (json!({"key": key}).to_string(), String::new()),
+                Access::Denied(Denial::Scope { .. }) if matches!(self, Self::Compute(compute::Route::Download(..))) => {
+                    return Denial::Unauthorized.response();
+                }
                 Access::Denied(denial) => return denial.response(),
                 Access::Granted { .. } => return Denial::Unauthorized.response(),
             }
