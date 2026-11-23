@@ -1,8 +1,10 @@
 mod collections;
 mod compute;
+mod compute_bundles;
 mod databases;
 mod devices;
 mod graphql_registry;
+mod local_wrangler;
 mod parity_http;
 mod parity_realtime;
 mod passkey_challenges;
@@ -20,6 +22,8 @@ mod storage;
 mod teams;
 mod users;
 mod webauthn_fixture;
+#[path = "../../worker_bundle.rs"]
+mod worker_bundle;
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -711,7 +715,13 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "runtime-contracts") {
         return runtime_contracts::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql>";
+    if args.first().is_some_and(|mode| mode == "worker-bundle") {
+        return compute_bundles::prepare(&args[1..]);
+    }
+    if args.first().is_some_and(|mode| mode == "worker-bundle-local") {
+        return compute_bundles::load_local(&args[1..]);
+    }
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|worker-bundle|worker-bundle-local>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -774,6 +784,8 @@ fn main() -> Result<()> {
                 (920, "proxy-redirect", None),
                 (263, "proxy-site-preview", None),
                 (380, "proxy-site-static", None),
+                (419, "proxy-function-worker", None),
+                (596, "proxy-site-ssr-worker", None),
             ] {
                 contracts.push(Contract {
                     id: format!("http_transport:{path}:{operation}"),

@@ -52,15 +52,21 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
             "rust" | "go" | "cpp" => "evaluate_wasm_recompilation",
             _ => "runtime_equivalence_required",
         };
-        records.push(json!({
-            "reference":REFERENCE,"source":"app/config/runtimes.php",
-            "contract_id":format!("runtime:app/config/runtimes.php:{id}"),"runtime_id":id,
-            "upstream_revision":PACKAGE_REVISION,"upstream_sha256":CATALOG_SHA256,"upstream_line":index+1,
-            "language":key,"name":&runtime[3],"version":variant,"historical_command":&runtime[4],
-            "sites_only":runtime.get(5).is_some(),"deprecated":build.get(7).is_some(),"architectures":architectures,
-            "base_image":&build[3],"executor_image":format!("{}v5{}",&build[4],&build[5]),
-            "candidate_path":route,"state":"unproven","required_cases":["minimal","dependencies"]
-        }));
+        for (generation, config, allowlist) in [
+            ("v5", "app/config/runtimes.php", None),
+            ("v2", "app/config/runtimes-v2.php", Some("_APP_FUNCTIONS_RUNTIMES")),
+        ] {
+            records.push(json!({
+                "reference":REFERENCE,"source":config,
+                "contract_id":format!("runtime:{config}:{id}"),"runtime_id":id,"generation":generation,
+                "upstream_revision":PACKAGE_REVISION,"upstream_sha256":CATALOG_SHA256,"upstream_line":index+1,
+                "language":key,"name":&runtime[3],"version":variant,"historical_command":&runtime[4],
+                "sites_only":runtime.get(5).is_some(),"deprecated":build.get(7).is_some(),"architectures":architectures,
+                "base_image":&build[3],"executor_image":format!("{}{generation}{}",&build[4],&build[5]),
+                "runtime_allowlist":allowlist,"candidate_path":route,"state":"unproven",
+                "required_cases":["minimal","dependencies"]
+            }));
+        }
     }
     if records.is_empty() {
         return Err("the pinned runtime catalog is empty".into());

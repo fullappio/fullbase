@@ -1,0 +1,115 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "worker_function_a",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/info?note=local",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-a.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/label": "a",
+        "/method": "GET",
+        "/path": "/info",
+        "/query": "local"
+      },
+      "require_headers": [
+        "x-appwrite-execution-id"
+      ]
+    },
+    {
+      "id": "worker_function_same_ids_in_other_project",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/info",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-b.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/label": "b",
+        "/path": "/info"
+      },
+      "require_headers": [
+        "x-appwrite-execution-id"
+      ]
+    },
+    {
+      "id": "worker_function_pending_manual_rule",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/info",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-pending.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/label": "a"
+      },
+      "require_headers": [
+        "x-appwrite-execution-id"
+      ]
+    },
+    {
+      "id": "worker_function_post_and_reserved_context",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "POST",
+      "path": "/info?note=local",
+      "expected_status": 201,
+      "headers": {
+        "host": "worker-a.proxy-sites.example.com",
+        "accept": "application/json",
+        "content-type": "text/plain",
+        "cookie": "pref=dark; a_jwt_console=fake; a_session_console=fake",
+        "x-appwrite-probe": "synthetic"
+      },
+      "text_body": "r\u00e9ponse locale",
+      "expect_json": {
+        "/label": "a",
+        "/path": "/info",
+        "/echo": "r\u00e9ponse locale",
+        "/cookie": "pref=dark",
+        "/reserved": ""
+      }
+    },
+    {
+      "id": "worker_function_guest_execution_denied",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/info",
+      "expected_status": 401,
+      "headers": {
+        "host": "worker-private.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/type": "function_execute_permission_missing"
+      }
+    },
+    {
+      "id": "worker_ssr_domain",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-ssr-worker",
+      "method": "GET",
+      "path": "/server-rendered?note=local",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-ssr.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/label": "ssr",
+        "/path": "/server-rendered",
+        "/query": "local"
+      },
+      "require_headers": [
+        "x-appwrite-log-id"
+      ]
+    }
+  ]
+}

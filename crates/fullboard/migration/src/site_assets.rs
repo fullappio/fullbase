@@ -2,15 +2,19 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     time::UNIX_EPOCH,
 };
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Result, projects::literal, site_paths, write_record};
+use crate::{
+    Result,
+    local_wrangler::{LocalWrangler, utf8_path},
+    projects::literal,
+    site_paths, write_record,
+};
 
 const MAX_R2_KEY_BYTES: usize = 1024;
 const MAX_HTTP_TIME: u64 = 253_402_300_799;
@@ -266,11 +270,7 @@ pub fn load_local(args: &[String]) -> Result<()> {
     if hashes != bundle_hashes(&bundle)? {
         return Err("static site bundle index or SQL digest mismatch".into());
     }
-    let wrangler = fs::canonicalize(wrangler)?;
-    let config = fs::canonicalize(config)?;
-    let state = PathBuf::from(state);
-    fs::create_dir_all(&state)?;
-    let state = fs::canonicalize(state)?;
+    let wrangler = LocalWrangler::new(wrangler, config, state)?;
     let manifest = BufReader::new(File::open(bundle.join("objects.jsonl"))?);
     let mut entries = Vec::new();
     for line in manifest.lines() {
@@ -289,29 +289,24 @@ pub fn load_local(args: &[String]) -> Result<()> {
     }
     let fetched = tempfile::tempdir()?;
     let check = fetched.path().join("object");
-    let cloudflare = |operation: &[&str]| -> Result<()> {
-        let status = Command::new(&wrangler)
-            .args(operation)
-            .arg("--config")
-            .arg(&config)
-            .arg("--local")
-            .arg("--persist-to")
-            .arg(&state)
-            .status()?;
-        if !status.success() {
-            return Err(format!("local Wrangler command failed with {status}").into());
-        }
-        Ok(())
-    };
     for (object, path) in &entries {
         let key = format!("fullboard-sites-local/{}", object.object_key);
-        cloudflare(&["r2", "object", "put", &key, "--file", utf8_path(path)?, "--content-type", &object.mime_type])?;
-        cloudflare(&["r2", "object", "get", &key, "--file", utf8_path(&check)?])?;
+        wrangler.run(&[
+            "r2",
+            "object",
+            "put",
+            &key,
+            "--file",
+            utf8_path(path)?,
+            "--content-type",
+            &object.mime_type,
+        ])?;
+        wrangler.run(&["r2", "object", "get", &key, "--file", utf8_path(&check)?])?;
         verify_file(&check, object)?;
         fs::remove_file(&check)?;
     }
     for file in ["stage.sql", "publish.sql"] {
-        cloudflare(&["d1", "execute", "fullboard-platform-local", "--file", utf8_path(&bundle.join(file))?])?;
+        wrangler.run(&["d1", "execute", "fullboard-platform-local", "--file", utf8_path(&bundle.join(file))?])?;
     }
     Ok(())
 }
@@ -332,10 +327,6 @@ fn bundle_hashes(dir: &Path) -> Result<BTreeMap<String, String>> {
             Ok(((*name).to_owned(), digest))
         })
         .collect()
-}
-
-fn utf8_path(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| "Wrangler requires a UTF-8 file path".into())
 }
 
 fn identifier(value: &str) -> bool {

@@ -3,7 +3,7 @@ use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
 use worker::{Env, Headers, Method, Range, Request, Response, Result};
 
-use super::{Asset, Site, cache_headers};
+use super::{Asset, DomainDeployment, cache_headers};
 use crate::{http, site_paths};
 
 const PREVIEW_BANNER: &[u8] = include_bytes!("preview_banner.html");
@@ -12,7 +12,7 @@ pub(super) async fn send(
     request: &Request,
     env: &Env,
     asset: &Asset,
-    site: &Site,
+    site: &DomainDeployment,
     set: &str,
     branded: bool,
 ) -> Result<Response> {
@@ -46,7 +46,7 @@ pub(super) async fn send(
         }
         _ => None,
     };
-    let key = site_paths::object_key(&site.project_id, &site.site_id, &site.deployment_id, set, &asset.path);
+    let key = site_paths::object_key(&site.project_id, &site.resource_id, &site.deployment_id, set, &asset.path);
     let bucket = env.bucket("SITES")?;
     let mut response = if request.method() == Method::Head {
         if bucket.head(&key).await?.is_none_or(|object| object.size() != asset.size) {

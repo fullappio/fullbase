@@ -31,6 +31,8 @@ struct Resource {
     deployment_id: Option<String>,
     enabled: Option<bool>,
     timeout: Option<u32>,
+    #[serde(default)]
+    execute: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -83,13 +85,17 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if timeout == 0 {
             return Err(invalid("invalid resource timeout").into());
         }
+        if resource.execute.len() > 100 || resource.execute.iter().any(|role| role.is_empty() || role.len() > 255) {
+            return Err(invalid("invalid execute roles").into());
+        }
+        let execute = literal(&serde_json::to_string(&resource.execute)?);
         statements.push(format!(
-            "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,enabled,request_timeout_seconds)
-             VALUES ({project},'{kind}',{resource_id},{resource_sequence},{active},{enabled},{timeout})
+            "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,enabled,request_timeout_seconds,execute_roles)
+             VALUES ({project},'{kind}',{resource_id},{resource_sequence},{active},{enabled},{timeout},{execute})
              ON CONFLICT(project_id,kind,id) DO UPDATE SET
                  source_sequence=CASE WHEN source_sequence=excluded.source_sequence THEN source_sequence ELSE NULL END,
                  active_deployment_id=excluded.active_deployment_id,enabled=excluded.enabled,
-                 request_timeout_seconds=excluded.request_timeout_seconds;"
+                 request_timeout_seconds=excluded.request_timeout_seconds,execute_roles=excluded.execute_roles;"
         ));
         for build in builds {
             if !id(&build.id)

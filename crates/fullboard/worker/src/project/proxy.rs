@@ -512,6 +512,9 @@ pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Re
         if route.deployment_resource_type.as_deref() == Some("site") {
             return crate::static_sites::respond(request, env, &db, &url, host).await.map(Some);
         }
+        if route.deployment_resource_type.as_deref() == Some("function") {
+            return crate::compute_runtime::function_domain(request, env, &db, &url, host).await.map(Some);
+        }
         return http::error(
             501,
             "general_service_unavailable",

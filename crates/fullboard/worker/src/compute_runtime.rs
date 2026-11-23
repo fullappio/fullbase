@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use worker::{
-    Env, Headers, Request, Response, Result,
+    Env, Headers, Method, Request, Response, Result, Url,
     d1::{D1Database, D1Type},
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{JsCast, JsValue},
@@ -10,7 +10,8 @@ use worker::{
 };
 
 use crate::{
-    http, identifiers,
+    compute_catalog::Kind,
+    http, identifiers, origin,
     worker_bundle::{self, Bundle, Module},
 };
 
@@ -24,6 +25,142 @@ pub(crate) struct Deployment<'a> {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct DomainDeployment {
+    pub project_id: String,
+    pub resource_id: String,
+    pub resource_sequence: String,
+    pub deployment_id: String,
+    pub deployment_sequence: String,
+    pub trigger: String,
+    pub enabled: u8,
+    pub status: String,
+    pub adapter: String,
+    pub fallback_file: String,
+    pub asset_set: Option<String>,
+    execute_roles: String,
+}
+
+impl DomainDeployment {
+    pub fn execution(&self, kind: Kind) -> Deployment<'_> {
+        Deployment {
+            project: &self.project_id,
+            kind: kind.name(),
+            resource: &self.resource_id,
+            resource_sequence: &self.resource_sequence,
+            id: &self.deployment_id,
+            sequence: &self.deployment_sequence,
+        }
+    }
+}
+
+pub(crate) async fn resolve_domain(db: &D1Database, host: &str, kind: Kind) -> Result<Option<DomainDeployment>> {
+    db.prepare(
+        "SELECT rule.project_id,r.id AS resource_id,r.source_sequence AS resource_sequence,
+                d.id AS deployment_id,d.source_sequence AS deployment_sequence,
+                coalesce(json_extract(rule.document,'$.trigger'),'') AS trigger,r.enabled,
+                r.execute_roles,d.status,d.adapter,d.fallback_file,published.asset_set
+         FROM platform_proxy_rules rule
+         JOIN platform_projects project ON project.id=rule.project_id
+         JOIN platform_compute_deployments pinned
+           ON pinned.project_id=rule.project_id AND pinned.id=json_extract(rule.document,'$.deploymentId')
+             AND pinned.resource_kind=?2 AND pinned.resource_id=json_extract(rule.document,'$.deploymentResourceId')
+             AND (nullif(json_extract(rule.metadata,'$.deploymentInternalId'),'') IS NULL
+                  OR CAST(json_extract(rule.metadata,'$.deploymentInternalId') AS TEXT)=pinned.source_sequence)
+         JOIN platform_compute_resources r
+           ON (r.project_id,r.kind,r.id,r.source_sequence)
+            =(pinned.project_id,pinned.resource_kind,pinned.resource_id,pinned.resource_sequence)
+         LEFT JOIN platform_compute_deployments active
+           ON (active.project_id,active.resource_kind,active.resource_id,active.resource_sequence,active.id)
+            =(r.project_id,r.kind,r.id,r.source_sequence,r.active_deployment_id)
+         JOIN platform_compute_deployments d ON d.project_id=rule.project_id AND d.id=CASE
+            WHEN json_extract(rule.document,'$.trigger')='manual' AND pinned.status<>'ready'
+                 AND active.status='ready' THEN active.id ELSE pinned.id END
+         LEFT JOIN platform_site_publications published ON published.project_id=d.project_id AND published.deployment_id=d.id
+         WHERE rule.domain=?1 AND json_extract(rule.document,'$.type')='deployment'
+           AND json_extract(rule.document,'$.deploymentResourceType')=?2
+           AND (nullif(json_extract(rule.metadata,'$.deploymentResourceInternalId'),'') IS NULL
+                OR CAST(json_extract(rule.metadata,'$.deploymentResourceInternalId') AS TEXT)=r.source_sequence)
+           AND rule.route_enabled=1
+           AND (rule.edge_valid_until_ms IS NULL OR rule.edge_valid_until_ms>unixepoch('subsec')*1000)
+           AND coalesce(json_extract(project.services,'$.proxy')<>0,1)"
+    ).bind_refs([&D1Type::Text(host),&D1Type::Text(kind.name())])?.first(None).await
+}
+
+pub(crate) async fn function_domain(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    url: &Url,
+    host: &str,
+) -> Result<Response> {
+    if let Some(response) = force_https(request, env, url)? {
+        return Ok(response);
+    }
+    let Some(deployment) = resolve_domain(db, host, Kind::Function).await? else {
+        return deployment_missing();
+    };
+    if deployment.enabled == 0 {
+        return http::error(404, "function_not_found", "Function with the requested ID could not be found.");
+    }
+    if let Some(response) = unavailable_status(&deployment.status)? {
+        return Ok(response);
+    }
+    let roles: Vec<String> = serde_json::from_str(&deployment.execute_roles)?;
+    if !roles.iter().any(|role| matches!(role.as_str(), "any" | "guests")) {
+        return http::error(
+            401,
+            "function_execute_permission_missing",
+            "To execute function using domain, execute permissions must include \"any\" or \"guests\".",
+        );
+    }
+    deployment.execution(Kind::Function).fetch(request, env, db).await
+}
+
+pub(crate) fn force_https(request: &Request, env: &Env, url: &Url) -> Result<Option<Response>> {
+    if url.scheme() == "https" || origin::variable(env, "_APP_OPTIONS_ROUTER_FORCE_HTTPS").as_deref() != Some("enabled")
+    {
+        return Ok(None);
+    }
+    if request.method() != Method::Get {
+        return http::error(
+            426,
+            "general_protocol_unsupported",
+            "Method unsupported over HTTP. Please use HTTPS instead.",
+        )
+        .map(Some);
+    }
+    let mut secure = url.clone();
+    secure
+        .set_scheme("https")
+        .map_err(|_| worker::Error::RustError("could not construct HTTPS deployment URL".into()))?;
+    let mut response = Response::empty()?.with_status(302);
+    response.headers_mut().set("Location", secure.as_str())?;
+    response.headers_mut().set("CDN-Cache-Control", "no-store")?;
+    Ok(Some(response))
+}
+
+pub(crate) fn deployment_missing() -> Result<Response> {
+    http::error(404, "deployment_not_found", "Deployment with the requested ID could not be found.")
+}
+
+pub(crate) fn unavailable_status(status: &str) -> Result<Option<Response>> {
+    match status {
+        "ready" => Ok(None),
+        "failed" => http::error(
+            400,
+            "build_failed",
+            "Build with the requested ID failed. Please check the logs for more information.",
+        )
+        .map(Some),
+        "canceled" => http::error(400, "build_canceled", "Build with the requested ID has been canceled.").map(Some),
+        _ => {
+            http::error(400, "build_not_ready", "Build with the requested ID is building and not ready for execution.")
+                .map(Some)
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct PublishedBundle {
     digest: String,
     byte_length: u32,
@@ -31,15 +168,25 @@ struct PublishedBundle {
 
 impl Deployment<'_> {
     pub async fn fetch(&self, request: &Request, env: &Env, db: &D1Database) -> Result<Response> {
-        let selected = db.prepare(
-            "SELECT digest,byte_length FROM platform_compute_worker_bundles
+        let selected = db
+            .prepare(
+                "SELECT digest,byte_length FROM platform_compute_worker_bundles
              WHERE (project_id,resource_kind,resource_id,resource_sequence,deployment_id,deployment_sequence)
-                =(?1,?2,?3,?4,?5,?6)"
-        ).bind_refs(
-            [self.project,self.kind,self.resource,self.resource_sequence,self.id,self.sequence].map(D1Type::Text).iter()
-        )?.first::<PublishedBundle>(None).await?;
+                =(?1,?2,?3,?4,?5,?6)",
+            )
+            .bind_refs(
+                [self.project, self.kind, self.resource, self.resource_sequence, self.id, self.sequence]
+                    .map(D1Type::Text)
+                    .iter(),
+            )?
+            .first::<PublishedBundle>(None)
+            .await?;
         let Some(selected) = selected else {
-            return http::error(501, "general_service_unavailable", "The deployment does not have a compatible Worker bundle.");
+            return http::error(
+                501,
+                "general_service_unavailable",
+                "The deployment does not have a compatible Worker bundle.",
+            );
         };
         let key = worker_bundle::object_key(self.project, self.kind, self.resource, self.id, &selected.digest);
         let object = env.bucket("BUILDS")?.get(key).execute().await?;
@@ -76,12 +223,14 @@ fn forwarded_request(request: &Request, execution: &str) -> Result<Request> {
     for name in reserved {
         headers.delete(&name)?;
     }
+    headers.delete("x-fallback-cookies")?;
     if let Some(cookies) = headers.get("Cookie")? {
         let cookies = cookies
             .split(';')
             .map(str::trim)
             .filter(|pair| {
-                pair.split_once('=').is_some_and(|(name, _)| name.trim() != "a_jwt_console" && !name.trim().starts_with("a_session_"))
+                pair.split_once('=')
+                    .is_some_and(|(name, _)| name.trim() != "a_jwt_console" && !name.trim().starts_with("a_session_"))
             })
             .collect::<Vec<_>>()
             .join("; ");
@@ -97,6 +246,7 @@ fn forwarded_request(request: &Request, execution: &str) -> Result<Request> {
 }
 
 async fn invoke(env: &Env, bundle: Bundle, request: &Request) -> Result<Response> {
+    let python = bundle.is_python();
     let modules = Object::new();
     for (name, module) in bundle.modules {
         let descriptor = Object::new();
@@ -117,6 +267,9 @@ async fn invoke(env: &Env, bundle: Bundle, request: &Request) -> Result<Response
     let flags = Array::new();
     if bundle.node_compat {
         flags.push(&JsValue::from_str("nodejs_compat"));
+    }
+    if python {
+        flags.push(&JsValue::from_str("python_workers"));
     }
     set(&code, "compatibilityDate", &JsValue::from_str("2026-11-19"))?;
     set(&code, "compatibilityFlags", &flags)?;

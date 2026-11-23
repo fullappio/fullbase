@@ -1,0 +1,11 @@
+{
+  "mainModule": "server.js",
+  "modules": {
+    "server.js": {
+      "js": "import { label } from './fixture.js';\nexport default {\n  async fetch(request) {\n    const url = new URL(request.url);\n    const method = request.method;\n    return Response.json({\n      label, method, path: url.pathname, query: url.searchParams.get('note'),\n      echo: method === 'POST' ? await request.text() : '',\n      cookie: request.headers.get('cookie') ?? '',\n      reserved: request.headers.get('x-appwrite-probe') ?? ''\n    }, {status: method === 'POST' ? 201 : 200});\n  }\n};\n"
+    },
+    "fixture.js": {
+      "js": "export const label = 'b';\n"
+    }
+  }
+}

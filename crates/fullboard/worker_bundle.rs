@@ -16,6 +16,7 @@ pub struct Bundle {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub enum Module {
     Js(String),
     Cjs(String),
@@ -36,6 +37,9 @@ impl Bundle {
         if !matches!(bundle.modules.get(&bundle.main_module), Some(Module::Js(_) | Module::Py(_))) {
             return Err("Worker mainModule must refer to a JavaScript or Python module".into());
         }
+        if bundle.node_compat && bundle.is_python() {
+            return Err("nodeCompat requires a JavaScript entrypoint".into());
+        }
         for (name, module) in &bundle.modules {
             if !valid_module_name(name) {
                 return Err("invalid Worker module name".into());
@@ -48,6 +52,10 @@ impl Bundle {
             }
         }
         Ok(bundle)
+    }
+
+    pub fn is_python(&self) -> bool {
+        matches!(self.modules.get(&self.main_module), Some(Module::Py(_)))
     }
 }
 

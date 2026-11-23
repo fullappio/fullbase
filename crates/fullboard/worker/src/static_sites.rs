@@ -8,24 +8,16 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use crate::{http, origin, project::site_logs, site_paths};
+use crate::{
+    compute_catalog::Kind,
+    compute_runtime::{self, DomainDeployment},
+    http,
+    project::site_logs,
+    site_paths,
+};
 
 const NOT_FOUND: &str = include_str!("../../../../app/views/general/404.phtml");
 const ALLOW: &str = "GET, HEAD, OPTIONS";
-
-#[derive(Deserialize)]
-struct Site {
-    project_id: String,
-    site_id: String,
-    site_sequence: String,
-    deployment_id: String,
-    trigger: String,
-    enabled: u8,
-    status: String,
-    adapter: String,
-    fallback_file: String,
-    asset_set: Option<String>,
-}
 
 #[derive(Deserialize)]
 struct Asset {
@@ -38,52 +30,11 @@ struct Asset {
 }
 
 pub(crate) async fn respond(request: &Request, env: &Env, db: &D1Database, url: &Url, host: &str) -> Result<Response> {
-    if url.scheme() != "https" && origin::variable(env, "_APP_OPTIONS_ROUTER_FORCE_HTTPS").as_deref() == Some("enabled")
-    {
-        if request.method() != Method::Get {
-            return http::error(
-                426,
-                "general_protocol_unsupported",
-                "Method unsupported over HTTP. Please use HTTPS instead.",
-            );
-        }
-        let mut secure = url.clone();
-        secure
-            .set_scheme("https")
-            .map_err(|_| worker::Error::RustError("could not construct HTTPS site URL".into()))?;
-        return redirect(secure.as_str(), 302);
+    if let Some(response) = compute_runtime::force_https(request, env, url)? {
+        return Ok(response);
     }
-    let site = db.prepare(
-        "SELECT rule.project_id,r.id AS site_id,r.source_sequence AS site_sequence,d.id AS deployment_id,
-                coalesce(json_extract(rule.document,'$.trigger'),'') AS trigger,r.enabled,
-                d.status,d.adapter,d.fallback_file,published.asset_set
-         FROM platform_proxy_rules rule
-         JOIN platform_projects project ON project.id=rule.project_id
-         JOIN platform_compute_deployments pinned
-           ON pinned.project_id=rule.project_id AND pinned.id=json_extract(rule.document,'$.deploymentId')
-             AND pinned.resource_kind='site' AND pinned.resource_id=json_extract(rule.document,'$.deploymentResourceId')
-             AND (nullif(json_extract(rule.metadata,'$.deploymentInternalId'),'') IS NULL
-                  OR CAST(json_extract(rule.metadata,'$.deploymentInternalId') AS TEXT)=pinned.source_sequence)
-         JOIN platform_compute_resources r
-           ON (r.project_id,r.kind,r.id,r.source_sequence)
-            =(pinned.project_id,pinned.resource_kind,pinned.resource_id,pinned.resource_sequence)
-         LEFT JOIN platform_compute_deployments active
-           ON (active.project_id,active.resource_kind,active.resource_id,active.resource_sequence,active.id)
-            =(r.project_id,r.kind,r.id,r.source_sequence,r.active_deployment_id)
-         JOIN platform_compute_deployments d ON d.project_id=rule.project_id AND d.id=CASE
-            WHEN json_extract(rule.document,'$.trigger')='manual' AND pinned.status<>'ready'
-                 AND active.status='ready' THEN active.id ELSE pinned.id END
-         LEFT JOIN platform_site_publications published ON published.project_id=d.project_id AND published.deployment_id=d.id
-         WHERE rule.domain=?1 AND json_extract(rule.document,'$.type')='deployment'
-           AND json_extract(rule.document,'$.deploymentResourceType')='site'
-           AND (nullif(json_extract(rule.metadata,'$.deploymentResourceInternalId'),'') IS NULL
-                OR CAST(json_extract(rule.metadata,'$.deploymentResourceInternalId') AS TEXT)=r.source_sequence)
-           AND rule.route_enabled=1
-           AND (rule.edge_valid_until_ms IS NULL OR rule.edge_valid_until_ms>unixepoch('subsec')*1000)
-           AND coalesce(json_extract(project.services,'$.proxy')<>0,1)"
-    ).bind_refs([&D1Type::Text(host)])?.first::<Site>(None).await?;
-    let Some(site) = site else {
-        return http::error(404, "deployment_not_found", "Deployment with the requested ID could not be found.");
+    let Some(site) = compute_runtime::resolve_domain(db, host, Kind::Site).await? else {
+        return compute_runtime::deployment_missing();
     };
     let private = site.trigger != "manual";
     if private {
@@ -106,46 +57,28 @@ async fn serve(
     env: &Env,
     db: &D1Database,
     url: &Url,
-    site: &Site,
+    site: &DomainDeployment,
     branded: bool,
 ) -> Result<Response> {
     if site.enabled == 0 {
         return http::error(404, "site_not_found", "Site with the requested ID could not be found.");
     }
-    match site.status.as_str() {
-        "ready" => (),
-        "failed" => {
-            return http::error(
-                400,
-                "build_failed",
-                "Build with the requested ID failed. Please check the logs for more information.",
-            );
-        }
-        "canceled" => return http::error(400, "build_canceled", "Build with the requested ID has been canceled."),
-        _ => {
-            return http::error(
-                400,
-                "build_not_ready",
-                "Build with the requested ID is building and not ready for execution.",
-            );
-        }
+    if let Some(response) = compute_runtime::unavailable_status(&site.status)? {
+        return Ok(response);
     }
-    if site.adapter != "static" {
-        return http::error(
-            501,
-            "general_service_unavailable",
-            "Cloudflare deployment execution is not available for this rule.",
-        );
-    }
-    let Some(asset_set) = site.asset_set.as_deref() else {
-        return http::error(503, "general_service_unavailable", "The static deployment is awaiting its assets.");
-    };
     let began_at = Date::now().as_millis();
-    let mut response = read_asset(request, env, db, url, site, asset_set, branded).await?;
+    let mut response = if site.adapter == "static" {
+        let Some(asset_set) = site.asset_set.as_deref() else {
+            return http::error(503, "general_service_unavailable", "The static deployment is awaiting its assets.");
+        };
+        read_asset(request, env, db, url, site, asset_set, branded).await?
+    } else {
+        site.execution(Kind::Site).fetch(request, env, db).await?
+    };
     let target = site_logs::Target {
         project: &site.project_id,
-        site: &site.site_id,
-        site_sequence: &site.site_sequence,
+        site: &site.resource_id,
+        site_sequence: &site.resource_sequence,
         deployment: &site.deployment_id,
     };
     if let Err(error) = target.append(db, request, url, &mut response, began_at).await {
@@ -159,7 +92,7 @@ async fn read_asset(
     env: &Env,
     db: &D1Database,
     url: &Url,
-    site: &Site,
+    site: &DomainDeployment,
     asset_set: &str,
     branded: bool,
 ) -> Result<Response> {
@@ -193,7 +126,7 @@ async fn read_asset(
 
 struct Mount<'a> {
     db: &'a D1Database,
-    site: &'a Site,
+    site: &'a DomainDeployment,
     asset_set: &'a str,
 }
 
