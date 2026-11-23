@@ -20,28 +20,28 @@ pub(crate) enum Route<'a> {
     List,
     Get(&'a str),
     Targets(&'a str),
+    Delete(&'a str),
 }
 
 impl<'a> Route<'a> {
     pub(crate) fn lookup(method: &Method, path: &'a str) -> Option<Self> {
-        if *method != Method::Get {
-            return None;
-        }
         let path = path.strip_prefix("/v1/messaging/messages")?;
         if path.is_empty() {
-            return Some(Self::List);
+            return (*method == Method::Get).then_some(Self::List);
         }
         let id = path.strip_prefix('/')?;
-        match id.split_once('/') {
-            Some((id, "targets")) if !id.is_empty() => Some(Self::Targets(id)),
-            None if !id.is_empty() => Some(Self::Get(id)),
+        match (method, id.split_once('/')) {
+            (Method::Get, Some((id, "targets"))) if !id.is_empty() => Some(Self::Targets(id)),
+            (Method::Get, None) if !id.is_empty() => Some(Self::Get(id)),
+            (Method::Delete, None) if !id.is_empty() => Some(Self::Delete(id)),
             _ => None,
         }
     }
 
     pub(crate) async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
         let db = env.d1("PLATFORM")?;
-        let grant = match Grant::authenticate(request, env, &db, Scope::MessagesRead).await? {
+        let scope = if matches!(self, Self::Delete(_)) { Scope::MessagesWrite } else { Scope::MessagesRead };
+        let grant = match Grant::authenticate(request, env, &db, scope).await? {
             Ok(grant) => grant,
             Err(denial) => return denial.response(),
         };
@@ -60,12 +60,15 @@ impl<'a> Route<'a> {
                         .await?;
                 page(result, "messages")
             }
-            Self::Get(id) | Self::Targets(id) => {
+            Self::Get(id) | Self::Targets(id) | Self::Delete(id) => {
                 let Some(id) = decode_id(id) else {
                     return invalid_parameter("messageId", "Value must be a valid UID");
                 };
                 if matches!(self, Self::Targets(_)) {
                     return targets(request, &db, &grant, &id).await;
+                }
+                if matches!(self, Self::Delete(_)) {
+                    return writes::delete(&db, &grant, &id).await;
                 }
                 let gate = grant.gate();
                 let response = model();
@@ -89,14 +92,23 @@ impl<'a> Route<'a> {
 fn model() -> String {
     // The image URL is itself a read capability. Check files.read in the same
     // statement that reads the message and only pass the redacted model onward.
-    let files = project::GRANTED.replace("?3", "json_array('files.read')");
+    let files = files_gate();
+    model_with_data(&format!(
+        "CASE WHEN json_type(data,'$.image.url') IS NULL OR ({files}) THEN data
+              ELSE json_remove(data,'$.image.url') END"
+    ))
+}
+
+fn files_gate() -> String {
+    project::GRANTED.replace("?3", "json_array('files.read')")
+}
+
+fn model_with_data(data: &str) -> String {
     format!(
         "json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
          'providerType',provider_type,'topics',json(topics),'users',json(users),'targets',json(targets),
          'scheduledAt',scheduled_at,'deliveredAt',delivered_at,'deliveryErrors',json(delivery_errors),
-         'deliveredTotal',delivered_total,'status',status,
-         'data',json(CASE WHEN json_type(data,'$.image.url') IS NULL OR ({files}) THEN data
-                         ELSE json_remove(data,'$.image.url') END))"
+         'deliveredTotal',delivered_total,'status',status,'data',json({data}))"
     )
 }
 
@@ -133,3 +145,4 @@ async fn missing(db: &D1Database, grant: &Grant) -> Result<Response> {
     }
     http::error(404, "message_not_found", "Message with the requested ID could not be found.")
 }
+mod writes;
