@@ -69,6 +69,7 @@ pub enum Route<'a> {
     Platform(platforms::Route<'a>, Option<&'a str>),
     Proxy(proxy::Route<'a>),
     SiteLogs(site_logs::Route<'a>),
+    RuntimeList,
     Revoke(Credentials),
 }
 
@@ -94,6 +95,7 @@ impl<'a> Route<'a> {
     pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
         match (method, path) {
             (Method::Get, "/v1/project") => return Some(Self::Get(None)),
+            (Method::Get, "/v1/functions/runtimes") => return Some(Self::RuntimeList),
             (Method::Get, "/v1/project/policies") => return Some(Self::ListPolicies),
             (Method::Get, "/v1/project/prefs") => return Some(Self::GetPreferences),
             (Method::Put, "/v1/project/prefs") => {
@@ -173,6 +175,7 @@ impl<'a> Route<'a> {
             Self::Platform(action, target) => (action.scope(), target),
             Self::Proxy(action) => (action.scope(), None),
             Self::SiteLogs(ref action) => (action.scope(), None),
+            Self::RuntimeList => (Scope::Public, None),
             Self::Revoke(_) => (Scope::UsersWrite, None),
         };
         let target = match target {
@@ -187,6 +190,12 @@ impl<'a> Route<'a> {
         let db = env.d1("PLATFORM")?;
         let headers = request.headers();
         let admin = access::admin_mode(request, &target)?;
+        if matches!(self, Self::RuntimeList) && !admin {
+            return match access::require_project(request, env, Scope::Public, &target).await? {
+                Access::Denied(denial) => denial.response(),
+                Access::Granted { .. } => crate::runtimes::list(request, env),
+            };
+        }
         let (proof, actor) = if admin {
             for header in [
                 "X-Appwrite-Key",
@@ -241,6 +250,15 @@ impl<'a> Route<'a> {
                 match action {
                     Self::Get(_) => project.response(env, &db, &grant, &auth, format).await,
                     Self::GetPreferences => private_json(&project.preferences()?),
+                    Self::RuntimeList => {
+                        if project.rest_enabled == 0 {
+                            return Denial::ApiDisabled.response();
+                        }
+                        if serde_json::from_str::<Value>(&project.services)?["functions"] == false {
+                            return Denial::ServiceDisabled.response();
+                        }
+                        crate::runtimes::list(request, env)
+                    }
                     Self::ListPolicies => policies::list(request, &db, &project, &auth).await,
                     Self::GetPolicy(id) => {
                         let Some(policy) = decode_id(id).as_deref().and_then(policies::get) else {

@@ -1,0 +1,37 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "runtimes_return_allowlisted_architecture_in_source_order",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Runtimes/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/functions/runtimes",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/runtimes/0/$id": "node-24",
+        "/runtimes/1/$id": "rust-1.99"
+      }
+    },
+    {
+      "id": "runtimes_total_false_preserves_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Runtimes/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/functions/runtimes?total=false",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/runtimes/0/$id": "node-24",
+        "/runtimes/1/$id": "rust-1.99"
+      }
+    }
+  ]
+}

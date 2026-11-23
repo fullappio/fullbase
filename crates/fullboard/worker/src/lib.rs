@@ -23,6 +23,7 @@ mod presences;
 mod project;
 mod realtime;
 mod records;
+mod runtimes;
 mod schema_writes;
 mod session;
 #[path = "../../site_paths.rs"]

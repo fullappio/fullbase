@@ -9,7 +9,12 @@ use crate::{REFERENCE, Result, write_record};
 const PACKAGE_REVISION: &str = "d2da6695c9f9150a59386479777bd80e24485647";
 const CATALOG_SHA256: &str = "68b8b3e7469432754ec54fe2e1afbf2a2e945103c33b0e294f0ef407a650494f";
 
-pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
+pub enum Export {
+    Contracts,
+    Catalog,
+}
+
+pub fn run(args: &[String], mut output: impl Write, export: Export) -> Result<()> {
     let [path] = args else {
         return Err("usage: fullboard-migration runtime-contracts /path/to/pinned/Runtimes.php".into());
     };
@@ -45,6 +50,14 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         }
         let architectures =
             build[6].split(',').map(|arch| arch.trim().trim_start_matches("System::")).collect::<Vec<_>>();
+        if matches!(export, Export::Catalog) {
+            records.push(json!({
+                "$id":id,"key":key,"name":&runtime[3],"version":variant,"base":&build[3],
+                "image":format!("{}v5{}",&build[4],&build[5]),"logo":format!("{key}.png"),
+                "supports":architectures.iter().map(|arch| arch.to_ascii_lowercase()).collect::<Vec<_>>()
+            }));
+            continue;
+        }
         let route = match key {
             "static" | "flutter" => "static_assets_after_local_build",
             "node" | "deno" | "bun" => "adapt_to_worker_javascript",

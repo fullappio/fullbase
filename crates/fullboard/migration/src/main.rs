@@ -308,6 +308,10 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Sites/Http/Logs/Delete.php" => {
             Some("crates/fullboard/worker/src/project/site_logs.rs")
         }
+        "app/config/runtimes.php"
+        | "app/config/runtimes-v2.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Runtimes/XList.php"
+        | "src/Appwrite/Utopia/Response/Model/Runtime.php" => Some("crates/fullboard/worker/src/runtimes.rs"),
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
         {
@@ -414,6 +418,7 @@ fn port_state(source: &str) -> &'static str {
             "partially_implemented"
         }
         "src/Appwrite/Transformation/Adapter/Preview.php" => "partially_implemented",
+        "app/config/runtimes.php" | "app/config/runtimes-v2.php" => "partially_implemented",
         path if port_target(path).is_some_and(|target| target.contains("/graphql")) => "partially_implemented",
         path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/project")) => {
             "partially_implemented"
@@ -713,7 +718,18 @@ fn main() -> Result<()> {
         return graphql_registry::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
     if args.first().is_some_and(|mode| mode == "runtime-contracts") {
-        return runtime_contracts::run(&args[1..], BufWriter::new(io::stdout().lock()));
+        return runtime_contracts::run(
+            &args[1..],
+            BufWriter::new(io::stdout().lock()),
+            runtime_contracts::Export::Contracts,
+        );
+    }
+    if args.first().is_some_and(|mode| mode == "runtime-catalog") {
+        return runtime_contracts::run(
+            &args[1..],
+            BufWriter::new(io::stdout().lock()),
+            runtime_contracts::Export::Catalog,
+        );
     }
     if args.first().is_some_and(|mode| mode == "worker-bundle") {
         return compute_bundles::prepare(&args[1..]);
@@ -721,7 +737,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "worker-bundle-local") {
         return compute_bundles::load_local(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|worker-bundle|worker-bundle-local>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|worker-bundle|worker-bundle-local>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
