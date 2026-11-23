@@ -1,4 +1,5 @@
 mod settings;
+mod smtp;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -114,6 +115,11 @@ impl<'a> Route<'a> {
                     Ok(settings) => settings,
                     Err((field, message)) => return invalid_parameter(field, &message),
                 };
+                if let Some(host) = settings.smtp_host(kind)
+                    && let Err(refusal) = smtp::validate(env, host).await?
+                {
+                    return http::error(400, "general_argument_invalid", &refusal);
+                }
                 let write = Write { grant: &grant, env, db: &db, kind, id: &id };
                 if insert { write.create(&settings).await } else { write.update(&settings).await }
             }

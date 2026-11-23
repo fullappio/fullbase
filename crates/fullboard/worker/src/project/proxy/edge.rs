@@ -184,7 +184,7 @@ pub(super) fn valid_id(value: &str) -> bool {
         })
 }
 
-pub(super) async fn fetch(
+pub(crate) async fn fetch(
     method: Method,
     url: &Url,
     accept: &str,

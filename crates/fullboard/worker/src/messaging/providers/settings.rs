@@ -19,6 +19,7 @@ pub(crate) enum Kind {
     Resend,
     Sendgrid,
     Ses,
+    Smtp,
     Telesign,
     Textmagic,
     Twilio,
@@ -38,6 +39,7 @@ impl Kind {
             "resend" => Some(Self::Resend),
             "sendgrid" => Some(Self::Sendgrid),
             "ses" => Some(Self::Ses),
+            "smtp" => Some(Self::Smtp),
             "telesign" => Some(Self::Telesign),
             "textmagic" => Some(Self::Textmagic),
             "twilio" => Some(Self::Twilio),
@@ -57,6 +59,7 @@ impl Kind {
             Self::Resend => "resend",
             Self::Sendgrid => "sendgrid",
             Self::Ses => "ses",
+            Self::Smtp => "smtp",
             Self::Telesign => "telesign",
             Self::Textmagic => "textmagic",
             Self::Twilio => "twilio",
@@ -67,7 +70,7 @@ impl Kind {
     pub(super) fn channel(self) -> &'static str {
         match self {
             Self::Apns | Self::Appwrite | Self::Fcm => "push",
-            Self::BirdEmail | Self::Mailgun | Self::Resend | Self::Sendgrid | Self::Ses => "email",
+            Self::BirdEmail | Self::Mailgun | Self::Resend | Self::Sendgrid | Self::Ses | Self::Smtp => "email",
             Self::BirdSms | Self::Msg91 | Self::Telesign | Self::Textmagic | Self::Twilio | Self::Vonage => "sms",
         }
     }
@@ -86,6 +89,7 @@ impl Kind {
             Self::Mailgun => &["isEuRegion", "apiKey", "domain"],
             Self::Msg91 => &["templateId", "senderId", "authKey"],
             Self::Ses => &["accessKey", "secretKey", "region"],
+            Self::Smtp => &["host", "port", "username", "password"],
             Self::Telesign => &["customerId", "apiKey"],
             Self::Textmagic => &["username", "apiKey"],
             Self::Twilio => &["accountSid", "authToken"],
@@ -99,6 +103,7 @@ impl Kind {
             Self::Appwrite => &["qos", "expiry"],
             Self::Fcm | Self::Msg91 => &[],
             Self::BirdEmail | Self::Mailgun | Self::Resend | Self::Sendgrid | Self::Ses => EMAIL_FIELDS,
+            Self::Smtp => &["fromName", "fromEmail", "replyToName", "replyToEmail", "encryption", "autoTLS", "mailer"],
             Self::BirdSms | Self::Telesign | Self::Textmagic | Self::Twilio | Self::Vonage => &["from"],
         }
     }
@@ -115,6 +120,9 @@ impl Kind {
     }
 
     fn ready(self, credentials: &Map<String, Value>, options: &Map<String, Value>, create: bool) -> bool {
+        if self == Self::Smtp {
+            return credentials.contains_key("host") && nonempty(options.get("fromEmail"));
+        }
         let required = self.credential_fields().iter();
         let complete = if self == Self::Ses || self == Self::BirdEmail && !create {
             required.into_iter().all(|key| nonempty(credentials.get(*key)))
@@ -163,6 +171,17 @@ impl Settings {
         for &field in kind.credential_fields() {
             let value = match field {
                 "isEuRegion" => boolean(input, field)?.map(Value::Bool),
+                "port" => match input.get(field).filter(|value| !value.is_null()) {
+                    None => create.then_some(Value::from(587)),
+                    Some(value) => {
+                        let port = value.as_i64().or_else(|| value.as_str()?.parse().ok());
+                        Some(
+                            port.filter(|port| (1..=65535).contains(port))
+                                .ok_or_else(|| (field, "Value must be an integer between 1 and 65535".into()))?
+                                .into(),
+                        )
+                    }
+                },
                 "serviceAccountJSON" => input
                     .get(field)
                     .filter(|value| !value.is_null())
@@ -170,7 +189,8 @@ impl Settings {
                     .transpose()
                     .map_err(|message| (field, message))?,
                 _ => text(input, field, if field == "region" { 128 } else { 0 })?
-                    .filter(|value| value != "0")
+                    .filter(|value| value != "0" || create && matches!(field, "username" | "password"))
+                    .or_else(|| (create && matches!(field, "username" | "password")).then(String::new))
                     .map(Value::String),
             };
             if let Some(value) = value {
@@ -181,6 +201,17 @@ impl Settings {
         for &field in kind.option_fields() {
             let value = match field {
                 "sandbox" => boolean(input, field)?.or(create.then_some(false)).map(Value::Bool),
+                "autoTLS" => boolean(input, field)?.or(create.then_some(true)).map(Value::Bool),
+                "encryption" => match text(input, field, 0)?.as_deref() {
+                    None => create.then(|| Value::String(String::new())),
+                    Some("none") => Some(Value::String(String::new())),
+                    Some(value @ ("tls" | "ssl")) => Some(Value::String(value.into())),
+                    Some(_) => return Err((field, "Value must be one of (none, ssl, tls)".into())),
+                },
+                "mailer" => text(input, field, 0)?
+                    .filter(|value| create || value != "0")
+                    .or_else(|| create.then(String::new))
+                    .map(Value::String),
                 "qos" | "expiry" => option_integer(input, field, create)?,
                 "from" => {
                     let phone = create && matches!(kind, Kind::Telesign | Kind::Textmagic | Kind::Vonage);
@@ -197,6 +228,10 @@ impl Settings {
             }
         }
         Ok(Self { name, enabled: boolean(input, "enabled")?, credentials, options })
+    }
+
+    pub(super) fn smtp_host(&self, kind: Kind) -> Option<&str> {
+        (kind == Kind::Smtp).then(|| self.credentials.get("host").and_then(Value::as_str)).flatten()
     }
 
     pub(super) fn apply(

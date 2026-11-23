@@ -4,6 +4,7 @@ mod jobs;
 mod mutation;
 mod transfer;
 
+pub(crate) use edge::fetch as fetch_cloudflare;
 pub(crate) use jobs::scheduled;
 
 use md5::{Digest, Md5};
