@@ -51,12 +51,23 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
             "prompt": if prompt_values.is_empty() { None } else {
                 Some(method_list(&methods, "getPromptDefault")?)
             },
+            "prompt_limit": prompt_limit(&methods, &base, prompt_values.len())?,
+            "prompt_values": prompt_values,
         }));
         let params = provider_parameters(&methods, &base)?;
         result.push(json!({"$id":id,"parameters":params}));
     }
     write(output, "console-oauth2-providers.json", &result)?;
     write(output, "project-oauth2-providers.json", &json!({"known_ids":known_ids,"providers":project_providers}))
+}
+
+fn prompt_limit(actions: &[&Php], base: &Php, default: usize) -> BuildResult<usize> {
+    for action in actions.iter().copied().take_while(|action| !std::ptr::eq(*action, base)) {
+        if let Some(node) = action.method("getPromptLimit") {
+            return Ok(node.utf8_text(action.source.as_bytes())?.parse()?);
+        }
+    }
+    Ok(default)
 }
 
 fn provider_parameters(chain: &[&Php], base: &Php) -> BuildResult<Vec<Value>> {

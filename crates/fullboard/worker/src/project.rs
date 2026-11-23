@@ -73,7 +73,8 @@ pub enum Route<'a> {
     UpdatePolicy(&'static policies::Policy, Option<&'a str>),
     UpdateControl(controls::Control<'a>, Option<&'a str>),
     GetPreferences,
-    OAuth2(Option<&'a str>),
+    OAuth2Read(Option<&'a str>),
+    OAuth2Update(&'a str),
     Variables(compute::variables::Route<'a>),
     UpdateMetadata(metadata::Field, Option<&'a str>),
     Key(keys::Route<'a>, Option<&'a str>),
@@ -113,7 +114,7 @@ impl<'a> Route<'a> {
             (Method::Get, "/v1/sites/frameworks") => return Some(Self::FrameworkList),
             (Method::Get, "/v1/project/policies") => return Some(Self::ListPolicies),
             (Method::Get, "/v1/project/prefs") => return Some(Self::GetPreferences),
-            (Method::Get, "/v1/project/oauth2") => return Some(Self::OAuth2(None)),
+            (Method::Get, "/v1/project/oauth2") => return Some(Self::OAuth2Read(None)),
             (Method::Put, "/v1/project/prefs") => {
                 return Some(Self::UpdateMetadata(metadata::Field::Preferences, None));
             }
@@ -122,10 +123,12 @@ impl<'a> Route<'a> {
             (Method::Delete, "/v1/project/passwords") => return Some(Self::Revoke(Credentials::Passwords)),
             _ => (),
         }
-        if *method == Method::Get
-            && let Some(id) = path.strip_prefix("/v1/project/oauth2/").filter(|id| !id.is_empty() && !id.contains('/'))
-        {
-            return Some(Self::OAuth2(Some(id)));
+        if let Some(id) = path.strip_prefix("/v1/project/oauth2/").filter(|id| !id.is_empty() && !id.contains('/')) {
+            match method {
+                Method::Get => return Some(Self::OAuth2Read(Some(id))),
+                Method::Patch if oauth2::has_provider(id) => return Some(Self::OAuth2Update(id)),
+                _ => (),
+            }
         }
         if let Some(route) =
             path.strip_prefix("/v1/project/").and_then(|path| compute::variables::Route::lookup(method, path))
@@ -199,7 +202,8 @@ impl<'a> Route<'a> {
         let (scope, target) = match self {
             Self::Get(target) => (Scope::ProjectRead, target),
             Self::GetPreferences => (Scope::ProjectRead, None),
-            Self::OAuth2(_) => (Scope::ProjectOAuth2Read, None),
+            Self::OAuth2Read(_) => (Scope::ProjectOAuth2Read, None),
+            Self::OAuth2Update(_) => (Scope::ProjectOAuth2Write, None),
             Self::Variables(action) => (action.project_scope(), None),
             Self::ListPolicies | Self::GetPolicy(_) => (Scope::PoliciesRead, None),
             Self::UpdatePolicy(_, target) => (Scope::PoliciesWrite, target),
@@ -292,7 +296,8 @@ impl<'a> Route<'a> {
             Self::FunctionExecutions(action) => action.respond_admin(request, env, &db, &grant).await,
             Self::Compute(action) => action.respond(request, env, &db, &grant).await,
             Self::Variables(action) => action.respond_project(request, env, &db, &grant).await,
-            Self::OAuth2(id) => oauth2::read(request, env, &db, &grant, id).await,
+            Self::OAuth2Read(id) => oauth2::read(request, env, &db, &grant, id, format).await,
+            Self::OAuth2Update(id) => oauth2::update::respond(request, env, &db, &grant, id, format).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;

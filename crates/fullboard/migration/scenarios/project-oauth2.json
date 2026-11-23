@@ -282,6 +282,339 @@
       "expect_json": {
         "/type": "project_provider_unsupported"
       }
+    },
+    {
+      "id": "project_oauth2_get_legacy_discovery_aliases",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read",
+        "x-appwrite-response-format": "1.9.3"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tokenUrl": "https://issuer.example.test/token",
+        "/userInfoUrl": "https://issuer.example.test/userinfo",
+        "/clientSecret": ""
+      }
+    },
+    {
+      "id": "project_oauth2_patch_read_scope_denied",
+      "contract_id": "http_oauth2_update:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/GitHub/Update.php:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "project_oauth2_patch_requires_audience_for_native",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Google/Update.php:104:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "A client ID or at least one native client ID is required when enabling native sign-in, so tokens can be matched to your app."
+      },
+      "json_body": {
+        "nativeEnabled": true
+      }
+    },
+    {
+      "id": "project_oauth2_patch_enables_native_without_browser_credentials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Google/Update.php:104:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/nativeEnabled": true,
+        "/nativeClientIds": [
+          "synthetic-google-native-b"
+        ],
+        "/enabled": false,
+        "/clientSecret": ""
+      },
+      "json_body": {
+        "nativeEnabled": true,
+        "nativeClientIds": [
+          "synthetic-google-native-b"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_patch_requires_credentials_for_browser",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Google/Update.php:104:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Could not enable OAuth2 provider: Client ID and Client Secret are required when enabling OAuth2 provider."
+      },
+      "json_body": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "project_oauth2_get_native_survives_rejected_browser_enable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/enabled": false,
+        "/nativeEnabled": true,
+        "/nativeClientIds": [
+          "synthetic-google-native-b"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_patch_rejects_empty_google_prompt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Google/Update.php:104:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Prompt array cannot be empty."
+      },
+      "json_body": {
+        "prompt": []
+      }
+    },
+    {
+      "id": "project_oauth2_patch_prevents_stale_oidc_credential_transfer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Oidc/Update.php:124:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Param \"clientSecret\" is required when changing the provider endpoint."
+      },
+      "json_body": {
+        "tokenURL": "https://new-issuer.example.test/token"
+      }
+    },
+    {
+      "id": "project_oauth2_patch_rotates_oidc_endpoint_and_secret_together",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Oidc/Update.php:124:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write",
+        "x-appwrite-response-format": "1.9.3"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tokenUrl": "https://new-issuer.example.test/token",
+        "/authorizationURL": "https://issuer.example.test/authorize",
+        "/clientSecret": "",
+        "/maxAge": 1800,
+        "/enabled": false
+      },
+      "json_body": {
+        "tokenUrl": "https://new-issuer.example.test/token",
+        "clientSecret": "synthetic-oauth-private-oidc-replacement",
+        "enabled": false
+      }
+    },
+    {
+      "id": "project_oauth2_patch_requires_oidc_discovery",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Oidc/Update.php:124:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Enabling OpenID Connect requires either wellKnownURL, or all of authorizationURL, tokenURL, and userInfoURL."
+      },
+      "json_body": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "project_oauth2_patch_checks_okta_domain_before_browser_enable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Okta/Update.php:100:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/okta",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Domain is required when enabling Okta OAuth2 provider."
+      },
+      "json_body": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "project_oauth2_patch_prevents_gitlab_credential_transfer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Gitlab/Update.php:98:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/gitlab",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Param \"secret\" is required when changing the provider endpoint."
+      },
+      "json_body": {
+        "endpoint": "https://new-gitlab.example.test"
+      }
+    },
+    {
+      "id": "project_oauth2_patch_apple_preserves_native_configuration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Apple/Update.php:120:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/apple",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/keyId": "SYNTHKEY02",
+        "/p8File": "",
+        "/teamId": "SYNTHTEAM1",
+        "/nativeEnabled": true,
+        "/enabled": false
+      },
+      "json_body": {
+        "keyId": "SYNTHKEY02",
+        "enabled": false
+      }
+    },
+    {
+      "id": "project_oauth2_patch_microsoft_checks_tenant_before_enable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Microsoft/Update.php:107:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/microsoft",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/message": "Could not enable OAuth2 provider: Microsoft tenant is required."
+      },
+      "json_body": {
+        "applicationId": "synthetic-ms-id",
+        "applicationSecret": "synthetic-oauth-private-ms",
+        "enabled": true
+      }
+    },
+    {
+      "id": "project_oauth2_patch_discord_enables_when_credentials_complete",
+      "contract_id": "http_oauth2_update:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Discord/Update.php:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/discord",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "synthetic-discord-a",
+        "/clientSecret": "",
+        "/enabled": true
+      },
+      "json_body": {
+        "clientId": "synthetic-discord-a",
+        "clientSecret": "synthetic-oauth-private-discord"
+      }
+    },
+    {
+      "id": "project_oauth2_patch_github_disables_explicitly_without_remote_probe",
+      "contract_id": "http_oauth2_update:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/GitHub/Update.php:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "synthetic-github-a",
+        "/clientSecret": "",
+        "/enabled": false
+      },
+      "json_body": {
+        "clientSecret": "synthetic-oauth-private-github-replacement",
+        "enabled": false
+      }
+    },
+    {
+      "id": "project_oauth2_get_github_persists_disable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "synthetic-github-a",
+        "/clientSecret": "",
+        "/enabled": false
+      }
+    },
+    {
+      "id": "project_oauth2_get_discord_scope_remains_isolated",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/discord",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "",
+        "/clientSecret": "",
+        "/enabled": false
+      }
     }
   ]
 }

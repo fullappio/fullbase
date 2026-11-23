@@ -8,3 +8,10 @@ SELECT o.project_id,o.project_sequence,
 FROM platform_project_oauth2 o JOIN platform_projects p ON p.id=o.project_id
 WHERE o.project_id IN ('parity-oauth2-a','parity-oauth2-b')
 ORDER BY o.project_id;
+
+SELECT project_id,audit_resource,count(*) AS accepted_changes,
+       min(instr(payload,'synthetic-oauth-private-')=0) AS no_plaintext
+FROM platform_outbox
+WHERE project_id IN ('parity-oauth2-a','parity-oauth2-b') AND audit_resource LIKE 'project.oauth2/%'
+GROUP BY project_id,audit_resource
+ORDER BY project_id,audit_resource;

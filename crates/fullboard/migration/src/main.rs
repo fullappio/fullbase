@@ -252,6 +252,10 @@ fn identity_target(source: &str) -> Option<&'static str> {
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
         "app/config/oAuthProviders.php" => Some("crates/fullboard/worker/build/console/oauth.rs"),
+        "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Base.php" => {
+            Some("crates/fullboard/worker/src/project/oauth2/update.rs")
+        }
+        path if oauth2_update_action(path) => Some("crates/fullboard/worker/src/project/oauth2/update.rs"),
         "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php"
         | "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php" => {
             Some("crates/fullboard/worker/src/project/oauth2.rs")
@@ -648,6 +652,7 @@ struct RoutePatterns {
     method_setter: Regex,
     method: Regex,
     literal: Regex,
+    oauth2_provider: Regex,
 }
 
 impl RoutePatterns {
@@ -659,6 +664,9 @@ impl RoutePatterns {
             method_setter: Regex::new(r"->setHttpMethods?\s*\(([^)]*)\)")?,
             method: Regex::new(r"HTTP_REQUEST_METHOD_([A-Z]+)")?,
             literal: Regex::new(r#"^(?:'(/[^']*)'|"(/[^"\$]*)")$"#)?,
+            oauth2_provider: Regex::new(
+                r"function\s+getProviderId\(\)\s*:\s*string\s*\{\s*return\s+'([a-zA-Z0-9-]+)'\s*;",
+            )?,
         })
     }
 
@@ -723,8 +731,39 @@ impl RoutePatterns {
                 });
             }
         }
+        if oauth2_update_action(source.path)
+            && let Some(id) = self.oauth2_provider.captures(content).and_then(|found| found.get(1))
+        {
+            let path = format!("/v1/project/oauth2/{}", id.as_str());
+            if let Some(route) = routes.iter_mut().find(|route| {
+                route.method.as_deref() == Some("PATCH")
+                    && route.source_expression.as_deref() == Some("'/v1/project/oauth2/' . $providerId")
+            }) {
+                route.path_or_name = Some(path);
+                route.state = port_state(source.path);
+            } else {
+                let declaration = content[..id.start()].bytes().filter(|byte| *byte == b'\n').count() + 1;
+                routes.push(Contract {
+                    id: format!("http_oauth2_update:{}:PATCH", source.path),
+                    source_path: source.path,
+                    line: Some(declaration),
+                    kind: "http_oauth2_update",
+                    method: Some("PATCH".to_owned()),
+                    path_or_name: Some(path),
+                    source_expression: Some("Inherited OAuth2 Base route and getProviderId()".to_owned()),
+                    blocker: None,
+                    state: port_state(source.path),
+                });
+            }
+        }
         routes
     }
+}
+
+fn oauth2_update_action(path: &str) -> bool {
+    path.strip_prefix("src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/")
+        .and_then(|path| path.strip_suffix("/Update.php"))
+        .is_some_and(|provider| !provider.is_empty() && !provider.contains('/'))
 }
 
 fn parse_tree_entry(entry: &str) -> Result<Source<'_>> {
