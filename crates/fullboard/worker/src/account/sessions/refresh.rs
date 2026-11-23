@@ -28,6 +28,32 @@ pub(super) struct Applied<'a> {
     pub sealed: String,
     pub expiry: String,
     pub photo: Option<&'static str>,
+    access: String,
+}
+
+impl Applied<'_> {
+    pub async fn sync_photo(&self, db: &D1Database, user: &SessionUser, id: &str) -> Result<()> {
+        if self.photo.is_some() {
+            return Ok(());
+        }
+        let Some(photo) = self.lease.adapter.profile_photo(&self.access).await else { return Ok(()) };
+        let updated = iso(Date::now().as_millis() as i64)?;
+        db.prepare(
+            r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?5),
+                    response=json_set(response,'$."$updatedAt"',?6)
+               WHERE project_id=?1 AND user_id=?2 AND (provider,provider_uid)=(
+                   SELECT json_extract(response,'$.provider'),json_extract(response,'$.providerUid')
+                   FROM platform_sessions WHERE project_id=?1 AND user_id=?2 AND id=?3 AND provider_credentials=?4)"#,
+        )
+        .bind_refs(
+            [user.project_id.as_str(), user.user_id.as_str(), id, &self.sealed, &photo, &updated]
+                .map(D1Type::Text)
+                .iter(),
+        )?
+        .run()
+        .await?;
+        Ok(())
+    }
 }
 
 impl Refresh {
@@ -106,7 +132,7 @@ impl Refresh {
             id,
             &json!({"providerAccessToken":tokens.access,"providerRefreshToken":tokens.refresh}).to_string(),
         )?;
-        Ok(Ok(Applied { lease: self, sealed, expiry, photo: tokens.photo }))
+        Ok(Ok(Applied { lease: self, sealed, expiry, photo: tokens.photo, access: tokens.access }))
     }
 
     pub(super) fn release(&self, db: &D1Database, user: &SessionUser, id: &str) -> Result<D1PreparedStatement> {

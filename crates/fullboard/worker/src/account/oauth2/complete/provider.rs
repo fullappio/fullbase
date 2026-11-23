@@ -269,6 +269,41 @@ fn unavailable() -> Failure {
     Failure::Rejected("The provider did not return a valid response")
 }
 
+pub(in crate::account) async fn profile_photo(
+    transport: &Transport,
+    provider: &str,
+    client: &str,
+    access: &str,
+) -> Option<String> {
+    if access.is_empty() {
+        return None;
+    }
+    let (profile, photo_key) = match provider {
+        "apple" | "amazon" | "microsoft" => return Some(String::new()),
+        "bitbucket" => {
+            let profile = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await.ok()?;
+            return photo(&profile["links"]["avatar"]["href"]);
+        }
+        "github" => (user_info(transport, "https://api.github.com/user", "token", access).await.ok()?, "avatar_url"),
+        "discord" => (discord(transport, access).await.ok()?, "picture"),
+        "google" => (
+            user_info(transport, "https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", access).await.ok()?,
+            "picture",
+        ),
+        "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
+        "box" | "gitlab" | "reddit" | "slack" | "spotify" | "twitch" => {
+            (fixed::profile(transport, provider, client, access).await.ok()?, "picture")
+        }
+        _ => return None,
+    };
+    photo(&profile[photo_key])
+}
+
+fn photo(value: &Value) -> Option<String> {
+    let url = value.as_str().unwrap_or_default();
+    (url.len() <= 2048).then(|| url.to_owned())
+}
+
 fn provider_headers() -> std::result::Result<Headers, Failure> {
     let headers = Headers::new();
     headers.set("Accept", "application/json").map_err(|_| unavailable())?;

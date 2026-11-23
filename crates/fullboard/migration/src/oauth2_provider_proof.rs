@@ -30,6 +30,11 @@ pub(super) fn append_test_ids(tests: &mut BTreeMap<String, Vec<String>>) {
         .entry(contract.to_owned())
         .or_default()
         .extend(fixtures::CASES.iter().map(|case| format!("oauth2_wire_{}", case.name)));
+    let renewal = "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH";
+    tests
+        .entry(renewal.to_owned())
+        .or_default()
+        .extend(fixtures::CASES.iter().filter(|case| case.renews()).map(|case| format!("oauth2_wire_{}", case.name)));
 }
 
 pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
@@ -192,6 +197,18 @@ impl fixtures::Case {
         {
             return Err(format!("{} account did not preserve the provider profile", self.name).into());
         }
+        if self.renews() {
+            let path = "/v1/account/sessions/current";
+            let headers = [("x-appwrite-project", PROJECT), ("x-appwrite-session", proof)];
+            send(agent, base, "PATCH", path, &headers, 200)?;
+            let mut readback = request(agent, base, path, &headers, 200)?;
+            let readback: Value = serde_json::from_slice(&readback.body_mut().read_to_vec()?)?;
+            if readback["providerAccessToken"] != "rotated-access"
+                || readback["providerRefreshToken"] != "rotated-refresh"
+            {
+                return Err(format!("{} session lost the committed renewal credentials", self.name).into());
+            }
+        }
         Ok(())
     }
 }
@@ -211,7 +228,18 @@ fn request(
     headers: &[(&str, &str)],
     expected: u16,
 ) -> Result<http::Response<Body>> {
-    let mut request = Request::get(format!("{base}{path}"));
+    send(agent, base, "GET", path, headers, expected)
+}
+
+fn send(
+    agent: &Agent,
+    base: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    expected: u16,
+) -> Result<http::Response<Body>> {
+    let mut request = Request::builder().method(method).uri(format!("{base}{path}"));
     for (name, value) in headers {
         request = request.header(*name, *value);
     }

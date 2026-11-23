@@ -80,6 +80,10 @@ impl Step {
 }
 
 impl Case {
+    pub(super) fn renews(&self) -> bool {
+        matches!(self.name, "spotify" | "reddit")
+    }
+
     fn client(&self) -> String {
         format!("fixture-{}-client", self.name)
     }
@@ -210,6 +214,43 @@ impl Case {
             }
             _ => unreachable!("fixture case without profile"),
         }
+        if self.renews() {
+            steps.extend(self.renewal_steps());
+        }
         steps
+    }
+
+    fn renewal_steps(&self) -> [Step; 2] {
+        let client = self.client();
+        let mut exchange = Step::new(
+            "POST",
+            self.token,
+            json!({
+                "access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":300,
+            }),
+        );
+        exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
+        exchange.headers.push(("authorization", format!("Basic {}", STANDARD.encode(format!("{client}:{SECRET}")))));
+        exchange.form =
+            BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        let profile = if self.name == "reddit" {
+            let agent = format!("web:{client}:1.0 (by Appwrite)");
+            exchange.headers.push(("user-agent", agent.clone()));
+            let mut down =
+                Step::bearer("/oauth.reddit.com/api/v1/me", "rotated-access", json!({"error":"unavailable"}));
+            down.headers.push(("user-agent", agent));
+            down.status = 503;
+            down
+        } else {
+            Step::bearer(
+                "/api.spotify.com/v1/me",
+                "rotated-access",
+                json!({
+                    "id":self.subject(),"display_name":self.display_name(),"email":self.email(),
+                    "images":[{"url":"https://example.test/spotify-renewed"}],
+                }),
+            )
+        };
+        [exchange, profile]
     }
 }

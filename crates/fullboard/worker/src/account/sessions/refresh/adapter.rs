@@ -274,6 +274,10 @@ impl Adapter {
         Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo: None })
     }
 
+    pub(super) async fn profile_photo(&self, access: &str) -> Option<String> {
+        crate::account::oauth2::profile_photo(&self.transport, &self.provider, &self.id, access).await
+    }
+
     fn decode(&self, data: &[u8]) -> std::result::Result<Value, Rejection> {
         let data = std::str::from_utf8(data).map_err(|_| Rejection::Provider)?;
         let urlencoded = || {

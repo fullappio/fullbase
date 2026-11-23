@@ -9,6 +9,7 @@ use super::{body_bytes, input_named_fields, invalid_parameter};
 
 pub(super) mod apple;
 pub(super) mod complete;
+pub(super) use complete::provider::profile_photo;
 pub(super) mod start;
 pub(super) mod transport;
 pub(crate) use start::prune;

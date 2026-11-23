@@ -249,7 +249,13 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
             Ok(renewal) => renewal,
             Err(response) => return Ok(response),
         };
-        save_renewal(request, env, db, user, id, &snapshot, &lease.config.auth_policy, Some(&renewal)).await
+        let response =
+            save_renewal(request, env, db, user, id, &snapshot, &lease.config.auth_policy, Some(&renewal)).await?;
+        if response.status_code() == 200 {
+            // Photo lookup happens after the rotated credentials are safe in D1.
+            let _ = renewal.sync_photo(db, user, id).await;
+        }
+        Ok(response)
     }
     .await;
     if !result.as_ref().is_ok_and(|response| response.status_code() == 200) {
@@ -331,12 +337,13 @@ async fn save_renewal(
     if let Some(photo) = renewed.and_then(|data| data.photo) {
         statements.push(
             db.prepare(
-                r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?4)
+                r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?4),
+                      response=json_set(response,'$."$updatedAt"',?5)
                WHERE project_id=?1 AND user_id=?2 AND changes()=1 AND (provider,provider_uid)=(
                    SELECT json_extract(response,'$.provider'),json_extract(response,'$.providerUid')
                    FROM platform_sessions WHERE project_id=?1 AND user_id=?2 AND id=?3)"#,
             )
-            .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, photo].map(D1Type::Text).iter())?,
+            .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, photo, &stamp].map(D1Type::Text).iter())?,
         );
     }
     if let Some(data) = renewed {

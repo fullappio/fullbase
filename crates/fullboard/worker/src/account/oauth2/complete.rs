@@ -1,4 +1,4 @@
-mod provider;
+pub(super) mod provider;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
