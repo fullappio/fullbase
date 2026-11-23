@@ -67,6 +67,7 @@ pub enum Route<'a> {
     UpdatePolicy(&'static policies::Policy, Option<&'a str>),
     UpdateControl(controls::Control<'a>, Option<&'a str>),
     GetPreferences,
+    Variables(compute::variables::Route<'a>),
     UpdateMetadata(metadata::Field, Option<&'a str>),
     Key(keys::Route<'a>, Option<&'a str>),
     Platform(platforms::Route<'a>, Option<&'a str>),
@@ -112,6 +113,11 @@ impl<'a> Route<'a> {
             (Method::Delete, "/v1/project/sessions") => return Some(Self::Revoke(Credentials::Sessions)),
             (Method::Delete, "/v1/project/passwords") => return Some(Self::Revoke(Credentials::Passwords)),
             _ => (),
+        }
+        if let Some(route) =
+            path.strip_prefix("/v1/project/").and_then(|path| compute::variables::Route::lookup(method, path))
+        {
+            return Some(Self::Variables(route));
         }
         if let Some(route) = proxy::Route::lookup(method, path) {
             return Some(Self::Proxy(route));
@@ -180,6 +186,7 @@ impl<'a> Route<'a> {
         let (scope, target) = match self {
             Self::Get(target) => (Scope::ProjectRead, target),
             Self::GetPreferences => (Scope::ProjectRead, None),
+            Self::Variables(action) => (action.project_scope(), None),
             Self::ListPolicies | Self::GetPolicy(_) => (Scope::PoliciesRead, None),
             Self::UpdatePolicy(_, target) => (Scope::PoliciesWrite, target),
             Self::UpdateControl(_, target) => (Scope::ProjectWrite, target),
@@ -267,6 +274,7 @@ impl<'a> Route<'a> {
             Self::SiteLogs(action) => action.respond(request, &db, &grant).await,
             Self::FunctionExecutions(action) => action.respond_admin(request, env, &db, &grant).await,
             Self::Compute(action) => action.respond(request, env, &db, &grant).await,
+            Self::Variables(action) => action.respond_project(request, env, &db, &grant).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;

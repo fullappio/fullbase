@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::Result;
 use crate::users::secrets::{decoded_text, seal};
+use crate::{Result, compute};
 
 #[derive(Deserialize)]
 struct Project {
@@ -24,6 +24,8 @@ struct Project {
     keys: Vec<ProjectKey>,
     #[serde(default)]
     platforms: Vec<Platform>,
+    #[serde(default, alias = "varsProject")]
+    variables: Vec<Value>,
     #[serde(flatten)]
     metadata: Map<String, Value>,
 }
@@ -68,6 +70,7 @@ struct ProjectRows {
     metadata: String,
     keys: Vec<KeyRow>,
     platforms: Vec<PlatformRow>,
+    variable_statements: Vec<String>,
 }
 
 struct KeyRow {
@@ -133,6 +136,9 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     }
     for project in projects.values() {
         let project_id = literal(&project.id);
+        for statement in &project.variable_statements {
+            writeln!(output, "{statement}")?;
+        }
         for client in &project.platforms {
             let id = client.id.as_deref().map_or_else(|| "NULL".to_owned(), literal);
             let document = literal(&client.document);
@@ -162,7 +168,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
 }
 
 fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
-    let Project { id, name, apis, services, auths, keys, platforms, metadata } = project;
+    let Project { id, name, apis, services, auths, keys, platforms, variables, metadata } = project;
     if id.is_empty() || id.contains('\0') {
         return Err(format!("project record {number}: invalid project ID").into());
     }
@@ -214,6 +220,8 @@ fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
 
     let auth_policy = project_policy(auths.settings, number)?;
     let platforms = platforms.into_iter().map(platform_row).collect();
+    let variable_statements = compute::variable_sql(&id, "project", "", "", &variables, &mut BTreeSet::new())
+        .map_err(|error| format!("project record {number}: {error}"))?;
     Ok(ProjectRows {
         id,
         name,
@@ -233,6 +241,7 @@ fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
             .map_err(|_| format!("project record {number}: invalid session cutoff"))?,
         keys: key_rows,
         platforms,
+        variable_statements,
     })
 }
 

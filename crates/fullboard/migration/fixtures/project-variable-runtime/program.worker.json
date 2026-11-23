@@ -1,0 +1,8 @@
+{
+  "mainModule": "server.js",
+  "modules": {
+    "server.js": {
+      "js": "export default { fetch(_request, env) {\n  return Response.json({\n    resourceOverride: env.TENANT_MARKER === 'synthetic-schedule-a',\n    inherited: env.PROJECT_RUNTIME_LABEL === 'fixture-a',\n    rotated: env.PROJECT_RUNTIME_LABEL === 'fixture-a-rotated',\n    privateValue: env.PROJECT_RUNTIME_SECRET === 'fixture-secret-a'\n  });\n} };\n"
+    }
+  }
+}

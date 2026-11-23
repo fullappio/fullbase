@@ -117,62 +117,10 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                  document=excluded.document;"
         ));
         if let Some(items) = resource.profile.get("vars").and_then(Value::as_array) {
-            let context = format!("{kind}/{}/{generation}", resource.id);
-            for item in items {
-                let variable_id =
-                    item["$id"].as_str().filter(|value| id(value)).ok_or_else(|| invalid("invalid variable ID"))?;
-                let key = item["key"]
-                    .as_str()
-                    .filter(|key| !key.is_empty() && key.len() <= 255 && !key.contains('\0'))
-                    .ok_or_else(|| invalid("invalid variable key"))?;
-                if !variables.insert((project_id.clone(), variable_id.to_owned()))
-                    || item.get("resourceId").and_then(Value::as_str).is_some_and(|id| id != resource.id)
-                    || item.get("resourceType").and_then(Value::as_str).is_some_and(|owner| owner != kind)
-                {
-                    return Err(invalid("variable is repeated or belongs to another resource").into());
-                }
-                let plain = match item.get("encryptedValue").filter(|value| !value.is_null()) {
-                    Some(encoded) => {
-                        Some(secrets::decoded_text(encoded).map_err(|_| invalid("variable could not be decrypted"))?)
-                    }
-                    None => item["value"].as_str().map(str::to_owned),
-                };
-                let secret = match item.get("secret") {
-                    None | Some(Value::Bool(false) | Value::Null) => false,
-                    Some(Value::Bool(true)) => true,
-                    _ => return Err(invalid("invalid secret variable flag").into()),
-                };
-                let sealed = if secret {
-                    plain
-                        .as_deref()
-                        .map(|value| secrets::seal(&project_id, &context, "compute-variable", variable_id, value))
-                        .transpose()?
-                        .map_or_else(|| "NULL".to_owned(), |sealed| literal(&sealed))
-                } else {
-                    "NULL".to_owned()
-                };
-                let value = if secret {
-                    "NULL".to_owned()
-                } else {
-                    literal(plain.as_deref().ok_or_else(|| invalid("visible variable has no value"))?)
-                };
-                let row_id = literal(variable_id);
-                let key = literal(key);
-                let description = literal(item["description"].as_str().unwrap_or_default());
-                let created = literal(item["$createdAt"].as_str().unwrap_or_default());
-                let updated = literal(item["$updatedAt"].as_str().unwrap_or_default());
-                let secret = u8::from(secret);
-                statements.push(format!(
-                    "INSERT INTO platform_compute_variables(project_id,resource_kind,resource_id,resource_sequence,id,key,description,secret,value,sealed,created_at,updated_at)
-                     VALUES ({project},'{kind}',{resource_id},{resource_sequence},{row_id},{key},{description},{secret},{value},{sealed},{created},{updated})
-                     ON CONFLICT(project_id,id) DO UPDATE SET resource_id=CASE WHEN
-                         (resource_kind,resource_id,resource_sequence)=(excluded.resource_kind,excluded.resource_id,excluded.resource_sequence)
-                         THEN resource_id ELSE NULL END,
-                         key=excluded.key,description=excluded.description,secret=excluded.secret,value=excluded.value,
-                         sealed=CASE WHEN excluded.secret=1 THEN coalesce(excluded.sealed,sealed) END,
-                         created_at=excluded.created_at,updated_at=excluded.updated_at,revision=lower(hex(randomblob(16)));"
-                ));
-            }
+            statements.extend(
+                variable_sql(&project_id, kind, &resource.id, &generation, items, &mut variables)
+                    .map_err(|error| format!("compute record {}: {error}", index + 1))?,
+            );
             statements.push(format!(
                 "UPDATE platform_compute_resources
                  SET document=json_set(document,'$.vars',json((
@@ -291,4 +239,69 @@ pub(crate) fn id(value: &str) -> bool {
     value.len() <= 36
         && value.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+pub(crate) fn variable_sql(
+    project_id: &str,
+    kind: &str,
+    resource: &str,
+    generation: &str,
+    items: &[Value],
+    variables: &mut BTreeSet<(String, String)>,
+) -> Result<Vec<String>> {
+    let mut statements = Vec::new();
+    let project = literal(project_id);
+    let resource_id = literal(resource);
+    let resource_sequence = literal(generation);
+    let context = format!("{kind}/{resource}/{generation}");
+    for item in items {
+        let variable_id = item["$id"].as_str().filter(|value| id(value)).ok_or("invalid variable ID")?;
+        let key = item["key"]
+            .as_str()
+            .filter(|key| !key.is_empty() && key.len() <= 255 && !key.contains('\0'))
+            .ok_or("invalid variable key")?;
+        if !variables.insert((project_id.to_owned(), variable_id.to_owned()))
+            || item.get("resourceId").and_then(Value::as_str).is_some_and(|id| id != resource)
+            || item.get("resourceType").and_then(Value::as_str).is_some_and(|owner| owner != kind)
+        {
+            return Err("variable is repeated or belongs to another resource".into());
+        }
+        let plain = match item.get("encryptedValue").filter(|value| !value.is_null()) {
+            Some(encoded) => Some(secrets::decoded_text(encoded).map_err(|_| "variable could not be decrypted")?),
+            None => item["value"].as_str().map(str::to_owned),
+        };
+        let secret = match item.get("secret") {
+            None | Some(Value::Bool(false) | Value::Null) => false,
+            Some(Value::Bool(true)) => true,
+            _ => return Err("invalid secret variable flag".into()),
+        };
+        let sealed = if secret {
+            plain
+                .as_deref()
+                .map(|value| secrets::seal(project_id, &context, "compute-variable", variable_id, value))
+                .transpose()?
+                .map_or_else(|| "NULL".to_owned(), |sealed| literal(&sealed))
+        } else {
+            "NULL".to_owned()
+        };
+        let value =
+            if secret { "NULL".to_owned() } else { literal(plain.as_deref().ok_or("visible variable has no value")?) };
+        let row_id = literal(variable_id);
+        let key = literal(key);
+        let description = literal(item["description"].as_str().unwrap_or_default());
+        let created = literal(item["$createdAt"].as_str().unwrap_or_default());
+        let updated = literal(item["$updatedAt"].as_str().unwrap_or_default());
+        let secret = u8::from(secret);
+        statements.push(format!(
+            "INSERT INTO platform_compute_variables(project_id,resource_kind,resource_id,resource_sequence,id,key,description,secret,value,sealed,created_at,updated_at)
+             VALUES ({project},'{kind}',{resource_id},{resource_sequence},{row_id},{key},{description},{secret},{value},{sealed},{created},{updated})
+             ON CONFLICT(project_id,id) DO UPDATE SET resource_id=CASE WHEN
+                 (resource_kind,resource_id,resource_sequence)=(excluded.resource_kind,excluded.resource_id,excluded.resource_sequence)
+                 THEN resource_id ELSE NULL END,
+                 key=excluded.key,description=excluded.description,secret=excluded.secret,value=excluded.value,
+                 sealed=CASE WHEN excluded.secret=1 THEN coalesce(excluded.sealed,sealed) END,
+                 created_at=excluded.created_at,updated_at=excluded.updated_at,revision=lower(hex(randomblob(16)));"
+        ));
+    }
+    Ok(statements)
 }

@@ -6,8 +6,9 @@ use worker::{
 };
 
 use super::{GRANTED, Grant, private_json, resource_missing};
+use crate::project::model::Format;
 use crate::{
-    access::Scope,
+    access::{Denial, Scope},
     account::{input_with_limit, invalid_parameter, iso},
     auth_secrets,
     catalog_page::{self, Page},
@@ -20,6 +21,8 @@ use crate::{
 };
 
 const PURPOSE: &str = "compute-variable";
+const PARENT: &str = "((?4='project' AND EXISTS (SELECT 1 FROM platform_projects WHERE id=?1))
+    OR EXISTS (SELECT 1 FROM platform_compute_resources WHERE (project_id,kind,id,source_sequence)=(?1,?4,?5,?6)))";
 const OWNER: &str = "(project_id,resource_kind,resource_id,resource_sequence)=(?1,?4,?5,?6)";
 
 #[derive(Clone, Copy)]
@@ -58,6 +61,34 @@ impl<'a> Route<'a> {
         }
     }
 
+    pub(crate) fn project_scope(self) -> Scope {
+        match self {
+            Self::Get(_) | Self::List => Scope::ProjectRead,
+            _ => Scope::ProjectWrite,
+        }
+    }
+
+    pub(in crate::project) async fn respond_project(
+        self,
+        request: &mut Request,
+        env: &Env,
+        db: &D1Database,
+        grant: &Grant<'_>,
+    ) -> Result<Response> {
+        let Some(project) = grant.read(db).await? else {
+            return grant.denied(db).await;
+        };
+        if project.rest_enabled == 0 {
+            return Denial::ApiDisabled.response();
+        }
+        if serde_json::from_str::<Value>(&project.services)?["project"] == false {
+            return Denial::ServiceDisabled.response();
+        }
+        let scopes = grant.scopes()?;
+        let owner = Owner { db, grant, kind: None, resource: "", scopes: &scopes, generation: "" };
+        self.respond_to(request, env, &owner).await
+    }
+
     pub(super) async fn respond(
         self,
         request: &mut Request,
@@ -75,7 +106,13 @@ impl<'a> Route<'a> {
         else {
             return if grant.read(db).await?.is_some() { resource_missing(kind) } else { grant.denied(db).await };
         };
-        let owner = Owner { db, grant, kind, resource, scopes, generation: &generation };
+        let owner = Owner { db, grant, kind: Some(kind), resource, scopes, generation: &generation };
+        self.respond_to(request, env, &owner).await
+    }
+
+    async fn respond_to(self, request: &mut Request, env: &Env, owner: &Owner<'_>) -> Result<Response> {
+        let Owner { db, grant, .. } = *owner;
+        let format = Format::read(request, env)?;
         if let Self::List = self {
             let source = format!("SELECT * FROM platform_compute_variable_views WHERE {OWNER} AND {GRANTED}");
             return match catalog_page::read_bound(
@@ -88,7 +125,13 @@ impl<'a> Route<'a> {
             )
             .await?
             {
-                Page::Rows { total, documents } => private_json(&json!({"total":total,"variables":documents})),
+                Page::Rows { total, documents } => {
+                    let variables = documents
+                        .into_iter()
+                        .map(|document| render(Value::Object(document), format))
+                        .collect::<Vec<_>>();
+                    private_json(&json!({"total":total,"variables":variables}))
+                }
                 Page::Rejected(response) => Ok(response),
             };
         }
@@ -121,7 +164,7 @@ impl<'a> Route<'a> {
                 return if grant.read(db).await?.is_some() { missing() } else { grant.denied(db).await };
             };
             if matches!(self, Self::Get(_)) {
-                return private_json(&serde_json::from_str(&row.response)?);
+                return private_json(&render(serde_json::from_str(&row.response)?, format));
             }
             Some(row)
         };
@@ -140,14 +183,14 @@ impl<'a> Route<'a> {
             }
             return Ok(Response::empty()?.with_status(204));
         }
-        owner.write(env, &id, row, &input, &stamp).await
+        owner.write(env, &id, row, &input, &stamp, format).await
     }
 }
 
 struct Owner<'a> {
     db: &'a D1Database,
     grant: &'a Grant<'a>,
-    kind: Kind,
+    kind: Option<Kind>,
     resource: &'a str,
     scopes: &'a str,
     generation: &'a str,
@@ -161,8 +204,12 @@ struct Variable {
 }
 
 impl Owner<'_> {
+    fn name(&self) -> &'static str {
+        self.kind.map_or("project", Kind::name)
+    }
+
     fn bindings(&self) -> [D1Type<'_>; 6] {
-        [self.grant.project, self.grant.proof, self.scopes, self.kind.name(), self.resource, self.generation]
+        [self.grant.project, self.grant.proof, self.scopes, self.name(), self.resource, self.generation]
             .map(D1Type::Text)
     }
 
@@ -185,15 +232,12 @@ impl Owner<'_> {
         }
         let parent = self
             .db
-            .prepare(format!(
-                "SELECT 1 AS present FROM platform_compute_resources
-             WHERE (project_id,kind,id,source_sequence)=(?1,?4,?5,?6) AND {GRANTED}"
-            ))
+            .prepare(format!("SELECT 1 AS present WHERE {PARENT} AND {GRANTED}"))
             .bind_refs(self.bindings().iter())?
             .first::<u8>(Some("present"))
             .await?;
         if parent.is_none() {
-            return resource_missing(self.kind);
+            return self.kind.map_or_else(|| Denial::ProjectNotFound.response(), resource_missing);
         }
         if creating {
             return duplicate();
@@ -211,6 +255,7 @@ impl Owner<'_> {
         current: Option<Variable>,
         input: &Map<String, Value>,
         stamp: &str,
+        format: Format,
     ) -> Result<Response> {
         let creating = current.is_none();
         let prior: Value =
@@ -223,7 +268,7 @@ impl Owner<'_> {
             || input.get("key").is_some_and(|v| !v.is_null())
             || input.get("secret").is_some_and(|v| !v.is_null())
             || input.get("value").is_some_and(|v| !v.is_null());
-        let context = secret_context(self.kind.name(), self.resource, self.generation);
+        let context = secret_context(self.name(), self.resource, self.generation);
         let sealed = if fields.secret {
             match fields.value {
                 Some(value) => Some(auth_secrets::seal(env, self.grant.project, &context, PURPOSE, id, value)?),
@@ -236,7 +281,7 @@ impl Owner<'_> {
         let new_model = json!({
             "$id":id,"$createdAt":created,"$updatedAt":stamp,"key":fields.key,
             "description":fields.description,"secret":fields.secret,
-            "value":if fields.secret {None} else {fields.value},"resourceId":self.resource,"resourceType":self.kind.name()
+            "value":if fields.secret {None} else {fields.value},"resourceId":self.resource,"resourceType":self.name()
         });
         let payload = new_model.to_string();
 
@@ -266,7 +311,7 @@ impl Owner<'_> {
                 "INSERT INTO platform_compute_variables(project_id,resource_kind,resource_id,resource_sequence,id,key,
                                                         description,secret,value,sealed,created_at,updated_at)
                  SELECT ?1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13
-                 FROM platform_compute_resources WHERE (project_id,kind,id,source_sequence)=(?1,?4,?5,?6) AND {GRANTED}
+                 WHERE {PARENT} AND {GRANTED}
                  ON CONFLICT DO NOTHING RETURNING id"
             ))
                 .bind_refs(base.iter().chain(&data))?
@@ -277,7 +322,7 @@ impl Owner<'_> {
             .batch(vec![statement, self.audit(id, event, &payload, stamp)?, self.refresh(make_stale, stamp)?])
             .await?;
         if !results[0].results::<Value>()?.is_empty() {
-            return Ok(private_json(&new_model)?.with_status(if creating { 201 } else { 200 }));
+            return Ok(private_json(&render(new_model, format))?.with_status(if creating { 201 } else { 200 }));
         }
         let colliding = self
             .db
@@ -295,8 +340,11 @@ impl Owner<'_> {
 
     fn audit(&self, id: &str, action: &str, payload: &str, stamp: &str) -> Result<worker::d1::D1PreparedStatement> {
         let event = format!("variables.{id}.{action}");
-        let audit = format!("variable.{action}");
-        let resource = format!("{}/{}", self.kind.name(), self.resource);
+        let (audit, resource) = if self.kind.is_none() {
+            (format!("project.variable.{action}"), format!("project.variable/{id}"))
+        } else {
+            (format!("variable.{action}"), format!("{}/{}", self.name(), self.resource))
+        };
         self.db
             .prepare(
                 "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
@@ -310,7 +358,30 @@ impl Owner<'_> {
     }
 
     fn refresh(&self, stale: bool, stamp: &str) -> Result<worker::d1::D1PreparedStatement> {
-        let defaults = serde_json::to_string(crate::compute_models::defaults(self.kind.name()))?;
+        if self.kind.is_none() {
+            let function = serde_json::to_string(crate::compute_models::defaults("function"))?;
+            let site = serde_json::to_string(crate::compute_models::defaults("site"))?;
+            return self
+                .db
+                .prepare(
+                    r#"UPDATE platform_compute_resources SET revision=lower(hex(randomblob(16))),
+                   document=json_set(CASE WHEN document<>'{}' THEN document
+                       WHEN kind='function' THEN json(?3) ELSE json(?4) END,
+                       '$.live',json('false'),'$."$updatedAt"',?2)
+                   WHERE project_id=?1 AND ?5=1 AND changes()=1"#,
+                )
+                .bind_refs(
+                    [
+                        D1Type::Text(self.grant.project),
+                        D1Type::Text(stamp),
+                        D1Type::Text(&function),
+                        D1Type::Text(&site),
+                        D1Type::Integer(i32::from(stale)),
+                    ]
+                    .iter(),
+                );
+        }
+        let defaults = serde_json::to_string(crate::compute_models::defaults(self.name()))?;
         self.db.prepare(
             "UPDATE platform_compute_resources SET revision=lower(hex(randomblob(16))),
              document=json_set(CASE WHEN document='{}' THEN json(?7) ELSE document END,
@@ -322,7 +393,7 @@ impl Owner<'_> {
                  '$.\"$updatedAt\"',CASE WHEN ?5=1 THEN ?6 ELSE coalesce(json_extract(document,'$.\"$updatedAt\"'),'') END)
              WHERE (project_id,kind,id,source_sequence)=(?1,?2,?3,?4) AND changes()=1"
         ).bind_refs([
-            D1Type::Text(self.grant.project),D1Type::Text(self.kind.name()),D1Type::Text(self.resource),
+            D1Type::Text(self.grant.project),D1Type::Text(self.name()),D1Type::Text(self.resource),
             D1Type::Text(self.generation),D1Type::Integer(i32::from(stale)),D1Type::Text(stamp),D1Type::Text(&defaults)
         ].iter())
     }
@@ -402,6 +473,20 @@ fn valid_key(key: &str) -> bool {
         && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+fn render(mut document: Value, format: Format) -> Value {
+    if let Some(fields) = document.as_object_mut() {
+        if format.before((1, 7, 0)) {
+            fields.remove("secret");
+        }
+        if format.before((1, 4, 0))
+            && let Some(id) = fields.remove("resourceId")
+        {
+            fields.insert("functionId".to_owned(), id);
+        }
+    }
+    document
+}
+
 fn missing() -> Result<Response> {
     http::error(404, "variable_not_found", "Variable with the requested ID could not be found.")
 }
@@ -421,6 +506,7 @@ fn secret_context(kind: &str, resource: &str, sequence: &str) -> String {
 #[derive(Deserialize)]
 struct Binding {
     id: String,
+    resource_kind: String,
     key: String,
     value: Option<String>,
     sealed: Option<String>,
@@ -429,8 +515,18 @@ struct Binding {
 pub(crate) async fn bindings(env: &Env, db: &D1Database, deployment: &Deployment<'_>) -> Result<Map<String, Value>> {
     let rows = db
         .prepare(
-            "SELECT id,key,value,sealed FROM platform_compute_variables
-          WHERE (project_id,resource_kind,resource_id,resource_sequence)=(?1,?2,?3,?4)",
+            "SELECT v.id,v.resource_kind,v.key,v.value,v.sealed FROM platform_compute_variables v
+             WHERE v.project_id=?1 AND (
+                 (v.resource_kind,v.resource_id,v.resource_sequence)=(?2,?3,?4)
+                 OR (v.resource_kind='project' AND NOT EXISTS (
+                     SELECT 1 FROM platform_compute_variables local
+                     WHERE (local.project_id,local.resource_kind,local.resource_id,local.resource_sequence)=(?1,?2,?3,?4)
+                       AND local.key COLLATE BINARY=v.key
+                 ))
+             ) AND EXISTS (
+                 SELECT 1 FROM platform_compute_resources
+                 WHERE (project_id,kind,id,source_sequence)=(?1,?2,?3,?4)
+             )",
         )
         .bind_refs(
             [deployment.project, deployment.kind, deployment.resource, deployment.resource_sequence]
@@ -446,7 +542,8 @@ pub(crate) async fn bindings(env: &Env, db: &D1Database, deployment: &Deployment
             let value = match (row.value, row.sealed) {
                 (Some(value), None) => value,
                 (None, Some(sealed)) => {
-                    auth_secrets::open(env, deployment.project, &context, PURPOSE, &row.id, &sealed)?
+                    let owner = if row.resource_kind == "project" { "project//" } else { &context };
+                    auth_secrets::open(env, deployment.project, owner, PURPOSE, &row.id, &sealed)?
                 }
                 _ => return Err("An imported compute variable needs its value restored.".into()),
             };

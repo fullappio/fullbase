@@ -329,7 +329,8 @@ fn port_target(source: &str) -> Option<&'static str> {
             Some("crates/fullboard/worker/src/project/function_executions/create.rs")
         }
         path if path.starts_with("src/Appwrite/Platform/Modules/Functions/Http/Variables/")
-            || path.starts_with("src/Appwrite/Platform/Modules/Sites/Http/Variables/") =>
+            || path.starts_with("src/Appwrite/Platform/Modules/Sites/Http/Variables/")
+            || path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Variables/") =>
         {
             Some("crates/fullboard/worker/src/project/compute/variables.rs")
         }
