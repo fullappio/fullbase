@@ -26,7 +26,7 @@ use crate::{
     http, identifiers,
 };
 
-pub(crate) use ephemeral::{accept, prune};
+pub(crate) use ephemeral::{accept, issue_runtime, prune};
 
 const PURPOSE: &str = "project-api-key";
 const UPDATE_COLUMNS: &str = "id,profile,scopes,sealed_secret";

@@ -12,7 +12,7 @@ use worker::{
 use crate::{
     compute_catalog::Kind,
     http, identifiers, origin,
-    project::{compute_variables, function_executions},
+    project::{compute_variables, function_executions, keys},
     worker_bundle::{self, Bundle, Module},
 };
 
@@ -234,7 +234,10 @@ pub(crate) async fn run(
 ) -> Result<Response> {
     let mut variables = compute_variables(env, db, deployment).await?;
     metadata::extend_environment(env, db, deployment, &mut variables).await?;
-    match invoke(env, variables, bundle, request).await {
+    let key = keys::issue_runtime(env, db, deployment).await?;
+    let mut authorized = request.clone_mut()?;
+    authorized.headers_mut()?.set("x-appwrite-key", &key)?;
+    match invoke(env, variables, bundle, &authorized).await {
         Ok(response) => Ok(response),
         Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
     }

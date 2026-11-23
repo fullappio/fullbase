@@ -1,0 +1,2 @@
+{"$id":"parity-proxy-a","$sequence":"1061","name":"Runtime credentials A","keys":[{"secret":"standard_synthetic_runtime_key_admin_a","scopes":["users.read"]}]}
+{"$id":"parity-proxy-b","$sequence":"1062","name":"Runtime credentials B","keys":[{"secret":"standard_synthetic_runtime_key_admin_b","scopes":["users.read"]}]}

@@ -1,0 +1,82 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "runtime_key_is_issued_by_the_platform",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/key",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-a.proxy-sites.example.com",
+        "accept": "application/json",
+        "x-appwrite-key": "standard_synthetic_untrusted_header"
+      },
+      "capture_json": {
+        "runtime_key": "/token"
+      },
+      "expect_json_patterns": {
+        "/token": "^ephemeral_[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+      },
+      "expect_json": {
+        "/scopes": [
+          "users.read"
+        ],
+        "/project": "parity-proxy-a",
+        "/lifetime": 61
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "runtime_key_can_call_a_scoped_endpoint",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/users",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "runtime_key"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/users": []
+      }
+    },
+    {
+      "id": "runtime_key_cannot_use_other_scopes",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Variables/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/variables",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "runtime_key"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "runtime_key_cannot_access_another_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/users",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "runtime_key"
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    }
+  ]
+}
