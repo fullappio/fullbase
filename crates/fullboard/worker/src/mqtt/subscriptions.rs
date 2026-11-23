@@ -2,7 +2,7 @@ use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use worker::{
-    Env, Result, WebSocket,
+    Env, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -240,7 +240,11 @@ async fn live(
     .results()
 }
 
-pub(super) async fn flush(db: &D1Database, ws: &WebSocket, socket: &mut Socket) -> Result<Option<u8>> {
+pub(super) async fn flush(
+    db: &D1Database,
+    send: &mut impl AsyncFnMut(&[u8]) -> Result<()>,
+    socket: &mut Socket,
+) -> Result<Option<u8>> {
     let Some(identity) = socket.identity.clone() else {
         return Ok(None);
     };
@@ -320,7 +324,7 @@ pub(super) async fn flush(db: &D1Database, ws: &WebSocket, socket: &mut Socket) 
             if frame.len() > socket.maximum_packet as usize {
                 return Ok(Some(0x95));
             }
-            ws.send_with_bytes(frame)?;
+            send(&frame).await?;
             sent += 1;
             if let Some(id) = id {
                 sub.pending.push_back(Pending { id, sequence, ack: false });

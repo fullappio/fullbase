@@ -30,6 +30,7 @@ sha2.workspace = true
 sha2_11 = { package = "sha2", version = "0.11" }
 sha3.workspace = true
 tar = { version = "=0.4.46", default-features = false }
+tokio = { version = "1", default-features = false, features = ["io-util"] }
 utopia-auth.workspace = true
 utopia-domains.workspace = true
 utopia-emails.workspace = true

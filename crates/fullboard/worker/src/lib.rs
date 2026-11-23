@@ -49,6 +49,11 @@ use worker::{Context, Env, Method, Request, Response, Result, event};
 use access::{Access, Scope};
 pub use compute_runtime::runtime_gateway_request;
 use http::error;
+
+#[event(connect)]
+async fn connect(socket: worker::Socket, env: Env, _context: Context) -> Result<()> {
+    mqtt::tcp::accept(socket, &env).await
+}
 pub use mqtt::MqttBroker;
 pub use realtime::Realtime;
 
