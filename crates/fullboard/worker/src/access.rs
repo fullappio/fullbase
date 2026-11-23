@@ -46,6 +46,10 @@ pub enum Scope {
     UsersWrite,
     TeamsRead,
     TeamsWrite,
+    TopicsRead,
+    TopicsWrite,
+    SubscribersRead,
+    SubscribersWrite,
     PresencesRead,
     PresencesWrite,
     UserSessionsRead,
@@ -106,6 +110,10 @@ impl Scope {
             Self::UsersWrite => &["users.write"],
             Self::TeamsRead => &["teams.read"],
             Self::TeamsWrite => &["teams.write"],
+            Self::TopicsRead => &["topics.read"],
+            Self::TopicsWrite => &["topics.write"],
+            Self::SubscribersRead => &["subscribers.read"],
+            Self::SubscribersWrite => &["subscribers.write"],
             Self::PresencesRead => &["presences.read"],
             Self::PresencesWrite => &["presences.write"],
             Self::UserSessionsRead => &["users.read", "sessions.read"],
@@ -362,6 +370,8 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::AccountMfa
         | Scope::TeamsRead
         | Scope::TeamsWrite
+        | Scope::SubscribersRead
+        | Scope::SubscribersWrite
         | Scope::PresencesRead
         | Scope::PresencesWrite
         | Scope::ExecutionsRead => session.is_some(),

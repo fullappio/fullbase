@@ -34,7 +34,7 @@ use crate::{
 
 const COLUMNS: &str =
     "id,display_name,auth_policy,services,project_metadata,rest_enabled,graphql_enabled,account_enabled,locale_enabled";
-const GRANTED: &str = r#"(EXISTS (
+pub(crate) const GRANTED: &str = r#"(EXISTS (
     SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
       WHERE k.project_id=?1 AND k.secret_digest=json_extract(?2,'$.key') AND s.value IN (SELECT value FROM json_each(?3))
         AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
@@ -325,7 +325,10 @@ impl<'a> Route<'a> {
     }
 }
 
-async fn console_proof(request: &Request, db: &D1Database) -> Result<std::result::Result<(String, String), Denial>> {
+pub(crate) async fn console_proof(
+    request: &Request,
+    db: &D1Database,
+) -> Result<std::result::Result<(String, String), Denial>> {
     let headers = request.headers();
     for header in [
         "X-Appwrite-Key",

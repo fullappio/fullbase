@@ -18,7 +18,7 @@ pub fn parse(value: &str, allow_create: bool) -> Option<(&str, &str)> {
     Some((action, role))
 }
 
-fn valid_role(role: &str) -> bool {
+pub(crate) fn valid_role(role: &str) -> bool {
     let (role, dimension) = role.split_once('/').map_or((role, None), |(role, dimension)| (role, Some(dimension)));
     let verified = dimension.is_none_or(|dimension| matches!(dimension, "verified" | "unverified"));
     match role.split_once(':') {

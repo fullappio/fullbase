@@ -21,6 +21,7 @@ mod http;
 mod identifiers;
 mod jwt;
 mod locale;
+mod messaging;
 mod oauth2_mock;
 mod oidc_mock;
 mod origin;
@@ -113,6 +114,9 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
         return route.respond(request, env).await;
     }
     if let Some(route) = project::Route::lookup(&request.method(), &path) {
+        return route.respond(request, env).await;
+    }
+    if let Some(route) = messaging::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }
     if let Some(route) = presences::Route::lookup(request.method(), &path) {

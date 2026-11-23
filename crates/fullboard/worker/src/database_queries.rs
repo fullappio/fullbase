@@ -31,6 +31,8 @@ pub enum Catalog<'a> {
     Teams,
     Memberships,
     Presences,
+    Topics,
+    Subscribers,
     Records(&'a [RecordColumn]),
 }
 
@@ -83,6 +85,15 @@ impl Field {
             (Files, "folder") => ("json_extract(response, '$.folder')", Text),
             (Files, "key") => ("json_extract(response, '$.key')", Text),
             (FileTokens, "expire") => ("json_extract(response, '$.expire')", Text),
+            (Topics, "name") => ("json_extract(response,'$.name')", Text),
+            (Topics, "description") => ("json_extract(response,'$.description')", Text),
+            (Topics, "emailTotal") => ("json_extract(response,'$.emailTotal')", Integer),
+            (Topics, "smsTotal") => ("json_extract(response,'$.smsTotal')", Integer),
+            (Topics, "pushTotal") => ("json_extract(response,'$.pushTotal')", Integer),
+            (Subscribers, "topicId") => ("topic_id", Text),
+            (Subscribers, "targetId") => ("target_id", Text),
+            (Subscribers, "userId") => ("user_id", Text),
+            (Subscribers, "providerType") => ("provider_type", Text),
             (Users, "name") => ("json_extract(response, '$.name')", Text),
             (Users, "email") => ("contact_email", Text),
             (Users, "phone") => ("contact_phone", Text),
@@ -356,6 +367,8 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::Projects
                             | Catalog::Teams
                             | Catalog::Memberships
+                            | Catalog::Topics
+                            | Catalog::Subscribers
                             | Catalog::ProxyRules
                             | Catalog::ComputeResources(_)
                     ) {
@@ -586,8 +599,15 @@ impl<'a> QueryPlan<'a> {
             if matches!(self.catalog, Catalog::Identities) {
                 return Err(QueryError::Invalid);
             }
-            if matches!(self.catalog, Catalog::Users | Catalog::Teams | Catalog::Memberships | Catalog::Projects)
-                && matches!(query.method.as_str(), "search" | "notSearch")
+            if matches!(
+                self.catalog,
+                Catalog::Users
+                    | Catalog::Teams
+                    | Catalog::Memberships
+                    | Catalog::Projects
+                    | Catalog::Topics
+                    | Catalog::Subscribers
+            ) && matches!(query.method.as_str(), "search" | "notSearch")
             {
                 let [Value::String(terms)] = query.values.as_slice() else {
                     return Err(QueryError::Invalid);
@@ -682,6 +702,8 @@ impl<'a> QueryPlan<'a> {
             Catalog::Teams => ("team_rowid", "platform_teams_search"),
             Catalog::Projects => ("project_rowid", "platform_projects_search"),
             Catalog::Memberships => ("membership_rowid", "platform_memberships_search"),
+            Catalog::Topics => ("topic_rowid", "platform_messaging_topic_search"),
+            Catalog::Subscribers => ("subscriber_rowid", "platform_messaging_subscriber_search"),
             Catalog::ProxyRules => ("sequence", "platform_proxy_rules_search"),
             Catalog::ComputeResources(_) => ("resource_rowid", "platform_compute_search"),
             _ => return Err(QueryError::Unsupported),
