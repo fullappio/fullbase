@@ -19,7 +19,11 @@ pub(super) async fn profile(
     access: &str,
 ) -> Result<Value, Failure> {
     match provider {
-        "appwrite" => oidc(transport, "https://cloud.appwrite.io/v1/oauth2/console/userinfo", access).await,
+        "appwrite" => {
+            let mut claims = oidc(transport, "https://cloud.appwrite.io/v1/oauth2/console/userinfo", access).await?;
+            claims["picture"] = Value::Null;
+            Ok(claims)
+        }
         "bird" => {
             let workspace = user_info(transport, "https://platform.bird.com/v1/workspace", "Bearer", access)
                 .await

@@ -1,12 +1,18 @@
 use std::collections::BTreeMap;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use http::Request;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::Result;
 
-use super::{CODE, PREFIX, PROJECT, SECRET, parse_params};
+use super::{CODE, PREFIX, PROJECT, SECRET, VK_DEVICE, parse_params};
+
+mod pkce;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wire {
@@ -14,23 +20,38 @@ enum Wire {
     Basic,
     QueryPost,
     QueryGet,
+    Public,
 }
 
 pub(super) struct Case {
     pub name: &'static str,
     token: &'static str,
     wire: Wire,
+    pub pkce: bool,
 }
 
 pub(super) const CASES: &[Case] = &[
-    Case { name: "amazon", token: "/api.amazon.com/auth/o2/token", wire: Wire::Form },
-    Case { name: "bitbucket", token: "/bitbucket.org/site/oauth2/access_token", wire: Wire::Basic },
-    Case { name: "box", token: "/account.box.com/api/oauth2/token", wire: Wire::Form },
-    Case { name: "gitlab", token: "/gitlab.com/oauth/token", wire: Wire::QueryPost },
-    Case { name: "reddit", token: "/www.reddit.com/api/v1/access_token", wire: Wire::Basic },
-    Case { name: "slack", token: "/slack.com/api/oauth.v2.access", wire: Wire::QueryGet },
-    Case { name: "spotify", token: "/accounts.spotify.com/api/token", wire: Wire::Basic },
-    Case { name: "twitch", token: "/id.twitch.tv/oauth2/token", wire: Wire::QueryPost },
+    Case { name: "amazon", token: "/api.amazon.com/auth/o2/token", wire: Wire::Form, pkce: false },
+    Case { name: "bitbucket", token: "/bitbucket.org/site/oauth2/access_token", wire: Wire::Basic, pkce: false },
+    Case { name: "box", token: "/account.box.com/api/oauth2/token", wire: Wire::Form, pkce: false },
+    Case { name: "gitlab", token: "/gitlab.com/oauth/token", wire: Wire::QueryPost, pkce: false },
+    Case { name: "reddit", token: "/www.reddit.com/api/v1/access_token", wire: Wire::Basic, pkce: false },
+    Case { name: "slack", token: "/slack.com/api/oauth.v2.access", wire: Wire::QueryGet, pkce: false },
+    Case { name: "spotify", token: "/accounts.spotify.com/api/token", wire: Wire::Basic, pkce: false },
+    Case { name: "twitch", token: "/id.twitch.tv/oauth2/token", wire: Wire::QueryPost, pkce: false },
+    Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
+    Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
+    Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
+    Case { name: "etsy", token: "/api.etsy.com/v3/public/oauth/token", wire: Wire::Public, pkce: true },
+    Case { name: "kick", token: "/id.kick.com/oauth/token", wire: Wire::Form, pkce: true },
+    Case { name: "line", token: "/api.line.me/oauth2/v2.1/token", wire: Wire::Form, pkce: true },
+    Case { name: "linear", token: "/api.linear.app/oauth/token", wire: Wire::Form, pkce: true },
+    Case { name: "railway", token: "/backboard.railway.com/oauth/token", wire: Wire::Basic, pkce: true },
+    Case { name: "resend", token: "/api.resend.com/oauth/token", wire: Wire::Form, pkce: true },
+    Case { name: "roblox", token: "/apis.roblox.com/oauth/v1/token", wire: Wire::Form, pkce: true },
+    Case { name: "vercel", token: "/api.vercel.com/login/oauth/token", wire: Wire::Form, pkce: true },
+    Case { name: "vk", token: "/id.vk.ru/oauth2/auth", wire: Wire::Form, pkce: true },
+    Case { name: "x", token: "/api.x.com/2/oauth2/token", wire: Wire::Basic, pkce: true },
 ];
 
 pub(super) struct Step {
@@ -39,13 +60,27 @@ pub(super) struct Step {
     headers: Vec<(&'static str, String)>,
     query: BTreeMap<String, String>,
     form: BTreeMap<String, String>,
+    json: Option<Value>,
+    challenge: Option<String>,
+    pub form_response: bool,
     pub status: u16,
     pub response: Value,
 }
 
 impl Step {
     fn new(method: &'static str, path: &'static str, response: Value) -> Self {
-        Self { method, path, response, status: 200, headers: Vec::new(), query: BTreeMap::new(), form: BTreeMap::new() }
+        Self {
+            method,
+            path,
+            response,
+            status: 200,
+            headers: Vec::new(),
+            query: BTreeMap::new(),
+            form: BTreeMap::new(),
+            json: None,
+            challenge: None,
+            form_response: false,
+        }
     }
 
     fn bearer(path: &'static str, access: &str, response: Value) -> Self {
@@ -60,7 +95,25 @@ impl Step {
             return Err(format!("expected OAuth2 request {} {}", self.method, self.path).into());
         }
         let query = parse_params(request.uri().query().unwrap_or_default().as_bytes())?;
-        if query != self.query || parse_params(request.body())? != self.form {
+        let mut form = if let Some(want) = &self.json {
+            let body: Value = serde_json::from_slice(request.body())?;
+            if &body != want {
+                return Err(format!("OAuth2 JSON differed for {}", self.path).into());
+            }
+            BTreeMap::new()
+        } else {
+            parse_params(request.body())?
+        };
+        if let Some(challenge) = &self.challenge {
+            let received = form.remove("code_verifier").ok_or("provider did not receive a PKCE verifier")?;
+            if !(43..=128).contains(&received.len())
+                || received == *challenge
+                || URL_SAFE_NO_PAD.encode(Sha256::digest(received.as_bytes())) != *challenge
+            {
+                return Err("PKCE verifier does not match the public S256 challenge".into());
+            }
+        }
+        if query != self.query || form != self.form {
             return Err(format!("OAuth2 parameters differed for {}", self.path).into());
         }
         if self
@@ -81,50 +134,80 @@ impl Step {
 
 impl Case {
     pub(super) fn renews(&self) -> bool {
-        matches!(self.name, "spotify" | "reddit")
+        matches!(self.name, "line" | "spotify" | "reddit")
     }
 
     fn client(&self) -> String {
         format!("fixture-{}-client", self.name)
     }
     pub(super) fn subject(&self) -> String {
-        format!("subject-{}", self.name)
+        if self.name == "etsy" { "42".to_owned() } else { format!("subject-{}", self.name) }
     }
     pub(super) fn access(&self) -> String {
-        format!("access-{}", self.name)
+        match self.name {
+            "etsy" => "42.synthetic-access".to_owned(),
+            "resend" => {
+                format!("synthetic.{}.signature", URL_SAFE_NO_PAD.encode(json!({"sub":self.subject()}).to_string()))
+            }
+            _ => format!("access-{}", self.name),
+        }
     }
     pub(super) fn refresh(&self) -> String {
-        format!("refresh-{}", self.name)
+        if self.name == "vk" { format!("{VK_DEVICE}:refresh-vk") } else { format!("refresh-{}", self.name) }
     }
     pub(super) fn display_name(&self) -> String {
-        format!("Fixture {}", self.name)
+        if self.name == "resend" { String::new() } else { format!("Fixture {}", self.name) }
     }
     pub(super) fn email(&self) -> String {
-        if self.name == "reddit" { String::new() } else { format!("{}@oauth-wire.example.test", self.name) }
+        if matches!(self.name, "reddit" | "resend" | "roblox") {
+            String::new()
+        } else {
+            format!("{}@oauth-wire.example.test", self.name)
+        }
     }
 
-    pub(super) fn steps(&self, base: &str) -> Vec<Step> {
+    pub(super) fn verifies_email(&self) -> bool {
+        matches!(self.name, "appwrite" | "bitbucket" | "railway" | "vercel" | "x")
+    }
+
+    pub(super) fn steps(&self, base: &str, state: &str, challenge: Option<String>) -> Vec<Step> {
         let client = self.client();
         let callback = format!("{base}{PREFIX}/callback/{}/{PROJECT}", self.name);
         let mut params: BTreeMap<String, String> = BTreeMap::from([("code".into(), CODE.into())]);
-        if self.name != "bitbucket" {
+        if !matches!(self.name, "bitbucket" | "roblox") {
             params.insert("redirect_uri".into(), callback);
         }
         if self.wire != Wire::QueryGet {
             params.insert("grant_type".into(), "authorization_code".into());
         }
-        if self.wire != Wire::Basic {
+        if self.wire != Wire::Basic || self.name == "x" {
             params.insert("client_id".into(), client.clone());
+        }
+        if !matches!(self.wire, Wire::Basic | Wire::Public) {
             params.insert("client_secret".into(), SECRET.into());
         }
+        if self.name == "appwrite" {
+            params.insert("scope".into(), "openid profile email".into());
+        }
+        if self.name == "vk" {
+            params.insert("device_id".into(), VK_DEVICE.into());
+            params.insert("state".into(), state.into());
+        }
         let access = self.access();
-        let refresh = self.refresh();
-        let token = json!({"access_token":access,"refresh_token":refresh,"expires_in":300});
+        let mut token = json!({"access_token":access,"refresh_token":format!("refresh-{}",self.name),"expires_in":300});
+        if self.name == "line" {
+            token["id_token"] = json!(pkce::LINE_ID_TOKEN);
+        }
+        if self.name == "bird" {
+            token["workspace_id"] = json!(self.subject());
+        }
         let mut step = Step::new(
             if self.wire == Wire::QueryGet { "GET" } else { "POST" },
             self.token,
             if self.name == "slack" { json!({"ok":true,"authed_user":token}) } else { token },
         );
+        step.challenge = challenge;
+        step.form_response = self.name == "cloudflare";
         if self.wire == Wire::Basic {
             let value = STANDARD.encode(format!("{client}:{SECRET}"));
             step.headers.push(("authorization", format!("Basic {value}")));
@@ -212,7 +295,7 @@ impl Case {
                 who.headers.push(("client-id", client));
                 steps.push(who);
             }
-            _ => unreachable!("fixture case without profile"),
+            _ => steps.extend(pkce::profiles(self, &client, &access, &id, &name, &email)),
         }
         if self.renews() {
             steps.extend(self.renewal_steps());
@@ -230,9 +313,25 @@ impl Case {
             }),
         );
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
-        exchange.headers.push(("authorization", format!("Basic {}", STANDARD.encode(format!("{client}:{SECRET}")))));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        if self.name == "line" {
+            const ID_TOKEN: &str = "synthetic-line-renewal-id-token";
+            exchange.form.extend([("client_id".into(), client.clone()), ("client_secret".into(), SECRET.into())]);
+            exchange.response["id_token"] = json!(ID_TOKEN);
+            let mut verify = Step::new(
+                "POST",
+                "/api.line.me/oauth2/v2.1/verify",
+                json!({
+                    "aud":client, "sub":self.subject(), "name":self.display_name(),"email":self.email(),
+                    "picture":"https://example.test/line-renewed",
+                }),
+            );
+            verify.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
+            verify.form.extend([("id_token".into(), ID_TOKEN.into()), ("client_id".into(), client)]);
+            return [exchange, verify];
+        }
+        exchange.headers.push(("authorization", format!("Basic {}", STANDARD.encode(format!("{client}:{SECRET}")))));
         let profile = if self.name == "reddit" {
             let agent = format!("web:{client}:1.0 (by Appwrite)");
             exchange.headers.push(("user-agent", agent.clone()));

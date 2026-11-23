@@ -12,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use http::{HeaderMap, Request, Uri};
 use serde_json::{Value, json};
 use ureq::{Agent, Body};
@@ -22,6 +26,11 @@ const PROJECT: &str = "parity-oauth-wire";
 const CODE: &str = "synthetic-authorization-code";
 const SECRET: &str = "synthetic-oauth-wire-secret";
 const SUCCESS: &str = "http://localhost/oauth-fixture-done";
+const FAILURE: &str = "http://localhost/oauth-fixture-failed";
+const VK_DEVICE: &str = "fixture-vk-device";
+const BIRD_OWNER: &str = "parity-bird-owner";
+const BIRD_SESSION: &str = "synthetic-bird-owner-session";
+type Queue = Mutex<VecDeque<fixtures::Step>>;
 const PREFIX: &str = "/v1/account/sessions/oauth2";
 
 pub(super) fn append_test_ids(tests: &mut BTreeMap<String, Vec<String>>) {
@@ -65,7 +74,23 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                                 .pop_front()
                                 .ok_or("unexpected outbound OAuth2 request")?;
                             next.check(&request)?;
-                            loopback_http::json(&mut stream, next.status, &next.response)?;
+                            if next.form_response {
+                                let fields = next.response.as_object().ok_or("invalid OAuth2 form fixture")?;
+                                let data = form_urlencoded::Serializer::new(String::new())
+                                    .extend_pairs(fields.iter().map(|(key, value)| {
+                                        let data = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                                        (key, data)
+                                    }))
+                                    .finish();
+                                loopback_http::respond(
+                                    &mut stream,
+                                    next.status,
+                                    "application/x-www-form-urlencoded",
+                                    data.as_bytes(),
+                                )?;
+                            } else {
+                                loopback_http::json(&mut stream, next.status, &next.response)?;
+                            }
                         }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(10)),
                         Err(error) => return Err(error.into()),
@@ -84,13 +109,7 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
             .build();
         let agent = Agent::new_with_config(config);
         let result = fixtures::CASES.iter().try_for_each(|case| {
-            let requests = case.steps(&candidate);
-            let request_count = requests.len();
-            *expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")? = requests.into();
-            case.run(&agent, &candidate)?;
-            if !expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")?.is_empty() {
-                return Err(format!("{} did not make all expected provider requests", case.name).into());
-            }
+            let request_count = case.run(&agent, &candidate, &expected)?;
             write_record(
                 &mut output,
                 &json!({"id":format!("oauth2_wire_{}",case.name),"state":"passed",
@@ -109,14 +128,22 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
 }
 
 impl fixtures::Case {
-    fn run(&self, agent: &Agent, base: &str) -> Result<()> {
+    fn attempt(
+        &self,
+        agent: &Agent,
+        base: &str,
+        expected: &Queue,
+        session: Option<&str>,
+    ) -> Result<(http::Response<Body>, usize)> {
+        let session_headers: Vec<_> = session.into_iter().map(|proof| ("x-appwrite-session", proof)).collect();
         let key = format!("a_oauth2_{PROJECT}");
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("project", PROJECT)
             .append_pair("success", SUCCESS)
+            .append_pair("failure", FAILURE)
             .append_pair("state", "fixture-state")
             .finish();
-        let start = request(agent, base, &format!("{PREFIX}/{}?{query}", self.name), &[], 301)?;
+        let start = request(agent, base, &format!("{PREFIX}/{}?{query}", self.name), &session_headers, 301)?;
         let consent = location(start.headers())?;
         if consent.scheme_str() != Some("https") {
             return Err("provider authorization must use its HTTPS endpoint".into());
@@ -127,6 +154,30 @@ impl fixtures::Case {
             .ok_or("invalid OAuth2 state")?
             .1
             .into_owned();
+        let challenge = if self.pkce {
+            let query = consent.query().unwrap_or_default();
+            let challenge = field(query, "code_challenge")
+                .filter(|value| {
+                    value.len() == 43
+                        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                })
+                .ok_or("missing or invalid PKCE challenge")?;
+            if field(query, "code_challenge_method") != Some("S256") || field(query, "code_verifier").is_some() {
+                return Err("authorization leaked a verifier or omitted S256".into());
+            }
+            let wire = if matches!(self.name, "x" | "vk") {
+                URL_SAFE_NO_PAD.decode(&state)?
+            } else {
+                state.as_bytes().to_vec()
+            };
+            let decoded: Value = serde_json::from_slice(&wire)?;
+            if decoded.get("_pkce").is_some() || decoded.get("code_verifier").is_some() {
+                return Err("provider state must not carry the PKCE verifier".into());
+            }
+            Some(challenge.to_owned())
+        } else {
+            None
+        };
         let nonce = start
             .headers()
             .get_all("set-cookie")
@@ -137,10 +188,12 @@ impl fixtures::Case {
                 (name == key).then_some(pair)
             })
             .ok_or("missing OAuth2 nonce cookie")?;
-        let query = form_urlencoded::Serializer::new(String::new())
-            .append_pair("code", CODE)
-            .append_pair("state", &state)
-            .finish();
+        let mut callback = form_urlencoded::Serializer::new(String::new());
+        callback.append_pair("code", CODE).append_pair("state", &state);
+        if self.name == "vk" {
+            callback.append_pair("device_id", VK_DEVICE);
+        }
+        let query = callback.finish();
         let relay = request(agent, base, &format!("{PREFIX}/callback/{}/{PROJECT}?{query}", self.name), &[], 301)?;
         let landing = location(relay.headers())?;
         let expected_path = format!("{PREFIX}/{}/redirect", self.name);
@@ -154,7 +207,51 @@ impl fixtures::Case {
             return Err("OAuth2 callback did not stay on the original loopback origin".into());
         }
         let path = landing.path_and_query().ok_or("missing callback path")?.as_str();
-        let signed_in = request(agent, base, path, &[("cookie", nonce)], 301)?;
+        let mut callback_headers = session_headers;
+        callback_headers.push(("cookie", nonce));
+        if self.name == "x" {
+            let (head, separator) = path.split_once('?').ok_or("missing callback query")?;
+            let tampered = form_urlencoded::parse(separator.as_bytes())
+                .map(|(key, value)| if key == "state" { (key, "tampered".into()) } else { (key, value) });
+            let tampered = form_urlencoded::Serializer::new(String::new()).extend_pairs(tampered).finish();
+            request(agent, base, &format!("{head}?{tampered}"), &callback_headers, 401)?;
+        }
+        let steps = self.steps(base, &state, challenge);
+        let count = steps.len();
+        {
+            let mut queued = expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")?;
+            if !queued.is_empty() {
+                return Err("previous fixture did not make all expected provider requests".into());
+            }
+            *queued = steps.into();
+        }
+        let signed_in = request(agent, base, path, &callback_headers, 301)?;
+        if self.pkce {
+            request(agent, base, path, &callback_headers, 401)?;
+        }
+        Ok((signed_in, count))
+    }
+
+    fn run(&self, agent: &Agent, base: &str, expected: &Queue) -> Result<usize> {
+        let mut calls = 0;
+        let session = if self.name == "bird" {
+            let (denied, count) = self.attempt(agent, base, expected, None)?;
+            calls += count;
+            let location = location(denied.headers())?;
+            let query = parse_params(location.query().unwrap_or_default().as_bytes())?;
+            let error: Value = serde_json::from_str(query.get("error").ok_or("missing Bird guest refusal")?)?;
+            if location.path() != "/oauth-fixture-failed"
+                || error["type"] != "user_unauthorized"
+                || denied.headers().contains_key("x-fallback-cookies")
+            {
+                return Err("Bird allowed unauthenticated sign-in".into());
+            }
+            Some(STANDARD.encode(json!({"id":BIRD_OWNER,"secret":BIRD_SESSION}).to_string()))
+        } else {
+            None
+        };
+        let (signed_in, count) = self.attempt(agent, base, expected, session.as_deref())?;
+        calls += count;
         let success = location(signed_in.headers())?;
         if success.scheme_str() != Some("http")
             || success.host() != Some("localhost")
@@ -193,7 +290,7 @@ impl fixtures::Case {
         let account: Value = serde_json::from_slice(&account.body_mut().read_to_vec()?)?;
         if account["name"] != self.display_name()
             || account["email"].as_str().unwrap_or_default() != self.email()
-            || account["emailVerification"] != (self.name == "bitbucket")
+            || account["emailVerification"] != self.verifies_email()
         {
             return Err(format!("{} account did not preserve the provider profile", self.name).into());
         }
@@ -209,7 +306,13 @@ impl fixtures::Case {
                 return Err(format!("{} session lost the committed renewal credentials", self.name).into());
             }
         }
-        Ok(())
+        if self.name == "bird" && account["$id"] != BIRD_OWNER {
+            return Err("Bird linked the workspace to a different account".into());
+        }
+        if !expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")?.is_empty() {
+            return Err(format!("{} did not make all expected provider requests", self.name).into());
+        }
+        Ok(calls)
     }
 }
 

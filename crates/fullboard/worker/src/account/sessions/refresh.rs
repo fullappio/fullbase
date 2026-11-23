@@ -29,6 +29,7 @@ pub(super) struct Applied<'a> {
     pub expiry: String,
     pub photo: Option<&'static str>,
     access: String,
+    id_token: Option<String>,
 }
 
 impl Applied<'_> {
@@ -36,7 +37,9 @@ impl Applied<'_> {
         if self.photo.is_some() {
             return Ok(());
         }
-        let Some(photo) = self.lease.adapter.profile_photo(&self.access).await else { return Ok(()) };
+        let Some(photo) = self.lease.adapter.profile_photo(&self.access, self.id_token.as_deref()).await else {
+            return Ok(());
+        };
         let updated = iso(Date::now().as_millis() as i64)?;
         db.prepare(
             r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?5),
@@ -132,7 +135,14 @@ impl Refresh {
             id,
             &json!({"providerAccessToken":tokens.access,"providerRefreshToken":tokens.refresh}).to_string(),
         )?;
-        Ok(Ok(Applied { lease: self, sealed, expiry, photo: tokens.photo, access: tokens.access }))
+        Ok(Ok(Applied {
+            lease: self,
+            sealed,
+            expiry,
+            photo: tokens.photo,
+            access: tokens.access,
+            id_token: tokens.id_token,
+        }))
     }
 
     pub(super) fn release(&self, db: &D1Database, user: &SessionUser, id: &str) -> Result<D1PreparedStatement> {

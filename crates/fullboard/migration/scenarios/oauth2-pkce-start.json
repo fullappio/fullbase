@@ -1,0 +1,328 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_pkce_start_appwrite",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/appwrite?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-appwrite-client",
+        "scope": "openid profile email",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://cloud\\.appwrite\\.io/v1/oauth2/console/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_bird",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/bird?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-bird-client",
+        "scope": "workspace:read",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://platform\\.bird\\.com/v1/oauth/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_cloudflare",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/cloudflare?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-cloudflare-client",
+        "scope": "user-details.read offline_access",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://dash\\.cloudflare\\.com/oauth2/auth\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_etsy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/etsy?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-etsy-client",
+        "scope": null,
+        "code_challenge_method": "S256",
+        "code_verifier": null,
+        "scope[0]": "email_r",
+        "scope[1]": "profile_r"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.etsy\\.com/oauth/connect\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_kick",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/kick?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-kick-client",
+        "scope": "user:read",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://id\\.kick\\.com/oauth/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_line",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/line?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-line-client",
+        "scope": "openid profile email",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://access\\.line\\.me/oauth2/v2\\.1/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_linear",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/linear?project=parity-oauth-wire&scopes%5B0%5D=issue%3Awrite",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-linear-client",
+        "scope": "read,issue:write",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://linear\\.app/oauth/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_railway",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/railway?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-railway-client",
+        "scope": "openid email profile offline_access",
+        "code_challenge_method": "S256",
+        "code_verifier": null,
+        "prompt": "consent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://backboard\\.railway\\.com/oauth/auth\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_resend",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/resend?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-resend-client",
+        "scope": "",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.resend\\.com/oauth/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_roblox",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/roblox?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-roblox-client",
+        "scope": "openid profile",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://apis\\.roblox\\.com/oauth/v1/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_vercel",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/vercel?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-vercel-client",
+        "scope": "openid email profile offline_access",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://vercel\\.com/oauth/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_vk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/vk?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-vk-client",
+        "scope": "vkid.personal_info email",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://id\\.vk\\.ru/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=[A-Za-z0-9_-]+(?:&|$)"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_pkce_start_x",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/x?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-x-client",
+        "scope": "tweet.read users.read users.email offline.access",
+        "code_challenge_method": "S256",
+        "code_verifier": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://x\\.com/i/oauth2/authorize\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]code_challenge=[A-Za-z0-9_-]{43}(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=[A-Za-z0-9_-]+(?:&|$)"
+        }
+      ]
+    }
+  ]
+}

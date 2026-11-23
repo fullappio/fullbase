@@ -314,12 +314,14 @@ pub(in crate::account) async fn profile_photo(
     provider: &str,
     client: &str,
     access: &str,
+    secret: &str,
+    id_token: Option<&str>,
 ) -> Option<String> {
     if access.is_empty() {
         return None;
     }
     let (profile, photo_key) = match provider {
-        "apple" | "amazon" | "microsoft" => return Some(String::new()),
+        "amazon" | "apple" | "appwrite" | "bird" | "cloudflare" | "microsoft" | "resend" => return Some(String::new()),
         "bitbucket" => {
             let profile = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await.ok()?;
             return photo(&profile["links"]["avatar"]["href"]);
@@ -333,6 +335,10 @@ pub(in crate::account) async fn profile_photo(
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
         "box" | "gitlab" | "reddit" | "slack" | "spotify" | "twitch" => {
             (fixed::profile(transport, provider, client, access).await.ok()?, "picture")
+        }
+        _ if pkce::Provider::get(provider).is_some() => {
+            let token = json!({"id_token":id_token});
+            (pkce_profile::profile(transport, provider, client, secret, &token, access).await.ok()?, "picture")
         }
         _ => return None,
     };

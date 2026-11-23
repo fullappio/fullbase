@@ -269,6 +269,22 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php" => {
             Some("crates/fullboard/worker/src/account/oauth2/complete.rs")
         }
+        "src/Appwrite/Auth/OAuth2/PKCE.php" => Some("crates/fullboard/worker/src/account/oauth2/pkce.rs"),
+        "src/Appwrite/Auth/OAuth2/Appwrite.php"
+        | "src/Appwrite/Auth/OAuth2/Bird.php"
+        | "src/Appwrite/Auth/OAuth2/Cloudflare.php"
+        | "src/Appwrite/Auth/OAuth2/Etsy.php"
+        | "src/Appwrite/Auth/OAuth2/Kick.php"
+        | "src/Appwrite/Auth/OAuth2/Line.php"
+        | "src/Appwrite/Auth/OAuth2/Linear.php"
+        | "src/Appwrite/Auth/OAuth2/Railway.php"
+        | "src/Appwrite/Auth/OAuth2/Resend.php"
+        | "src/Appwrite/Auth/OAuth2/Roblox.php"
+        | "src/Appwrite/Auth/OAuth2/Vercel.php"
+        | "src/Appwrite/Auth/OAuth2/VK.php"
+        | "src/Appwrite/Auth/OAuth2/X.php" => {
+            Some("crates/fullboard/worker/src/account/oauth2/complete/provider/pkce_profile.rs")
+        }
         "src/Appwrite/Auth/OAuth2/Amazon.php"
         | "src/Appwrite/Auth/OAuth2/Apple.php"
         | "src/Appwrite/Auth/OAuth2/Bitbucket.php"

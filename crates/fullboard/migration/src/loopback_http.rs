@@ -61,11 +61,15 @@ pub fn read(stream: &mut TcpStream) -> Result<Option<Request<Vec<u8>>>> {
 
 pub fn json(stream: &mut TcpStream, status: u16, data: &Value) -> Result<()> {
     let bytes = serde_json::to_vec(data)?;
+    respond(stream, status, "application/json", &bytes)
+}
+
+pub fn respond(stream: &mut TcpStream, status: u16, media: &str, bytes: &[u8]) -> Result<()> {
     write!(
         stream,
-        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} Fixture\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len(),
     )?;
-    stream.write_all(&bytes)?;
+    stream.write_all(bytes)?;
     Ok(())
 }

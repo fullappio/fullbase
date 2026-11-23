@@ -40,6 +40,7 @@ pub(super) struct Tokens {
     pub refresh: String,
     pub expires_in: i64,
     pub photo: Option<&'static str>,
+    pub id_token: Option<String>,
 }
 
 pub(super) enum Rejection {
@@ -168,7 +169,13 @@ impl Adapter {
             return self.mock(previous);
         }
         if matches!(self.wire, NoExchange) {
-            return Ok(Tokens { access: String::new(), refresh: previous.to_owned(), expires_in: 0, photo: None });
+            return Ok(Tokens {
+                access: String::new(),
+                refresh: previous.to_owned(),
+                expires_in: 0,
+                photo: None,
+                id_token: None,
+            });
         }
         let mut url = Url::parse(&self.endpoint).map_err(|_| Rejection::Unsupported)?;
         let decoded = serde_json::from_str::<Value>(&self.stored_secret).unwrap_or(Value::Null);
@@ -271,11 +278,20 @@ impl Adapter {
         {
             return Err(Rejection::Provider);
         }
-        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo: None })
+        let id_token = tokens["id_token"].as_str().filter(|value| value.len() <= 8192).map(str::to_owned);
+        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo: None, id_token })
     }
 
-    pub(super) async fn profile_photo(&self, access: &str) -> Option<String> {
-        crate::account::oauth2::profile_photo(&self.transport, &self.provider, &self.id, access).await
+    pub(super) async fn profile_photo(&self, access: &str, id_token: Option<&str>) -> Option<String> {
+        crate::account::oauth2::profile_photo(
+            &self.transport,
+            &self.provider,
+            &self.id,
+            access,
+            &self.stored_secret,
+            id_token,
+        )
+        .await
     }
 
     fn decode(&self, data: &[u8]) -> std::result::Result<Value, Rejection> {
@@ -320,6 +336,7 @@ impl Adapter {
             refresh: tokens.refresh.to_owned(),
             expires_in: i64::from(tokens.expires_in),
             photo,
+            id_token: None,
         })
     }
 }
