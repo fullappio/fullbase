@@ -16,7 +16,7 @@ use crate::{
     http,
 };
 
-use self::settings::{Kind, Settings};
+use self::settings::{ApplyError, Kind, Settings};
 use super::{Grant, create_id, json_response, page};
 
 const ROW: &str = "json_object(
@@ -112,7 +112,7 @@ impl<'a> Route<'a> {
                 };
                 let settings = match Settings::parse(kind, &input, insert) {
                     Ok(settings) => settings,
-                    Err((field, message)) => return invalid_parameter(field, message),
+                    Err((field, message)) => return invalid_parameter(field, &message),
                 };
                 let write = Write { grant: &grant, env, db: &db, kind, id: &id };
                 if insert { write.create(&settings).await } else { write.update(&settings).await }
@@ -230,7 +230,9 @@ impl Write<'_> {
             revision: 0,
         };
         let mut credentials = Map::new();
-        settings.apply(self.kind, &mut provider, &mut credentials, true);
+        settings
+            .apply(self.kind, &mut provider, &mut credentials, true)
+            .map_err(|_| worker::Error::RustError("invalid initial provider settings".into()))?;
         let model = provider.model(credentials.clone());
         if self.save(&provider, credentials, &model, true).await? {
             return json_response(&Value::Object(model), 201);
@@ -246,7 +248,7 @@ impl Write<'_> {
             let Some(mut provider) = read(self.db, self.grant, self.id).await? else {
                 return missing(self.db, self.grant).await;
             };
-            if provider.provider != self.kind.provider() {
+            if !self.kind.matches(&provider) {
                 return http::error(
                     400,
                     "provider_incorrect_type",
@@ -254,12 +256,18 @@ impl Write<'_> {
                 );
             }
             let mut credentials = provider.credentials(self.env, &self.grant.project)?;
-            if !settings.apply(self.kind, &mut provider, &mut credentials, false) {
-                return http::error(
-                    400,
-                    "provider_missing_credentials",
-                    "Provider with the requested ID is missing credentials.",
-                );
+            match settings.apply(self.kind, &mut provider, &mut credentials, false) {
+                Ok(()) => (),
+                Err(ApplyError::MissingCredentials) => {
+                    return http::error(
+                        400,
+                        "provider_missing_credentials",
+                        "Provider with the requested ID is missing credentials.",
+                    );
+                }
+                Err(ApplyError::InvalidServiceAccount(message)) => {
+                    return http::error(400, "general_argument_invalid", &message);
+                }
             }
             provider.updated_at = iso(Date::now().as_millis() as i64)?;
             let model = provider.model(credentials.clone());
