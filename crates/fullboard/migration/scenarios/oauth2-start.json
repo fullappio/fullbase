@@ -1,0 +1,47 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_start_session_binds_browser",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock?project=parity-oauth-refresh-a&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&scopes%5B0%5D=email&scopes%5B1%5D=extra&state=hello%2Bworld",
+      "expected_status": 301,
+      "expect_headers": {
+        "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+        "pragma": "no-cache"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/v1/mock/tests/general/oauth2\\?client_id=1&redirect_uri=http%3A%2F%2F(?:localhost|127.0.0.1)(?:%3A[0-9]+)?%2Fv1%2Faccount%2Fsessions%2Foauth2%2Fcallback%2Fmock%2Fparity-oauth-refresh-a&scope=email\\+extra&state=%7B.+%22token%22%3Afalse%2C%22nonce%22%3A%22[0-9a-f]{32}%22%2C%22binding%22%3A%22[0-9a-f]{64}%22%2C%22state%22%3A%22hello%2Bworld%22%7D$"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-refresh-a=[0-9a-f]{32};.*httponly.*samesite=lax"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_start_token_binds_browser",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/tokens/oauth2/mock?project=parity-oauth-refresh-a&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&scopes%5B0%5D=email&scopes%5B1%5D=extra&state=hello%2Bworld",
+      "expected_status": 301,
+      "expect_headers": {
+        "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+        "pragma": "no-cache"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/v1/mock/tests/general/oauth2\\?client_id=1&redirect_uri=http%3A%2F%2F(?:localhost|127.0.0.1)(?:%3A[0-9]+)?%2Fv1%2Faccount%2Fsessions%2Foauth2%2Fcallback%2Fmock%2Fparity-oauth-refresh-a&scope=email\\+extra&state=%7B.+%22token%22%3Atrue%2C%22nonce%22%3A%22[0-9a-f]{32}%22%2C%22binding%22%3A%22[0-9a-f]{64}%22%2C%22state%22%3A%22hello%2Bworld%22%7D$"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-refresh-a=[0-9a-f]{32};.*httponly.*samesite=lax"
+        }
+      ]
+    }
+  ]
+}
