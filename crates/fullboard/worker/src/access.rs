@@ -1,0 +1,490 @@
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use worker::{
+    Date, Env, Headers, Request, Result,
+    d1::{D1Database, D1Type},
+};
+
+use crate::{
+    http,
+    jwt::Keys,
+    session::{self, SessionUser},
+};
+
+#[derive(Clone, Copy)]
+pub enum Scope {
+    Public,
+    Graphql,
+    LocaleRead,
+    HealthRead,
+    Account,
+    AccountMfa,
+    SessionsWrite,
+    ProjectRead,
+    ProjectWrite,
+    KeysRead,
+    KeysWrite,
+    PlatformsRead,
+    PlatformsWrite,
+    RulesRead,
+    RulesWrite,
+    SiteLogsRead,
+    SiteLogsWrite,
+    PoliciesRead,
+    PoliciesWrite,
+    UsersRead,
+    UserDiscovery,
+    UsersWrite,
+    TeamsRead,
+    TeamsWrite,
+    PresencesRead,
+    PresencesWrite,
+    UserSessionsRead,
+    UserSessionsWrite,
+    DatabasesRead,
+    DatabasesWrite,
+    CollectionsRead,
+    CollectionsWrite,
+    TablesRead,
+    TablesWrite,
+    ColumnsRead,
+    ColumnsWrite,
+    IndexesRead,
+    IndexesWrite,
+    DocumentsRead,
+    RowsRead,
+    DocumentsWrite,
+    RowsWrite,
+    BucketsRead,
+    BucketsWrite,
+    FilesRead,
+    FilesWrite,
+    TokensRead,
+    TokensWrite,
+}
+
+impl Scope {
+    pub fn names(self) -> &'static [&'static str] {
+        match self {
+            Self::Public => &["public"],
+            Self::Graphql => &["graphql"],
+            Self::LocaleRead => &["locale.read"],
+            Self::HealthRead => &["health.read"],
+            Self::Account | Self::AccountMfa => &["account"],
+            Self::SessionsWrite => &["sessions.write"],
+            Self::ProjectRead => &["project.read"],
+            Self::ProjectWrite => &["project.write"],
+            Self::KeysRead => &["keys.read"],
+            Self::KeysWrite => &["keys.write"],
+            Self::PlatformsRead => &["platforms.read"],
+            Self::PlatformsWrite => &["platforms.write"],
+            Self::RulesRead => &["rules.read"],
+            Self::RulesWrite => &["rules.write"],
+            Self::SiteLogsRead => &["log.read"],
+            Self::SiteLogsWrite => &["log.write"],
+            Self::PoliciesRead => &["policies.read", "project.policies.read"],
+            Self::PoliciesWrite => &["policies.write", "project.policies.write"],
+            Self::UsersRead | Self::UserDiscovery => &["users.read"],
+            Self::UsersWrite => &["users.write"],
+            Self::TeamsRead => &["teams.read"],
+            Self::TeamsWrite => &["teams.write"],
+            Self::PresencesRead => &["presences.read"],
+            Self::PresencesWrite => &["presences.write"],
+            Self::UserSessionsRead => &["users.read", "sessions.read"],
+            Self::UserSessionsWrite => &["users.write", "sessions.write"],
+            Self::DatabasesRead => &["databases.read"],
+            Self::DatabasesWrite => &["databases.write"],
+            Self::CollectionsRead => &["collections.read"],
+            Self::CollectionsWrite => &["collections.write"],
+            Self::TablesRead => &["tables.read", "collections.read"],
+            Self::TablesWrite => &["tables.write", "collections.write"],
+            Self::ColumnsRead => &["tables.read", "collections.read", "columns.read", "attributes.read"],
+            Self::ColumnsWrite => &["tables.write", "collections.write", "columns.write", "attributes.write"],
+            Self::IndexesRead => &["tables.read", "collections.read", "indexes.read"],
+            Self::IndexesWrite => &["tables.write", "collections.write", "indexes.write"],
+            Self::DocumentsRead => &["documents.read"],
+            Self::RowsRead => &["rows.read", "documents.read"],
+            Self::DocumentsWrite => &["documents.write"],
+            Self::RowsWrite => &["rows.write", "documents.write"],
+            Self::BucketsRead => &["buckets.read"],
+            Self::BucketsWrite => &["buckets.write"],
+            Self::FilesRead => &["files.read"],
+            Self::FilesWrite => &["files.write"],
+            Self::TokensRead => &["tokens.read"],
+            Self::TokensWrite => &["tokens.write"],
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Project {
+    rest_enabled: u8,
+    graphql_enabled: u8,
+    locale_enabled: u8,
+    account_enabled: u8,
+    services: String,
+}
+
+#[derive(Deserialize)]
+struct ProjectKey {
+    scopes: String,
+    expires_at_ms: Option<i64>,
+    track: u8,
+}
+
+pub enum Access {
+    Granted { project: String, session: Option<SessionUser>, key_digest: Option<String> },
+    Denied(Denial),
+}
+
+pub enum Denial {
+    ProjectNotFound,
+    Unauthorized,
+    UnsupportedCredentials,
+    JwtInvalid,
+    JwtAndSession,
+    KeyExpired,
+    ProjectHeaderRequired,
+    ApiDisabled,
+    ServiceDisabled,
+    Blocked,
+    PasswordResetRequired,
+    MoreFactorsRequired,
+    Scope { names: &'static [&'static str], role: &'static str },
+}
+
+impl Denial {
+    pub fn response(self) -> Result<worker::Response> {
+        match self {
+            Self::ProjectNotFound => http::error(
+                404,
+                "project_not_found",
+                "Project with the requested ID could not be found. Please check the value of the X-Appwrite-Project header to ensure the correct project ID is being used.",
+            ),
+            Self::Unauthorized => http::error(
+                401,
+                "user_unauthorized",
+                "The current user is not authorized to perform the requested action.",
+            ),
+            Self::UnsupportedCredentials => http::error(
+                501,
+                "user_auth_method_unsupported",
+                "The requested authentication method is either disabled or unsupported. Please check the supported authentication methods in the Appwrite console.",
+            ),
+            Self::JwtInvalid => http::error(
+                401,
+                "user_jwt_invalid",
+                "The JWT token is invalid. Please check the value of the X-Appwrite-JWT header to ensure the correct token is being used.",
+            ),
+            Self::JwtAndSession => http::error(
+                403,
+                "user_jwt_and_cookie_set",
+                "JWT and cookie used in the same request. Use either `setJWT` or `setCookie`. Learn about which authentication method to use in the SSR docs: https://appwrite.io/docs/products/auth/server-side-rendering",
+            ),
+            Self::KeyExpired => http::error(
+                401,
+                "project_key_expired",
+                "The project key has expired. Please generate a new key using the Appwrite console.",
+            ),
+            Self::ProjectHeaderRequired => http::error(
+                403,
+                "project_id_missing",
+                "When using project API key, make sure to pass x-appwrite-project header with your project ID.",
+            ),
+            Self::ApiDisabled => http::error(
+                403,
+                "general_api_disabled",
+                "The requested API is disabled. You can enable the API from the Appwrite console.",
+            ),
+            Self::ServiceDisabled => http::error(
+                403,
+                "general_service_disabled",
+                "The requested service is disabled. You can enable the service from the Appwrite console.",
+            ),
+            Self::Blocked => http::error(403, "user_blocked", "The current user has been blocked."),
+            Self::PasswordResetRequired => {
+                http::error(412, "user_password_reset_required", "The current user requires a password reset.")
+            }
+            Self::MoreFactorsRequired => http::error(
+                401,
+                "user_more_factors_required",
+                "More factors are required to complete the sign in process.",
+            ),
+            Self::Scope { names, role } => http::error(
+                401,
+                "general_unauthorized_scope",
+                &format!("User (role: {role}) missing scopes ({})", serde_json::to_string(names)?),
+            ),
+        }
+    }
+}
+
+pub fn request_project(request: &Request) -> Result<String> {
+    Ok(named_project(request)?.unwrap_or_else(|| "console".to_owned()))
+}
+
+fn named_project(request: &Request) -> Result<Option<String>> {
+    let url = request.url()?;
+    let project = match url.query_pairs().filter(|(key, _)| key == "project").last() {
+        Some((_, value)) => value.into_owned(),
+        None => request.headers().get("x-appwrite-project")?.unwrap_or_default(),
+    };
+    Ok((!project.is_empty()).then_some(project))
+}
+
+pub(crate) fn admin_mode(request: &Request, project: &str) -> Result<bool> {
+    let url = request.url()?;
+    let requested = url.query_pairs().filter(|(name, _)| name == "mode").last().map(|(_, value)| value.into_owned());
+    let mode = match requested {
+        Some(mode) => Some(mode),
+        None => request.headers().get("x-appwrite-mode")?,
+    };
+    Ok(mode.as_deref() == Some("admin") || named_project(request)?.is_some_and(|named| named != project))
+}
+
+pub async fn require(request: &Request, env: &Env, scope: Scope) -> Result<Access> {
+    require_project(request, env, scope, &request_project(request)?).await
+}
+
+pub async fn require_project(request: &Request, env: &Env, scope: Scope, project: &str) -> Result<Access> {
+    let headers = request.headers();
+    let db = env.d1("PLATFORM")?;
+    let Some(settings) = db
+        .prepare("SELECT rest_enabled, graphql_enabled, locale_enabled, account_enabled, services FROM platform_projects WHERE id = ?1")
+        .bind_refs([&D1Type::Text(project)])?
+        .first::<Project>(None)
+        .await?
+    else {
+        return Ok(Access::Denied(Denial::ProjectNotFound));
+    };
+    if matches!(scope, Scope::PresencesRead | Scope::PresencesWrite)
+        && serde_json::from_str::<serde_json::Value>(&settings.services)?["presences"] == false
+    {
+        return Ok(Access::Denied(Denial::ServiceDisabled));
+    }
+
+    if admin_mode(request, project)? || headers.get("authorization")?.is_some_and(|value| !value.is_empty()) {
+        return Ok(Access::Denied(Denial::UnsupportedCredentials));
+    }
+
+    let jwt_user = match headers.get("x-appwrite-jwt")?.filter(|token| !token.is_empty()) {
+        Some(token) => {
+            if session::resolve(request, &db, project).await?.is_some() {
+                return Ok(Access::Denied(Denial::JwtAndSession));
+            }
+            let Some(claims) = jwt_claims(env, &token) else {
+                return Ok(Access::Denied(Denial::JwtInvalid));
+            };
+            Some(match claims.binding(project) {
+                Some((user, session, legacy, expires_at_ms)) => {
+                    session::resolve_jwt(&db, project, user, session, legacy, expires_at_ms).await?
+                }
+                None => None,
+            })
+        }
+        None => None,
+    };
+
+    if let Some(secret) = headers.get("x-appwrite-key")?.filter(|key| !key.is_empty()) {
+        let sdk = crate::project::keys::sdk(headers.get("x-sdk-name")?.unwrap_or_default());
+        let (digest, key) = match resolve_key(env, &db, headers, project, &secret, &sdk).await? {
+            Ok(key) => key,
+            Err(denial) => return Ok(Access::Denied(denial)),
+        };
+        if key.track == 1 {
+            crate::project::keys::record_access(&db, project, &digest, &sdk).await?;
+        }
+
+        let scopes: Vec<String> = serde_json::from_str(&key.scopes)?;
+        let permitted = match scope {
+            Scope::Account | Scope::AccountMfa => false,
+            Scope::Public | Scope::HealthRead | Scope::Graphql => true,
+            _ => scopes.iter().any(|name| scope.names().contains(&name.as_str())),
+        };
+        return Ok(if permitted {
+            Access::Granted { project: project.to_owned(), session: None, key_digest: Some(digest) }
+        } else {
+            Access::Denied(Denial::Scope { names: scope.names(), role: "applications" })
+        });
+    }
+
+    if (matches!(scope, Scope::LocaleRead) && settings.locale_enabled == 0)
+        || (matches!(scope, Scope::Account | Scope::AccountMfa | Scope::SessionsWrite) && settings.account_enabled == 0)
+    {
+        return Ok(Access::Denied(Denial::ServiceDisabled));
+    }
+    let path = request.path();
+    let service = path.split('/').nth(2).unwrap_or_default();
+    if !service_enabled(&settings, scope, service)? {
+        return Ok(Access::Denied(Denial::ServiceDisabled));
+    }
+    let protocol_enabled =
+        if matches!(scope, Scope::Graphql) { settings.graphql_enabled } else { settings.rest_enabled };
+    if protocol_enabled == 0 {
+        return Ok(Access::Denied(Denial::ApiDisabled));
+    }
+    let session = match jwt_user {
+        Some(user) => user,
+        None => session::resolve(request, &db, project).await?,
+    };
+    let role = if session.is_some() { "users" } else { "guests" };
+    let permitted = match scope {
+        Scope::Public
+        | Scope::Graphql
+        | Scope::LocaleRead
+        | Scope::SessionsWrite
+        | Scope::DocumentsRead
+        | Scope::RowsRead
+        | Scope::DocumentsWrite
+        | Scope::RowsWrite
+        | Scope::FilesRead
+        | Scope::FilesWrite => true,
+        Scope::Account
+        | Scope::AccountMfa
+        | Scope::TeamsRead
+        | Scope::TeamsWrite
+        | Scope::PresencesRead
+        | Scope::PresencesWrite => session.is_some(),
+        Scope::UserDiscovery => session.as_ref().is_some_and(|user| {
+            serde_json::from_str::<serde_json::Value>(&user.account_profile)
+                .is_ok_and(|profile| profile["impersonator"] == true)
+        }),
+        _ => false,
+    };
+    if !permitted {
+        return Ok(Access::Denied(Denial::Scope { names: scope.names(), role }));
+    }
+    if let Some(user) = &session {
+        if user.enabled == 0 {
+            return Ok(Access::Denied(Denial::Blocked));
+        }
+        if user.password_reset_required != 0 {
+            return Ok(Access::Denied(Denial::PasswordResetRequired));
+        }
+        if user.has_session() && user.factors < u32::from(user.minimum_factors) && !matches!(scope, Scope::AccountMfa) {
+            return Ok(Access::Denied(Denial::MoreFactorsRequired));
+        }
+    }
+    Ok(Access::Granted { project: project.to_owned(), session, key_digest: None })
+}
+
+pub(crate) async fn valid_origin_key(request: &Request, env: &Env, db: &D1Database, project: &str) -> Result<bool> {
+    let headers = request.headers();
+    let Some(secret) = headers.get("x-appwrite-key")?.filter(|key| !key.is_empty()) else { return Ok(false) };
+    Ok(resolve_key(env, db, headers, project, &secret, "").await?.is_ok())
+}
+
+async fn resolve_key(
+    env: &Env,
+    db: &D1Database,
+    headers: &Headers,
+    project: &str,
+    secret: &str,
+    sdk: &str,
+) -> Result<std::result::Result<(String, ProjectKey), Denial>> {
+    let project_header = headers.get("x-appwrite-project")?.unwrap_or_default();
+    match secret.split_once('_') {
+        Some(("ephemeral" | "dynamic", token)) => {
+            if project_header != project {
+                return Ok(Err(Denial::ProjectHeaderRequired));
+            }
+            if !crate::project::keys::accept(env, db, project, secret, token).await? {
+                return Ok(Err(Denial::Unauthorized));
+            }
+        }
+        Some(("standard", _)) | None => (),
+        _ => return Ok(Err(Denial::UnsupportedCredentials)),
+    }
+    let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
+    let key = db
+        .prepare(
+            "SELECT scopes,expires_at_ms,
+         iif(id IS NOT NULL AND ephemeral=0 AND (
+            coalesce(unixepoch(json_extract(profile,'$.accessedAt')),0)<unixepoch()-86400
+            OR (?3<>'' AND NOT EXISTS (SELECT 1 FROM json_each(profile,'$.sdks') WHERE value=?3))
+         ),1,0) AS track FROM platform_project_keys WHERE project_id=?1 AND secret_digest=?2",
+        )
+        .bind_refs([project, &digest, sdk].map(D1Type::Text).iter())?
+        .first::<ProjectKey>(None)
+        .await?;
+    let Some(key) = key else { return Ok(Err(Denial::Unauthorized)) };
+    if project_header != project {
+        return Ok(Err(Denial::ProjectHeaderRequired));
+    }
+    if key.expires_at_ms.is_some_and(|expiry| expiry < Date::now().as_millis() as i64) {
+        return Ok(Err(Denial::KeyExpired));
+    }
+    Ok(Ok((digest, key)))
+}
+
+fn service_enabled(settings: &Project, scope: Scope, service: &str) -> Result<bool> {
+    match service {
+        "account" => Ok(settings.account_enabled != 0),
+        "locale" => Ok(settings.locale_enabled != 0),
+        "health" if matches!(scope, Scope::Public) => Ok(true),
+        "databases" | "tablesdb" | "storage" | "teams" | "users" | "health" | "project" | "avatars" | "vcs"
+        | "sites" | "functions" | "proxy" | "migrations" | "messaging" | "advisor" => {
+            let flags: serde_json::Value = serde_json::from_str(&settings.services)?;
+            Ok(flags[service] != false)
+        }
+        _ => Ok(true),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JwtClaims {
+    project_id: Option<String>,
+    user_id: Option<String>,
+    session_id: Option<String>,
+    exp: Option<u64>,
+    iat: Option<u64>,
+    nbf: Option<i64>,
+}
+
+impl JwtClaims {
+    fn expiry(&self) -> Option<u64> {
+        match (self.exp, self.iat) {
+            (Some(exp), Some(iat)) => Some(exp.min(iat.saturating_add(3600))),
+            (Some(exp), None) => Some(exp),
+            (None, Some(iat)) => iat.checked_add(3600),
+            (None, None) => None,
+        }
+    }
+
+    fn binding<'a>(&'a self, project: &str) -> Option<(&'a str, &'a str, bool, u64)> {
+        let origin = self.project_id.as_deref().unwrap_or_default();
+        let user = self.user_id.as_deref().filter(|user| !user.is_empty())?;
+        let session = self.session_id.as_deref().unwrap_or_default();
+        let legacy = origin.is_empty();
+        if (legacy && session.is_empty()) || (!legacy && origin != project) {
+            return None;
+        }
+        Some((user, session, legacy, self.expiry()?.checked_mul(1000)?))
+    }
+}
+
+pub(crate) async fn resolve_jwt(
+    env: &Env,
+    db: &worker::d1::D1Database,
+    project: &str,
+    token: &str,
+) -> Result<std::result::Result<Option<(SessionUser, bool)>, Denial>> {
+    let Some(claims) = jwt_claims(env, token) else {
+        return Ok(Err(Denial::JwtInvalid));
+    };
+    let Some((user, id, legacy, expires)) = claims.binding(project) else {
+        return Ok(Ok(None));
+    };
+    Ok(Ok(session::resolve_jwt(db, project, user, id, legacy, expires).await?.map(|user| (user, legacy))))
+}
+
+fn jwt_claims(env: &Env, token: &str) -> Option<JwtClaims> {
+    let payload = Keys::accepted(env).verify(token, 2048)?;
+    let claims: JwtClaims = serde_json::from_slice(&payload).ok()?;
+    let now = Date::now().as_millis() / 1000;
+    if claims.expiry().is_none_or(|expiry| expiry <= now) || claims.nbf.is_some_and(|start| now as i64 <= start) {
+        return None;
+    }
+    Some(claims)
+}

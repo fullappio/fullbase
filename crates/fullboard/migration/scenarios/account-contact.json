@@ -1,0 +1,677 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "contact_name_requires_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "name": "Untrusted"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "contact_name_other_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-b",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "name": "Untrusted"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "contact_name_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "name": ""
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "contact_name_unicode_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "expect_json": {
+        "/$id": "contact-main",
+        "/name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$updatedAt"
+      ]
+    },
+    {
+      "id": "contact_name_rejects_129_chars",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "name": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "contact_name_urlencoded",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Name/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/name",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "expected_status": 200,
+      "text_body": "name=Contact+Local",
+      "expect_json": {
+        "/$id": "contact-main",
+        "/name": "Contact Local"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$updatedAt"
+      ]
+    },
+    {
+      "id": "contact_invalid_email_syntax",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "email": "bad",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "contact_wrong_email_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "email": "moved-profile@example.com",
+        "password": "IncorrectPass#01"
+      },
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      }
+    },
+    {
+      "id": "contact_existing_target_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "email": "profile-occupied@example.com",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/type": "user_target_already_exists"
+      }
+    },
+    {
+      "id": "contact_existing_identity_email_masked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "email": "used-provider-email@example.com",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/type": "general_bad_request"
+      }
+    },
+    {
+      "id": "contact_email_changes_and_preserves_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "email": "MOVED-PROFILE@EXAMPLE.COM",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/$id": "contact-main",
+        "/email": "moved-profile@example.com",
+        "/emailVerification": false,
+        "/phoneVerification": true,
+        "/targets/0/$id": "contact-main-mail",
+        "/targets/0/identifier": "moved-profile@example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$updatedAt"
+      ]
+    },
+    {
+      "id": "contact_invitation_revoked_after_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Status/Update.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/contact-team-email/memberships/contact-invite-email/status",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "contact-main",
+        "secret": "synthetic-contact-invite-email"
+      },
+      "expect_json": {
+        "/type": "team_invalid_secret"
+      }
+    },
+    {
+      "id": "contact_old_recovery_revoked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "contact-main",
+        "secret": "1717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717",
+        "password": "FreshRecovery#43"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "contact_old_email_login_revoked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "contact-main",
+        "secret": "209641"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "contact_old_email_challenge_revoked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": "contact-email-proof",
+        "otp": "507841"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "contact_invalid_phone_syntax",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Phone/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/phone",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "phone": "123",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "contact_wrong_phone_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Phone/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/phone",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "phone": "+12025550113",
+        "password": "IncorrectPass#01"
+      },
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      }
+    },
+    {
+      "id": "contact_existing_target_phone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Phone/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/phone",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "phone": "+12025550115",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/type": "user_target_already_exists"
+      }
+    },
+    {
+      "id": "contact_phone_changes_and_preserves_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Phone/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/phone",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "phone": "+12025550113",
+        "password": "SyntheticProfilePass#42"
+      },
+      "expect_json": {
+        "/$id": "contact-main",
+        "/phone": "+12025550113",
+        "/phoneVerification": false,
+        "/emailVerification": false,
+        "/targets/1/$id": "contact-main-phone",
+        "/targets/1/identifier": "+12025550113"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$updatedAt"
+      ]
+    },
+    {
+      "id": "contact_old_phone_challenge_revoked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": "contact-phone-proof",
+        "otp": "643515"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "contact_generic_token_survives",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 201,
+      "require_headers": [
+        "set-cookie",
+        "x-fallback-cookies"
+      ],
+      "json_body": {
+        "userId": "contact-main",
+        "secret": "af7e0bf8b6704cc2"
+      },
+      "expect_json": {
+        "/userId": "contact-main",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ]
+    },
+    {
+      "id": "contact_first_password_strength",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtZnJlc2giLCJzZWNyZXQiOiJzeW50aGV0aWMtY29udGFjdC1maXJzdC1zZXNzaW9uIn0="
+      },
+      "expected_status": 400,
+      "json_body": {
+        "email": "fresh@example.com",
+        "password": "shortPass#1"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "contact_first_password_uses_new_address_policy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtZnJlc2giLCJzZWNyZXQiOiJzeW50aGV0aWMtY29udGFjdC1maXJzdC1zZXNzaW9uIn0="
+      },
+      "expected_status": 400,
+      "json_body": {
+        "email": "fresh-address@example.com",
+        "password": "Fresh-AddressStrong#1"
+      },
+      "expect_json": {
+        "/type": "user_password_personal_data"
+      }
+    },
+    {
+      "id": "contact_first_password_with_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Email/Update.php:45:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtZnJlc2giLCJzZWNyZXQiOiJzeW50aGV0aWMtY29udGFjdC1maXJzdC1zZXNzaW9uIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "email": "brand-new@example.com",
+        "password": "SyntheticFirstPass#53"
+      },
+      "expect_json": {
+        "/$id": "contact-fresh",
+        "/email": "brand-new@example.com",
+        "/emailVerification": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate"
+      ]
+    },
+    {
+      "id": "contact_first_email_password_can_log_in",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "email": "brand-new@example.com",
+        "password": "SyntheticFirstPass#53"
+      },
+      "expect_json": {
+        "/userId": "contact-fresh",
+        "/provider": "email"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ]
+    },
+    {
+      "id": "contact_first_password_with_phone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Phone/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/phone",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtZmlyc3QtcGhvbmUiLCJzZWNyZXQiOiJzeW50aGV0aWMtY29udGFjdC1maXJzdC1waG9uZS1zZXNzaW9uIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "phone": "+12025550116",
+        "password": "SyntheticFirstPass#53"
+      },
+      "expect_json": {
+        "/$id": "contact-first-phone",
+        "/phone": "+12025550116"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate"
+      ]
+    },
+    {
+      "id": "contact_invitation_revoked_after_phone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Status/Update.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/contact-team-phone/memberships/contact-invite-phone/status",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtZmlyc3QtcGhvbmUiLCJzZWNyZXQiOiJzeW50aGV0aWMtY29udGFjdC1maXJzdC1waG9uZS1zZXNzaW9uIn0="
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "contact-first-phone",
+        "secret": "synthetic-contact-invite-phone"
+      },
+      "expect_json": {
+        "/type": "team_invalid_secret"
+      }
+    },
+    {
+      "id": "contact_first_phone_password_revokes_recovery",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "contact-first-phone",
+        "secret": "8383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383",
+        "password": "FreshRecovery#43"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "contact_graphql_name",
+      "contract_id": "graphql:mutation:accountUpdateName",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Change($name:String!) { accountUpdateName(name:$name) { name } }",
+        "variables": {
+          "name": "Nom GraphQL"
+        }
+      },
+      "expect_json": {
+        "/data/accountUpdateName/name": "Nom GraphQL"
+      }
+    },
+    {
+      "id": "contact_graphql_email",
+      "contract_id": "graphql:mutation:accountUpdateEmail",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Change($email:String!,$password:String!) { accountUpdateEmail(email:$email,password:$password) { email emailVerification } }",
+        "variables": {
+          "email": "profile-graphql@example.com",
+          "password": "SyntheticProfilePass#42"
+        }
+      },
+      "expect_json": {
+        "/data/accountUpdateEmail/email": "profile-graphql@example.com",
+        "/data/accountUpdateEmail/emailVerification": false
+      }
+    },
+    {
+      "id": "contact_graphql_phone",
+      "contract_id": "graphql:mutation:accountUpdatePhone",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Change($phone:String!,$password:String!) { accountUpdatePhone(phone:$phone,password:$password) { phone phoneVerification } }",
+        "variables": {
+          "phone": "+12025550114",
+          "password": "SyntheticProfilePass#42"
+        }
+      },
+      "expect_json": {
+        "/data/accountUpdatePhone/phone": "+12025550114",
+        "/data/accountUpdatePhone/phoneVerification": false
+      }
+    },
+    {
+      "id": "contact_same_session_reads_updated_profile",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-contact-a",
+        "x-appwrite-session": "eyJpZCI6ImNvbnRhY3QtbWFpbiIsInNlY3JldCI6InN5bnRoZXRpYy1jb250YWN0LW1haW4tc2Vzc2lvbiJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "contact-main",
+        "/name": "Nom GraphQL",
+        "/email": "profile-graphql@example.com",
+        "/phone": "+12025550114"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$updatedAt"
+      ]
+    }
+  ]
+}

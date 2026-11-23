@@ -1,0 +1,1397 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "passkey_guest_list_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "passkey_method_disabled",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-off",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      }
+    },
+    {
+      "id": "passkey_unknown_challenge",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030",
+        "x-appwrite-key": "standard_synthetic_passkey_sessions"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": "unknown",
+        "credential": {}
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "passkey_old_session_cannot_register",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030",
+        "x-appwrite-session": "eyJpZCI6IndlYmF1dGhuLXJlZ3VsYXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtcGFyaXR5LXBhc3NrZXlzLWEtd2ViYXV0aG4tcmVndWxhciJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "passkeyId": "new-passkey",
+        "name": "Local fixture"
+      },
+      "expect_json": {
+        "/type": "user_reauthentication_required"
+      }
+    },
+    {
+      "id": "passkey_old_session_cannot_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/passkeys/imported-local-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030",
+        "x-appwrite-session": "eyJpZCI6IndlYmF1dGhuLWtub3duIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wYXNza2V5cy1hLXdlYmF1dGhuLWtub3duIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_reauthentication_required"
+      }
+    },
+    {
+      "id": "passkey_imported_list_masks_material",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030",
+        "x-appwrite-session": "eyJpZCI6IndlYmF1dGhuLWtub3duIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wYXNza2V5cy1hLXdlYmF1dGhuLWtub3duIn0="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/passkeys/0/$id": "imported-local-passkey",
+        "/passkeys/0/name": "Imported synthetic passkey"
+      },
+      "normalize_json_pointers": [
+        "/passkeys/0/$createdAt",
+        "/passkeys/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "passkey_graphql_lists_public_metadata",
+      "contract_id": "graphql:query:accountListPasskeys",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030",
+        "x-appwrite-session": "eyJpZCI6IndlYmF1dGhuLWtub3duIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wYXNza2V5cy1hLXdlYmF1dGhuLWtub3duIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ accountListPasskeys { total passkeys { _id name } } }"
+      },
+      "expect_json": {
+        "/data/accountListPasskeys/total": 1,
+        "/data/accountListPasskeys/passkeys/0/_id": "imported-local-passkey",
+        "/data/accountListPasskeys/passkeys/0/name": "Imported synthetic passkey"
+      }
+    },
+    {
+      "id": "passkey_tenant_cannot_read_imported_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys/imported-local-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-b",
+        "origin": "http://localhost:8030",
+        "x-appwrite-session": "eyJpZCI6IndlYmF1dGhuLWtub3duIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wYXNza2V5cy1iLXdlYmF1dGhuLWtub3duIn0="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_passkey_not_found"
+      }
+    },
+    {
+      "id": "passkey_password_sign_in_for_enrollment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "email": "webauthn-regular@example.com",
+        "password": "Synthetic-Only-Never-A-Real-Password7"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "recent_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
+        }
+      }
+    },
+    {
+      "id": "passkey_begin_registration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "passkeyId": "new-passkey",
+        "name": "Local fixture"
+      },
+      "expect_json": {
+        "/passkeyId": "new-passkey",
+        "/publicKey/rp/id": "localhost",
+        "/publicKey/authenticatorSelection/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge",
+        "/publicKey/user/id"
+      ],
+      "capture_json": {
+        "registration_challenge": "/publicKey/challenge",
+        "registration_handle": "/publicKey/user/id",
+        "registration_id": "/$id"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_pending_passkeys_are_not_listed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/passkeys": []
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_confirm_registration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/new-passkey/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "registration_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030"
+      },
+      "expect_json": {
+        "/$id": "new-passkey",
+        "/name": "Local fixture",
+        "/accessedAt": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_repeat_reg_after_verification",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/new-passkey/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "registration_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030"
+      },
+      "expect_json": {
+        "/type": "user_passkey_not_found"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_renames_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/passkeys/new-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "name": "Renamed local fixture"
+      },
+      "expect_json": {
+        "/$id": "new-passkey",
+        "/name": "Renamed local fixture"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_start_registration_to_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "passkeyId": "discard-passkey",
+        "name": "Local fixture"
+      },
+      "expect_json": {
+        "/passkeyId": "discard-passkey",
+        "/publicKey/rp/id": "localhost",
+        "/publicKey/authenticatorSelection/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge",
+        "/publicKey/user/id"
+      ],
+      "capture_json": {
+        "discard_challenge": "/publicKey/challenge",
+        "discard_handle": "/publicKey/user/id",
+        "discard_id": "/$id"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_delete_pending",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/passkeys/discard-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_deleted_pending_cannot_verify",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/discard-passkey/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "discard_challenge",
+        "key": 4,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030"
+      },
+      "expect_json": {
+        "/type": "user_passkey_not_found"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_start_rejected_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "passkeyId": "bad-origin",
+        "name": "Local fixture"
+      },
+      "expect_json": {
+        "/passkeyId": "bad-origin",
+        "/publicKey/rp/id": "localhost",
+        "/publicKey/authenticatorSelection/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge",
+        "/publicKey/user/id"
+      ],
+      "capture_json": {
+        "bad_challenge": "/publicKey/challenge",
+        "bad_handle": "/publicKey/user/id",
+        "bad_id": "/$id"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_reject_wrong_registration_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/bad-origin/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "bad_challenge",
+        "key": 3,
+        "rp_id": "localhost",
+        "origin": "http://other.localhost:8030"
+      },
+      "expect_json": {
+        "/type": "user_passkey_invalid"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_failed_registration_consumes_challenge",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/bad-origin/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "bad_challenge",
+        "key": 3,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_wrong_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "wrong_project_id": "/$id",
+        "wrong_project_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_challenge_cannot_cross_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-b",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "wrong_project_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "wrong_project_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "passkey_missing_uv",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "missing_uv_id": "/$id",
+        "missing_uv_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_requires_local_user_verification",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "missing_uv_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "missing_uv_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle",
+        "skip_user_verification": true
+      },
+      "expect_json": {
+        "/type": "user_passkey_invalid"
+      }
+    },
+    {
+      "id": "passkey_cross_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "cross_origin_id": "/$id",
+        "cross_origin_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_rejects_embedded_ceremony",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "cross_origin_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "cross_origin_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle",
+        "cross_origin": true
+      },
+      "expect_json": {
+        "/type": "user_passkey_invalid"
+      }
+    },
+    {
+      "id": "passkey_valid_first",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "valid_first_id": "/$id",
+        "valid_first_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_authenticates_enrolled_credential",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "valid_first_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "valid_first_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "issued_token": "/secret"
+      },
+      "expect_json": {
+        "/userId": "webauthn-regular"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ]
+    },
+    {
+      "id": "passkey_assertion_challenge_is_single_use",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "valid_first_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "valid_first_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "passkey_exchanges_token_for_two_factors",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "webauthn-regular",
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "issued_token"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/mfaUpdatedAt"
+      ],
+      "expect_json": {
+        "/provider": "passkey",
+        "/factors": [
+          "passkey",
+          "userVerification"
+        ]
+      },
+      "capture_header_json": {
+        "passkey_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
+        }
+      }
+    },
+    {
+      "id": "passkey_proof_cannot_be_reused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "webauthn-regular",
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "issued_token"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "passkey_counter_reuse",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "counter_reuse_id": "/$id",
+        "counter_reuse_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_device_counter_must_advance",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "counter_reuse_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "counter_reuse_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "registration_handle"
+      },
+      "expect_json": {
+        "/type": "user_passkey_invalid"
+      }
+    },
+    {
+      "id": "passkey_consume_imported_ceremony",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "challengeId": "historic-passkey-challenge",
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "key": 1,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "fixed_handle": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE",
+        "fixed_challenge": "Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "legacy_challenge_token": "/secret"
+      },
+      "expect_json": {
+        "/userId": "webauthn-known"
+      }
+    },
+    {
+      "id": "passkey_stored_counter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "stored_counter_id": "/$id",
+        "stored_counter_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_imported_credential_still_works",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "stored_counter_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "stored_counter_challenge",
+        "key": 1,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 2,
+        "fixed_handle": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "imported_new_token": "/secret"
+      },
+      "expect_json": {
+        "/userId": "webauthn-known"
+      }
+    },
+    {
+      "id": "passkey_imported_credential_sign_in_satisfies_mfa",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "webauthn-known",
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "imported_new_token"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/mfaUpdatedAt"
+      ],
+      "capture_header_json": {
+        "imported_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
+        }
+      },
+      "expect_json": {
+        "/userId": "webauthn-known",
+        "/factors": [
+          "passkey",
+          "userVerification"
+        ]
+      }
+    },
+    {
+      "id": "passkey_assertion_session_can_read_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys/imported-local-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Imported synthetic passkey",
+        "/$id": "imported-local-passkey"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt"
+      ],
+      "expect_json_patterns": {
+        "/accessedAt": "^\\d{4}-"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "imported_session"
+      }
+    },
+    {
+      "id": "passkey_imported_token_resolves_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "webauthn-known",
+        "secret": "local-imported-passkey-proof"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/mfaUpdatedAt"
+      ],
+      "expect_json": {
+        "/provider": "passkey",
+        "/factors": [
+          "passkey",
+          "userVerification"
+        ]
+      }
+    },
+    {
+      "id": "passkey_begin_rsa_registration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "passkeyId": "rsa-passkey",
+        "name": "Local fixture"
+      },
+      "expect_json": {
+        "/passkeyId": "rsa-passkey",
+        "/publicKey/rp/id": "localhost",
+        "/publicKey/authenticatorSelection/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge",
+        "/publicKey/user/id"
+      ],
+      "capture_json": {
+        "rsa_challenge": "/publicKey/challenge",
+        "rsa_handle": "/publicKey/user/id",
+        "rsa_id": "/$id"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_verify_rsa_registration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/rsa-passkey/verification",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "rsa_challenge",
+        "key": 5,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "rsa": true
+      },
+      "expect_json": {
+        "/$id": "rsa-passkey",
+        "/name": "Local fixture",
+        "/accessedAt": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "headers_from_capture": {
+        "x-appwrite-session": "recent_session"
+      }
+    },
+    {
+      "id": "passkey_begin_rsa_assertion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "rsa_assertion_id": "/$id",
+        "rsa_assertion_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_verify_rsa_assertion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "rsa_assertion_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "rsa_assertion_challenge",
+        "key": 5,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 1,
+        "handle": "rsa_handle",
+        "rsa": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "rsa_auth_token": "/secret"
+      },
+      "expect_json": {
+        "/userId": "webauthn-regular"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ]
+    },
+    {
+      "id": "passkey_create_device_for_rsa_login",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ],
+      "capture_header_json": {
+        "rsa_device_before": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-passkeys-a"
+        }
+      }
+    },
+    {
+      "id": "passkey_exchange_rsa_token",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "webauthn-regular",
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "rsa_auth_token"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/mfaUpdatedAt"
+      ],
+      "expect_json": {
+        "/provider": "passkey",
+        "/factors": [
+          "passkey",
+          "userVerification"
+        ]
+      },
+      "capture_header_json": {
+        "rsa_auth_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-passkeys-a"
+        },
+        "rsa_device_after": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-passkeys-a"
+        }
+      },
+      "headers_from_capture": {
+        "x-appwrite-device": "rsa_device_before"
+      }
+    },
+    {
+      "id": "passkey_authenticated_session_is_bound_to_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-device": "rsa_device_after"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/sessions/0/provider": "passkey",
+        "/sessions/0/factors": [
+          "passkey",
+          "userVerification"
+        ],
+        "/sessions/0/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/activeSessionId",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName",
+        "/sessions/0/mfaUpdatedAt"
+      ]
+    },
+    {
+      "id": "passkey_remove_verified_with_recent_proof",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/passkeys/new-passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "x-appwrite-session": "passkey_session"
+      }
+    },
+    {
+      "id": "passkey_deleted_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/passkeyId": "",
+        "/publicKey/rpId": "localhost",
+        "/publicKey/userVerification": "required",
+        "/publicKey/timeout": 300000
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge"
+      ],
+      "capture_json": {
+        "deleted_key_id": "/$id",
+        "deleted_key_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "passkey_deleted_key_cannot_sign_in",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Passkey/Update.php:55:PUT",
+      "method": "PUT",
+      "path": "/v1/account/tokens/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-passkeys-a",
+        "origin": "http://localhost:8030"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "credential": null
+      },
+      "body_from_capture": {
+        "/challengeId": "deleted_key_id"
+      },
+      "webauthn_fixture": {
+        "ceremony": "authenticate",
+        "challenge": "deleted_key_challenge",
+        "key": 2,
+        "rp_id": "localhost",
+        "origin": "http://localhost:8030",
+        "counter": 2,
+        "handle": "registration_handle"
+      },
+      "expect_json": {
+        "/type": "user_passkey_invalid"
+      }
+    }
+  ]
+}

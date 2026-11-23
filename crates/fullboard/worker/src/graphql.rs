@@ -1,0 +1,275 @@
+mod limits;
+mod schema;
+mod transport;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use async_graphql::{
+    Request as GraphRequest,
+    parser::types::{DocumentOperations, OperationType},
+};
+use futures_util::lock::Mutex;
+use serde_json::{Map, Value};
+use worker::{
+    Date, Env, Headers, Method, Request, RequestInit, Response, Result, Url, js_sys::Reflect, send::SendWrapper,
+    wasm_bindgen::JsValue, web_sys,
+};
+
+use crate::{
+    access::{self, Access, Scope},
+    account::abuse::{Kind, Reservation},
+    http,
+};
+
+use self::schema::Route;
+
+const MAX_INPUT: usize = 512_000;
+const MAX_OUTPUT: usize = 4_000_000;
+const MAX_UPLOAD: usize = 20_000_000;
+
+pub fn matches(request: &Request) -> bool {
+    matches!(request.method(), Method::Get | Method::Post)
+        && matches!(request.path().as_str(), "/v1/graphql" | "/v1/graphql/mutation")
+}
+
+pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
+    let access = access::require(request, env, Scope::Graphql).await?;
+    let (project, trusted) = match access {
+        Access::Granted { project, key_digest, .. } => (project, key_digest.is_some()),
+        Access::Denied(denial) => return denial.response(),
+    };
+    let kind =
+        Kind::Graphql(if request.path() == "/v1/graphql/mutation" { "graphql-mutation-ip" } else { "graphql-ip" });
+    let ip = request.headers().get("cf-connecting-ip")?.unwrap_or_else(|| "0.0.0.0".to_owned());
+    let reservation = match Reservation::acquire(
+        env,
+        &env.d1("PLATFORM")?,
+        &project,
+        &ip,
+        kind,
+        trusted,
+        Date::now().as_millis() as i64,
+    )
+    .await?
+    {
+        Ok(reservation) => reservation,
+        Err(response) => return Ok(response),
+    };
+    let config = schema::Config::new(env);
+    let source = request.url()?;
+    let get = request.method() == Method::Get;
+    if get && request.path() != "/v1/graphql" {
+        return http::error(404, "general_route_not_found", "Route not found.");
+    }
+    let (wire, uploads) = match transport::read(request, &source).await? {
+        Ok(payload) => payload,
+        Err(response) => return Ok(response),
+    };
+    let mut operations = match transport::batch(wire, config.max_batch)? {
+        Ok(operations) => operations,
+        Err(response) => return Ok(response),
+    };
+    if get && operations.iter_mut().any(is_write) {
+        let mut response =
+            http::error(405, "graphql_method_unsupported", "GET requests only support GraphQL query operations.")?;
+        response.headers_mut().set("Allow", "POST")?;
+        return Ok(response);
+    }
+    let input = Arc::new(ResolverContext::new(request, env, source, project, uploads)?);
+    let schema = schema::compiled(&config)?;
+    let mut results = Vec::with_capacity(operations.len());
+    for mut operation in operations {
+        if let Some(error) = limits::check(&mut operation, &config) {
+            results.push(async_graphql::Response::from_errors(vec![error]));
+            continue;
+        }
+        let operation = operation.data(Arc::clone(&input));
+        results.push(schema.execute(operation).await);
+    }
+    let mut response =
+        if results.len() == 1 { http::json_response(&results[0])? } else { http::json_response(&results)? };
+    let effects = input.effects.lock().await;
+    for cookie in effects.cookies.values() {
+        response.headers_mut().append("Set-Cookie", cookie)?;
+    }
+    if let Some(value) = &effects.fallback {
+        response.headers_mut().set("X-Fallback-Cookies", value)?;
+    }
+    if effects.private {
+        response.headers_mut().set("Cache-Control", "private, no-store")?;
+    }
+    reservation.headers(&mut response)?;
+    Ok(response)
+}
+
+fn is_write(request: &mut GraphRequest) -> bool {
+    let name = request.operation_name.clone();
+    let Ok(doc) = request.parsed_query() else { return false };
+    let operation = match &doc.operations {
+        DocumentOperations::Single(operation) if name.is_none() => Some(operation),
+        DocumentOperations::Multiple(ops) => match name {
+            Some(name) => ops.get(name.as_str()),
+            None if ops.len() == 1 => ops.values().next(),
+            None => None,
+        },
+        _ => None,
+    };
+    operation.is_some_and(|operation| operation.node.ty != OperationType::Query)
+}
+
+#[derive(Default)]
+struct Effects {
+    cookies: BTreeMap<String, String>,
+    fallback: Option<String>,
+    private: bool,
+}
+
+struct ResolverContext {
+    env: Env,
+    target: Url,
+    project: String,
+    headers: Vec<(String, String)>,
+    cf: SendWrapper<JsValue>,
+    uploads: BTreeMap<String, transport::Upload>,
+    effects: Mutex<Effects>,
+}
+
+impl ResolverContext {
+    fn new(
+        request: &Request,
+        env: &Env,
+        mut target: Url,
+        project: String,
+        uploads: BTreeMap<String, transport::Upload>,
+    ) -> Result<Self> {
+        target.set_path("/");
+        target.set_query(None);
+        target.set_fragment(None);
+        let headers = request
+            .headers()
+            .entries()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "content-type" | "content-length" | "transfer-encoding" | "x-appwrite-source" | "x-sdk-graphql"
+                )
+            })
+            .collect();
+        let cf = Reflect::get(request.inner().as_ref(), &JsValue::from_str("cf"))?;
+        Ok(Self {
+            env: env.clone(),
+            target,
+            project,
+            headers,
+            cf: SendWrapper::new(cf),
+            uploads,
+            effects: Mutex::new(Effects::default()),
+        })
+    }
+
+    async fn execute(&self, route: &Route, arguments: Map<String, Value>) -> async_graphql::Result<Value> {
+        let mut request =
+            self.request(route, &arguments).map_err(|_| async_graphql::Error::new("Invalid request parameters."))?;
+        if crate::project::request_target(&request).map_err(|_| internal())? != self.project {
+            return Err(async_graphql::Error::new("The requested route does not belong to this project."));
+        }
+        let mut response = crate::dispatch_rest(&mut request, &self.env).await.map_err(|_| internal())?;
+        let status = response.status_code();
+        if status < 400 {
+            let cookies = response.headers().get_all("Set-Cookie").map_err(|_| internal())?;
+            let fallback = response.headers().get("X-Fallback-Cookies").map_err(|_| internal())?;
+            let private = response.headers().get("Cache-Control").map_err(|_| internal())?.is_some_and(|value| {
+                value.split(',').map(str::trim).any(|directive| {
+                    directive.eq_ignore_ascii_case("private") || directive.eq_ignore_ascii_case("no-store")
+                })
+            });
+            if !cookies.is_empty() || fallback.is_some() || private {
+                let mut effects = self.effects.lock().await;
+                effects.private |= private;
+                for cookie in cookies {
+                    if let Some((name, _)) = cookie.split_once('=') {
+                        effects.cookies.insert(name.to_owned(), cookie);
+                    }
+                }
+                if fallback.is_some() {
+                    effects.fallback = fallback;
+                }
+            }
+        }
+        if status == 204 {
+            return Ok(Value::Object(Map::new()));
+        }
+        let content = response.headers().get("content-type").map_err(|_| internal())?.unwrap_or_default();
+        if content.starts_with("application/json") {
+            let data = transport::response_json(&mut response, MAX_OUTPUT).await.map_err(|_| internal())?;
+            if !(200..400).contains(&status) {
+                let message = data["message"].as_str().unwrap_or("An internal server error occurred.");
+                return Err(async_graphql::Error::new(message));
+            }
+            return Ok(data);
+        }
+        if (200..400).contains(&status) && route.model == "None" {
+            return Ok(Value::Object(Map::new()));
+        }
+        Err(internal())
+    }
+
+    fn request(&self, route: &Route, arguments: &Map<String, Value>) -> Result<Request> {
+        let mut url = self.target.clone();
+        {
+            let mut path =
+                url.path_segments_mut().map_err(|_| worker::Error::RustError("invalid API origin".into()))?;
+            path.clear();
+            for segment in route.path.trim_start_matches('/').split('/') {
+                let value = if let Some(name) = segment.strip_prefix(':') {
+                    arguments.get(name).and_then(Value::as_str).ok_or("missing URL argument")?
+                } else {
+                    segment
+                };
+                if value.is_empty() || matches!(value, "." | "..") || value.contains(['/', '\\']) {
+                    return Err(worker::Error::RustError("invalid URL argument".into()));
+                }
+                path.push(value);
+            }
+        }
+        let method = Method::from(route.method.clone());
+        let headers = Headers::new();
+        for (name, value) in &self.headers {
+            headers.append(name, value)?;
+        }
+        headers.set("x-appwrite-source", "graphql")?;
+
+        let mut init = RequestInit::new();
+        init.with_method(method.clone());
+        if method == Method::Get {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in arguments {
+                transport::query_argument(
+                    &mut |key, value| {
+                        query.append_pair(key, value);
+                    },
+                    key,
+                    value,
+                );
+            }
+        } else if route.args.values().any(|argument| argument.graphql_type.contains("InputFile")) {
+            let form = transport::upload_body(route, arguments, &self.uploads)?;
+            init.with_body(Some(form.into()));
+        } else {
+            headers.set("content-type", "application/json")?;
+            init.with_body(Some(serde_json::to_string(arguments)?.into()));
+        }
+        // Access to the outer GraphQL route has already selected the project and the default mode.
+        url.query_pairs_mut().append_pair("project", &self.project).append_pair("mode", "default");
+        init.with_headers(headers);
+        let options = web_sys::RequestInit::from(&init);
+        if !self.cf.is_undefined() && !self.cf.is_null() {
+            Reflect::set(options.as_ref(), &JsValue::from_str("cf"), &self.cf)?;
+        }
+        Ok(web_sys::Request::new_with_str_and_init(url.as_str(), &options)?.into())
+    }
+}
+
+fn internal() -> async_graphql::Error {
+    async_graphql::Error::new("An internal server error occurred.")
+}

@@ -1,0 +1,509 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "proxy_redirect_requires_write_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/redirect",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "json_body": {
+        "domain": "compute-go.proxy-sites.example.com",
+        "url": "https://catalog.example.net/old?x=1",
+        "statusCode": 302,
+        "resourceType": "site",
+        "resourceId": "catalog-site-a"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "proxy_redirect_rejects_foreign_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/redirect",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-go.proxy-sites.example.com",
+        "url": "https://catalog.example.net/old?x=1",
+        "statusCode": 302,
+        "resourceType": "site",
+        "resourceId": "catalog-site-foreign"
+      },
+      "expect_json": {
+        "/type": "rule_resource_not_found"
+      }
+    },
+    {
+      "id": "proxy_redirect_lifecycle_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/redirect",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-go.proxy-sites.example.com",
+        "url": "https://catalog.example.net/old?x=1",
+        "statusCode": 302,
+        "resourceType": "site",
+        "resourceId": "catalog-site-a"
+      },
+      "expect_json": {
+        "/type": "redirect",
+        "/domain": "compute-go.proxy-sites.example.com",
+        "/redirectStatusCode": 302,
+        "/deploymentResourceId": "catalog-site-a"
+      },
+      "capture_json": {
+        "catalog_redirect": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_redirect_lifecycle_original_location",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-redirect",
+      "method": "GET",
+      "path": "/catalog/path?keep=1",
+      "expected_status": 302,
+      "headers": {
+        "host": "compute-go.proxy-sites.example.com"
+      },
+      "expect_headers": {
+        "location": "https://catalog.example.net/old?x=1"
+      }
+    },
+    {
+      "id": "proxy_redirect_rejects_foreign_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_redirect}}/redirect",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "json_body": {
+        "url": "https://catalog.example.net/old?x=1",
+        "statusCode": 302,
+        "resourceType": "site",
+        "resourceId": "catalog-site-a"
+      },
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_redirect_rejects_foreign_replacement",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_redirect}}/redirect",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "url": "https://catalog.example.net/old?x=1",
+        "statusCode": 302,
+        "resourceType": "site",
+        "resourceId": "catalog-site-foreign"
+      },
+      "expect_json": {
+        "/type": "rule_resource_not_found"
+      }
+    },
+    {
+      "id": "proxy_redirect_switches_resource",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_redirect}}/redirect",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "ignored.proxy-sites.example.com",
+        "url": "https://catalog.example.net/new?y=2",
+        "statusCode": 308,
+        "resourceType": "function",
+        "resourceId": "catalog-function-a"
+      },
+      "expect_json": {
+        "/domain": "compute-go.proxy-sites.example.com",
+        "/redirectStatusCode": 308,
+        "/redirectUrl": "https://catalog.example.net/new?y=2",
+        "/deploymentResourceType": "function",
+        "/deploymentResourceId": "catalog-function-a"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_redirect_lifecycle_updated_location",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-redirect",
+      "method": "GET",
+      "path": "/catalog/path?keep=1",
+      "expected_status": 308,
+      "headers": {
+        "host": "compute-go.proxy-sites.example.com"
+      },
+      "expect_headers": {
+        "location": "https://catalog.example.net/new?y=2"
+      }
+    },
+    {
+      "id": "proxy_site_picks_ready_branch_tie_breaking",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/site",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-site.proxy-sites.example.com",
+        "siteId": "catalog-site-a",
+        "branch": "release"
+      },
+      "expect_json": {
+        "/type": "deployment",
+        "/deploymentResourceType": "site",
+        "/deploymentVcsProviderBranch": "release",
+        "/deploymentId": "catalog-site-tie-large"
+      },
+      "capture_json": {
+        "catalog_site": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_site_refuses_missing_branch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_site}}/site",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "siteId": "catalog-site-a",
+        "branch": "missing"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found",
+        "/message": "No ready deployment found for branch: missing"
+      }
+    },
+    {
+      "id": "proxy_site_refusal_preserves_previous_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/{{catalog_site}}",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expect_json": {
+        "/deploymentId": "catalog-site-tie-large",
+        "/deploymentVcsProviderBranch": "release"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_site_uses_active_when_branch_omitted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_site}}/site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "siteId": "catalog-site-a"
+      },
+      "expect_json": {
+        "/deploymentVcsProviderBranch": "",
+        "/deploymentId": "catalog-site-live"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_site_null_branch_uses_active",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/site",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-default.proxy-sites.example.com",
+        "siteId": "catalog-site-a",
+        "branch": null
+      },
+      "expect_json": {
+        "/deploymentVcsProviderBranch": "",
+        "/deploymentId": "catalog-site-live"
+      },
+      "capture_json": {
+        "catalog_default": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_site_missing_branch_creates_unbound_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/site",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-new-branch.proxy-sites.example.com",
+        "siteId": "catalog-site-a",
+        "branch": "empty"
+      },
+      "expect_json": {
+        "/deploymentVcsProviderBranch": "empty",
+        "/deploymentId": ""
+      },
+      "capture_json": {
+        "catalog_empty": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_function_selects_project_local_ready_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/function",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "domain": "compute-function.proxy-sites.example.com",
+        "functionId": "catalog-function-a",
+        "branch": "feature"
+      },
+      "expect_json": {
+        "/deploymentResourceType": "function",
+        "/deploymentId": "catalog-fn-branch",
+        "/deploymentVcsProviderBranch": "feature"
+      },
+      "capture_json": {
+        "catalog_function": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_function_cannot_modify_site_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_site}}/function",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "functionId": "catalog-function-a"
+      },
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_function_pins_branch_after_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_function}}/function",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "functionId": "catalog-function-a",
+        "branch": "main"
+      },
+      "expect_json": {
+        "/deploymentId": "catalog-function-live",
+        "/deploymentVcsProviderBranch": "main"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_function_accepts_parent_without_current_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{catalog_function}}/function",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "functionId": "catalog-function-empty"
+      },
+      "expect_json": {
+        "/deploymentResourceId": "catalog-function-empty",
+        "/deploymentId": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_graphql_updates_redirect_status_enum",
+      "contract_id": "graphql:mutation:proxyUpdateRedirectRule",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "json_body": {
+        "query": "mutation Change($id:String!) { proxyUpdateRedirectRule(ruleId:$id,url:\"https://catalog.example.net/graphql\",statusCode:\"307\",resourceType:\"site\",resourceId:\"catalog-site-a\") { redirectStatusCode redirectUrl deploymentResourceType } }",
+        "variables": {
+          "id": ""
+        }
+      },
+      "expect_json": {
+        "/data/proxyUpdateRedirectRule/redirectStatusCode": 307,
+        "/data/proxyUpdateRedirectRule/redirectUrl": "https://catalog.example.net/graphql",
+        "/data/proxyUpdateRedirectRule/deploymentResourceType": "site"
+      },
+      "body_from_capture": {
+        "/variables/id": "catalog_redirect"
+      }
+    },
+    {
+      "id": "proxy_redirect_lifecycle_graphql_destination",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-redirect",
+      "method": "GET",
+      "path": "/catalog/path?keep=1",
+      "expected_status": 307,
+      "headers": {
+        "host": "compute-go.proxy-sites.example.com"
+      },
+      "expect_headers": {
+        "location": "https://catalog.example.net/graphql"
+      }
+    },
+    {
+      "id": "proxy_compute_remove_catalog_redirect",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{catalog_redirect}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      }
+    },
+    {
+      "id": "proxy_compute_remove_catalog_site",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{catalog_site}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      }
+    },
+    {
+      "id": "proxy_compute_remove_catalog_default",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{catalog_default}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      }
+    },
+    {
+      "id": "proxy_compute_remove_catalog_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{catalog_empty}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      }
+    },
+    {
+      "id": "proxy_compute_remove_catalog_function",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{catalog_function}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      }
+    }
+  ]
+}

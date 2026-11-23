@@ -1,0 +1,228 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "site_static_domain_root",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "7a5a252b36973b72ceb167e257fb6833ca892f199fafeb7214cbd50fde7f06f5"
+    },
+    {
+      "id": "site_static_tenant_with_same_site_and_deployment_ids",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "host": "static-b.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "1492436d742947015387a02081b0bbad303efbe816f163c0d13f36da62839158"
+    },
+    {
+      "id": "site_static_pending_manual_rule_uses_ready_site",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "host": "static-next.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "7a5a252b36973b72ceb167e257fb6833ca892f199fafeb7214cbd50fde7f06f5"
+    },
+    {
+      "id": "site_static_clean_html_url",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/guide",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "1afed3165f4ccbfb49d409ccfd9bd9dd2794ecc76f2f7ee49efda8b40c29b27c"
+    },
+    {
+      "id": "site_static_directory_redirect_with_query",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/docs?lang=fr",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 308,
+      "expect_headers": {
+        "location": "/docs/?lang=fr"
+      },
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "site_static_directory_index",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/docs/",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "20c73d927e632e2eb41975f1b13ef01981a2e896675ee87719612eaf9d81bb0e"
+    },
+    {
+      "id": "site_static_spa_fallback",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/client/route",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "7a5a252b36973b72ceb167e257fb6833ca892f199fafeb7214cbd50fde7f06f5"
+    },
+    {
+      "id": "site_static_percent_decoded_filename",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/Bonjour%20monde.txt",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "94673db908e3155b0f2f07e8e92eaa3971ad86d81a387793b611feb839981291"
+    },
+    {
+      "id": "site_static_well_known_public",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/.well-known/assetlinks.json",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expected_body_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    {
+      "id": "site_static_binary_full",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "capture_header_json": {
+        "site_mtime": {
+          "header": "last-modified"
+        }
+      },
+      "expected_body_sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    {
+      "id": "site_static_binary_head",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "HEAD",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "content-length": "32"
+      },
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "site_static_binary_range",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity",
+        "range": "bytes=4-8"
+      },
+      "expected_status": 206,
+      "expect_headers": {
+        "content-range": "bytes 4-8/32"
+      },
+      "expected_body_sha256": "015daf6013376b77421b7fb9d5654d844c8cba4f7a5326d829426d87fd0d1a5f"
+    },
+    {
+      "id": "site_static_binary_suffix_range",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity",
+        "range": "bytes=-5"
+      },
+      "expected_status": 206,
+      "expect_headers": {
+        "content-range": "bytes 27-31/32"
+      },
+      "expected_body_sha256": "176e19a2634ffe88a9388394161969d6bc5f4742a59cfeba021ed303c775ac48"
+    },
+    {
+      "id": "site_static_not_modified",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 304,
+      "headers_from_capture": {
+        "if-modified-since": "site_mtime"
+      },
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "site_static_missing_without_spa_fallback",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/does-not-exist",
+      "headers": {
+        "host": "static-b.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 404
+    },
+    {
+      "id": "site_static_env_file_withheld",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/%2eenv.synthetic-publication-check",
+      "headers": {
+        "host": "static-b.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 404
+    },
+    {
+      "id": "site_static_no_cross_tenant_asset_read",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "headers": {
+        "host": "static-b.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_status": 404
+    }
+  ]
+}

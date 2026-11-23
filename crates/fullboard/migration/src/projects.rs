@@ -1,0 +1,491 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Write};
+
+use chrono::DateTime;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::Result;
+use crate::users::secrets::{decoded_text, seal};
+
+#[derive(Deserialize)]
+struct Project {
+    #[serde(rename = "$id")]
+    id: String,
+    name: Option<String>,
+    #[serde(default)]
+    apis: BTreeMap<String, bool>,
+    #[serde(default)]
+    services: BTreeMap<String, bool>,
+    #[serde(default)]
+    auths: ProjectAuth,
+    #[serde(default)]
+    keys: Vec<ProjectKey>,
+    #[serde(default)]
+    platforms: Vec<Platform>,
+    #[serde(flatten)]
+    metadata: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Platform {
+    hostname: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    fingerprints: Option<Vec<String>>,
+    #[serde(flatten)]
+    metadata: Map<String, Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectAuth {
+    sessions_invalidated_at: Option<String>,
+    #[serde(flatten)]
+    settings: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct ProjectKey {
+    secret: Value,
+    scopes: Vec<String>,
+    expire: Option<String>,
+    #[serde(flatten)]
+    metadata: Map<String, Value>,
+}
+
+struct ProjectRows {
+    id: String,
+    name: Option<String>,
+    rest_enabled: bool,
+    graphql_enabled: bool,
+    locale_enabled: bool,
+    account_enabled: bool,
+    services: String,
+    sessions_invalidated_at: Option<i64>,
+    auth_policy: String,
+    metadata: String,
+    keys: Vec<KeyRow>,
+    platforms: Vec<PlatformRow>,
+}
+
+struct KeyRow {
+    id: Option<String>,
+    digest: String,
+    scopes_json: String,
+    expires_at: Option<i64>,
+    profile: String,
+    sealed_secret: Option<String>,
+}
+
+struct PlatformRow {
+    id: Option<String>,
+    document: String,
+}
+
+pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
+    let mut projects = BTreeMap::new();
+    let mut key_ids = BTreeSet::new();
+    let mut platform_ids = BTreeSet::new();
+    for (index, line) in input.lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let project = serde_json::from_str(&line).map_err(|error| {
+            format!("project record {}: invalid project JSON at column {}", index + 1, error.column())
+        })?;
+        let project = prepare(project, index + 1)?;
+        if project.keys.iter().filter_map(|key| key.id.as_ref()).any(|id| !key_ids.insert(id.clone())) {
+            return Err(format!("project record {}: duplicate stored key ID", index + 1).into());
+        }
+        if project.platforms.iter().filter_map(|client| client.id.as_ref()).any(|id| !platform_ids.insert(id.clone())) {
+            return Err(format!("project record {}: duplicate client platform ID", index + 1).into());
+        }
+        if projects.insert(project.id.clone(), project).is_some() {
+            return Err(format!("project record {}: duplicate project ID", index + 1).into());
+        }
+    }
+
+    for project in projects.values() {
+        let id = literal(&project.id);
+        let rest = u8::from(project.rest_enabled);
+        let graphql = u8::from(project.graphql_enabled);
+        let locale = u8::from(project.locale_enabled);
+        let account = u8::from(project.account_enabled);
+        let services = literal(&project.services);
+        let invalidated_at = nullable_number(project.sessions_invalidated_at);
+        let policy = literal(&project.auth_policy);
+        let metadata = literal(&project.metadata);
+        let name = project.name.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+        writeln!(
+            output,
+            "INSERT INTO platform_projects (id, rest_enabled, graphql_enabled, locale_enabled, account_enabled, sessions_invalidated_at_ms, services, auth_policy, display_name, platform_hosts, project_metadata) VALUES ({id}, {rest}, {graphql}, {locale}, {account}, {invalidated_at}, {services}, {policy}, {name}, '[]', {metadata}) ON CONFLICT(id) DO UPDATE SET rest_enabled = excluded.rest_enabled, graphql_enabled = excluded.graphql_enabled, locale_enabled = excluded.locale_enabled, account_enabled = excluded.account_enabled, sessions_invalidated_at_ms = excluded.sessions_invalidated_at_ms, services = excluded.services, auth_policy = excluded.auth_policy, display_name = excluded.display_name, platform_hosts = excluded.platform_hosts, project_metadata = excluded.project_metadata;"
+        )?;
+        let retained = serde_json::to_string(&project.keys.iter().map(|key| &key.digest).collect::<Vec<_>>())?;
+        let retained = literal(&retained);
+        writeln!(
+            output,
+            "DELETE FROM platform_project_keys WHERE project_id = {id} AND ephemeral=0 AND secret_digest NOT IN (SELECT value FROM json_each({retained}));"
+        )?;
+        writeln!(output, "DELETE FROM platform_client_registrations WHERE project_id={id};")?;
+    }
+    for project in projects.values() {
+        let project_id = literal(&project.id);
+        for client in &project.platforms {
+            let id = client.id.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+            let document = literal(&client.document);
+            writeln!(
+                output,
+                "INSERT INTO platform_client_registrations(project_id,id,document) VALUES ({project_id},{id},{document});"
+            )?;
+        }
+        for key in &project.keys {
+            let id = key.id.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+            let scopes = literal(&key.scopes_json);
+            let digest = &key.digest;
+            let expires = nullable_number(key.expires_at);
+            let profile = literal(&key.profile);
+            let sealed = key.sealed_secret.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+            writeln!(
+                output,
+                "INSERT INTO platform_project_keys (project_id, id, secret_digest, scopes, expires_at_ms, profile, sealed_secret)
+                 VALUES ({project_id}, {id}, '{digest}', {scopes}, {expires}, {profile}, {sealed})
+                 ON CONFLICT(project_id, secret_digest) DO UPDATE SET id=excluded.id, scopes=excluded.scopes,
+                 expires_at_ms=excluded.expires_at_ms, profile=excluded.profile, sealed_secret=excluded.sealed_secret;"
+            )?;
+        }
+    }
+    output.flush()?;
+    Ok(())
+}
+
+fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
+    let Project { id, name, apis, services, auths, keys, platforms, metadata } = project;
+    if id.is_empty() || id.contains('\0') {
+        return Err(format!("project record {number}: invalid project ID").into());
+    }
+    let mut unique = BTreeSet::new();
+    let mut key_rows = Vec::with_capacity(keys.len());
+    for (index, key) in keys.into_iter().enumerate() {
+        let bad_key = |message: &str| format!("project record {number}, key {}: {message}", index + 1);
+        let secret = decoded_text(&key.secret).map_err(|_| bad_key("could not read historical key secret"))?;
+        if secret.is_empty() || secret.split_once('_').is_some_and(|(kind, _)| kind != "standard") {
+            return Err(bad_key("expected a standard or legacy unprefixed project key").into());
+        }
+        let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
+        if !unique.insert(digest.clone()) {
+            return Err(bad_key("duplicate project key").into());
+        }
+        let expires_at = key
+            .expire
+            .as_deref()
+            .filter(|date| !date.is_empty())
+            .map(|date| DateTime::parse_from_rfc3339(date).map(|date| date.timestamp_millis()))
+            .transpose()
+            .map_err(|_| bad_key("invalid expiration timestamp"))?;
+        if expires_at.is_some_and(|date| date < 0) {
+            return Err(bad_key("expiration timestamp predates the Unix epoch").into());
+        }
+        let mut visible = legacy_metadata(&key.metadata);
+        let key_id = visible["$id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
+        let sealed_secret = key_id
+            .as_deref()
+            .map(|key| seal(&id, "", "project-api-key", key, &secret))
+            .transpose()
+            .map_err(|error| bad_key(&error.to_string()))?;
+        visible["expire"] = serde_json::json!(key.expire.as_deref().unwrap_or_default());
+        visible["accessedAt"] =
+            serde_json::json!(key.metadata.get("accessedAt").and_then(Value::as_str).unwrap_or_default());
+        visible["sdks"] =
+            serde_json::json!(key.metadata.get("sdks").and_then(Value::as_array).map_or(&[][..], Vec::as_slice));
+        visible["description"] =
+            serde_json::json!(key.metadata.get("description").and_then(Value::as_str).unwrap_or_default());
+        key_rows.push(KeyRow {
+            id: key_id,
+            digest,
+            scopes_json: serde_json::to_string(&key.scopes)?,
+            expires_at,
+            profile: visible.to_string(),
+            sealed_secret,
+        });
+    }
+
+    let auth_policy = project_policy(auths.settings, number)?;
+    let platforms = platforms.into_iter().map(platform_row).collect();
+    Ok(ProjectRows {
+        id,
+        name,
+        rest_enabled: apis.get("rest").copied().unwrap_or(true),
+        graphql_enabled: apis.get("graphql").copied().unwrap_or(true),
+        locale_enabled: services.get("locale").copied().unwrap_or(true),
+        account_enabled: services.get("account").copied().unwrap_or(true),
+        services: serde_json::to_string(&services)?,
+        auth_policy,
+        metadata: project_metadata(metadata, &apis)?,
+        sessions_invalidated_at: auths
+            .sessions_invalidated_at
+            .as_deref()
+            .filter(|date| !date.is_empty())
+            .map(timestamp)
+            .transpose()
+            .map_err(|_| format!("project record {number}: invalid session cutoff"))?,
+        keys: key_rows,
+        platforms,
+    })
+}
+
+fn project_policy(mut settings: Map<String, Value>, record: usize) -> Result<String> {
+    let flags = [
+        "emailPassword",
+        "accountDevices",
+        "emailOtp",
+        "usersAuthMagicURL",
+        "anonymous",
+        "JWT",
+        "invalidateSessions",
+        "invites",
+        "realtimeGuests",
+        "membershipsUserName",
+        "membershipsUserEmail",
+        "membershipsUserId",
+        "membershipsUserPhone",
+        "membershipsMfa",
+        "membershipsUserAccessedAt",
+        "passwordDictionary",
+        "personalDataCheck",
+        "disposableEmails",
+        "canonicalEmails",
+        "freeEmails",
+        "corporateEmails",
+        "sessionAlerts",
+        "phone",
+        "passkey",
+        "LDAP",
+    ];
+    let ranges =
+        [("duration", 60..=31_536_000), ("limit", 0..=10_000), ("maxSessions", 0..=100), ("passwordHistory", 0..=20)];
+    let lists = ["passwordDictionaryDenyList", "personalDataDenyList", "passkeyOrigins"];
+    let objects = ["passwordPwned", "passwordRotation", "passwordStrength", "mfaFactors"];
+    settings.retain(|key, value| {
+        !value.is_null()
+            && (flags.contains(&key.as_str())
+                || lists.contains(&key.as_str())
+                || objects.contains(&key.as_str())
+                || ranges.iter().any(|(field, _)| *field == key)
+                || matches!(key.as_str(), "passwordsInvalidatedAt" | "passkeyRpId" | "mockNumbers"))
+    });
+    for (field, value) in &mut settings {
+        let field = field.as_str();
+        let valid = if field == "mockNumbers" {
+            value.is_array()
+        } else if flags.contains(&field) {
+            value.is_boolean()
+        } else if let Some((_, bounds)) = ranges.iter().find(|(name, _)| *name == field) {
+            value.as_u64().is_some_and(|value| bounds.contains(&value))
+        } else if lists.contains(&field) {
+            value.as_array().is_some_and(|terms| terms.iter().all(Value::is_string))
+        } else if objects.contains(&field) {
+            if value.as_array().is_some_and(Vec::is_empty) {
+                *value = Value::Object(Map::new())
+            }
+            value.as_object().is_some_and(|settings| field != "mfaFactors" || settings.values().all(Value::is_boolean))
+        } else if field == "passkeyRpId" {
+            value.as_str().is_some_and(|id| id.len() <= 253)
+        } else {
+            value.as_str().is_some_and(|date| timestamp(date).is_ok())
+        };
+        if !valid {
+            return Err(format!("project record {record}: invalid authentication policy {field}").into());
+        }
+    }
+    Ok(serde_json::to_string(&settings)?)
+}
+
+pub fn timestamp(date: &str) -> std::result::Result<i64, chrono::ParseError> {
+    DateTime::parse_from_rfc3339(date).map(|date| date.timestamp_millis())
+}
+
+pub fn nullable_number(value: Option<i64>) -> String {
+    value.map_or_else(|| "NULL".to_owned(), |value| value.to_string())
+}
+
+pub fn literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn project_metadata(mut raw: Map<String, Value>, apis: &BTreeMap<String, bool>) -> Result<String> {
+    const SMTP: &[&str] = &[
+        "enabled",
+        "senderEmail",
+        "senderName",
+        "replyToName",
+        "replyToEmail",
+        "replyTo",
+        "host",
+        "port",
+        "username",
+        "secure",
+    ];
+    const LDAP: &[&str] = &[
+        "hosts",
+        "port",
+        "encryption",
+        "verification",
+        "certificate",
+        "timeout",
+        "baseDn",
+        "bindDn",
+        "userFilter",
+        "requiredGroupDn",
+        "idAttribute",
+        "emailAttribute",
+        "nameAttribute",
+        "phoneAttribute",
+    ];
+    let mut properties = [
+        "$permissions",
+        "$createdAt",
+        "$updatedAt",
+        "teamId",
+        "region",
+        "pingCount",
+        "pingedAt",
+        "labels",
+        "prefs",
+        "status",
+        "onboarding",
+        "blocks",
+        "accessedAt",
+        "wafEnabled",
+        "description",
+        "logo",
+        "url",
+        "legalName",
+        "legalCountry",
+        "legalState",
+        "legalCity",
+        "legalAddress",
+        "legalTaxId",
+    ]
+    .into_iter()
+    .filter_map(|key| raw.remove(key).map(|value| (key.to_owned(), value)))
+    .collect::<Map<_, _>>();
+    if let Some(sequence) = raw.remove("$sequence") {
+        let sequence = match sequence {
+            Value::Null => None,
+            Value::String(sequence) if sequence.is_empty() => None,
+            Value::String(sequence) => Some(sequence),
+            Value::Number(sequence) if sequence.is_i64() || sequence.is_u64() => Some(sequence.to_string()),
+            _ => return Err("invalid historical project sequence".into()),
+        };
+        if let Some(sequence) = sequence {
+            properties.insert("sourceSequence".to_owned(), Value::String(sequence));
+        }
+    }
+    for (name, allowed) in [("smtp", SMTP), ("ldap", LDAP)] {
+        let Some(config) =
+            raw.remove(name).filter(|value| !value.is_null() && value.as_array().is_none_or(|v| !v.is_empty()))
+        else {
+            continue;
+        };
+        let config = if config.is_object() && config.get("method").is_none() {
+            config
+        } else {
+            let opened = decoded_text(&config).map_err(|_| format!("could not open historical {name} settings"))?;
+            serde_json::from_str(&opened).map_err(|_| format!("invalid historical {name} settings"))?
+        };
+        let mut config = match config {
+            Value::Object(config) => config,
+            Value::Array(values) if values.is_empty() => continue,
+            _ => return Err(format!("{name} settings must be a document").into()),
+        };
+        config.retain(|key, value| allowed.contains(&key.as_str()) && visible_setting(key, value));
+        if !config.is_empty() {
+            properties.insert(name.to_owned(), Value::Object(config));
+        }
+    }
+    let mut oauth = Map::new();
+    if let Some(config) =
+        raw.remove("oAuthProviders").filter(|value| !value.is_null() && !value.as_array().is_some_and(Vec::is_empty))
+    {
+        let config = if config.is_object() && config.get("method").is_none() {
+            config
+        } else {
+            let opened = decoded_text(&config).map_err(|_| "could not open historical OAuth provider settings")?;
+            serde_json::from_str(&opened).map_err(|_| "invalid historical OAuth provider settings")?
+        };
+        let config = match config {
+            Value::Object(config) => config,
+            Value::Array(values) if values.is_empty() => Map::new(),
+            _ => return Err("OAuth provider settings must be a document".into()),
+        };
+        for (key, value) in config {
+            if let Some(id) = key.strip_suffix("Appid").filter(|_| value.is_string()) {
+                oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["appId"] = value;
+            } else if let Some(id) = key.strip_suffix("Enabled").filter(|_| value.is_boolean()) {
+                oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["enabled"] = value;
+            }
+        }
+    }
+    let webhooks: Vec<_> = raw
+        .get("webhooks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .map(|raw| {
+            let mut visible = legacy_metadata(raw);
+            for field in ["url", "logs"] {
+                visible[field] = serde_json::json!(raw.get(field).and_then(Value::as_str).unwrap_or_default());
+            }
+            visible["authUsername"] =
+                serde_json::json!(raw.get("httpUser").and_then(Value::as_str).unwrap_or_default());
+            for (field, source) in [("enabled", "enabled"), ("tls", "security")] {
+                visible[field] = serde_json::json!(raw.get(source).and_then(Value::as_bool).unwrap_or(true));
+            }
+            visible["events"] =
+                serde_json::json!(raw.get("events").and_then(Value::as_array).map_or(&[][..], Vec::as_slice));
+            visible["attempts"] = serde_json::json!(raw.get("attempts").and_then(Value::as_u64).unwrap_or_default());
+            visible["authPassword"] = serde_json::json!("");
+            visible["secret"] = serde_json::json!("");
+            visible
+        })
+        .collect();
+    let websocket = apis.get("websocket").or_else(|| apis.get("realtime")).copied().unwrap_or(true);
+    properties.insert("websocketEnabled".to_owned(), Value::Bool(websocket));
+    properties.insert("webhooks".to_owned(), Value::Array(webhooks));
+    properties.insert("oAuthProviders".to_owned(), Value::Object(oauth));
+    Ok(serde_json::to_string(&properties)?)
+}
+
+fn platform_row(platform: Platform) -> PlatformRow {
+    let mut document = legacy_metadata(&platform.metadata);
+    let id = document["$id"].as_str().filter(|value| !value.is_empty()).map(str::to_owned);
+    document["type"] = serde_json::json!(platform.kind.as_deref().unwrap_or_default());
+    document["hostname"] = serde_json::json!(platform.hostname.as_deref().unwrap_or_default());
+    document["fingerprints"] = serde_json::json!(platform.fingerprints.unwrap_or_default());
+    document["key"] = serde_json::json!(platform.metadata.get("key").and_then(Value::as_str).unwrap_or_default());
+    PlatformRow { id, document: document.to_string() }
+}
+
+fn legacy_metadata(raw: &Map<String, Value>) -> Value {
+    Value::Object(
+        ["$id", "$createdAt", "$updatedAt", "name"]
+            .into_iter()
+            .map(|key| (key.to_owned(), serde_json::json!(raw.get(key).and_then(Value::as_str).unwrap_or_default())))
+            .collect(),
+    )
+}
+
+fn visible_setting(key: &str, value: &Value) -> bool {
+    match key {
+        "enabled" | "verification" => value.is_boolean(),
+        "port" | "timeout" => {
+            value.as_u64().is_some() || value.as_str().is_some_and(|number| number.parse::<u64>().is_ok())
+        }
+        "hosts" => value.as_array().is_some_and(|hosts| hosts.iter().all(Value::is_string)),
+        _ => value.is_string(),
+    }
+}

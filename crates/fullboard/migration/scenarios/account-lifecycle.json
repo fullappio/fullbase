@@ -1,0 +1,549 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "lifecycle_block_denies_guest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Status/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/status",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_delete_denies_guest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_account_delete_denies_project_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_account_delete_isolated_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-b",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1yZW1vdmVkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtcmVtb3ZlZC0wIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_targeted_delete_read_only",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-impersonate-user-id": "lifecycle-removed",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1pbXBlcnNvbmF0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtcGFyaXR5LWxpZmVjeWNsZS1hLWxpZmVjeWNsZS1pbXBlcnNvbmF0b3ItMCJ9"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_impersonation_read_only"
+      }
+    },
+    {
+      "id": "lifecycle_targeted_block_read_only",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Status/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/status",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-impersonate-user-email": "lifecycle-blocked@example.com",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1pbXBlcnNvbmF0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtcGFyaXR5LWxpZmVjeWNsZS1hLWxpZmVjeWNsZS1pbXBlcnNvbmF0b3ItMCJ9"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_impersonation_read_only"
+      }
+    },
+    {
+      "id": "lifecycle_block_removes_cookies",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Status/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/status",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ibG9ja2VkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtYmxvY2tlZC0wIn0="
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration"
+      ],
+      "expect_header_patterns": [
+        {
+          "header": "set-cookie",
+          "pattern": "a_session_parity-lifecycle-a_legacy=deleted(?:;|$)"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "a_session_parity-lifecycle-a=deleted(?:;|$)"
+        },
+        {
+          "header": "x-fallback-cookies",
+          "pattern": "^\\[\\]$"
+        }
+      ],
+      "json_body": {
+        "status": true
+      },
+      "expect_json": {
+        "/$id": "lifecycle-blocked",
+        "/status": false
+      }
+    },
+    {
+      "id": "lifecycle_block_denies_existing_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ibG9ja2VkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtYmxvY2tlZC0xIn0="
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "lifecycle_block_denies_new_password_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 403,
+      "json_body": {
+        "email": "lifecycle-blocked@example.com",
+        "password": "SyntheticLifecyclePass#67"
+      },
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "lifecycle_block_removes_presence",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/presence-lifecycle-blocked",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "presence_not_found"
+      }
+    },
+    {
+      "id": "lifecycle_preserves_other_tenant_presence",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/presence-lifecycle-blocked",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-b",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "presence-lifecycle-blocked",
+        "/userId": "lifecycle-blocked"
+      }
+    },
+    {
+      "id": "lifecycle_server_reactivates_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Status/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/lifecycle-blocked/status",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration"
+      ],
+      "json_body": {
+        "status": true
+      },
+      "expect_json": {
+        "/$id": "lifecycle-blocked",
+        "/status": true
+      }
+    },
+    {
+      "id": "lifecycle_reactivation_restores_existing_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ibG9ja2VkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtYmxvY2tlZC0xIn0="
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration"
+      ],
+      "expect_json": {
+        "/$id": "lifecycle-blocked",
+        "/status": true
+      }
+    },
+    {
+      "id": "lifecycle_reactivation_preserves_email_token",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "json_body": {
+        "userId": "lifecycle-blocked",
+        "secret": "230681"
+      },
+      "expect_json": {
+        "/userId": "lifecycle-blocked",
+        "/provider": "token",
+        "/factors": [
+          "email"
+        ]
+      }
+    },
+    {
+      "id": "lifecycle_create_session_bound_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1yZW1vdmVkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtcmVtb3ZlZC0wIn0="
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/jwt"
+      ],
+      "capture_json": {
+        "lifecycle_jwt": "/jwt"
+      },
+      "json_body": {
+        "duration": 180
+      }
+    },
+    {
+      "id": "lifecycle_self_delete_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1yZW1vdmVkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtcmVtb3ZlZC0wIn0="
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "lifecycle_deleted_session_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1yZW1vdmVkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtcmVtb3ZlZC0xIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_deleted_jwt_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-jwt": "lifecycle_jwt"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_deleted_account_rejects_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "email": "lifecycle-removed@example.com",
+        "password": "SyntheticLifecyclePass#67"
+      },
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      }
+    },
+    {
+      "id": "lifecycle_deleted_presence_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/presence-lifecycle-removed",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "presence_not_found"
+      }
+    },
+    {
+      "id": "lifecycle_deleted_membership_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/teams/lifecycle-team/memberships/lifecycle-membership",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 404,
+      "await_status_ms": 10000,
+      "expect_json": {
+        "/type": "membership_not_found"
+      }
+    },
+    {
+      "id": "lifecycle_deletion_keeps_team",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/teams/lifecycle-team",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-key": "standard_synthetic_lifecycle_operator"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/$id": "lifecycle-team"
+      }
+    },
+    {
+      "id": "lifecycle_deletion_keeps_same_id_other_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-b",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1yZW1vdmVkIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYi1saWZlY3ljbGUtcmVtb3ZlZC0wIn0="
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration"
+      ],
+      "expect_json": {
+        "/$id": "lifecycle-removed",
+        "/status": true
+      }
+    },
+    {
+      "id": "lifecycle_id_reusable_after_removal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Create.php:53:POST",
+      "method": "POST",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ],
+      "json_body": {
+        "userId": "lifecycle-removed",
+        "email": "lifecycle-removed@example.com",
+        "password": "SyntheticRecreatedPass#39",
+        "name": "New Local Account"
+      },
+      "expect_json": {
+        "/$id": "lifecycle-removed",
+        "/emailVerification": false
+      }
+    },
+    {
+      "id": "lifecycle_recreated_id_rejects_old_token",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "lifecycle-removed",
+        "secret": "26d73c0fae90b46b"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "lifecycle_recreated_id_rejects_old_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-jwt": "lifecycle_jwt"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "lifecycle_graphql_accountUpdateStatus",
+      "contract_id": "graphql:mutation:accountUpdateStatus",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ncWwtYmxvY2siLCJzZWNyZXQiOiJzeW50aGV0aWMtcGFyaXR5LWxpZmVjeWNsZS1hLWxpZmVjeWNsZS1ncWwtYmxvY2stMCJ9"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { accountUpdateStatus { status } }"
+      },
+      "expect_json": {
+        "/data/accountUpdateStatus/status": false
+      },
+      "expect_header_patterns": [
+        {
+          "header": "set-cookie",
+          "pattern": "a_session_parity-lifecycle-a_legacy=deleted(?:;|$)"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "a_session_parity-lifecycle-a=deleted(?:;|$)"
+        },
+        {
+          "header": "x-fallback-cookies",
+          "pattern": "^\\[\\]$"
+        }
+      ]
+    },
+    {
+      "id": "lifecycle_graphql_accountDelete",
+      "contract_id": "graphql:mutation:accountDelete",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ncWwtZGVsZXRlIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtZ3FsLWRlbGV0ZS0wIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { accountDelete { status } }"
+      },
+      "expect_json": {
+        "/data/accountDelete/status": "OK"
+      },
+      "expect_header_patterns": []
+    },
+    {
+      "id": "lifecycle_graphql_blocked_session_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ncWwtYmxvY2siLCJzZWNyZXQiOiJzeW50aGV0aWMtcGFyaXR5LWxpZmVjeWNsZS1hLWxpZmVjeWNsZS1ncWwtYmxvY2stMCJ9"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "lifecycle_graphql_deleted_session_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-lifecycle-a",
+        "x-appwrite-session": "eyJpZCI6ImxpZmVjeWNsZS1ncWwtZGVsZXRlIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1saWZlY3ljbGUtYS1saWZlY3ljbGUtZ3FsLWRlbGV0ZS0wIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    }
+  ]
+}

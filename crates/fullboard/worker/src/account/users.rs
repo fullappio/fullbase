@@ -1,0 +1,206 @@
+mod create;
+mod security;
+mod token;
+mod update;
+pub(crate) use create::valid_phone;
+
+use serde_json::{Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use super::{invalid_parameter, sessions::private_json};
+use crate::{
+    access::{self, Access, Scope},
+    catalog_page::{self, Page},
+    collections::decode_id,
+    database_queries::Catalog,
+    http,
+};
+
+const KEY_ACTIVE: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
+    WHERE k.project_id = ?1 AND k.secret_digest = ?2 AND s.value = ?3
+      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER)))";
+
+const USER_MODEL: &str = "json_set(account_profile, '$.password', coalesce(password_hash, ''),
+    '$.hash', password_algorithm, '$.hashOptions', json(password_options))";
+const REDACTED_MODEL: &str = "json_set(account_profile, '$.password', '', '$.hash', '', '$.hashOptions', json('[]'))";
+
+pub(crate) enum Route<'a> {
+    Create(create::Format),
+    List,
+    Get(&'a str),
+    Preferences(&'a str),
+    Delete(&'a str),
+    CreateToken(&'a str),
+    Update(&'a str, update::Property),
+    Security(&'a str, security::Property),
+}
+
+struct Grant {
+    project: String,
+    key: String,
+    scope: &'static str,
+    now: String,
+    show_credentials: bool,
+}
+
+impl Grant {
+    fn args(&self) -> [&str; 4] {
+        [&self.project, &self.key, self.scope, &self.now]
+    }
+
+    fn bindings(&self) -> [D1Type<'_>; 4] {
+        self.args().map(D1Type::Text)
+    }
+
+    fn read_model(&self) -> &'static str {
+        if self.show_credentials { USER_MODEL } else { REDACTED_MODEL }
+    }
+}
+
+impl<'a> Route<'a> {
+    pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        if path == "/v1/users" {
+            return match method {
+                Method::Get => Some(Self::List),
+                Method::Post => Some(Self::Create(create::Format::Plain)),
+                _ => None,
+            };
+        }
+        let tail = path.strip_prefix("/v1/users/")?;
+        if let Some((id, property)) = tail.split_once('/') {
+            if id.is_empty() {
+                return None;
+            }
+            if *method == Method::Get && property == "prefs" {
+                return Some(Self::Preferences(id));
+            }
+            if *method == Method::Post && property == "tokens" {
+                return Some(Self::CreateToken(id));
+            }
+            return update::Property::lookup(method, property)
+                .map(|property| Self::Update(id, property))
+                .or_else(|| security::Property::lookup(method, property).map(|property| Self::Security(id, property)));
+        }
+        if tail.is_empty() {
+            return None;
+        }
+        match method {
+            Method::Post => create::Format::lookup(tail).map(Self::Create),
+            Method::Get => Some(Self::Get(tail)),
+            Method::Delete => Some(Self::Delete(tail)),
+            _ => None,
+        }
+    }
+
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let scope = match self {
+            Self::Get(_) | Self::List => Scope::UserDiscovery,
+            Self::Preferences(_) => Scope::UsersRead,
+            _ => Scope::UsersWrite,
+        };
+        let (project, key) = match access::require(request, env, scope).await? {
+            Access::Granted { project, key_digest, .. } => (project, key_digest.unwrap_or_default()),
+            Access::Denied(denial) => return denial.response(),
+        };
+        let impersonating = request.headers().get("x-appwrite-impersonate-user-id")?.is_some_and(|id| !id.is_empty());
+        let show_credentials = !key.is_empty() && !impersonating;
+        let grant =
+            Grant { project, key, scope: scope.names()[0], now: Date::now().as_millis().to_string(), show_credentials };
+        let db = env.d1("PLATFORM")?;
+        match self {
+            Self::Create(format) => create::respond(request, env, &db, &grant, format).await,
+            Self::List => list(request, &db, &grant).await,
+            Self::Get(raw)
+            | Self::Preferences(raw)
+            | Self::Delete(raw)
+            | Self::CreateToken(raw)
+            | Self::Update(raw, _)
+            | Self::Security(raw, _) => {
+                let Some(id) = decode_id(raw) else {
+                    return invalid_parameter("userId", "Value is not a valid identifier");
+                };
+                match self {
+                    Self::Delete(_) => delete(&db, &grant, &id).await,
+                    Self::CreateToken(_) => token::create(request, env, &db, &grant, &id).await,
+                    Self::Preferences(_) => get(&db, &grant, &id, "prefs").await,
+                    Self::Update(_, property) => property.respond(request, &db, &grant, &id).await,
+                    Self::Security(_, property) => property.respond(request, env, &db, &grant, &id).await,
+                    _ => get(&db, &grant, &id, grant.read_model()).await,
+                }
+            }
+        }
+    }
+}
+
+async fn list(request: &Request, db: &D1Database, grant: &Grant) -> Result<Response> {
+    let model = grant.read_model();
+    let source = format!(
+        "SELECT u.id AS cursor_key, coalesce(u.source_sequence, u.rowid) AS sequence, u.rowid AS user_rowid,
+                u.email AS contact_email, nullif(json_extract(account_profile, '$.phone'), '') AS contact_phone,
+                u.enabled, {model} AS response, 1 AS eligible
+         FROM platform_users u WHERE u.project_id = ?1 AND (?2 = '' OR {KEY_ACTIVE})",
+    );
+    match catalog_page::read(request, db, Catalog::Users, &source, &grant.args(), "User").await? {
+        Page::Rows { total, documents } => private_json(&json!({"total": total, "users": documents}), 200),
+        Page::Rejected(response) => Ok(response),
+    }
+}
+
+async fn get(db: &D1Database, grant: &Grant, id: &str, model: &str) -> Result<Response> {
+    let row = db
+        .prepare(format!(
+            "SELECT {model} AS response FROM platform_users
+         WHERE project_id = ?1 AND id = ?5 AND (?2 = '' OR {KEY_ACTIVE})",
+        ))
+        .bind_refs(grant.bindings().iter().chain([&D1Type::Text(id)]))?
+        .first::<String>(Some("response"))
+        .await?;
+    match row {
+        Some(row) => private_json(&serde_json::from_str(&row)?, 200),
+        None => missing(),
+    }
+}
+
+async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+    let fixed = grant.bindings();
+    let parameter = D1Type::Text(id);
+    let where_clause = format!("project_id = ?1 AND id = ?5 AND {KEY_ACTIVE}");
+    let event = db
+        .prepare(format!(
+        "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+         SELECT ?1, '', 'users.' || ?5 || '.delete', 'user.delete', 'user/' || ?5,
+                account_profile, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         FROM platform_users WHERE {where_clause}",
+    ))
+        .bind_refs(fixed.iter().chain([&parameter]))?;
+    let remove = db
+        .prepare(format!("DELETE FROM platform_users WHERE {where_clause} RETURNING id"))
+        .bind_refs(fixed.iter().chain([&parameter]))?;
+    let results = db.batch(vec![event, remove]).await?;
+    let [_, removed] = results.as_slice() else {
+        return Err(worker::Error::RustError("unexpected Users deletion result count".into()));
+    };
+    if removed.results::<Value>()?.is_empty() {
+        return missing();
+    }
+    Ok(Response::empty()?.with_status(204))
+}
+
+fn missing() -> Result<Response> {
+    http::error(404, "user_not_found", "User with the requested ID could not be found.")
+}
+
+fn duplicate() -> Result<Response> {
+    http::error(409, "user_already_exists", "A user with the same id, email, or phone already exists in this project.")
+}
+
+pub(super) fn personal_password_error() -> Result<Response> {
+    http::error(
+        400,
+        "user_password_personal_data",
+        "The password you are trying to use contains references to your name, email, phone or userID. For your security, please choose a different password and try again.",
+    )
+}

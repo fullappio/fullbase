@@ -10,7 +10,12 @@
 #                           packages/<name>, so PHP runs the Rust implementation.
 [workspace]
 resolver = "3"
-members = ["crates/utopia/*", "crates/support/*", "crates/extension"]
+members = [
+    "crates/utopia/*",
+    "crates/support/*",
+    "crates/extension",
+    "crates/fullboard/*",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -98,3 +103,8 @@ strip = "symbols"
 # seconds unoptimised; tests use the dev profile.
 [profile.dev.package.utopia-image]
 opt-level = 2
+
+# wasm-bindgen needs the target features emitted by rustc before Wasm optimization.
+[profile.worker]
+inherits = "release"
+strip = "none"

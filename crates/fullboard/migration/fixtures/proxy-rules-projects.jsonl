@@ -1,0 +1,3 @@
+{"$id":"parity-proxy-a","name":"parity-proxy-a","$sequence":"271","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","keys":[{"secret":"standard_synthetic_proxy_a_reader","scopes":["rules.read"]},{"secret":"standard_synthetic_proxy_a_writer","scopes":["rules.read","rules.write"]}]}
+{"$id":"parity-proxy-b","name":"parity-proxy-b","$sequence":"272","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","keys":[{"secret":"standard_synthetic_proxy_b_writer","scopes":["rules.read","rules.write"]}]}
+{"$id":"parity-proxy-orphan","name":"parity-proxy-orphan","$sequence":"273","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00"}

@@ -1,0 +1,61 @@
+name = "fullboard"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-11-19"
+workers_dev = false
+preview_urls = false
+
+[build]
+command = "RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true worker-build --profile worker --out-dir build -- --locked"
+
+[vars]
+APP_LOCALE = "en"
+APP_STORAGE_ANTIVIRUS = "disabled"
+APP_STORAGE_SIGNATURE = "local"
+
+[[d1_databases]]
+binding = "PLATFORM"
+database_name = "fullboard-platform-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "fullboard-files-local"
+
+[[r2_buckets]]
+binding = "FUNCTIONS"
+bucket_name = "fullboard-functions-local"
+
+[[r2_buckets]]
+binding = "SITES"
+bucket_name = "fullboard-sites-local"
+
+[[r2_buckets]]
+binding = "BUILDS"
+bucket_name = "fullboard-builds-local"
+
+[[worker_loaders]]
+binding = "COMPUTE_LOADER"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[send_email]]
+name = "AUTH_EMAIL"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "fullboard-events-local"
+
+[[queues.consumers]]
+queue = "fullboard-events-local"
+max_batch_size = 20
+max_batch_timeout = 5
+
+[[durable_objects.bindings]]
+name = "REALTIME"
+class_name = "Realtime"
+
+[[migrations]]
+tag = "realtime-v1"
+new_sqlite_classes = ["Realtime"]

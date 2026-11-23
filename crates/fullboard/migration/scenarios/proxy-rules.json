@@ -1,0 +1,502 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "proxy_imported_certificate_and_dns",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/imported-api-a",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/domain": "api.seed-proxy.example.com",
+        "/type": "api",
+        "/status": "verified",
+        "/logs": "historical certificate message",
+        "/certificateStatus": "issued",
+        "/records/0/$id": "imported-dns-a",
+        "/records/0/status": "verified"
+      }
+    },
+    {
+      "id": "proxy_created_status_from_import",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/imported-pending-a",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "unverified",
+        "/certificateStatus": "",
+        "/records": []
+      }
+    },
+    {
+      "id": "proxy_foreign_id_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/imported-api-a",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_imported_deployment_branch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22deploymentVcsProviderBranch%22%2C%22values%22%3A%5B%22release-candidate%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/rules/0/$id": "imported-deployment-a",
+        "/rules/0/deploymentId": "old-build"
+      }
+    },
+    {
+      "id": "proxy_page_omits_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules?total=false&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B1%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/rules/0/$id": "imported-api-a"
+      }
+    },
+    {
+      "id": "proxy_list_fulltext",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules?search=imported-deployment-a",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/rules/0/$id": "imported-deployment-a"
+      }
+    },
+    {
+      "id": "proxy_foreign_cursor_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B%22imported-api-b%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "general_cursor_not_found"
+      }
+    },
+    {
+      "id": "proxy_imported_verified_origin",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "origin": "https://api.seed-proxy.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-origin": "https://api.seed-proxy.example.com"
+      }
+    },
+    {
+      "id": "proxy_foreign_origin_not_reflected",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "origin": "https://api.seed-proxy.example.com"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      },
+      "expect_headers": {
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "proxy_redirect_preserves_destination_and_status",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-redirect",
+      "method": "GET",
+      "path": "/initial/path?original=1",
+      "headers": {
+        "host": "redirect.seed-proxy.example.com"
+      },
+      "expected_status": 308,
+      "expect_headers": {
+        "location": "https://new.example.com/welcome?keep=1"
+      }
+    },
+    {
+      "id": "proxy_redirect_does_not_use_forwarded_host",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-redirect",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-forwarded-host": "redirect.seed-proxy.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "location": null
+      }
+    },
+    {
+      "id": "proxy_create_requires_write_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/api",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "domain": "new.proxy-sites.example.com"
+      }
+    },
+    {
+      "id": "proxy_create_disallows_reserved_site_prefix",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/api",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "domain": "branch-test.proxy-sites.example.com"
+      }
+    },
+    {
+      "id": "proxy_create_owned_api_domain",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/api",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/domain": "new.proxy-sites.example.com",
+        "/status": "verified",
+        "/type": "api",
+        "/trigger": "manual"
+      },
+      "json_body": {
+        "domain": "New.Proxy-Sites.Example.Com"
+      },
+      "capture_json": {
+        "rule_id": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_duplicate_domain_is_global",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/proxy/rules/api",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "rule_already_exists"
+      },
+      "json_body": {
+        "domain": "new.proxy-sites.example.com"
+      }
+    },
+    {
+      "id": "proxy_get_new_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/{{rule_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/domain": "new.proxy-sites.example.com",
+        "/status": "verified"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_verify_owned_domain",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Status/Update.php:41:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{rule_id}}/status",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "verified"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_verify_owned_domain_legacy",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Status/Update.php:42:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{rule_id}}/verification",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "verified"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "proxy_verify_foreign_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Status/Update.php:41:PATCH",
+      "method": "PATCH",
+      "path": "/v1/proxy/rules/{{rule_id}}/status",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_new_origin_reflected",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "origin": "https://new.proxy-sites.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-origin": "https://new.proxy-sites.example.com"
+      }
+    },
+    {
+      "id": "proxy_foreign_delete_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{rule_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_proxy_b_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_delete_rule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/proxy/rules/{{rule_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "proxy_removed_rule_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/{{rule_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "rule_not_found"
+      }
+    },
+    {
+      "id": "proxy_removed_origin_not_reflected",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "origin": "https://new.proxy-sites.example.com"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      },
+      "expect_headers": {
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "proxy_graphql_get_dns_record",
+      "contract_id": "graphql:query:proxyGetRule",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ proxyGetRule(ruleId:\"imported-api-a\") { _id domain certificateStatus records { name current status } } }"
+      },
+      "expect_json": {
+        "/data/proxyGetRule/_id": "imported-api-a",
+        "/data/proxyGetRule/records/0/name": "api.seed-proxy.example.com",
+        "/data/proxyGetRule/records/0/current/0": "target.example.com"
+      }
+    },
+    {
+      "id": "proxy_graphql_search",
+      "contract_id": "graphql:query:proxyListRules",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_reader"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ proxyListRules(search:\"imported-deployment-a\",total:false) { total rules { _id deploymentId } } }"
+      },
+      "expect_json": {
+        "/data/proxyListRules/total": 0,
+        "/data/proxyListRules/rules/0/_id": "imported-deployment-a"
+      }
+    },
+    {
+      "id": "proxy_graphql_create_owned_domain",
+      "contract_id": "graphql:mutation:proxyCreateAPIRule",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { proxyCreateAPIRule(domain:\"graphql.proxy-sites.example.com\") { _id domain status } }"
+      },
+      "expect_json": {
+        "/data/proxyCreateAPIRule/domain": "graphql.proxy-sites.example.com",
+        "/data/proxyCreateAPIRule/status": "verified"
+      },
+      "capture_json": {
+        "graphql_proxy_id": "/data/proxyCreateAPIRule/_id"
+      },
+      "normalize_json_pointers": [
+        "/data/proxyCreateAPIRule/_id"
+      ]
+    },
+    {
+      "id": "proxy_graphql_verify_owned_domain",
+      "contract_id": "graphql:mutation:proxyUpdateRuleStatus",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Verify($id:String!) { proxyUpdateRuleStatus(ruleId:$id) { status domain } }",
+        "variables": {
+          "id": ""
+        }
+      },
+      "body_from_capture": {
+        "/variables/id": "graphql_proxy_id"
+      },
+      "expect_json": {
+        "/data/proxyUpdateRuleStatus/status": "verified",
+        "/data/proxyUpdateRuleStatus/domain": "graphql.proxy-sites.example.com"
+      }
+    },
+    {
+      "id": "proxy_graphql_delete",
+      "contract_id": "graphql:mutation:proxyDeleteRule",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Remove($id:String!) { proxyDeleteRule(ruleId:$id) { status } }",
+        "variables": {
+          "id": ""
+        }
+      },
+      "expect_json": {
+        "/data/proxyDeleteRule/status": "OK"
+      },
+      "body_from_capture": {
+        "/variables/id": "graphql_proxy_id"
+      }
+    }
+  ]
+}

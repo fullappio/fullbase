@@ -1,0 +1,153 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "site_logs_direct_log_for_stalled_request",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs/parity-site-stalled",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      },
+      "expect_json": {
+        "/resourceId": "static-shared",
+        "/status": "failed",
+        "/logs": "synthetic historical output"
+      }
+    },
+    {
+      "id": "site_logs_failed_filters_include_the_stalled_request",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/XList.php:40:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22status%22%2C%22values%22%3A%5B%22failed%22%5D%7D&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/status": "failed",
+        "/executions/0/$id": "parity-site-stalled"
+      }
+    },
+    {
+      "id": "site_logs_explicit_processing_filter_preserves_status",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/XList.php:40:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22status%22%2C%22values%22%3A%5B%22processing%22%5D%7D&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions/0/status": "processing",
+        "/executions/0/$id": "parity-site-stalled"
+      }
+    },
+    {
+      "id": "site_logs_serves_file_and_returns_request_log_id",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/assets/block.bin?trace=local",
+      "expected_status": 200,
+      "headers": {
+        "host": "static-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_body_sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+      "capture_header_json": {
+        "site_generated_log": {
+          "header": "x-appwrite-log-id"
+        }
+      }
+    },
+    {
+      "id": "site_logs_retrieves_generated_log",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs/{{site_generated_log}}",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      },
+      "await_status_ms": 10000,
+      "expect_json": {
+        "/requestPath": "/assets/block.bin?trace=local",
+        "/requestMethod": "GET",
+        "/resourceType": "sites",
+        "/resourceId": "static-shared",
+        "/deploymentId": "static-ready",
+        "/responseStatusCode": 200,
+        "/status": "completed",
+        "/responseBody": ""
+      },
+      "expect_json_from_capture": {
+        "/$id": "site_generated_log"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/duration",
+        "/requestHeaders",
+        "/responseHeaders"
+      ]
+    },
+    {
+      "id": "site_logs_cannot_read_log_from_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs/{{site_generated_log}}",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_site_logs_b_reader"
+      },
+      "expect_json": {
+        "/type": "log_not_found"
+      }
+    },
+    {
+      "id": "site_logs_read_scope_does_not_delete_log",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/static-shared/logs/{{site_generated_log}}",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      }
+    },
+    {
+      "id": "site_logs_delete_generated_log",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/static-shared/logs/{{site_generated_log}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_writer"
+      }
+    },
+    {
+      "id": "site_logs_deleted_log_is_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Logs/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/sites/static-shared/logs/{{site_generated_log}}",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_site_logs_a_reader"
+      },
+      "expect_json": {
+        "/type": "log_not_found"
+      }
+    }
+  ]
+}

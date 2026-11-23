@@ -11,12 +11,21 @@ publish.workspace = true
 [dependencies]
 # AES-256 for Firebase's modified scrypt (openssl_encrypt aes-256-ctr in PHP).
 aes.workspace = true
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+base64 = "0.23"
+data-encoding = "2"
 # random_bytes() and password_hash()'s salts.
 getrandom.workspace = true
+hmac = "0.13"
 md-5.workspace = true
-php-std.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha1 = "0.11"
 sha2.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+php-std.workspace = true
 
 [package.metadata.utopia]
 category = "security"

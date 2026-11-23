@@ -1,0 +1,166 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "identity_realtime_unlink_is_owner_scoped",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "owner",
+          "path": "/v1/realtime?project=parity-identities-a"
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "owner",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "identity-owner"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "owner",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "own-identities",
+                "channels": [
+                  "account"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true
+          }
+        },
+        {
+          "op": "open",
+          "socket": "neighbor",
+          "path": "/v1/realtime?project=parity-identities-a"
+        },
+        {
+          "op": "read",
+          "socket": "neighbor",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "neighbor",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6ImlkZW50aXR5LW90aGVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3RoZXIifQ=="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "neighbor",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "identity-other"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "neighbor",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "own-identities",
+                "channels": [
+                  "account"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "neighbor",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true
+          }
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/account/identities/identity-first",
+          "headers": {
+            "x-appwrite-project": "parity-identities-a",
+            "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+          },
+          "status": 204
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "event",
+            "/data/subscriptions": [
+              "own-identities"
+            ],
+            "/data/payload/$id": "identity-first",
+            "/data/payload/userId": "identity-owner",
+            "/data/payload/provider": "github"
+          },
+          "normalize": [
+            "/data/timestamp"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "neighbor",
+          "timeout_ms": 1000
+        }
+      ]
+    }
+  ]
+}

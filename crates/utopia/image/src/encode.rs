@@ -1,5 +1,6 @@
 //! Writing frames in an output format.
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::io::Write;
 
 use image::RgbaImage;
@@ -12,6 +13,7 @@ fn failed(e: impl std::fmt::Display) -> Error {
 }
 
 /// Whether the format keeps every frame in one file (ImageMagick's adjoin).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub(crate) fn adjoins(format: Format) -> bool {
     matches!(format, Format::Gif | Format::Webp)
 }
@@ -341,6 +343,7 @@ fn heic(frame: &Frame, quality: Option<i64>) -> Result<Vec<u8>> {
 }
 
 /// Writes `data` to `path`.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub(crate) fn write(path: &std::path::Path, data: &[u8]) -> Result<()> {
     let mut file = std::fs::File::create(path).map_err(|e| Error::write(format_args!("{}: {e}", path.display())))?;
     file.write_all(data).map_err(Error::write)

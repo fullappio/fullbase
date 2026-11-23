@@ -1,0 +1,922 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "controls_guest_cannot_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "controls_read_scope_cannot_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/services/account",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "controls_unknown_method",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/unknown",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "controls_unknown_service",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/services/unknown",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "controls_unknown_protocol",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/unknown",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "enabled": false
+      }
+    },
+    {
+      "id": "controls_enabled_type_checked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/rest",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "enabled": []
+      }
+    },
+    {
+      "id": "controls_ldap_requires_configuration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/ldap",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "project_ldap_config_invalid"
+      },
+      "json_body": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "controls_auth_disable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authMethods/3/enabled": false
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_auth_flag_enforced",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Anonymous/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      },
+      "json_body": {}
+    },
+    {
+      "id": "controls_legacy_auth_status",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-controls-a/auth/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "1.9.1"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authAnonymous": true,
+        "/authEmailPassword": true,
+        "/smtpReplyTo": ""
+      },
+      "json_body": {
+        "status": true,
+        "method": "email-password"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt"
+      ]
+    },
+    {
+      "id": "controls_passkey_enable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authMethods/7/enabled": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_sdk_24_supports_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "2.4.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authMethods/7/$id": "passkey",
+        "/authMethods/7/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_sdk_23_keeps_old_method_enum",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "2.3.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authMethods/6/$id": "phone"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_passkey_reset",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/auth-methods/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/authMethods/7/enabled": false
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_service_disable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/services/locale",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/services/4/enabled": false
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_service_flag_enforced",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Locale/Http/Locale/Countries/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_service_disabled"
+      }
+    },
+    {
+      "id": "controls_trusted_service_bypass",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Locale/Http/Locale/Countries/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {}
+    },
+    {
+      "id": "controls_independent_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-b",
+        "x-appwrite-key": "standard_synthetic_parity_controls_b_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-controls-b",
+        "/services/4/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_service_status_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/services/locale/status",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "1.9.4"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/serviceStatusForLocale": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt"
+      ]
+    },
+    {
+      "id": "controls_old_service_syntax",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-controls-a/service",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "1.9.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/serviceStatusForAccount": false,
+        "/serviceStatusForLocale": true
+      },
+      "json_body": {
+        "service": "account",
+        "status": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt"
+      ]
+    },
+    {
+      "id": "controls_account_service_enforced",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Anonymous/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_service_disabled"
+      },
+      "json_body": {}
+    },
+    {
+      "id": "controls_account_restore",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/services/account",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/services/0/enabled": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_disable_rest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/rest",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/0/enabled": false
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_rest_flag_enforced",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Locale/Http/Locale/Countries/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_api_disabled"
+      }
+    },
+    {
+      "id": "controls_trusted_rest_bypass",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/0/enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_restore_rest",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/rest/status",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "1.9.4"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocolStatusForRest": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt"
+      ]
+    },
+    {
+      "id": "controls_disable_graphql",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/1/enabled": false
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_graphql_flag_enforced",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_api_disabled"
+      },
+      "json_body": {
+        "query": "{ __typename }"
+      }
+    },
+    {
+      "id": "controls_restore_graphql",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/1/enabled": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_legacy_realtime_spelling",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-controls-a/api",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write",
+        "x-appwrite-response-format": "1.9.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-controls-a",
+        "/serviceStatusForAccount": true
+      },
+      "json_body": {
+        "api": "realtime",
+        "status": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt",
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt",
+        "/keys/1/$updatedAt",
+        "/keys/1/accessedAt"
+      ]
+    },
+    {
+      "id": "controls_legacy_realtime_spelling_saved",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/2/$id": "websocket",
+        "/protocols/2/enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_restore_subscription_protocol",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/protocols/websocket",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/protocols/2/enabled": true
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_prefs_default_object",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "": {}
+      }
+    },
+    {
+      "id": "controls_prefs_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid",
+        "/message": "Param \"prefs\" is not optional."
+      },
+      "json_body": {}
+    },
+    {
+      "id": "controls_prefs_reject_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid",
+        "/message": "Invalid `prefs` param: Value must be a valid object."
+      },
+      "json_body": {
+        "prefs": [
+          "list"
+        ]
+      }
+    },
+    {
+      "id": "controls_read_key_cannot_replace_prefs",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "prefs": {
+          "overwrite": true
+        }
+      }
+    },
+    {
+      "id": "controls_prefs_nested",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/format/theme": "dark",
+        "/locale": "fr",
+        "/empty": {}
+      },
+      "json_body": {
+        "prefs": {
+          "format": {
+            "theme": "dark"
+          },
+          "locale": "fr",
+          "empty": {}
+        }
+      }
+    },
+    {
+      "id": "controls_prefs_in_project_model",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/prefs/format/theme": "dark",
+        "/prefs/locale": "fr"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_prefs_replace_all",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "": {
+          "format": {
+            "theme": "light"
+          }
+        }
+      },
+      "json_body": {
+        "prefs": {
+          "format": {
+            "theme": "light"
+          }
+        }
+      }
+    },
+    {
+      "id": "controls_prefs_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-b",
+        "x-appwrite-key": "standard_synthetic_parity_controls_b_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "": {}
+      }
+    },
+    {
+      "id": "controls_prefs_clear",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "": {}
+      },
+      "json_body": {
+        "prefs": []
+      }
+    },
+    {
+      "id": "controls_prefs_remain_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "": {}
+      }
+    },
+    {
+      "id": "controls_labels_reject_invalid_characters",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Labels/Update.php:30:PUT",
+      "method": "PUT",
+      "path": "/v1/project/labels",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "labels": [
+          "edge-test"
+        ]
+      }
+    },
+    {
+      "id": "controls_labels_ordered_unique",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Labels/Update.php:30:PUT",
+      "method": "PUT",
+      "path": "/v1/project/labels",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/labels": [
+          "Release",
+          "baseline",
+          "release"
+        ]
+      },
+      "json_body": {
+        "labels": [
+          "Release",
+          "baseline",
+          "Release",
+          "release"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_labels_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-controls-b",
+        "x-appwrite-key": "standard_synthetic_parity_controls_b_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/labels": []
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_labels_legacy_replace",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Labels/Update.php:31:PUT",
+      "method": "PUT",
+      "path": "/v1/projects/parity-controls-a/labels",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/labels": [
+          "Beta"
+        ]
+      },
+      "json_body": {
+        "labels": [
+          "Beta"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "controls_labels_clear",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Labels/Update.php:30:PUT",
+      "method": "PUT",
+      "path": "/v1/project/labels",
+      "headers": {
+        "x-appwrite-project": "parity-controls-a",
+        "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/labels": []
+      },
+      "json_body": {
+        "labels": []
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    }
+  ]
+}

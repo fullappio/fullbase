@@ -9,10 +9,8 @@
 //! live in the library's read-only pages, shared by every process.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
-
-use php_std::value;
-use serde_json::Value;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use {php_std::value, serde_json::Value, std::sync::OnceLock};
 
 mod table {
     include!("table.rs");
@@ -33,6 +31,7 @@ pub struct DomainList {
     entries: usize,
     /// The entries that are numeric strings, which a numeric needle can equal
     /// without being byte-identical; found on the first numeric needle.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     numeric: OnceLock<Vec<String>>,
 }
 
@@ -49,6 +48,7 @@ impl DomainList {
             source: Cow::Borrowed(source.as_bytes()),
             table: Cow::Borrowed(table),
             entries,
+            #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
             numeric: OnceLock::new(),
         }
     }
@@ -56,7 +56,13 @@ impl DomainList {
     /// A list from text, one domain per line, with its table built now.
     fn from_source(source: Vec<u8>) -> Self {
         let (table, entries) = table::build(&source);
-        Self { source: Cow::Owned(source), table: Cow::Owned(table), entries, numeric: OnceLock::new() }
+        Self {
+            source: Cow::Owned(source),
+            table: Cow::Owned(table),
+            entries,
+            #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+            numeric: OnceLock::new(),
+        }
     }
 
     /// Whether `domain` is on the list.
@@ -66,6 +72,11 @@ impl DomainList {
         if table::contains(&self.source, &self.table, domain) {
             return true;
         }
+        self.contains_numeric(domain)
+    }
+
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    fn contains_numeric(&self, domain: &[u8]) -> bool {
         if value::numeric_bytes_ex(domain).is_none() {
             return false;
         }
@@ -83,6 +94,11 @@ impl DomainList {
         // A numeric string is ASCII.
         let needle = Value::String(String::from_utf8_lossy(domain).into_owned());
         numeric.iter().any(|entry| value::loose_eq(&needle, &Value::String(entry.clone())))
+    }
+
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    fn contains_numeric(&self, _: &[u8]) -> bool {
+        false
     }
 
     /// The number of entries.

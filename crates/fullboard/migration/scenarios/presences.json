@@ -1,0 +1,136 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "presences_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Upsert.php:43:PUT",
+      "method": "PUT",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "userId": "parity-presence-user",
+        "status": "online",
+        "metadata": {
+          "device": {},
+          "list": []
+        }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "presences_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Update.php:42:PATCH",
+      "method": "PATCH",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "status": "away"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "presences_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "presences_serialized_user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-b",
+        "x-appwrite-key": "standard_synthetic_parity-presence-b"
+      },
+      "expected_status": 404
+    },
+    {
+      "id": "presences_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/XList.php:40:GET",
+      "method": "GET",
+      "path": "/v1/presences?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22status%22%2C%22values%22%3A%5B%22away%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/presences/0/$createdAt",
+        "/presences/0/$updatedAt",
+        "/presences/0/expiresAt"
+      ]
+    },
+    {
+      "id": "presences_duplicate_user_preserves_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Upsert.php:43:PUT",
+      "method": "PUT",
+      "path": "/v1/presences/parity-other-presence-id",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "userId": "parity-presence-user",
+        "status": "online",
+        "metadata": {
+          "device": {}
+        }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "presences_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "presences_absent_after_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Presences/HTTP/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/presences/parity-rest-presence",
+      "headers": {
+        "x-appwrite-project": "parity-presence-a",
+        "x-appwrite-key": "standard_synthetic_parity-presence-a"
+      },
+      "expected_status": 404
+    }
+  ]
+}

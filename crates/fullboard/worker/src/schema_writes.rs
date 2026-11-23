@@ -1,0 +1,593 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result,
+    d1::{D1Database, D1PreparedStatement, D1Type},
+    js_sys::Date as JsDate,
+};
+
+use crate::{
+    access::{self, Access, Denial, Scope},
+    catalog_writes::{Input, schema},
+    collections::{collection_missing, database_missing, decode_id, invalid_id},
+    databases::valid_id,
+    events, http, identifiers,
+};
+
+mod jobs;
+
+pub async fn apply(db: &D1Database, id: &str) -> Result<bool> {
+    jobs::apply(db, id).await
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Operation {
+    Create,
+    Update,
+    Delete,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Kind {
+    Attribute,
+    Index,
+}
+
+impl Kind {
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Attribute => "attribute",
+            Self::Index => "index",
+        }
+    }
+}
+
+pub struct Route<'a> {
+    tables: bool,
+    database: &'a str,
+    collection: &'a str,
+    kind: Kind,
+    operation: Operation,
+    attribute_type: Option<&'static str>,
+    key: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    revision: Option<String>,
+    definition: Option<String>,
+    validation: Option<String>,
+    attributes: String,
+    indexed: u8,
+    count: u32,
+    active_job: u8,
+}
+
+#[derive(Deserialize)]
+struct Column {
+    key: String,
+    array: u8,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    payload: String,
+}
+
+const ADDRESS: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3";
+const ENTRY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?5";
+const KEY_VALID: &str = "SELECT 1 FROM platform_project_keys k
+    JOIN json_each(k.scopes) held JOIN json_each(?7) allowed ON allowed.value = held.value
+    WHERE k.project_id = ?1 AND k.secret_digest = ?6
+      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?8 AS INTEGER))";
+const CURRENT: &str = "SELECT 1 FROM platform_collection_catalog
+    WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
+      AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = ?9";
+
+impl<'a> Route<'a> {
+    pub fn lookup(path: &'a str, method: Method) -> Option<Self> {
+        let mut parts = path.strip_prefix("/v1/")?.split('/');
+        let (tables, parent, attributes) = match parts.next()? {
+            "databases" => (false, "collections", "attributes"),
+            "tablesdb" => (true, "tables", "columns"),
+            _ => return None,
+        };
+        let database = parts.next().filter(|value| !value.is_empty())?;
+        if parts.next()? != parent {
+            return None;
+        }
+        let collection = parts.next().filter(|value| !value.is_empty())?;
+        let kind = match parts.next()? {
+            "indexes" => Kind::Index,
+            value if value == attributes => Kind::Attribute,
+            _ => return None,
+        };
+        let next = parts.next();
+        let (operation, attribute_type, key) = match (kind, method, next) {
+            (Kind::Index, Method::Post, None) => (Operation::Create, None, None),
+            (Kind::Attribute, Method::Post, Some(kind)) => (Operation::Create, Some(attribute_type(kind)?), None),
+            (Kind::Attribute, Method::Patch, Some(kind)) => {
+                (Operation::Update, Some(attribute_type(kind)?), Some(parts.next()?))
+            }
+            (_, Method::Delete, Some(key)) => (Operation::Delete, None, Some(key)),
+            _ => return None,
+        };
+        if key == Some("") || parts.next().is_some() {
+            return None;
+        }
+        Some(Self { tables, database, collection, kind, operation, attribute_type, key })
+    }
+
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let scope = match (self.tables, self.kind) {
+            (false, _) => Scope::CollectionsWrite,
+            (true, Kind::Attribute) => Scope::ColumnsWrite,
+            (true, Kind::Index) => Scope::IndexesWrite,
+        };
+        let (project, digest) = match access::require(request, env, scope).await? {
+            Access::Granted { project, key_digest: Some(digest), .. } => (project, digest),
+            Access::Granted { .. } => return Denial::Unauthorized.response(),
+            Access::Denied(denial) => return denial.response(),
+        };
+        let Some(database) = decode_id(self.database) else {
+            return invalid_id("databaseId");
+        };
+        let Some(collection) = decode_id(self.collection) else {
+            return invalid_id(if self.tables { "tableId" } else { "collectionId" });
+        };
+        let mut body = if self.operation == Operation::Delete {
+            Map::new()
+        } else {
+            match request.json::<Map<String, Value>>().await {
+                Ok(body) => body,
+                Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
+            }
+        };
+        let key = match self.key {
+            Some(value) => decode_id(value),
+            None => body.get("key").and_then(Value::as_str).filter(|key| valid_id(key)).map(Into::into),
+        };
+        let Some(key) = key.map(|key| key.into_owned()) else {
+            return invalid_id("key");
+        };
+        let db = env.d1("PLATFORM")?;
+        let kind = self.kind.stored();
+        let args = [project.as_str(), &database, &collection, kind, &key];
+        let Some(snapshot) = snapshot(&db, args).await? else {
+            return database_missing(&database);
+        };
+        let Some(revision) = snapshot.revision.as_deref() else {
+            return collection_missing(self.tables, &collection);
+        };
+        let clock = Date::now();
+        let milliseconds = clock.as_millis().to_string();
+        let now = String::from(JsDate::from(clock).to_iso_string());
+        let scopes = serde_json::to_string(scope.names())?;
+        let context = Mutation {
+            db: &db,
+            route: &self,
+            args: [args[0], args[1], args[2], kind, args[4], &digest, &scopes, &milliseconds, revision],
+            now: &now,
+        };
+        match self.operation {
+            Operation::Create => {
+                if snapshot.definition.is_some() {
+                    return self.duplicate(&key);
+                }
+                if snapshot.count >= 100 {
+                    return self.error(400, "limit_exceeded", "The maximum number of schema entries has been reached.");
+                }
+                let definition = if let Some(kind) = self.attribute_type {
+                    if kind == "relationship" {
+                        return Input::unsupported("Creation of relationships has not been ported.").response();
+                    }
+                    if !body.get("required").is_some_and(Value::is_boolean) {
+                        return http::error(
+                            400,
+                            "general_argument_invalid",
+                            "Invalid `required` param: Expected a boolean",
+                        );
+                    }
+                    body.insert("type".to_owned(), Value::from(kind));
+                    schema::attribute(&body, 0, &now)
+                } else {
+                    let columns: Vec<Column> = serde_json::from_str(&snapshot.attributes)?;
+                    let columns =
+                        columns.into_iter().map(|column| (column.key, column.array != 0)).collect::<BTreeMap<_, _>>();
+                    for field in ["orders", "lengths"] {
+                        if body.get(field).and_then(Value::as_array).is_some_and(Vec::is_empty) {
+                            body.remove(field);
+                        }
+                    }
+                    schema::index(&body, &columns, 0, &now, self.tables)
+                };
+                match definition {
+                    Ok(definition) => context.create(definition, env).await,
+                    Err(error) => error.response(),
+                }
+            }
+            Operation::Update | Operation::Delete => {
+                let Some(definition) = snapshot.definition else {
+                    return self.missing(&key);
+                };
+                let current: Map<String, Value> = serde_json::from_str(&definition)?;
+                if current.get("type").and_then(Value::as_str) == Some("relationship") {
+                    return Input::unsupported("Mutations of relationships have not been ported.").response();
+                }
+                if self.operation == Operation::Delete {
+                    if snapshot.indexed != 0 {
+                        return self.dependency(&key);
+                    }
+                    if current.get("status").and_then(Value::as_str) == Some("deleting") && snapshot.active_job != 0 {
+                        return Ok(Response::empty()?.with_status(204));
+                    }
+                    return context.delete(env).await;
+                }
+                if current.get("status").and_then(Value::as_str).is_some_and(|value| value != "available") {
+                    return self.error(400, "not_available", "The requested attribute or column is not yet available.");
+                }
+                let previous = snapshot.validation.as_deref().map(serde_json::from_str).transpose()?.unwrap_or(current);
+                context.update(body, previous, snapshot.indexed != 0).await
+            }
+        }
+    }
+
+    fn model(&self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match (self.tables, self.kind) {
+            (false, Kind::Attribute) => ("collections", "attributes", "attribute", "Attribute"),
+            (true, Kind::Attribute) => ("tables", "columns", "column", "Column"),
+            (false, Kind::Index) => ("collections", "indexes", "index", "Index"),
+            (true, Kind::Index) => ("tables", "indexes", "column_index", "Index"),
+        }
+    }
+
+    fn missing(&self, key: &str) -> Result<Response> {
+        self.error(404, "not_found", &format!("{} with the requested key '{key}' could not be found.", self.model().3))
+    }
+
+    fn duplicate(&self, key: &str) -> Result<Response> {
+        let entity = self.model().3;
+        self.error(
+            409,
+            "already_exists",
+            &format!("{entity} with the requested key '{key}' already exists. Try again with a different key."),
+        )
+    }
+
+    fn dependency(&self, key: &str) -> Result<Response> {
+        let code = if self.tables { "column_index_dependency" } else { "index_dependency" };
+        http::error(
+            409,
+            code,
+            &format!(
+                "{} '{key}' cannot be renamed or deleted. Please remove the associated index first.",
+                self.model().3
+            ),
+        )
+    }
+
+    fn error(&self, status: u16, suffix: &str, message: &str) -> Result<Response> {
+        http::error(status, &format!("{}_{suffix}", self.model().2), message)
+    }
+}
+
+async fn snapshot(db: &D1Database, args: [&str; 5]) -> Result<Option<Snapshot>> {
+    db.prepare(
+        "SELECT (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision, s.definition, s.validation,
+                EXISTS (SELECT 1 FROM platform_schema_jobs j WHERE j.id = s.mutation_token) AS active_job,
+                (SELECT json_group_array(json_object('key', a.key, 'array', coalesce(json_extract(a.definition, '$.array'), 0)))
+                 FROM platform_collection_schema a
+                 WHERE a.project_id = ?1 AND a.database_id = ?2 AND a.collection_id = ?3 AND a.kind = 'attribute'
+                   AND coalesce(json_extract(a.definition, '$.status'), 'available') = 'available') AS attributes,
+                EXISTS (SELECT 1 FROM platform_collection_schema i JOIN json_each(i.definition, '$.attributes') a
+                        WHERE i.project_id = ?1 AND i.database_id = ?2 AND i.collection_id = ?3
+                          AND i.kind = 'index' AND ?4 = 'attribute' AND a.value = ?5) AS indexed,
+                (SELECT count(*) FROM platform_collection_schema n
+                 WHERE n.project_id = ?1 AND n.database_id = ?2 AND n.collection_id = ?3 AND n.kind = ?4) AS count
+         FROM platform_database_catalog d
+         LEFT JOIN platform_collection_catalog c ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
+         LEFT JOIN platform_collection_schema s ON s.project_id = c.project_id AND s.database_id = c.database_id
+           AND s.collection_id = c.id AND s.kind = ?4 AND s.key = ?5
+         WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')",
+    ).bind_refs(args.map(D1Type::Text).iter())?.first::<Snapshot>(None).await
+}
+
+struct Mutation<'a> {
+    db: &'a D1Database,
+    route: &'a Route<'a>,
+    args: [&'a str; 9],
+    now: &'a str,
+}
+
+impl Mutation<'_> {
+    async fn create(&self, mut definition: schema::Definition, env: &Env) -> Result<Response> {
+        definition.definition.insert("status".to_owned(), Value::from("processing"));
+        if let Some(validation) = &mut definition.validation {
+            validation.insert("status".to_owned(), Value::from("processing"));
+        }
+        let payload = serde_json::to_string(&definition.definition)?;
+        let validation = definition.validation.as_ref().map(serde_json::to_string).transpose()?;
+        let token = identifiers::mutation_token()?;
+        let args =
+            [D1Type::Text(&token), D1Type::Text(&payload), validation.as_deref().map_or(D1Type::Null, D1Type::Text)];
+        let insert = self.bind(format!(
+            r#"INSERT INTO platform_collection_schema
+                (project_id, database_id, collection_id, kind, key, position, definition, validation, mutation_token)
+                SELECT ?1, ?2, ?3, ?4, ?5,
+                    coalesce((SELECT max(position) FROM platform_collection_schema WHERE {ADDRESS} AND kind = ?4), -1) + 1,
+                    CASE WHEN ?4 = 'index' THEN json_set(?11, '$."$id"',
+                         coalesce(d.source_sequence, d.rowid) || '_' || coalesce(c.source_sequence, c.rowid) || '_' || ?5)
+                         ELSE ?11 END,
+                    ?12, ?10
+                FROM platform_collection_catalog c JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
+                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
+        ), args)?;
+        self.submit(insert, "create", token, env).await
+    }
+
+    async fn delete(&self, env: &Env) -> Result<Response> {
+        let token = identifiers::mutation_token()?;
+        let mutate = self.bind(format!(
+            r#"UPDATE platform_collection_schema SET mutation_token = ?10,
+                 definition = json_set(definition, '$.status', 'deleting', '$."$updatedAt"', ?11),
+                 detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?11) END
+               WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})"#,
+        ), [D1Type::Text(&token), D1Type::Text(self.now)])?;
+        self.submit(mutate, "delete", token, env).await
+    }
+
+    async fn submit(&self, first: D1PreparedStatement, action: &str, token: String, env: &Env) -> Result<Response> {
+        let id = D1Type::Text(&token);
+        let job = self.bind_after_address(
+            format!("INSERT INTO platform_schema_jobs (id, project_id, database_id, collection_id, kind, key, action, tables, queued_at)
+                     SELECT ?6, ?1, ?2, ?3, ?4, ?5, ?7, ?8, ?9 FROM platform_collection_schema
+                     WHERE {ENTRY} AND mutation_token = ?6"),
+            [id, D1Type::Text(action), D1Type::Integer(i32::from(self.route.tables)), D1Type::Text(self.now)],
+        )?;
+        let event = self.event(action, self.args[4], &token)?;
+        let results = self.db.batch(vec![first, job, event]).await?;
+        let event = results.get(2).ok_or_else(missing_result)?.results::<Event>()?.pop();
+        let Some(event) = event else {
+            return self.concurrent_change().await;
+        };
+        events::announce_schema(env, token).await;
+        if action == "delete" {
+            Ok(Response::empty()?.with_status(204))
+        } else {
+            Ok(http::json_response(&serde_json::from_str::<Value>(&event.payload)?)?.with_status(202))
+        }
+    }
+
+    async fn update(
+        &self,
+        body: Map<String, Value>,
+        mut previous: Map<String, Value>,
+        indexed: bool,
+    ) -> Result<Response> {
+        let key = self.args[4];
+        let Some(kind) = self.route.attribute_type else {
+            return Err(missing_result());
+        };
+        let expected = previous
+            .get("format")
+            .and_then(Value::as_str)
+            .filter(|value| matches!(*value, "email" | "enum" | "ip" | "url"))
+            .or_else(|| previous.get("type").and_then(Value::as_str));
+        if expected != Some(kind)
+            && !(kind == "double" && expected == Some("float"))
+            && !(kind == "bigint" && expected == Some("biginteger"))
+        {
+            return self.route.error(
+                400,
+                "type_invalid",
+                &format!("The requested attribute or column '{key}' has a different type."),
+            );
+        }
+        let next = match body.get("newKey") {
+            None | Some(Value::Null) => key,
+            Some(value) => match value.as_str().filter(|key| valid_id(key)) {
+                Some(key) => key,
+                None => return invalid_id("newKey"),
+            },
+        };
+        if indexed && next != key {
+            return self.route.dependency(key);
+        }
+        if !body.get("required").is_some_and(Value::is_boolean) {
+            return http::error(400, "general_argument_invalid", "Invalid `required` param: Expected a boolean");
+        }
+        if kind == "enum" && !body.get("elements").is_some_and(Value::is_array) {
+            return http::error(400, "general_argument_invalid", "Invalid `elements` param: Expected an array");
+        }
+        let old_size = previous.get("size").and_then(Value::as_u64);
+        let created = previous.get("$createdAt").and_then(Value::as_str).unwrap_or(self.now).to_owned();
+        previous.remove("format");
+        previous.insert("type".to_owned(), Value::from(kind));
+        previous.insert("key".to_owned(), Value::from(next));
+        previous.insert("required".to_owned(), body["required"].clone());
+        previous.insert("default".to_owned(), body.get("default").cloned().unwrap_or(Value::Null));
+        for field in ["description", "size", "min", "max", "elements"] {
+            if let Some(value) = body.get(field).filter(|value| !value.is_null()) {
+                previous.insert(field.to_owned(), value.clone());
+            }
+        }
+        let mut definition = match schema::attribute(&previous, 0, self.now) {
+            Ok(definition) => definition,
+            Err(error) => return error.response(),
+        };
+        definition.definition.insert("$createdAt".to_owned(), Value::from(created));
+        let new_size = definition.definition.get("size").and_then(Value::as_u64);
+        let resize = new_size.filter(|size| old_size.is_some_and(|old| *size < old));
+        self.replace(definition, next, resize).await
+    }
+
+    async fn replace(&self, definition: schema::Definition, next: &str, resize: Option<u64>) -> Result<Response> {
+        let token = identifiers::mutation_token()?;
+        let public = serde_json::to_string(&definition.definition)?;
+        let validation = serde_json::to_string(&definition.validation)?;
+        let old_path = json_path(self.args[4]);
+        let limit = resize.map_or_else(|| "0".to_owned(), |size| size.to_string());
+        let mutate = self.bind(format!(
+            "UPDATE platform_collection_schema AS s
+             SET key = ?10, definition = ?11, validation = ?12, detail = NULL, mutation_token = ?13
+             WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+               AND NOT EXISTS (SELECT 1 FROM platform_collection_schema WHERE {ADDRESS} AND kind = ?4 AND key = ?10 AND key <> ?5)
+               AND (CAST(?14 AS INTEGER) = 0 OR NOT EXISTS (
+                   SELECT 1 FROM platform_data_records r JOIN json_each(r.response, ?15) value
+                   WHERE r.project_id = ?1 AND r.database_id = ?2 AND r.collection_id = ?3
+                     AND value.type = 'text' AND length(value.value) > CAST(?14 AS INTEGER)))",
+        ), [D1Type::Text(next), D1Type::Text(&public), D1Type::Text(&validation), D1Type::Text(&token),
+             D1Type::Text(&limit), D1Type::Text(&old_path)])?;
+        let mut statements = vec![mutate];
+        if next != self.args[4] {
+            let new_path = json_path(next);
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "UPDATE platform_data_records
+                         SET response = json_remove(json_set(response, ?8, json(response -> ?7)), ?7)
+                         WHERE {ADDRESS} AND json_type(response, ?7) IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM platform_collection_schema
+                                       WHERE {ENTRY} AND mutation_token = ?6)"
+                    ))
+                    .bind_refs(
+                        [self.args[0], self.args[1], self.args[2], self.args[3], next, &token, &old_path, &new_path]
+                            .map(D1Type::Text)
+                            .iter(),
+                    )?,
+            );
+        }
+        statements.push(self.event("update", next, &token)?);
+        let results = self.db.batch(statements).await?;
+        if let Some(event) = results.last().ok_or_else(missing_result)?.results::<Event>()?.pop() {
+            return http::json_response(&serde_json::from_str::<Value>(&event.payload)?);
+        }
+        let [project, database, collection, kind, _, ..] = self.args;
+        if next != self.args[4]
+            && snapshot(self.db, [project, database, collection, kind, next])
+                .await?
+                .is_some_and(|model| model.definition.is_some())
+        {
+            return self.route.duplicate(next);
+        }
+        if let Some(limit) = resize {
+            let limit = limit.to_string();
+            let too_long = self
+                .db
+                .prepare(
+                    "SELECT EXISTS (
+                    SELECT 1 FROM platform_data_records r JOIN json_each(r.response, ?4) value
+                    WHERE r.project_id = ?1 AND r.database_id = ?2 AND r.collection_id = ?3
+                      AND value.type = 'text' AND length(value.value) > CAST(?5 AS INTEGER)
+                 ) AS too_long",
+                )
+                .bind_refs([project, database, collection, &old_path, &limit].map(D1Type::Text).iter())?
+                .first::<u8>(Some("too_long"))
+                .await?;
+            if too_long == Some(1) {
+                return self.route.error(
+                    400,
+                    "invalid_resize",
+                    "Existing data is too large for new size, truncate your existing data then try again.",
+                );
+            }
+        }
+        self.concurrent_change().await
+    }
+
+    fn event(&self, operation: &str, key: &str, token: &str) -> Result<D1PreparedStatement> {
+        let (parents, group, entity, _) = self.route.model();
+        let [_, database, collection, _, _, ..] = self.args;
+        let event = format!("databases.{database}.{parents}.{collection}.{group}.{key}.{operation}");
+        let parent = if self.route.tables { "table" } else { "collection" };
+        let resource = format!("database/{database}/{parent}/{collection}/{entity}/{key}");
+        let audit = format!("{entity}.{operation}");
+        let payload = if self.route.tables && self.route.kind == Kind::Index {
+            "json_set(json_remove(definition, '$.attributes'), '$.columns', json(definition -> '$.attributes'))"
+        } else {
+            "definition"
+        };
+        self.db
+            .prepare(format!(
+            "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+             SELECT ?1, '', ?7, ?8, ?9, {payload}, ?10 FROM platform_collection_schema
+             WHERE {ENTRY} AND mutation_token = ?6 RETURNING payload",
+        ))
+            .bind_refs(
+                [
+                    self.args[0],
+                    self.args[1],
+                    self.args[2],
+                    self.args[3],
+                    key,
+                    token,
+                    &event,
+                    &audit,
+                    &resource,
+                    self.now,
+                ]
+                .map(D1Type::Text)
+                .iter(),
+            )
+    }
+
+    async fn concurrent_change(&self) -> Result<Response> {
+        let authorized = self.db.prepare(
+            "SELECT EXISTS (
+                SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) held JOIN json_each(?3) allowed ON held.value = allowed.value
+                WHERE k.project_id = ?1 AND k.secret_digest = ?2
+                  AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER))
+             ) AS authorized",
+        ).bind_refs([self.args[0], self.args[5], self.args[6], self.args[7]].map(D1Type::Text).iter())?
+            .first::<u8>(Some("authorized")).await?;
+        if authorized != Some(1) {
+            return Denial::Unauthorized.response();
+        }
+        http::error(409, "general_conflict", "The schema changed while this request was running. Please try again.")
+    }
+
+    fn bind<const N: usize>(&self, sql: String, extra: [D1Type<'_>; N]) -> Result<D1PreparedStatement> {
+        let args = self.args.map(D1Type::Text).into_iter().chain(extra).collect::<Vec<_>>();
+        self.db.prepare(sql).bind_refs(args.iter())
+    }
+
+    fn bind_after_address<const N: usize>(&self, sql: String, extra: [D1Type<'_>; N]) -> Result<D1PreparedStatement> {
+        let args = self.args[..5].iter().copied().map(D1Type::Text).chain(extra).collect::<Vec<_>>();
+        self.db.prepare(sql).bind_refs(args.iter())
+    }
+}
+
+fn attribute_type(segment: &str) -> Option<&'static str> {
+    Some(match segment {
+        "string" => "string",
+        "varchar" => "varchar",
+        "text" => "text",
+        "mediumtext" => "mediumtext",
+        "longtext" => "longtext",
+        "integer" => "integer",
+        "bigint" => "bigint",
+        "float" => "double",
+        "boolean" => "boolean",
+        "datetime" => "datetime",
+        "email" => "email",
+        "enum" => "enum",
+        "ip" => "ip",
+        "url" => "url",
+        "point" => "point",
+        "line" => "linestring",
+        "polygon" => "polygon",
+        "relationship" => "relationship",
+        _ => return None,
+    })
+}
+
+fn json_path(key: &str) -> String {
+    format!("$.{}", json!(key))
+}
+
+fn missing_result() -> worker::Error {
+    worker::Error::RustError("missing schema mutation result".to_owned())
+}

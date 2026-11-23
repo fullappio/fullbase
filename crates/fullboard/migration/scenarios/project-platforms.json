@@ -1,0 +1,800 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "platform_guest_list_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/project/platforms",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "platform_read_scope_cannot_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_reader"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "platformId": "platform-web-a",
+        "name": "Primary Web",
+        "hostname": "app.example.com"
+      }
+    },
+    {
+      "id": "platform_historical_type_and_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/project/platforms/imported-web-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "imported-web-a",
+        "/type": "web",
+        "/hostname": "imported.example.com"
+      }
+    },
+    {
+      "id": "platform_foreign_id_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/project/platforms/imported-web-b",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "platform_not_found"
+      }
+    },
+    {
+      "id": "platform_web_requires_hostname",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid",
+        "/message": "Param \"hostname\" is not optional."
+      },
+      "json_body": {
+        "platformId": "missing-host-a",
+        "name": "Missing"
+      }
+    },
+    {
+      "id": "platform_web_refuses_protocol",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "platformId": "platform-web-a",
+        "name": "Primary Web",
+        "hostname": "https://app.example.com"
+      }
+    },
+    {
+      "id": "platform_web_refuses_invisible_hostname",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_bad_request"
+      },
+      "json_body": {
+        "platformId": "platform-web-a",
+        "name": "Primary Web",
+        "hostname": "\u200b"
+      }
+    },
+    {
+      "id": "platform_web_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "platform-web-a",
+        "/type": "web",
+        "/hostname": "app.example.com",
+        "/key": ""
+      },
+      "json_body": {
+        "platformId": "platform-web-a",
+        "name": "Primary Web",
+        "hostname": "app.example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_web_duplicate_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "platform_already_exists"
+      },
+      "json_body": {
+        "platformId": "platform-web-a",
+        "name": "Primary Web",
+        "hostname": "app.example.com"
+      }
+    },
+    {
+      "id": "platform_web_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Update.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/web/platform-web-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "web",
+        "/hostname": "*.client.example.com",
+        "/name": "Updated"
+      },
+      "json_body": {
+        "name": "Updated",
+        "hostname": "*.client.example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_legacy_create_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/projects/parity-platform-a/platforms",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer",
+        "x-appwrite-response-format": "1.8.0"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/type": "web",
+        "/hostname": "legacy.example.com",
+        "/store": ""
+      },
+      "json_body": {
+        "platformId": "platform-legacy-a",
+        "name": "Legacy",
+        "type": "flutter-web",
+        "hostname": "legacy.example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_legacy_update_alias_preserves_host",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Update.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/projects/parity-platform-a/platforms/platform-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer",
+        "x-appwrite-response-format": "1.8.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/type": "web",
+        "/hostname": "legacy.example.com",
+        "/name": "Renamed",
+        "/store": ""
+      },
+      "json_body": {
+        "name": "Renamed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_legacy_get_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-platform-a/platforms/platform-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer",
+        "x-appwrite-response-format": "1.8.0"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/hostname": "legacy.example.com",
+        "/store": "",
+        "/key": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_legacy_list_filter",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-platform-a/platforms?queries%5B0%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22name%22%2C%22values%22%3A%5B%22Renamed%22%5D%7D&total=false",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/platforms/0/$id": "platform-legacy-a"
+      },
+      "normalize_json_pointers": [
+        "/platforms/0/$createdAt",
+        "/platforms/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_android_bad_fingerprint",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Android/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/android",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "platformId": "platform-android-a",
+        "name": "Android",
+        "applicationId": "com.example.android",
+        "fingerprints": [
+          "00"
+        ]
+      }
+    },
+    {
+      "id": "platform_android_normalizes_fingerprints",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Android/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/android",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/applicationId": "com.example.android",
+        "/fingerprints": [
+          "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+        ]
+      },
+      "json_body": {
+        "platformId": "platform-android-a",
+        "name": "Android",
+        "applicationId": "com.example.android",
+        "fingerprints": [
+          "ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab",
+          "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_passkey_sees_signing_certificate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/rpId": "example.com",
+        "/origins": [
+          "android:apk-key-hash:q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s",
+          "https://imported.example.com",
+          "https://*.client.example.com",
+          "https://legacy.example.com"
+        ]
+      }
+    },
+    {
+      "id": "platform_android_keeps_fingerprints",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Android/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/android/platform-android-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/applicationId": "com.example.updated",
+        "/fingerprints": [
+          "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+        ]
+      },
+      "json_body": {
+        "name": "Android updated",
+        "applicationId": "com.example.updated"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_wrong_platform_route_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Update.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/web/platform-android-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "platform_method_unsupported"
+      },
+      "json_body": {
+        "name": "Wrong type",
+        "hostname": "wrong.example.com"
+      }
+    },
+    {
+      "id": "platform_android_removes_fingerprints",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Android/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/android/platform-android-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/fingerprints": []
+      },
+      "json_body": {
+        "name": "Android updated",
+        "applicationId": "com.example.updated",
+        "fingerprints": []
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_passkey_drops_cleared_certificate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/origins": [
+          "https://imported.example.com",
+          "https://*.client.example.com",
+          "https://legacy.example.com"
+        ]
+      }
+    },
+    {
+      "id": "platform_apple_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Apple/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/apple",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "platform-apple-a",
+        "/type": "apple",
+        "/bundleIdentifier": "com.example.apple"
+      },
+      "json_body": {
+        "platformId": "platform-apple-a",
+        "name": "apple",
+        "bundleIdentifier": "com.example.apple"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_apple_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Apple/Update.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/apple/platform-apple-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "platform-apple-a",
+        "/bundleIdentifier": "com.example.apple.new"
+      },
+      "json_body": {
+        "name": "APPLE",
+        "bundleIdentifier": "com.example.apple.new"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_linux_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Linux/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/linux",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "platform-linux-a",
+        "/type": "linux",
+        "/packageName": "com.example.linux"
+      },
+      "json_body": {
+        "platformId": "platform-linux-a",
+        "name": "linux",
+        "packageName": "com.example.linux"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_linux_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Linux/Update.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/linux/platform-linux-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "platform-linux-a",
+        "/packageName": "com.example.linux.new"
+      },
+      "json_body": {
+        "name": "LINUX",
+        "packageName": "com.example.linux.new"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_windows_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Windows/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/windows",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "platform-windows-a",
+        "/type": "windows",
+        "/packageIdentifierName": "com.example.windows"
+      },
+      "json_body": {
+        "platformId": "platform-windows-a",
+        "name": "windows",
+        "packageIdentifierName": "com.example.windows"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_windows_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Windows/Update.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/project/platforms/windows/platform-windows-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "platform-windows-a",
+        "/packageIdentifierName": "com.example.windows.new"
+      },
+      "json_body": {
+        "name": "WINDOWS",
+        "packageIdentifierName": "com.example.windows.new"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_list_native_identifier_filter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/project/platforms?queries%5B0%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22bundleIdentifier%22%2C%22values%22%3A%5B%22com.example.apple.new%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/platforms/0/bundleIdentifier": "com.example.apple.new"
+      },
+      "normalize_json_pointers": [
+        "/platforms/0/$createdAt",
+        "/platforms/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_delete_other_project_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/platforms/imported-web-b",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "platform_not_found"
+      }
+    },
+    {
+      "id": "platform_delete_legacy_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/projects/parity-platform-a/platforms/platform-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 204,
+      "expect_json": {}
+    },
+    {
+      "id": "platform_deleted_entry_not_found",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/project/platforms/platform-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "platform_not_found"
+      }
+    },
+    {
+      "id": "platform_other_project_passkey_isolated",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-platform-b",
+        "x-appwrite-key": "standard_synthetic_parity_platform_b_reader"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/origins": [
+          "https://isolated.example.com"
+        ]
+      }
+    },
+    {
+      "id": "platform_register_temporary_passkey_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "platformId": "platform-passkey-origin-a",
+        "name": "Attestation Host",
+        "hostname": "attest.example.com"
+      },
+      "expect_json": {
+        "/hostname": "attest.example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "platform_open_session_for_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "origin": "https://imported.example.com"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "email": "platform-passkey-user@example.com",
+        "password": "Synthetic-Only-Never-A-Real-Password7"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "platform_recent_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-platform-a"
+        }
+      }
+    },
+    {
+      "id": "platform_open_passkey_registration_before_removal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "origin": "https://imported.example.com"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-session": "platform_recent_session"
+      },
+      "json_body": {
+        "passkeyId": "removed-origin-passkey",
+        "name": "Local passkey"
+      },
+      "expect_json": {
+        "/publicKey/rp/id": "example.com"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/publicKey/challenge",
+        "/publicKey/user/id"
+      ],
+      "capture_json": {
+        "platform_passkey_challenge": "/publicKey/challenge"
+      }
+    },
+    {
+      "id": "platform_remove_attestation_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/platforms/platform-passkey-origin-a",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "platform_passkey_cannot_finish_from_removed_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/Verification/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/passkeys/removed-origin-passkey/verification",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "origin": "https://imported.example.com"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "platform_recent_session"
+      },
+      "json_body": {
+        "credential": null
+      },
+      "webauthn_fixture": {
+        "ceremony": "register",
+        "challenge": "platform_passkey_challenge",
+        "key": 11,
+        "rp_id": "example.com",
+        "origin": "https://attest.example.com"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "platform_removed_origin_produces_no_verified_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Passkeys/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/passkeys",
+      "headers": {
+        "x-appwrite-project": "parity-platform-a",
+        "origin": "https://imported.example.com"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "platform_recent_session"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/passkeys": []
+      }
+    }
+  ]
+}

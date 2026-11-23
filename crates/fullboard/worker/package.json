@@ -1,0 +1,7 @@
+{
+  "name": "@fullboard/worker-tools",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.166.0"
+  }
+}

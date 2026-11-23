@@ -1,0 +1,2 @@
+{"$id":"parity-token-a","name":"parity-token-a","apis":{"rest":true,"graphql":true},"services":{"account":true},"auths":{"duration":3600,"passwordPwned":{"enabled":false}},"platforms":[{"hostname":"127.0.0.1"}],"keys":[{"secret":"standard_synthetic_generic_users","scopes":["users.write"]},{"secret":"standard_synthetic_generic_sessions","scopes":["sessions.write"]},{"secret":"standard_synthetic_generic_combined","scopes":["sessions.write","users.write"]}]}
+{"$id":"parity-token-b","name":"parity-token-b","apis":{"rest":true},"services":{"account":true},"auths":{},"keys":[]}

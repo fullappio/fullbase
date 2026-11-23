@@ -1,0 +1,112 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "jwt-create-server-session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/users/parity-jwt-user/sessions",
+      "headers": {
+        "X-Appwrite-Project": "parity-jwt-a",
+        "X-Appwrite-Key": "standard_parity_jwt_fixture_key",
+        "User-Agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "capture_json": { "session_id": "/$id", "session_secret": "/secret" },
+      "normalize_json_pointers": ["/$id", "/$createdAt", "/$updatedAt", "/expire", "/secret"]
+    },
+    {
+      "id": "jwt-mint-from-session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-Session": "session_secret" },
+      "expected_status": 201,
+      "compare_headers": ["X-RateLimit-Limit", "X-RateLimit-Remaining"],
+      "capture_json": { "session_jwt": "/jwt" },
+      "normalize_json_pointers": ["/jwt"]
+    },
+    {
+      "id": "jwt-select-current-session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-JWT": "session_jwt" },
+      "expected_status": 200,
+      "normalize_json_pointers": ["/$id", "/$createdAt", "/$updatedAt", "/expire"]
+    },
+    {
+      "id": "jwt-refuse-renewing-jwt",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/account/jwt",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-JWT": "session_jwt" },
+      "expected_status": 403
+    },
+    {
+      "id": "jwt-refuse-double-authentication",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-JWT": "session_jwt", "X-Appwrite-Session": "session_secret" },
+      "expected_status": 403
+    },
+    {
+      "id": "jwt-revoke-session-with-key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/Delete.php:35:DELETE",
+      "method": "DELETE",
+      "path": "/v1/users/parity-jwt-user/sessions/{{session_id}}",
+      "headers": {
+        "X-Appwrite-Project": "parity-jwt-a",
+        "X-Appwrite-Key": "standard_parity_jwt_fixture_key"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "jwt-refuse-revoked-session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-JWT": "session_jwt" },
+      "expected_status": 401
+    },
+    {
+      "id": "jwt-mint-sessionless",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/JWTs/Create.php:34:POST",
+      "method": "POST",
+      "path": "/v1/users/parity-jwt-user/jwts",
+      "headers": {
+        "X-Appwrite-Project": "parity-jwt-a",
+        "X-Appwrite-Key": "standard_parity_jwt_fixture_key"
+      },
+      "json_body": { "sessionId": "recent()" },
+      "expected_status": 201,
+      "capture_json": { "project_jwt": "/jwt" },
+      "normalize_json_pointers": ["/jwt"]
+    },
+    {
+      "id": "jwt-sessionless-in-origin-project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": { "X-Appwrite-Project": "parity-jwt-a" },
+      "headers_from_capture": { "X-Appwrite-JWT": "project_jwt" },
+      "expected_status": 200,
+      "normalize_json_pointers": ["/accessedAt"]
+    },
+    {
+      "id": "jwt-sessionless-foreign-project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": { "X-Appwrite-Project": "parity-jwt-b" },
+      "headers_from_capture": { "X-Appwrite-JWT": "project_jwt" },
+      "expected_status": 401
+    }
+  ]
+}

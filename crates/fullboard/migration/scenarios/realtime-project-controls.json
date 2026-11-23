@@ -1,0 +1,81 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "controls_websocket_admission_by_project",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/project/protocols/websocket",
+          "headers": {
+            "x-appwrite-project": "parity-controls-a",
+            "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+          },
+          "body": {
+            "enabled": false
+          },
+          "status": 200
+        },
+        {
+          "op": "open",
+          "socket": "disabled",
+          "path": "/v1/realtime?project=parity-controls-a"
+        },
+        {
+          "op": "read",
+          "socket": "disabled",
+          "fields": {
+            "/type": "error",
+            "/data/code": 403,
+            "/data/message": "The requested API is disabled. You can enable the API from the Appwrite console."
+          }
+        },
+        {
+          "op": "open",
+          "socket": "other_project",
+          "path": "/v1/realtime?project=parity-controls-b"
+        },
+        {
+          "op": "read",
+          "socket": "other_project",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/project/protocols/websocket",
+          "headers": {
+            "x-appwrite-project": "parity-controls-a",
+            "x-appwrite-key": "standard_synthetic_parity_controls_a_write"
+          },
+          "body": {
+            "enabled": true
+          },
+          "status": 200
+        },
+        {
+          "op": "open",
+          "socket": "restored",
+          "path": "/v1/realtime?project=parity-controls-a"
+        },
+        {
+          "op": "read",
+          "socket": "restored",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        }
+      ]
+    }
+  ]
+}

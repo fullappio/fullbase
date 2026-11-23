@@ -1,0 +1,823 @@
+mod collections;
+mod compute;
+mod databases;
+mod devices;
+mod graphql_registry;
+mod parity_http;
+mod parity_realtime;
+mod passkey_challenges;
+mod presences;
+mod projects;
+mod proxy_edge_proof;
+mod records;
+mod rules;
+mod runtime_contracts;
+mod site_assets;
+mod site_logs;
+#[path = "../../site_paths.rs"]
+mod site_paths;
+mod storage;
+mod teams;
+mod users;
+mod webauthn_fixture;
+
+use std::error::Error;
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use regex::Regex;
+use serde::Serialize;
+
+const REFERENCE: &str = "f5ceb0b92ad128b13f81110b85f63d044d426654";
+const NTP_ACTION: &str = "src/Appwrite/Platform/Modules/Health/Http/Health/Time/Get.php";
+const DATABASE_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/Databases/XList.php";
+const TABLES_LIST_ACTION: &str = "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/XList.php";
+const VERSION_ACTION: &str = "src/Appwrite/Platform/Modules/Health/Http/Health/Version/Get.php";
+const SCHEMA_LIST_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Indexes/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/XList.php",
+];
+const RECORD_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Queries/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Queries/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php",
+];
+const RECORD_WRITE_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php",
+];
+const CATALOG_WRITE_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Delete.php",
+];
+
+fn schema_write_action(source: &str) -> bool {
+    let Some(path) = source.strip_prefix("src/Appwrite/Platform/Modules/Databases/Http/") else {
+        return false;
+    };
+    let path = path.strip_prefix("Databases/Collections/").or_else(|| path.strip_prefix("TablesDB/Tables/"));
+    let Some(path) = path else {
+        return false;
+    };
+    if matches!(path, "Indexes/Create.php" | "Indexes/Delete.php" | "Attributes/Delete.php" | "Columns/Delete.php") {
+        return true;
+    }
+    let typed = path.strip_prefix("Attributes/").or_else(|| path.strip_prefix("Columns/"));
+    matches!(
+        typed.and_then(|path| path.split_once('/')),
+        Some((
+            "String"
+                | "Varchar"
+                | "Text"
+                | "Mediumtext"
+                | "Longtext"
+                | "Integer"
+                | "BigInt"
+                | "Float"
+                | "Boolean"
+                | "Datetime"
+                | "Email"
+                | "Enum"
+                | "IP"
+                | "URL",
+            "Create.php" | "Update.php"
+        ))
+    )
+}
+
+fn storage_action(source: &str) -> bool {
+    matches!(
+        source.strip_prefix("src/Appwrite/Platform/Modules/Storage/Http/Buckets/"),
+        Some(
+            "Create.php"
+                | "Update.php"
+                | "Get.php"
+                | "XList.php"
+                | "Delete.php"
+                | "Files/Create.php"
+                | "Files/Get.php"
+                | "Files/XList.php"
+                | "Files/Update.php"
+                | "Files/Delete.php"
+                | "Files/Download/Get.php"
+                | "Files/View/Get.php"
+                | "Files/Preview/Get.php"
+        )
+    )
+}
+
+fn file_token_action(source: &str) -> bool {
+    matches!(
+        source.strip_prefix("src/Appwrite/Platform/Modules/Tokens/Http/Tokens/"),
+        Some("Get.php" | "Update.php" | "Delete.php" | "Buckets/Files/Create.php" | "Buckets/Files/XList.php")
+    )
+}
+
+fn identity_target(source: &str) -> Option<&'static str> {
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Teams/Http/") {
+        return match action {
+            "Teams/Create.php"
+            | "Teams/Get.php"
+            | "Teams/XList.php"
+            | "Teams/Delete.php"
+            | "Teams/Name/Update.php"
+            | "Preferences/Get.php"
+            | "Preferences/Update.php" => Some("crates/fullboard/worker/src/teams.rs"),
+            "Memberships/Create.php"
+            | "Memberships/Get.php"
+            | "Memberships/XList.php"
+            | "Memberships/Update.php"
+            | "Memberships/Delete.php" => Some("crates/fullboard/worker/src/teams/memberships.rs"),
+            "Memberships/Status/Update.php" => Some("crates/fullboard/worker/src/teams/memberships/invitation.rs"),
+            _ => None,
+        };
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Users/Http/Users/") {
+        return match action {
+            "Create.php"
+            | "Argon2/Create.php"
+            | "Bcrypt/Create.php"
+            | "MD5/Create.php"
+            | "SHA/Create.php"
+            | "PHPass/Create.php"
+            | "Scrypt/Create.php"
+            | "Scrypt/Modified/Create.php" => Some("crates/fullboard/worker/src/account/users/create.rs"),
+            "Get.php" | "XList.php" | "Delete.php" | "Prefs/Get.php" => {
+                Some("crates/fullboard/worker/src/account/users.rs")
+            }
+            "Email/Update.php" | "Password/Update.php" | "Phone/Update.php" => {
+                Some("crates/fullboard/worker/src/account/users/security.rs")
+            }
+            "Name/Update.php"
+            | "Labels/Update.php"
+            | "Status/Update.php"
+            | "Prefs/Update.php"
+            | "Impersonator/Update.php"
+            | "Verification/Update.php"
+            | "Verification/Phone/Update.php" => Some("crates/fullboard/worker/src/account/users/update.rs"),
+            "Sessions/Create.php" | "Sessions/XList.php" | "Sessions/Delete.php" | "Sessions/Bulk/Delete.php" => {
+                Some("crates/fullboard/worker/src/account/user_sessions.rs")
+            }
+            "JWTs/Create.php" => Some("crates/fullboard/worker/src/account/jwts.rs"),
+            "Identities/XList.php" | "Identities/Delete.php" => {
+                Some("crates/fullboard/worker/src/account/identities.rs")
+            }
+            "Tokens/Create.php" => Some("crates/fullboard/worker/src/account/users/token.rs"),
+            "MFA/Challenges/Get.php" => Some("crates/fullboard/worker/src/account/mfa/challenges.rs"),
+            "MFA/Factors/XList.php" => Some("crates/fullboard/worker/src/account/mfa/factors.rs"),
+            "Memberships/XList.php" => Some("crates/fullboard/worker/src/teams/memberships.rs"),
+            _ => None,
+        };
+    }
+    match source.strip_prefix("src/Appwrite/Platform/Modules/Account/Http/Account/")? {
+        path if path.starts_with("Passkeys/") || path.starts_with("Tokens/Passkey/") => {
+            Some("crates/fullboard/worker/src/account/passkeys.rs")
+        }
+        "Devices/Create.php" | "Devices/Get.php" | "Devices/Delete.php" | "Devices/Sessions/Update.php" => {
+            Some("crates/fullboard/worker/src/account/devices.rs")
+        }
+        "Identities/XList.php" | "Identities/Delete.php" => Some("crates/fullboard/worker/src/account/identities.rs"),
+        "Delete.php" | "Status/Update.php" => Some("crates/fullboard/worker/src/account/lifecycle.rs"),
+        "Password/Update.php" => Some("crates/fullboard/worker/src/account/password_change.rs"),
+        "Name/Update.php" | "Email/Update.php" | "Phone/Update.php" => {
+            Some("crates/fullboard/worker/src/account/contact.rs")
+        }
+        "Recovery/Create.php"
+        | "Recovery/Update.php"
+        | "Recovery/OTP/Create.php"
+        | "Recovery/OTP/Update.php"
+        | "Verifications/Email/Create.php"
+        | "Verifications/Email/Update.php"
+        | "Verifications/Email/OTP/Create.php"
+        | "Verifications/Email/OTP/Update.php" => Some("crates/fullboard/worker/src/account/email_tokens.rs"),
+        "Tokens/Email/Create.php"
+        | "Tokens/MagicURL/Create.php"
+        | "Sessions/MagicURL/Update.php"
+        | "Sessions/Token/Create.php" => Some("crates/fullboard/worker/src/account/authenticate/login_tokens.rs"),
+        "Memberships/XList.php" => Some("crates/fullboard/worker/src/teams/memberships.rs"),
+        "JWTs/Create.php" => Some("crates/fullboard/worker/src/account/jwts.rs"),
+        "Create.php" | "Sessions/Email/Create.php" | "Sessions/Anonymous/Create.php" => {
+            Some("crates/fullboard/worker/src/account/authenticate.rs")
+        }
+        "Sessions/Get.php"
+        | "Sessions/XList.php"
+        | "Sessions/Update.php"
+        | "Sessions/Delete.php"
+        | "Sessions/Bulk/Delete.php" => Some("crates/fullboard/worker/src/account/sessions.rs"),
+        "MFA/Challenges/Create.php" | "MFA/Challenges/Update.php" => {
+            Some("crates/fullboard/worker/src/account/mfa/challenges.rs")
+        }
+        "MFA/Update.php"
+        | "MFA/Factors/XList.php"
+        | "MFA/Authenticators/Create.php"
+        | "MFA/Authenticators/Update.php"
+        | "MFA/Authenticators/Delete.php"
+        | "MFA/RecoveryCodes/Create.php"
+        | "MFA/RecoveryCodes/Get.php"
+        | "MFA/RecoveryCodes/Update.php" => Some("crates/fullboard/worker/src/account/mfa/factors.rs"),
+        _ => None,
+    }
+}
+
+fn port_target(source: &str) -> Option<&'static str> {
+    match source {
+        "src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Action.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/XList.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Delete.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Status/Update.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Create.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Redirect/Update.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Create.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Function/Update.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Create.php"
+        | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Site/Update.php"
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Rules.php"
+        | "src/Appwrite/Utopia/Response/Model/Rule.php"
+        | "src/Appwrite/Utopia/Response/Model/RuleRecord.php"
+        | "src/Appwrite/Utopia/Response/Model/RuleList.php" => Some("crates/fullboard/worker/src/project/proxy.rs"),
+        "src/Appwrite/Platform/Modules/Project/Http/Project/Get.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Passwords/Delete.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Sessions/Delete.php" => {
+            Some("crates/fullboard/worker/src/project.rs")
+        }
+        "src/Appwrite/Utopia/Response/Model/Project.php" => Some("crates/fullboard/worker/src/project/model.rs"),
+        "src/Appwrite/Platform/Modules/Project/Http/Project/AuthMethods/Update.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Protocols/Update.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Services/Update.php" => {
+            Some("crates/fullboard/worker/src/project/controls.rs")
+        }
+        "src/Appwrite/Platform/Modules/Project/Http/Project/Labels/Update.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php" => {
+            Some("crates/fullboard/worker/src/project/metadata.rs")
+        }
+        "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Delete.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Update.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/XList.php"
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Keys.php" => {
+            Some("crates/fullboard/worker/src/project/keys.rs")
+        }
+        "src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Ephemeral/Create.php"
+        | "src/Appwrite/Auth/Key.php" => Some("crates/fullboard/worker/src/project/keys/ephemeral.rs"),
+        "src/Appwrite/Network/Platform.php"
+        | "src/Appwrite/Network/Validator/Fingerprint.php"
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Platforms.php" => {
+            Some("crates/fullboard/worker/src/project/platforms.rs")
+        }
+        "src/Appwrite/Network/Validator/Origin.php" | "app/config/platform.php" => {
+            Some("crates/fullboard/worker/src/origin.rs")
+        }
+        "src/Appwrite/Network/Cors.php" | "app/config/cors.php" | "app/controllers/general.php" => {
+            Some("crates/fullboard/worker/src/cors.rs")
+        }
+        "src/Appwrite/Transformation/Adapter/Preview.php" => {
+            Some("crates/fullboard/worker/src/static_sites/preview_banner.html")
+        }
+        "src/Appwrite/Utopia/Database/Validator/Queries/Logs.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Logs/Get.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Logs/XList.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Logs/Delete.php" => {
+            Some("crates/fullboard/worker/src/project/site_logs.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
+            || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
+        {
+            Some("crates/fullboard/worker/src/project/platforms.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Policies/")
+            || path.starts_with("src/Appwrite/Utopia/Response/Model/Policy") =>
+        {
+            Some("crates/fullboard/worker/src/project/policies.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/") => {
+            Some("crates/fullboard/worker/src/graphql.rs")
+        }
+        "src/Appwrite/Platform/Modules/GraphQL/Base.php" => Some("crates/fullboard/worker/src/graphql/transport.rs"),
+        "src/Appwrite/Platform/Modules/GraphQL/Http/Init.php"
+        | "src/Appwrite/Platform/Modules/GraphQL/Http/Shutdown.php"
+        | "src/Appwrite/GraphQL/Resolvers.php"
+        | "src/Appwrite/GraphQL/ResolverLock.php" => Some("crates/fullboard/worker/src/graphql.rs"),
+        "src/Appwrite/GraphQL/Schema.php" | "src/Appwrite/GraphQL/Types/Mapper.php" => {
+            Some("crates/fullboard/worker/build/graphql.rs")
+        }
+        "src/Appwrite/GraphQL/Types.php"
+        | "src/Appwrite/GraphQL/Types/Registry.php"
+        | "src/Appwrite/GraphQL/Types/Json.php"
+        | "src/Appwrite/GraphQL/Types/Assoc.php"
+        | "src/Appwrite/GraphQL/Types/InputFile.php" => Some("crates/fullboard/worker/src/graphql/schema.rs"),
+        "app/realtime.php"
+        | "app/init/realtime/connection.php"
+        | "src/Appwrite/Realtime/Message/Dispatcher.php"
+        | "src/Appwrite/Realtime/Message/Handlers/Authentication.php"
+        | "src/Appwrite/Realtime/Message/Handlers/Ping.php"
+        | "src/Appwrite/Realtime/Message/Handlers/Subscribe.php"
+        | "src/Appwrite/Realtime/Message/Handlers/Unsubscribe.php" => Some("crates/fullboard/worker/src/realtime.rs"),
+        "src/Appwrite/Realtime/Message/Validators/SubscribePayload.php"
+        | "src/Appwrite/Realtime/Message/Validators/UnsubscribePayload.php"
+        | "src/Appwrite/Utopia/Database/RuntimeQuery.php" => Some("crates/fullboard/worker/src/realtime/protocol.rs"),
+        "src/Appwrite/Realtime/Event/Handler.php" | "src/Appwrite/Messaging/Adapter/Realtime.php" => {
+            Some("crates/fullboard/worker/src/realtime/delivery.rs")
+        }
+        "src/Appwrite/Auth/Passkey/Ceremony.php"
+        | "packages/auth/src/Passkeys/Ceremony.php"
+        | "packages/auth/src/Passkeys/Counter.php" => Some("crates/fullboard/worker/src/account/passkeys/webauthn.rs"),
+        "src/Appwrite/Auth/Passkey/Challenges.php" => {
+            Some("crates/fullboard/worker/migrations/0032_passkey_ceremonies.sql")
+        }
+        "src/Appwrite/Auth/AuthDevice.php" | "src/Appwrite/Utopia/Response/Model/Device.php" => {
+            Some("crates/fullboard/worker/src/account/devices.rs")
+        }
+        "src/Appwrite/Realtime/Message/Handlers/Presence.php"
+        | "src/Appwrite/Presences/State.php"
+        | "src/Appwrite/Utopia/Response/Model/Presence.php"
+        | "src/Appwrite/Utopia/Response/Model/PresenceList.php" => Some("crates/fullboard/worker/src/presences.rs"),
+        path if path.starts_with("src/Appwrite/Platform/Modules/Presences/HTTP/") => {
+            Some("crates/fullboard/worker/src/presences.rs")
+        }
+        VERSION_ACTION
+        | "src/Appwrite/Platform/Modules/Health/Http/Health/Get.php"
+        | "src/Appwrite/Platform/Modules/Health/Http/Health/DB/Get.php"
+        | "src/Appwrite/Platform/Modules/Health/Http/Health/Storage/Get.php" => {
+            Some("crates/fullboard/worker/src/health.rs")
+        }
+        "src/Appwrite/Platform/Modules/Account/Http/Account/Get.php"
+        | "src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php"
+        | "src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Update.php" => {
+            Some("crates/fullboard/worker/src/account.rs")
+        }
+        "src/Appwrite/Platform/Modules/Databases/Http/Databases/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Get.php"
+        | DATABASE_LIST_ACTION
+        | TABLES_LIST_ACTION => Some("crates/fullboard/worker/src/databases.rs"),
+        "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Indexes/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php"
+        | "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php" => {
+            Some("crates/fullboard/worker/src/collections.rs")
+        }
+        path if SCHEMA_LIST_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/collections.rs"),
+        path if RECORD_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records.rs"),
+        path if RECORD_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes.rs"),
+        path if CATALOG_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/catalog_writes.rs"),
+        path if schema_write_action(path) => Some("crates/fullboard/worker/src/schema_writes.rs"),
+        "src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Preview/Get.php" => {
+            Some("crates/fullboard/worker/src/storage/files/preview.rs")
+        }
+        "src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php" => {
+            Some("crates/fullboard/worker/src/storage/files/upload.rs")
+        }
+        path if storage_action(path) => Some("crates/fullboard/worker/src/storage.rs"),
+        path if file_token_action(path) => Some("crates/fullboard/worker/src/storage/tokens.rs"),
+        path if identity_target(path).is_some() => identity_target(path),
+        path if path.starts_with("src/Appwrite/Platform/Modules/Locale/Http/Locale/") => {
+            Some("crates/fullboard/worker/src/locale.rs")
+        }
+        _ => None,
+    }
+}
+
+fn port_state(source: &str) -> &'static str {
+    match source {
+        DATABASE_LIST_ACTION | TABLES_LIST_ACTION => "partially_implemented",
+        "app/controllers/general.php" | "app/config/platform.php" | "src/Appwrite/Network/Validator/Origin.php" => {
+            "partially_implemented"
+        }
+        "src/Appwrite/Transformation/Adapter/Preview.php" => "partially_implemented",
+        path if port_target(path).is_some_and(|target| target.contains("/graphql")) => "partially_implemented",
+        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/project")) => {
+            "partially_implemented"
+        }
+        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/realtime")) => {
+            "partially_implemented"
+        }
+        path if port_target(path) == Some("crates/fullboard/worker/src/presences.rs") => "partially_implemented",
+        path if SCHEMA_LIST_ACTIONS.contains(&path)
+            || RECORD_ACTIONS.contains(&path)
+            || RECORD_WRITE_ACTIONS.contains(&path)
+            || CATALOG_WRITE_ACTIONS.contains(&path)
+            || schema_write_action(path)
+            || storage_action(path)
+            || file_token_action(path)
+            || port_target(path) == Some("crates/fullboard/worker/src/account/devices.rs")
+            || identity_target(path).is_some() =>
+        {
+            "partially_implemented"
+        }
+        _ if port_target(source).is_some() => "implemented_unverified",
+        _ => "pending",
+    }
+}
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Serialize)]
+struct Source<'a> {
+    id: &'a str,
+    mode: &'a str,
+    kind: &'a str,
+    path: &'a str,
+}
+
+#[derive(Serialize)]
+struct FileRecord<'a> {
+    reference: &'static str,
+    source: &'a Source<'a>,
+    component: &'a str,
+    owner: Option<&'static str>,
+    role: &'static str,
+    decision: Option<&'static str>,
+    target: Option<&'static str>,
+    contract_ids: Vec<String>,
+    test_ids: Vec<String>,
+    evidence: Option<String>,
+    state: &'static str,
+}
+
+#[derive(Serialize)]
+struct Contract<'a> {
+    id: String,
+    source_path: &'a str,
+    line: Option<usize>,
+    kind: &'static str,
+    method: Option<String>,
+    path_or_name: Option<String>,
+    source_expression: Option<String>,
+    blocker: Option<&'static str>,
+    state: &'static str,
+}
+
+fn git_tree() -> Result<String> {
+    let result = Command::new("git").args(["ls-tree", "-rz", "--full-tree", REFERENCE]).output()?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned().into());
+    }
+    Ok(String::from_utf8(result.stdout)?)
+}
+
+struct GitBlobs {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl GitBlobs {
+    fn start() -> Result<Self> {
+        let mut child =
+            Command::new("git").args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let input = child.stdin.take().ok_or("git stdin unavailable")?;
+        let output = BufReader::new(child.stdout.take().ok_or("git stdout unavailable")?);
+        Ok(Self { child, input, output })
+    }
+
+    fn read(&mut self, id: &str) -> Result<String> {
+        writeln!(self.input, "{id}")?;
+        let mut header = String::new();
+        self.output.read_line(&mut header)?;
+        let mut fields = header.split_whitespace();
+        if fields.next() != Some(id) || fields.next() != Some("blob") {
+            return Err(format!("unexpected Git response for {id}: {header}").into());
+        }
+        let size = fields.next().ok_or("missing blob size")?.parse()?;
+        let mut bytes = vec![0; size];
+        self.output.read_exact(&mut bytes)?;
+        let mut terminator = [0];
+        self.output.read_exact(&mut terminator)?;
+        if terminator != [b'\n'] {
+            return Err(format!("invalid Git blob terminator for {id}").into());
+        }
+        Ok(String::from_utf8(bytes)?)
+    }
+
+    fn finish(self) -> Result<()> {
+        let Self { mut child, input, output } = self;
+        drop(input);
+        drop(output);
+        if !child.wait()?.success() {
+            return Err("git cat-file failed".into());
+        }
+        Ok(())
+    }
+}
+
+struct RoutePatterns {
+    registration: Regex,
+    method_setter: Regex,
+    method: Regex,
+    literal: Regex,
+}
+
+impl RoutePatterns {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            registration: Regex::new(
+                r#"(?m)->(?P<setter>setHttpPath|httpAlias)\s*\((?P<path>[^\r\n]*?)\)[ \t]*(?:;|\r?$|->)|\bHttp::(?P<verb>get|post|put|patch|delete|options|head|any)\s*\((?P<static_path>[^\r\n]*?)\)"#,
+            )?,
+            method_setter: Regex::new(r"->setHttpMethods?\s*\(([^)]*)\)")?,
+            method: Regex::new(r"HTTP_REQUEST_METHOD_([A-Z]+)")?,
+            literal: Regex::new(r#"^(?:'(/[^']*)'|"(/[^"\$]*)")$"#)?,
+        })
+    }
+
+    fn discover<'a>(&self, source: &'a Source<'a>, content: &str) -> Vec<Contract<'a>> {
+        let mut previous = 0;
+        let mut routes = Vec::new();
+        let mut last_methods = Vec::new();
+
+        for found in self.registration.captures_iter(content) {
+            let full = found.get(0).expect("complete regex match");
+            let line = content[..full.start()].bytes().filter(|byte| *byte == b'\n').count() + 1;
+            let expression = found
+                .name("path")
+                .or_else(|| found.name("static_path"))
+                .expect("path or static_path capture")
+                .as_str()
+                .trim();
+            let path = self
+                .literal
+                .captures(expression)
+                .and_then(|literal| literal.get(1).or_else(|| literal.get(2)).map(|m| m.as_str()));
+            let setter = found.name("setter").map(|value| value.as_str());
+            let kind = if setter == Some("httpAlias") { "http_alias" } else { "http" };
+            let methods: Vec<_> = match (found.name("verb"), setter) {
+                (Some(verb), _) => vec![Some(verb.as_str().to_ascii_uppercase())],
+                (_, Some("httpAlias")) => last_methods.clone(),
+                _ => self
+                    .method_setter
+                    .captures_iter(&content[previous..full.start()])
+                    .last()
+                    .map(|setter| {
+                        self.method.captures_iter(&setter[1]).map(|method| Some(method[1].to_owned())).collect()
+                    })
+                    .unwrap_or_default(),
+            };
+            let methods = if methods.is_empty() { vec![None] } else { methods };
+            last_methods.clone_from(&methods);
+            previous = full.end();
+
+            for method in methods {
+                let verb = method.as_deref().unwrap_or("unresolved");
+                let id = format!("{kind}:{}:{line}:{verb}", source.path);
+                let blocker = (source.path == NTP_ACTION).then_some(
+                    "The reference checks clock drift against an external UDP NTP server; the target requires Cloudflare-only networking.",
+                );
+                let state = match (path, method.as_deref()) {
+                    _ if blocker.is_some() => "blocked",
+                    (Some(_), Some(_)) if port_target(source.path).is_some() => port_state(source.path),
+                    (Some(_), Some(_)) => "discovered",
+                    _ => "requires_resolution",
+                };
+                routes.push(Contract {
+                    id,
+                    source_path: source.path,
+                    line: Some(line),
+                    kind,
+                    method,
+                    path_or_name: path.map(str::to_owned),
+                    source_expression: path.is_none().then(|| expression.to_owned()),
+                    blocker,
+                    state,
+                });
+            }
+        }
+        routes
+    }
+}
+
+fn parse_tree_entry(entry: &str) -> Result<Source<'_>> {
+    let (header, path) = entry.split_once('\t').ok_or("invalid Git tree entry")?;
+    let mut fields = header.split_whitespace();
+    Ok(Source {
+        mode: fields.next().ok_or("missing file mode")?,
+        kind: fields.next().ok_or("missing entry kind")?,
+        id: fields.next().ok_or("missing object id")?,
+        path,
+    })
+}
+
+fn role(source: &Source<'_>) -> &'static str {
+    match source.path {
+        path if path.starts_with("tests/") || path.contains("/tests/") => "test",
+        path if path.starts_with("app/config/") => "configuration",
+        path if path.starts_with("bin/") || path.starts_with(".github/") => "operations",
+        path if path.starts_with("public/sdk-") => "generated_sdk",
+        path if path.starts_with("public/") || path.starts_with("app/assets/") => "asset",
+        path if path.starts_with("docs/") || path.ends_with(".md") => "documentation",
+        _ => "source_or_support",
+    }
+}
+
+fn named_candidate(path: &str) -> Option<(&'static str, &str)> {
+    if let Some(name) = path.strip_prefix("bin/") {
+        return Some(("command", name));
+    }
+
+    if let Some(name) = path.strip_prefix("apps/console/src/routes/") {
+        return Some(("console_route_source", name));
+    }
+
+    match path {
+        "app/config/runtimes.php"
+        | "app/config/runtimes-v2.php"
+        | "app/config/frameworks.php"
+        | "app/config/events.php"
+        | "app/config/platform.php"
+        | "app/config/oAuthProviders.php"
+        | "app/config/workers.php"
+        | "docker-compose.yml"
+        | "docker-compose.separate.yml"
+        | "app/mqtt.php" => Some(("requires_expansion", path)),
+        _ => None,
+    }
+}
+
+fn realtime_contract(path: &str) -> Option<Contract<'_>> {
+    let (kind, method, name) = match path {
+        "app/realtime.php" => ("websocket", Some("GET".to_owned()), "/v1/realtime"),
+        "src/Appwrite/Realtime/Event/Handler.php" => ("websocket_event", None, "event"),
+        "src/Appwrite/Realtime/Message/Handlers/Authentication.php" => ("websocket_message", None, "authentication"),
+        "src/Appwrite/Realtime/Message/Handlers/Ping.php" => ("websocket_message", None, "ping"),
+        "src/Appwrite/Realtime/Message/Handlers/Presence.php" => ("websocket_message", None, "presence"),
+        "src/Appwrite/Realtime/Message/Handlers/Subscribe.php" => ("websocket_message", None, "subscribe"),
+        "src/Appwrite/Realtime/Message/Handlers/Unsubscribe.php" => ("websocket_message", None, "unsubscribe"),
+        "src/Appwrite/Realtime/EventTailRegistry.php" => ("websocket_channel", None, "console.tail.<projectId>"),
+        _ => return None,
+    };
+    Some(Contract {
+        id: format!("{kind}:{path}"),
+        source_path: path,
+        line: None,
+        kind,
+        method,
+        path_or_name: Some(name.to_owned()),
+        source_expression: None,
+        blocker: None,
+        state: if port_target(path).is_some() { port_state(path) } else { "discovered" },
+    })
+}
+
+fn write_record(output: &mut impl Write, record: &impl Serialize) -> Result<()> {
+    serde_json::to_writer(&mut *output, record)?;
+    writeln!(output)?;
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|mode| mode == "parity-http") {
+        return parity_http::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    if args.first().is_some_and(|mode| mode == "parity-realtime") {
+        return parity_realtime::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    if args.first().is_some_and(|mode| mode == "proxy-edge-proof") {
+        return proxy_edge_proof::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    if args.first().is_some_and(|mode| mode == "site-assets") {
+        return site_assets::prepare(&args[1..]);
+    }
+    if args.first().is_some_and(|mode| mode == "site-assets-local") {
+        return site_assets::load_local(&args[1..]);
+    }
+    if args.first().is_some_and(|mode| mode == "graphql-contracts") {
+        return graphql_registry::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    if args.first().is_some_and(|mode| mode == "runtime-contracts") {
+        return runtime_contracts::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql>";
+    let [mode] = args.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let importer = match mode.as_str() {
+        "projects-sql" => Some(projects::write_sql as fn(_, _) -> _),
+        "compute-sql" => Some(compute::write_sql as fn(_, _) -> _),
+        "site-logs-sql" => Some(site_logs::write_sql as fn(_, _) -> _),
+        "rules-sql" => Some(rules::write_sql as fn(_, _) -> _),
+        "teams-sql" => Some(teams::write_sql as fn(_, _) -> _),
+        "users-sql" => Some(users::write_sql as fn(_, _) -> _),
+        "devices-sql" => Some(devices::write_sql as fn(_, _) -> _),
+        "passkey-challenges-sql" => Some(passkey_challenges::write_sql as fn(_, _) -> _),
+        "presences-sql" => Some(presences::write_sql as fn(_, _) -> _),
+        "databases-sql" => Some(databases::write_sql as fn(_, _) -> _),
+        "collections-sql" => Some(collections::write_sql as fn(_, _) -> _),
+        "records-sql" => Some(records::write_sql as fn(_, _) -> _),
+        "storage-sql" => Some(storage::write_sql as fn(_, _) -> _),
+        "storage-objects" => Some(storage::write_objects as fn(_, _) -> _),
+        "files" | "contracts" => None,
+        _ => return Err(USAGE.into()),
+    };
+    if let Some(importer) = importer {
+        return importer(io::stdin().lock(), BufWriter::new(io::stdout().lock()));
+    }
+
+    let tree = git_tree()?;
+    let mut git = GitBlobs::start()?;
+    let patterns = RoutePatterns::new()?;
+    let mut prepared_tests = parity_realtime::scenario_ids()?;
+    parity_http::append_scenario_ids(&mut prepared_tests)?;
+    let mut output = BufWriter::new(io::stdout().lock());
+    for entry in tree.split_terminator('\0') {
+        let source = parse_tree_entry(entry)?;
+        let path = source.path;
+        let mut contracts = Vec::new();
+        if source.kind == "blob"
+            && path.ends_with(".php")
+            && (path.starts_with("src/Appwrite/Platform/Modules/") || path.starts_with("app/controllers/"))
+        {
+            contracts = patterns.discover(&source, &git.read(source.id)?);
+        }
+        if let Some((kind, name)) = named_candidate(path) {
+            contracts.push(Contract {
+                id: format!("{kind}:{path}"),
+                source_path: path,
+                line: None,
+                kind,
+                method: None,
+                path_or_name: Some(name.to_owned()),
+                source_expression: None,
+                blocker: None,
+                state: "requires_review",
+            });
+        }
+        contracts.extend(realtime_contract(path));
+        if path == "app/controllers/general.php" {
+            for (line, operation, method) in [
+                (1197, "origin", None),
+                (1346, "preflight", Some("OPTIONS")),
+                (920, "proxy-redirect", None),
+                (263, "proxy-site-preview", None),
+                (380, "proxy-site-static", None),
+            ] {
+                contracts.push(Contract {
+                    id: format!("http_transport:{path}:{operation}"),
+                    source_path: path,
+                    line: Some(line),
+                    kind: "http_transport",
+                    method: method.map(str::to_owned),
+                    path_or_name: Some(operation.to_owned()),
+                    source_expression: None,
+                    blocker: None,
+                    state: "partially_implemented",
+                });
+            }
+        }
+
+        if mode == "contracts" {
+            for contract in &contracts {
+                write_record(&mut output, contract)?;
+            }
+        } else {
+            let target = port_target(path);
+            write_record(
+                &mut output,
+                &FileRecord {
+                    reference: REFERENCE,
+                    source: &source,
+                    component: path.split_once('/').map_or("root", |(component, _)| component),
+                    owner: None,
+                    role: role(&source),
+                    decision: target.map(|_| "port"),
+                    target,
+                    test_ids: contracts
+                        .iter()
+                        .filter_map(|contract| prepared_tests.get(&contract.id))
+                        .flatten()
+                        .cloned()
+                        .collect(),
+                    contract_ids: contracts.into_iter().map(|contract| contract.id).collect(),
+                    evidence: None,
+                    state: port_state(path),
+                },
+            )?;
+        }
+    }
+    output.flush()?;
+    git.finish()
+}

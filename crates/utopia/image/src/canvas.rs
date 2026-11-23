@@ -145,6 +145,11 @@ fn dimensions(data: &[u8], format: Format) -> Result<(u32, u32)> {
 }
 
 impl Canvas {
+    /// Reads the original dimensions without decoding pixels or applying canvas limits.
+    pub fn source_dimensions(data: &[u8]) -> Result<(u32, u32)> {
+        dimensions(data, Format::detect(data)?)
+    }
+
     /// Reads the header of a JPEG, PNG, GIF, WebP, AVIF or HEIC file.
     ///
     /// Fails here, before any pixel is decoded, for a format that is not one of

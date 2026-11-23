@@ -1,0 +1,930 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "generic_mint_requires_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "content-type": "application/json"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "generic_sessions_scope_cannot_mint",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_sessions",
+        "content-type": "application/json"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "generic_mint_missing_user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/missing-generic-user/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users",
+        "content-type": "application/json"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_not_found"
+      }
+    },
+    {
+      "id": "generic_mint_rejects_short_length",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "length": 3
+      }
+    },
+    {
+      "id": "generic_mint_rejects_large_length",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "length": 129
+      }
+    },
+    {
+      "id": "generic_mint_rejects_short_expiry",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "expire": 59
+      }
+    },
+    {
+      "id": "generic_mint_rejects_long_expiry",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "expire": 31536001
+      }
+    },
+    {
+      "id": "generic_mint_default_without_body",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users",
+        "content-type": "application/json"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{6}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 900,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "default_generic": "/secret"
+      }
+    },
+    {
+      "id": "generic_mint_bound_to_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-b"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "default_generic"
+      },
+      "json_body": {
+        "userId": "generic-no-address",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_mint_bound_to_user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "default_generic"
+      },
+      "json_body": {
+        "userId": "generic-unverified",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_exchange_single_concurrent_winner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "body_from_capture": {
+        "/secret": "default_generic"
+      },
+      "concurrent_status": 401,
+      "json_body": {
+        "userId": "generic-no-address",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_exchange_rejects_replay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "default_generic"
+      },
+      "json_body": {
+        "userId": "generic-no-address",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_mint_honors_lower_bounds",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{4}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "json_body": {
+        "length": 4,
+        "expire": 60
+      }
+    },
+    {
+      "id": "generic_mint_honors_upper_bounds",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{128}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 31536000,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "json_body": {
+        "length": "128",
+        "expire": "31536000"
+      }
+    },
+    {
+      "id": "generic_imported_expired",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "json_body": {
+        "userId": "generic-no-address",
+        "secret": "27ae68abcc"
+      }
+    },
+    {
+      "id": "generic_imported_legacy_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/MagicURL/Update.php:47:PUT",
+      "method": "PUT",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "capture_header_json": {
+        "historical_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-token-a"
+        }
+      },
+      "json_body": {
+        "userId": "generic-no-address",
+        "secret": "5c289d7f42aede98"
+      }
+    },
+    {
+      "id": "generic_imported_user_without_address",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "historical_session"
+      },
+      "expect_json": {
+        "/$id": "generic-no-address",
+        "/email": "",
+        "/emailVerification": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt"
+      ]
+    },
+    {
+      "id": "generic_mint_for_unverified_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-unverified/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-unverified",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{15}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "unverified_token": "/secret"
+      },
+      "json_body": {
+        "length": 15,
+        "expire": 60
+      }
+    },
+    {
+      "id": "generic_exchange_unverified_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-unverified",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "body_from_capture": {
+        "/secret": "unverified_token"
+      },
+      "capture_header_json": {
+        "generic_unverified_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-token-a"
+        }
+      },
+      "json_body": {
+        "userId": "generic-unverified",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_exchange_keeps_verification_state",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "generic_unverified_session"
+      },
+      "expect_json": {
+        "/$id": "generic-unverified",
+        "/emailVerification": false,
+        "/phoneVerification": true,
+        "/phone": "+12025550131"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt"
+      ]
+    },
+    {
+      "id": "generic_exchange_keeps_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-unverified",
+        "/provider": "email",
+        "/factors": [
+          "password"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "json_body": {
+        "email": "generic-unverified@example.com",
+        "password": "LocalGenericCredential#42"
+      }
+    },
+    {
+      "id": "generic_mfa_session_requires_second_factor",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-mfa-guard",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "capture_header_json": {
+        "generic_guarded_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-token-a"
+        }
+      },
+      "json_body": {
+        "userId": "generic-mfa-guard",
+        "secret": "d04228a6"
+      }
+    },
+    {
+      "id": "generic_mfa_scope_denial",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "generic_guarded_session"
+      },
+      "expect_json": {
+        "/type": "user_more_factors_required"
+      }
+    },
+    {
+      "id": "generic_update_contact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Email/Update.php:37:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/generic-email-change/email",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "generic-email-change",
+        "/email": "generic-new@example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration",
+        "/targets"
+      ],
+      "json_body": {
+        "email": "generic-new@example.com"
+      }
+    },
+    {
+      "id": "generic_imported_survives_change_of_address",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-email-change",
+        "/provider": "token",
+        "/factors": [
+          "token"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "json_body": {
+        "userId": "generic-email-change",
+        "secret": "cc6426de0b33269"
+      }
+    },
+    {
+      "id": "generic_issue_email_claim_proof",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Email/Create.php:56:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/email",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_combined"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-account-claim"
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9]{6}$"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "claim_email_code": "/secret"
+      },
+      "json_body": {
+        "userId": "generic-account-claim",
+        "email": "generic-account-claim@example.com"
+      }
+    },
+    {
+      "id": "generic_account_claim_by_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-account-claim",
+        "/provider": "token",
+        "/factors": [
+          "email"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "body_from_capture": {
+        "/secret": "claim_email_code"
+      },
+      "json_body": {
+        "userId": "generic-account-claim",
+        "secret": null
+      }
+    },
+    {
+      "id": "generic_account_claim_revokes_previous_token",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "json_body": {
+        "userId": "generic-account-claim",
+        "secret": "7a6ac004882"
+      }
+    },
+    {
+      "id": "generic_graphql_mint",
+      "contract_id": "graphql:mutation:usersCreateToken",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/usersCreateToken/userId": "generic-no-address"
+      },
+      "expect_json_patterns": {
+        "/data/usersCreateToken/secret": "^[0-9a-f]{31}$"
+      },
+      "normalize_json_pointers": [
+        "/data/usersCreateToken/secret",
+        "/data/usersCreateToken/expire"
+      ],
+      "capture_json": {
+        "graphql_generic": "/data/usersCreateToken/secret"
+      },
+      "json_body": {
+        "query": "mutation Mint($userId:String!) { usersCreateToken(userId:$userId,length:31,expire:180) { userId secret expire } }",
+        "variables": {
+          "userId": "generic-no-address"
+        }
+      }
+    },
+    {
+      "id": "generic_graphql_exchange",
+      "contract_id": "graphql:mutation:accountCreateSession",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-token-a"
+      },
+      "expected_status": 200,
+      "body_from_capture": {
+        "/variables/secret": "graphql_generic"
+      },
+      "expect_json": {
+        "/data/accountCreateSession/userId": "generic-no-address",
+        "/data/accountCreateSession/provider": "token",
+        "/data/accountCreateSession/factors": [
+          "token"
+        ]
+      },
+      "require_headers": [
+        "set-cookie",
+        "x-fallback-cookies"
+      ],
+      "json_body": {
+        "query": "mutation Login($userId:String!, $secret:String!) { accountCreateSession(userId:$userId,secret:$secret) { userId provider factors } }",
+        "variables": {
+          "userId": "generic-no-address",
+          "secret": null
+        }
+      }
+    },
+    {
+      "id": "generic_mint_accepts_urlencoded_options",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{10}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "text_body": "length=%31%30&expire=60"
+    },
+    {
+      "id": "generic_mint_accepts_multipart_options",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Tokens/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/users/generic-no-address/tokens",
+      "headers": {
+        "x-appwrite-project": "parity-token-a",
+        "x-appwrite-key": "standard_synthetic_generic_users",
+        "content-type": "multipart/form-data; boundary=local-parity-boundary"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "generic-no-address",
+        "/phrase": ""
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{13}$"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 60,
+          "tolerance_ms": 1000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "text_body": "--local-parity-boundary\r\nContent-Disposition: form-data; name=\"length\"\r\n\r\n13\r\n--local-parity-boundary\r\nContent-Disposition: form-data; name=\"expire\"\r\n\r\n60\r\n--local-parity-boundary--\r\n"
+    }
+  ]
+}

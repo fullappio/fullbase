@@ -1,0 +1,319 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "users-import-md5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/MD5/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/users/md5",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "parity-directory-imported",
+        "email": "parity-imported@example.com",
+        "password": "144fa7eaa4904e8ee120651997f70dcc",
+        "name": "Migration Catalogue"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "users-create-foreign",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/users",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-b",
+        "X-Appwrite-Key": "standard_parity_users_b_write_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "parity-directory-foreign",
+        "name": "Migration Catalogue"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt"
+      ]
+    },
+    {
+      "id": "users-read-imported-credential",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-directory-imported",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "users-reject-foreign-user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-directory-foreign",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 404
+    },
+    {
+      "id": "users-search-isolates-project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/users?search=Migration%20Catalogue",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/users/0/$createdAt",
+        "/users/0/$updatedAt",
+        "/users/0/registration",
+        "/users/0/accessedAt",
+        "/users/0/passwordUpdate",
+        "/users/0/targets/0/$id",
+        "/users/0/targets/0/$createdAt",
+        "/users/0/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "users-read-key-cannot-disable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Status/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/parity-directory-imported/status",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "status": false
+      }
+    },
+    {
+      "id": "users-deduplicate-labels",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Labels/Update.php:32:PUT",
+      "method": "PUT",
+      "path": "/v1/users/parity-directory-imported/labels",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "labels": [
+          "subscriber",
+          "subscriber",
+          "internal"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "users-filter-label",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/users?queries%5B%5D=%7B%22method%22%3A%22contains%22%2C%22attribute%22%3A%22labels%22%2C%22values%22%3A%5B%22subscriber%22%5D%7D",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/users/0/$createdAt",
+        "/users/0/$updatedAt",
+        "/users/0/registration",
+        "/users/0/accessedAt",
+        "/users/0/passwordUpdate",
+        "/users/0/targets/0/$id",
+        "/users/0/targets/0/$createdAt",
+        "/users/0/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "users-store-preferences",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Prefs/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/parity-directory-imported/prefs",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "prefs": {
+          "language": "fr",
+          "notifications": {
+            "email": false
+          }
+        }
+      }
+    },
+    {
+      "id": "users-read-preferences",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Prefs/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-directory-imported/prefs",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "users-create-session-before-password-change",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/users/parity-directory-imported/sessions",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "user_session": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "users-replace-password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Password/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/parity-directory-imported/password",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "password": "FixtureUsers4#8ca"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt",
+        "/password"
+      ]
+    },
+    {
+      "id": "users-revoke-session-after-password-change",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "user_session"
+      }
+    },
+    {
+      "id": "users-add-phone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Phone/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/parity-directory-imported/phone",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "number": "+12025550100"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt",
+        "/targets/1/$id",
+        "/targets/1/$createdAt",
+        "/targets/1/$updatedAt",
+        "/password"
+      ]
+    },
+    {
+      "id": "users-delete-user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Delete.php:41:DELETE",
+      "method": "DELETE",
+      "path": "/v1/users/parity-directory-imported",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_write_key"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "users-confirm-deletion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/users/parity-directory-imported",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 404
+    },
+    {
+      "id": "users-confirm-search-cleanup",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/users?search=Migration%20Catalogue",
+      "headers": {
+        "X-Appwrite-Project": "parity-users-a",
+        "X-Appwrite-Key": "standard_parity_users_a_read_key"
+      },
+      "expected_status": 200
+    }
+  ]
+}

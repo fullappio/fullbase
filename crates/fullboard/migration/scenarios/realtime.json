@@ -1,0 +1,1129 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_guest_handshake",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "realtime_ping_pong",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Ping.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        }
+      ]
+    },
+    {
+      "id": "realtime_missing_project",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "missing",
+          "path": "/v1/realtime?project=parity-realtime-missing"
+        },
+        {
+          "op": "read",
+          "socket": "missing",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Missing or unknown project ID"
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "missing",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    },
+    {
+      "id": "realtime_legacy_url_subscription",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "legacy",
+          "path": "/v1/realtime?project=parity-realtime-a&channels%5B%5D=tablesdb.parity-realtime-db.tables.parity-items.rows"
+        },
+        {
+          "op": "read",
+          "socket": "legacy",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "tablesdb.parity-realtime-db.tables.parity-items.rows"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-legacy",
+            "data": {
+              "tag": "legacy"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "legacy",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-legacy",
+            "/data/payload/tag": "legacy"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "realtime_subscribe_and_merge",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "one",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "one",
+            "/data/subscriptions/0/channels": [
+              "rows"
+            ],
+            "/data/subscriptions/0/queries": []
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "one",
+                "channels": [
+                  "files"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "one",
+            "/data/subscriptions/0/channels": [
+              "files"
+            ],
+            "/data/subscriptions/0/queries": []
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-merged",
+            "data": {
+              "tag": "merged"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-merged",
+            "/data/payload/tag": "merged",
+            "/data/subscriptions": [
+              "one"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "realtime_unsubscribe",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Unsubscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "one",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "one"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "unsubscribe",
+            "data": [
+              {
+                "subscriptionId": "one"
+              },
+              {
+                "subscriptionId": "absent"
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "unsubscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "one",
+            "/data/subscriptions/0/removed": true,
+            "/data/subscriptions/1/removed": false
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-unsubscribed",
+            "data": {
+              "tag": "after"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 900
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "two",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "two"
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-resubscribed",
+            "data": {
+              "tag": "resubscribed"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-resubscribed",
+            "/data/payload/tag": "resubscribed",
+            "/data/subscriptions": [
+              "two"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "realtime_filter_and_tenant",
+      "contract_id": "websocket_event:src/Appwrite/Realtime/Event/Handler.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "filter",
+                "channels": [
+                  "tablesdb.parity-realtime-db.tables.parity-items.rows.create"
+                ],
+                "queries": [
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"keep\"]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/subscriptions/0/subscriptionId": "filter"
+          },
+          "normalize": [
+            "/data/subscriptions/0/queries/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-discard",
+            "data": {
+              "tag": "discard"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-b",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-b"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-other",
+            "data": {
+              "tag": "keep"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-keep",
+            "data": {
+              "tag": "keep"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-keep",
+            "/data/payload/tag": "keep",
+            "/data/subscriptions": [
+              "filter"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 900
+        }
+      ]
+    },
+    {
+      "id": "realtime_authentication_and_session_revocation",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Authentication.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "alice",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "alice",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "alice",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "own",
+                "channels": [
+                  "account.update"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "alice",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "own",
+            "/data/subscriptions/0/channels": [
+              "account.update"
+            ]
+          }
+        },
+        {
+          "op": "send",
+          "socket": "alice",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6InBhcml0eS1yZWFsdGltZS1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1yZWFsdGltZS1hbGljZSJ9"
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "alice",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "parity-realtime-alice"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/users/parity-realtime-bob/name",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 200,
+          "body": {
+            "name": "Updated Bob"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/users/parity-realtime-alice/name",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 200,
+          "body": {
+            "name": "Updated Alice"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "alice",
+          "fields": {
+            "/type": "event",
+            "/data/subscriptions": [
+              "own"
+            ],
+            "/data/payload/$id": "parity-realtime-alice",
+            "/data/payload/name": "Updated Alice"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/payload/registration"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/users/parity-realtime-alice/sessions/parity-session-alice",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 204
+        },
+        {
+          "op": "read",
+          "socket": "alice",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          },
+          "timeout_ms": 20000
+        }
+      ]
+    },
+    {
+      "id": "realtime_per_resource_permissions",
+      "contract_id": "websocket_event:src/Appwrite/Realtime/Event/Handler.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "open",
+          "socket": "bob",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "bob",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6InBhcml0eS1yZWFsdGltZS1ib2IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktcmVhbHRpbWUtYm9iIn0="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "parity-realtime-bob"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "guest-read",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "guest-read"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "bob",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "user-read",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "user-read"
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-private",
+            "data": {
+              "tag": "private"
+            },
+            "permissions": [
+              "read(\"user:parity-realtime-bob\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-private",
+            "/data/payload/tag": "private",
+            "/data/subscriptions": [
+              "user-read"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/tablesdb/parity-realtime-db/tables/parity-items/rows",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 201,
+          "body": {
+            "rowId": "parity-public",
+            "data": {
+              "tag": "public"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-public",
+            "/data/payload/tag": "public",
+            "/data/subscriptions": [
+              "guest-read"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "parity-public",
+            "/data/payload/tag": "public",
+            "/data/subscriptions": [
+              "user-read"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 900
+        }
+      ]
+    },
+    {
+      "id": "realtime_presence_multiple_connections",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Presence.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "one",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "one",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "one",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6InBhcml0eS1yZWFsdGltZS1ib2IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktcmVhbHRpbWUtYm9iIn0="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "one",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "parity-realtime-bob"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "open",
+          "socket": "two",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "two",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "two",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6InBhcml0eS1yZWFsdGltZS1ib2IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktcmVhbHRpbWUtYm9iIn0="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "two",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "parity-realtime-bob"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/registration"
+          ]
+        },
+        {
+          "op": "open",
+          "socket": "reader",
+          "path": "/v1/realtime?project=parity-realtime-a"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "reader",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "offline",
+                "channels": [
+                  "presences.parity-bob-socket.delete"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true
+          }
+        },
+        {
+          "op": "send",
+          "socket": "one",
+          "frame": {
+            "type": "presence",
+            "data": {
+              "presenceId": "parity-bob-socket",
+              "status": "online",
+              "permissions": [
+                "read(\"any\")"
+              ],
+              "metadata": {
+                "device": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "one",
+          "fields": {
+            "/type": "response",
+            "/data/to": "presence",
+            "/data/presence/$id": "parity-bob-socket",
+            "/data/presence/userId": "parity-realtime-bob",
+            "/data/presence/status": "online",
+            "/data/presence/source": "realtime"
+          },
+          "normalize": [
+            "/data/presence/$createdAt",
+            "/data/presence/$updatedAt",
+            "/data/presence/expiresAt"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "two",
+          "frame": {
+            "type": "presence",
+            "data": {
+              "presenceId": "ignored-second-id",
+              "status": "available",
+              "permissions": [
+                "read(\"any\")"
+              ],
+              "metadata": {
+                "device": {}
+              }
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "two",
+          "fields": {
+            "/type": "response",
+            "/data/to": "presence",
+            "/data/presence/$id": "parity-bob-socket",
+            "/data/presence/userId": "parity-realtime-bob",
+            "/data/presence/status": "available",
+            "/data/presence/source": "realtime"
+          },
+          "normalize": [
+            "/data/presence/$createdAt",
+            "/data/presence/$updatedAt",
+            "/data/presence/expiresAt"
+          ]
+        },
+        {
+          "op": "disconnect",
+          "socket": "one"
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/parity-bob-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 200
+        },
+        {
+          "op": "quiet",
+          "socket": "reader",
+          "timeout_ms": 900
+        },
+        {
+          "op": "disconnect",
+          "socket": "two"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/subscriptions": [
+              "offline"
+            ],
+            "/data/payload/$id": "parity-bob-socket",
+            "/data/payload/userId": "parity-realtime-bob",
+            "/data/payload/status": "available"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/payload/expiresAt"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/parity-bob-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-a",
+            "x-appwrite-key": "standard_synthetic_parity-realtime-a"
+          },
+          "status": 404
+        }
+      ]
+    }
+  ]
+}

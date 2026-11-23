@@ -1,0 +1,2 @@
+{"$id":"parity-email-a","name":"parity-email-a","apis":{"rest":true},"services":{"account":true},"auths":{"invalidateSessions":true,"passwordPwned":{"enabled":false}},"platforms":[{"hostname":"127.0.0.1"}],"keys":[{"secret":"standard_synthetic_email_proofs","scopes":["sessions.write","users.write"]}]}
+{"$id":"parity-email-b","name":"parity-email-b","apis":{"rest":true},"services":{"account":true},"auths":{"invalidateSessions":true,"passwordPwned":{"enabled":false}},"platforms":[{"hostname":"127.0.0.1"}],"keys":[]}

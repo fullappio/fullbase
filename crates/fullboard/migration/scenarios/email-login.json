@@ -1,0 +1,624 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "login_otp_public_masks_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Email/Create.php:56:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/email",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "origin": "https://login-local.example.com"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "login-new-otp",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/phrase"
+      ],
+      "json_body": {
+        "userId": "login-new-otp",
+        "email": "login-new-otp@example.com",
+        "phrase": true
+      },
+      "expect_json_patterns": {
+        "/phrase": "^\\S+ \\S+$"
+      }
+    },
+    {
+      "id": "login_otp_sessions_key_masks_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Email/Create.php:56:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/email",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "x-appwrite-key": "standard_synthetic_login_sessions",
+        "origin": "http://127.0.0.1:8080"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "login-claim-user",
+        "/secret": "",
+        "/phrase": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ],
+      "json_body": {
+        "userId": "ignored-existing-id",
+        "email": "login-claim-user@example.com"
+      }
+    },
+    {
+      "id": "login_otp_server_issue",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Email/Create.php:56:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/email",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "x-appwrite-key": "standard_synthetic_login_full"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "login-claim-user",
+        "/phrase": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "claim_login_otp": "/secret"
+      },
+      "json_body": {
+        "userId": "ignored-existing-id",
+        "email": "login-claim-user@example.com"
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9]{6}$"
+      }
+    },
+    {
+      "id": "login_otp_is_tenant_bound",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-b"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "claim_login_otp"
+      },
+      "json_body": {
+        "userId": "login-claim-user",
+        "secret": null
+      }
+    },
+    {
+      "id": "login_otp_claim_once_concurrently",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/provider": "token",
+        "/userId": "login-claim-user",
+        "/factors": [
+          "email"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/secret",
+        "/countryCode",
+        "/countryName"
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "body_from_capture": {
+        "/secret": "claim_login_otp"
+      },
+      "concurrent_status": 401,
+      "capture_header_json": {
+        "claimed_email_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-login-a"
+        }
+      },
+      "json_body": {
+        "userId": "login-claim-user",
+        "secret": null
+      }
+    },
+    {
+      "id": "login_otp_cannot_replay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "claim_login_otp"
+      },
+      "json_body": {
+        "userId": "login-claim-user",
+        "secret": null
+      }
+    },
+    {
+      "id": "login_claim_profile",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "claimed_email_session"
+      },
+      "expect_json": {
+        "/$id": "login-claim-user",
+        "/emailVerification": true,
+        "/phoneVerification": false,
+        "/phone": "",
+        "/passwordUpdate": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/registration"
+      ]
+    },
+    {
+      "id": "login_claim_invalidates_previous_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "x-appwrite-session": "eyJpZCI6ImxvZ2luLWNsYWltLXVzZXIiLCJzZWNyZXQiOiJsb2NhbC1sb2dpbi1wcmV2aW91cy1zZXNzaW9uIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "login_claim_invalidates_previous_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      },
+      "json_body": {
+        "email": "login-claim-user@example.com",
+        "password": "LocalLoginPrevious#135"
+      }
+    },
+    {
+      "id": "login_otp_imported_preserves_mfa",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/provider": "token",
+        "/userId": "login-guarded-user",
+        "/factors": [
+          "email"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/secret",
+        "/countryCode",
+        "/countryName"
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "capture_header_json": {
+        "guarded_email_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-login-a"
+        }
+      },
+      "json_body": {
+        "userId": "login-guarded-user",
+        "secret": "430258"
+      }
+    },
+    {
+      "id": "login_otp_imported_cannot_bypass_mfa",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "guarded_email_session"
+      },
+      "expect_json": {
+        "/type": "user_more_factors_required"
+      }
+    },
+    {
+      "id": "login_magic_unregistered_redirect",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/MagicURL/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      },
+      "json_body": {
+        "userId": "login-redirect-user",
+        "email": "login-redirect-user@example.com",
+        "url": "https://invalid.example/callback"
+      }
+    },
+    {
+      "id": "login_magic_project_policy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/MagicURL/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-b"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      },
+      "json_body": {
+        "userId": "login-denied-magic",
+        "email": "login-denied-magic@example.com",
+        "url": "http://127.0.0.1:8080/callback?foo=bar&project=previous&secret=previous"
+      }
+    },
+    {
+      "id": "login_otp_project_policy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/Email/Create.php:56:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/email",
+      "headers": {
+        "x-appwrite-project": "parity-login-b"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      },
+      "json_body": {
+        "userId": "login-denied-otp",
+        "email": "login-denied-otp@example.com"
+      }
+    },
+    {
+      "id": "login_magic_default_callback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/MagicURL/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/tokens/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "login-default-magic",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/phrase"
+      ],
+      "json_body": {
+        "userId": "login-default-magic",
+        "email": "login-default-magic@example.com",
+        "phrase": true
+      },
+      "expect_json_patterns": {
+        "/phrase": "^\\S+ \\S+$"
+      }
+    },
+    {
+      "id": "login_magic_legacy_issue",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/MagicURL/Create.php:55:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "x-appwrite-key": "standard_synthetic_login_full"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "login-new-magic"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire",
+        "/phrase",
+        "/secret"
+      ],
+      "capture_json": {
+        "magic_proof": "/secret"
+      },
+      "json_body": {
+        "userId": "login-new-magic",
+        "email": "login-new-magic@example.com",
+        "url": "http://127.0.0.1:8080/callback?foo=bar&project=previous&secret=previous",
+        "phrase": true
+      },
+      "expect_json_patterns": {
+        "/phrase": "^\\S+ \\S+$",
+        "/secret": "^[0-9a-f]{64}$"
+      }
+    },
+    {
+      "id": "login_magic_legacy_exchange",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/MagicURL/Update.php:47:PUT",
+      "method": "PUT",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/provider": "magic-url",
+        "/userId": "login-new-magic",
+        "/factors": [
+          "email"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/secret",
+        "/countryCode",
+        "/countryName"
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "body_from_capture": {
+        "/secret": "magic_proof"
+      },
+      "capture_header_json": {
+        "legacy_magic_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-login-a"
+        }
+      },
+      "json_body": {
+        "userId": "login-new-magic",
+        "secret": null
+      }
+    },
+    {
+      "id": "login_magic_legacy_replay_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/MagicURL/Update.php:47:PUT",
+      "method": "PUT",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "magic_proof"
+      },
+      "json_body": {
+        "userId": "login-new-magic",
+        "secret": null
+      }
+    },
+    {
+      "id": "login_magic_imported_expired",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/MagicURL/Update.php:47:PUT",
+      "method": "PUT",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "json_body": {
+        "userId": "login-legacy-user",
+        "secret": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+      }
+    },
+    {
+      "id": "login_magic_imported_is_tenant_bound",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/MagicURL/Update.php:47:PUT",
+      "method": "PUT",
+      "path": "/v1/account/sessions/magic-url",
+      "headers": {
+        "x-appwrite-project": "parity-login-b"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "json_body": {
+        "userId": "login-legacy-user",
+        "secret": "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"
+      }
+    },
+    {
+      "id": "login_magic_imported_current_exchange",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/provider": "magic-url",
+        "/userId": "login-legacy-user",
+        "/factors": [
+          "email"
+        ],
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/secret",
+        "/countryCode",
+        "/countryName"
+      ],
+      "require_headers": [
+        "x-fallback-cookies",
+        "set-cookie"
+      ],
+      "json_body": {
+        "userId": "login-legacy-user",
+        "secret": "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"
+      }
+    },
+    {
+      "id": "login_magic_cannot_switch_without_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "legacy_magic_session"
+      },
+      "expect_json": {
+        "/type": "user_session_already_exists"
+      },
+      "json_body": {
+        "userId": "login-legacy-user",
+        "secret": "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"
+      }
+    },
+    {
+      "id": "login_otp_graphql_issue",
+      "contract_id": "graphql:mutation:accountCreateEmailToken",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-login-a",
+        "x-appwrite-key": "standard_synthetic_login_full"
+      },
+      "json_body": {
+        "query": "mutation LoginCode($userId:String!, $email:String!) { accountCreateEmailToken(userId:$userId,email:$email) { userId secret } }",
+        "variables": {
+          "userId": "login-graphql-user",
+          "email": "login-graphql-user@example.com"
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/accountCreateEmailToken/userId": "login-graphql-user"
+      },
+      "expect_json_patterns": {
+        "/data/accountCreateEmailToken/secret": "^[0-9]{6}$"
+      },
+      "normalize_json_pointers": [
+        "/data/accountCreateEmailToken/secret"
+      ],
+      "capture_json": {
+        "graphql_login_otp": "/data/accountCreateEmailToken/secret"
+      }
+    },
+    {
+      "id": "login_otp_graphql_exchange",
+      "contract_id": "graphql:mutation:accountCreateSession",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-login-a"
+      },
+      "json_body": {
+        "query": "mutation SignIn($userId:String!, $secret:String!) { accountCreateSession(userId:$userId,secret:$secret) { current userId provider factors } }",
+        "variables": {
+          "userId": "login-graphql-user",
+          "secret": null
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/accountCreateSession/userId": "login-graphql-user",
+        "/data/accountCreateSession/current": true,
+        "/data/accountCreateSession/provider": "token",
+        "/data/accountCreateSession/factors": [
+          "email"
+        ]
+      },
+      "body_from_capture": {
+        "/variables/secret": "graphql_login_otp"
+      },
+      "require_headers": [
+        "set-cookie",
+        "x-fallback-cookies"
+      ]
+    }
+  ]
+}

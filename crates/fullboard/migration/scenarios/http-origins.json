@@ -1,0 +1,831 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "origin_preflight_reflects_valid_unregistered_origin",
+      "contract_id": "http_transport:app/controllers/general.php:preflight",
+      "method": "OPTIONS",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "",
+        "origin": "https://unregistered.invalid",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type,x-appwrite-project"
+      },
+      "expected_status": 204,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://unregistered.invalid"
+      }
+    },
+    {
+      "id": "origin_preflight_opaque_origin_never_reflected",
+      "contract_id": "http_transport:app/controllers/general.php:preflight",
+      "method": "OPTIONS",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "",
+        "origin": "null",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type,x-appwrite-project"
+      },
+      "expected_status": 204,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "origin_options_without_origin",
+      "contract_id": "http_transport:app/controllers/general.php:preflight",
+      "method": "OPTIONS",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a"
+      },
+      "expected_status": 204,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "origin_registered_projects_locale",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://browser.example.com",
+        "x-content-type-options": "nosniff"
+      }
+    },
+    {
+      "id": "origin_registered_project_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com",
+        "cookie": "a_session_parity-origin-a=eyJpZCI6Im9yaWdpbi1sb2NhbC11c2VyIiwic2VjcmV0Ijoic3ludGhldGljLW9yaWdpbi1jbGllbnQtcHJvb2YifQ=="
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://browser.example.com"
+      },
+      "expect_json": {
+        "/$id": "origin-local-user"
+      },
+      "normalize_json_pointers": [
+        "/accessedAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "origin_registered_project_error_keeps_cors",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com"
+      },
+      "expected_status": 401,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://browser.example.com"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "origin_unregistered_with_project_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "cookie": "a_session_parity-origin-a=eyJpZCI6Im9yaWdpbi1sb2NhbC11c2VyIiwic2VjcmV0Ijoic3ludGhldGljLW9yaWdpbi1jbGllbnQtcHJvb2YifQ=="
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_preflight_has_no_effect_on_actual_admission",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_foreign_project_platform_not_trusted",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-b",
+        "origin": "https://browser.example.com"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_other_project_allowed_scope",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-b",
+        "origin": "https://isolated.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://isolated.example.com"
+      }
+    },
+    {
+      "id": "origin_subdomain_wildcard",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://shop.apps.example.com:444"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://shop.apps.example.com:444"
+      }
+    },
+    {
+      "id": "origin_wildcard_does_not_cover_apex",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://apps.example.com"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_loopback_matches_configured_localhost",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "http://[::1]:5173"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "http://[::1]:5173"
+      }
+    },
+    {
+      "id": "origin_noncanonical_loopback_is_separate",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "http://[0:0:0:0:0:0:0:1]:5173"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_opaque_browser_origin_rejected",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "null"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_registered_native_android",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "appwrite-android://com.example.origin"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "appwrite-android://com.example.origin"
+      }
+    },
+    {
+      "id": "origin_native_scheme_is_project_bound",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-b",
+        "origin": "appwrite-android://com.example.origin"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_capacitor_uses_registered_hosts",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "capacitor://browser.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "capacitor://browser.example.com"
+      }
+    },
+    {
+      "id": "origin_real_api_key_bypasses_gate_without_cors",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "x-appwrite-key": "standard_synthetic_origin_writer_a"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "origin_invalid_api_key_does_not_bypass_gate",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "x-appwrite-key": "standard_synthetic_unknown_key"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_expired_api_key_does_not_bypass_gate",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "x-appwrite-key": "standard_synthetic_origin_expired_a"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_wrong_project_api_key_does_not_bypass_gate",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "x-appwrite-key": "standard_synthetic_origin_reader_b"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_invalid_ephemeral_does_not_bypass_gate",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid",
+        "x-appwrite-key": "ephemeral_mock_invalid"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_key_refusal_still_visible_on_registered_origin",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com",
+        "x-appwrite-key": "standard_synthetic_unknown_key"
+      },
+      "expected_status": 401,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://browser.example.com"
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "origin_mint_ephemeral_for_origin_gate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Ephemeral/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/project/keys/ephemeral",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "x-appwrite-key": "standard_synthetic_origin_writer_a"
+      },
+      "expected_status": 201,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "json_body": {
+        "scopes": [
+          "locale.read"
+        ],
+        "duration": 120
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "origin_ephemeral_api_key": "/secret"
+      }
+    },
+    {
+      "id": "origin_valid_signed_ephemeral_bypasses_without_cors",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "origin_ephemeral_api_key"
+      }
+    },
+    {
+      "id": "origin_console_session_uses_console_origin",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "http://localhost",
+        "cookie": "a_session_console=eyJpZCI6Im9yaWdpbi1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLW9yaWdpbi1jb25zb2xlLXByb29mIn0=",
+        "x-appwrite-mode": "admin"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "http://localhost"
+      },
+      "expect_json": {
+        "/flag": true
+      }
+    },
+    {
+      "id": "origin_console_cannot_use_project_platform_for_mutation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Update.php:29:PUT",
+      "method": "PUT",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com",
+        "cookie": "a_session_console=eyJpZCI6Im9yaWdpbi1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLW9yaWdpbi1jb25zb2xlLXByb29mIn0=",
+        "x-appwrite-mode": "admin"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "json_body": {
+        "prefs": {
+          "flag": false
+        }
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_console_alias_selects_admin_origin_policy",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-origin-a",
+      "headers": {
+        "x-appwrite-project": "console",
+        "origin": "https://browser.example.com",
+        "cookie": "a_session_console=eyJpZCI6Im9yaWdpbi1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLW9yaWdpbi1jb25zb2xlLXByb29mIn0="
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_denied_mutation_preserves_state",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Prefs/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/project/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "x-appwrite-key": "standard_synthetic_origin_writer_a"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/flag": true
+      }
+    },
+    {
+      "id": "origin_graphql_registered_declares_cors",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/graphql?query=%7B+localeListCodes%28total%3Afalse%29+%7B+total+%7D+%7D",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://browser.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://browser.example.com"
+      },
+      "expect_json": {
+        "/data/localeListCodes/total": 0
+      }
+    },
+    {
+      "id": "origin_graphql_denies_before_resolver",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/graphql?query=%7B+localeListCodes%28total%3Afalse%29+%7B+total+%7D+%7D",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://unregistered.invalid"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_before_platform_registration",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://new.browser.example.com"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    },
+    {
+      "id": "origin_register_platform_over_rest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Web/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/project/platforms/web",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "x-appwrite-key": "standard_synthetic_origin_writer_a"
+      },
+      "expected_status": 201,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "json_body": {
+        "platformId": "origin-web-late-a",
+        "name": "New browser",
+        "hostname": "new.browser.example.com"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/$id": "origin-web-late-a"
+      }
+    },
+    {
+      "id": "origin_new_platform_takes_effect",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://new.browser.example.com"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": "https://new.browser.example.com"
+      }
+    },
+    {
+      "id": "origin_remove_platform_over_rest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/platforms/origin-web-late-a",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "x-appwrite-key": "standard_synthetic_origin_writer_a"
+      },
+      "expected_status": 204,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      }
+    },
+    {
+      "id": "origin_after_platform_removed",
+      "contract_id": "http_transport:app/controllers/general.php:origin",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-origin-a",
+        "origin": "https://new.browser.example.com"
+      },
+      "expected_status": 403,
+      "expect_headers": {
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers": "Accept, Origin, Cookie, Set-Cookie, Content-Type, Content-Range, X-Appwrite-Project, X-Appwrite-Key, X-Appwrite-Locale, X-Appwrite-Mode, X-Appwrite-JWT, X-Appwrite-Organization, X-Appwrite-Environment, X-Appwrite-Response-Format, X-Appwrite-Timeout, X-Appwrite-ID, X-Appwrite-Timestamp, X-Appwrite-Session, X-Appwrite-Platform, X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, X-Forwarded-For, X-Forwarded-User-Agent",
+        "access-control-expose-headers": "X-Appwrite-Session, X-Fallback-Cookies",
+        "access-control-max-age": "86400",
+        "access-control-allow-origin": null
+      },
+      "expect_json": {
+        "/type": "general_unknown_origin"
+      }
+    }
+  ]
+}

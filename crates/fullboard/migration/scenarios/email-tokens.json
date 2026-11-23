@@ -1,0 +1,508 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "recovery_unknown_masked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "email": "absent-test@example.com",
+        "url": "http://127.0.0.1:8080/callback?campaign=local&secret=previous"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/secret": "",
+        "/phrase": ""
+      },
+      "normalize_json_pointers": [
+        "/userId",
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "recovery_otp_unknown_masked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/OTP/Create.php:51:POST",
+      "method": "POST",
+      "path": "/v1/account/recovery/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "email": "absent-test@example.com",
+        "phrase": true
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/userId",
+        "/phrase",
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "recovery_server_issue",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-key": "standard_synthetic_email_proofs"
+      },
+      "json_body": {
+        "email": "recovery-local@example.com",
+        "url": "http://127.0.0.1:8080/callback?campaign=local&secret=previous"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "email-recovery-user"
+      },
+      "normalize_json_pointers": [
+        "/secret",
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ],
+      "capture_json": {
+        "proof": "/secret"
+      }
+    },
+    {
+      "id": "recovery_wrong_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-b"
+      },
+      "json_body": {
+        "userId": "email-recovery-user",
+        "secret": null,
+        "password": "EmailRecoveryNext#643"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "proof"
+      }
+    },
+    {
+      "id": "recovery_new_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-recovery-user",
+        "secret": null,
+        "password": "EmailRecoveryNext#643"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/userId": "email-recovery-user",
+        "/secret": ""
+      },
+      "body_from_capture": {
+        "/secret": "proof"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ],
+      "concurrent_status": 401
+    },
+    {
+      "id": "recovery_revokes_old_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXJlY292ZXJ5LXVzZXIiLCJzZWNyZXQiOiJsb2NhbC1vbGQtcmVjb3Zlcnktc2Vzc2lvbiJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "recovery_rejects_old_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "email": "recovery-local@example.com",
+        "password": "EmailRecoveryOld#458"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      }
+    },
+    {
+      "id": "recovery_accepts_new_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "email": "recovery-local@example.com",
+        "password": "EmailRecoveryNext#643"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/userId": "email-recovery-user",
+        "/provider": "email"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ],
+      "require_headers": [
+        "set-cookie"
+      ]
+    },
+    {
+      "id": "recovery_no_reuse",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-recovery-user",
+        "secret": null,
+        "password": "EmailRecoveryNext#643"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "body_from_capture": {
+        "/secret": "proof"
+      }
+    },
+    {
+      "id": "recovery_imported_otp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/OTP/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-otp-recovery-user",
+        "secret": "482136",
+        "password": "synthetic-old-recovery-otp-pass"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/userId": "email-otp-recovery-user",
+        "/$id": "imported-recovery-otp",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "recovery_imported_otp_replay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/OTP/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-otp-recovery-user",
+        "secret": "482136",
+        "password": "synthetic-old-recovery-otp-pass"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "verification_expired",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/OTP/Update.php:39:PUT",
+      "method": "PUT",
+      "path": "/v1/account/verifications/email/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-verification-user",
+        "secret": "847271"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "verification_imported_otp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/OTP/Update.php:39:PUT",
+      "method": "PUT",
+      "path": "/v1/account/verifications/email/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-verification-user",
+        "secret": "376148"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/userId": "email-verification-user",
+        "/$id": "imported-verification-otp",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/expire"
+      ],
+      "concurrent_status": 401
+    },
+    {
+      "id": "verification_imported_otp_replay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/OTP/Update.php:39:PUT",
+      "method": "PUT",
+      "path": "/v1/account/verifications/email/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-verification-user",
+        "secret": "376148"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "verification_alias_link",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/Update.php:41:PUT",
+      "method": "PUT",
+      "path": "/v1/account/verification",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-verification-alias",
+        "secret": "local-legacy-verification"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/userId": "email-verification-alias",
+        "/$id": "imported-verification-link",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "verification_link_used",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/Update.php:40:PUT",
+      "method": "PUT",
+      "path": "/v1/account/verifications/email",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "json_body": {
+        "userId": "email-verification-alias",
+        "secret": "local-legacy-verification"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "verification_post_link",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/verifications/email",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "json_body": {
+        "url": "http://127.0.0.1:8080/callback?campaign=local&secret=previous"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/secret": "",
+        "/userId": "email-verification-issue"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "verification_post_link_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/account/verification",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "json_body": {
+        "url": "http://127.0.0.1:8080/callback?campaign=local&secret=previous"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/secret": "",
+        "/userId": "email-verification-issue"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "verification_post_otp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Verifications/Email/OTP/Create.php:49:POST",
+      "method": "POST",
+      "path": "/v1/account/verifications/email/otp",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "json_body": {
+        "phrase": true
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/secret": "",
+        "/userId": "email-verification-issue"
+      },
+      "normalize_json_pointers": [
+        "/phrase",
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Password/Update.php:47:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/password",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "id": "password_change_wrong_old_password",
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_credentials"
+      },
+      "json_body": {
+        "password": "AccountChangeLocal#804",
+        "oldPassword": "wrong-current-password"
+      }
+    },
+    {
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Password/Update.php:47:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/password",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "id": "password_change_own_account",
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "email-verification-issue"
+      },
+      "json_body": {
+        "password": "AccountChangeLocal#804",
+        "oldPassword": "EmailRecoveryOld#458"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/passwordUpdate"
+      ]
+    },
+    {
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "id": "password_change_keeps_current_session",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "email-verification-issue"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/passwordUpdate"
+      ]
+    },
+    {
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "id": "password_change_ends_peer_session",
+      "headers": {
+        "x-appwrite-project": "parity-email-a",
+        "x-appwrite-session": "eyJpZCI6ImVtYWlsLXZlcmlmaWNhdGlvbi1pc3N1ZSIsInNlY3JldCI6ImxvY2FsLW90aGVyLWlzc3VlLXNlc3Npb24ifQ=="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "password_change_invalidates_recovery",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-email-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_invalid_token"
+      },
+      "json_body": {
+        "userId": "email-verification-issue",
+        "secret": "local-before-password-change",
+        "password": "StaleRecoveryAttempt#199"
+      }
+    }
+  ]
+}

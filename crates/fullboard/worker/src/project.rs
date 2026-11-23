@@ -1,0 +1,503 @@
+mod controls;
+pub(crate) mod keys;
+mod metadata;
+mod model;
+mod platforms;
+mod policies;
+mod providers;
+pub(crate) mod proxy;
+pub(crate) mod site_logs;
+
+pub(crate) use platforms::allows_origin_scheme;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use crate::{
+    access::{self, Access, Denial, Scope},
+    account::iso,
+    collections::decode_id,
+    http, session,
+};
+
+const COLUMNS: &str =
+    "id,display_name,auth_policy,services,project_metadata,rest_enabled,graphql_enabled,account_enabled,locale_enabled";
+const GRANTED: &str = r#"(EXISTS (
+    SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
+      WHERE k.project_id=?1 AND k.secret_digest=json_extract(?2,'$.key') AND s.value IN (SELECT value FROM json_each(?3))
+        AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
+    ) OR EXISTS (
+      SELECT 1 FROM platform_sessions s
+      JOIN platform_users u ON (u.project_id,u.id)=(s.project_id,s.user_id)
+      JOIN platform_projects console ON console.id=s.project_id
+      JOIN platform_projects target ON target.id=?1
+      JOIN platform_memberships m ON (m.project_id,m.user_id,m.team_id)=
+        (s.project_id,s.user_id,json_extract(target.project_metadata,'$.teamId'))
+      JOIN json_each(m.roles) role
+      WHERE s.project_id='console' AND target.id<>'console' AND s.user_id=json_extract(?2,'$.user')
+        AND s.id=json_extract(?2,'$.session') AND s.secret_digest=json_extract(?2,'$.digest')
+        AND s.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER) AND
+        (console.sessions_invalidated_at_ms IS NULL OR s.created_at_ms>console.sessions_invalidated_at_ms)
+        AND u.enabled=1 AND u.password_reset_required=0 AND s.factors>=u.minimum_factors AND m.confirmed=1
+        AND role.value IN ('owner','admin','developer','project-'||target.id||'-owner',
+                           'project-'||target.id||'-admin','project-'||target.id||'-developer')
+        AND (
+          (json_type(target.project_metadata,'$."$permissions"') IS NULL AND
+             role.value IN ('owner','developer','project-'||target.id||'-owner','project-'||target.id||'-developer'))
+          OR EXISTS (
+            SELECT 1 FROM json_each(target.project_metadata,'$."$permissions"') perm
+            WHERE perm.value='read("team:'||m.team_id||'/'||role.value||'")'
+          )
+        )
+    ))"#;
+const PASSKEYS_LIVE: &str = "EXISTS (SELECT 1 FROM platform_passkeys
+    WHERE project_id=?1 AND (verified=1 OR created_at_ms>CAST(unixepoch('subsec')*1000 AS INTEGER)-300000))";
+
+pub enum Route<'a> {
+    Get(Option<&'a str>),
+    ListPolicies,
+    GetPolicy(&'a str),
+    UpdatePolicy(&'static policies::Policy, Option<&'a str>),
+    UpdateControl(controls::Control<'a>, Option<&'a str>),
+    GetPreferences,
+    UpdateMetadata(metadata::Field, Option<&'a str>),
+    Key(keys::Route<'a>, Option<&'a str>),
+    Platform(platforms::Route<'a>, Option<&'a str>),
+    Proxy(proxy::Route<'a>),
+    SiteLogs(site_logs::Route<'a>),
+    Revoke(Credentials),
+}
+
+pub enum Credentials {
+    Sessions,
+    Passwords,
+}
+
+#[derive(Clone, Deserialize)]
+struct Project {
+    id: String,
+    display_name: Option<String>,
+    auth_policy: String,
+    services: String,
+    project_metadata: String,
+    rest_enabled: u8,
+    graphql_enabled: u8,
+    account_enabled: u8,
+    locale_enabled: u8,
+}
+
+impl<'a> Route<'a> {
+    pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        match (method, path) {
+            (Method::Get, "/v1/project") => return Some(Self::Get(None)),
+            (Method::Get, "/v1/project/policies") => return Some(Self::ListPolicies),
+            (Method::Get, "/v1/project/prefs") => return Some(Self::GetPreferences),
+            (Method::Put, "/v1/project/prefs") => {
+                return Some(Self::UpdateMetadata(metadata::Field::Preferences, None));
+            }
+            (Method::Put, "/v1/project/labels") => return Some(Self::UpdateMetadata(metadata::Field::Labels, None)),
+            (Method::Delete, "/v1/project/sessions") => return Some(Self::Revoke(Credentials::Sessions)),
+            (Method::Delete, "/v1/project/passwords") => return Some(Self::Revoke(Credentials::Passwords)),
+            _ => (),
+        }
+        if let Some(route) = proxy::Route::lookup(method, path) {
+            return Some(Self::Proxy(route));
+        }
+        if let Some(route) = site_logs::Route::lookup(method, path) {
+            return Some(Self::SiteLogs(route));
+        }
+        if let Some(tail) =
+            path.strip_prefix("/v1/project/policies/").filter(|tail| !tail.is_empty() && !tail.contains('/'))
+        {
+            return match method {
+                Method::Get => Some(Self::GetPolicy(tail)),
+                Method::Patch => policies::get(tail)
+                    .or_else(|| policies::http_alias(path))
+                    .map(|policy| Self::UpdatePolicy(policy, None)),
+                _ => None,
+            };
+        }
+        if *method == Method::Patch
+            && let Some(policy) = policies::http_alias(path)
+        {
+            return Some(Self::UpdatePolicy(policy, None));
+        }
+        if *method == Method::Patch
+            && let Some(control) = controls::Control::current(path)
+        {
+            return Some(Self::UpdateControl(control, None));
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| keys::Route::lookup(method, path, false))
+        {
+            return Some(Self::Key(route, None));
+        }
+        if let Some(route) =
+            path.strip_prefix("/v1/project/").and_then(|path| platforms::Route::lookup(method, path, false))
+        {
+            return Some(Self::Platform(route, None));
+        }
+        let tail = path.strip_prefix("/v1/projects/")?;
+        match (method, tail.split_once('/')) {
+            (Method::Get, None) if !tail.is_empty() => Some(Self::Get(Some(tail))),
+            (Method::Put, Some((project, "labels"))) if !project.is_empty() => {
+                Some(Self::UpdateMetadata(metadata::Field::Labels, Some(project)))
+            }
+            (Method::Patch, Some((project, action))) if !project.is_empty() => {
+                if let Some(policy) = action.strip_prefix("auth/").and_then(policies::legacy) {
+                    return Some(Self::UpdatePolicy(policy, Some(project)));
+                }
+                controls::Control::legacy(action).map(|control| Self::UpdateControl(control, Some(project)))
+            }
+            (_, Some((project, action))) if !project.is_empty() => {
+                keys::Route::lookup(method, action, true).map(|key| Self::Key(key, Some(project))).or_else(|| {
+                    platforms::Route::lookup(method, action, true).map(|route| Self::Platform(route, Some(project)))
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let (scope, target) = match self {
+            Self::Get(target) => (Scope::ProjectRead, target),
+            Self::GetPreferences => (Scope::ProjectRead, None),
+            Self::ListPolicies | Self::GetPolicy(_) => (Scope::PoliciesRead, None),
+            Self::UpdatePolicy(_, target) => (Scope::PoliciesWrite, target),
+            Self::UpdateControl(_, target) => (Scope::ProjectWrite, target),
+            Self::UpdateMetadata(_, target) => (Scope::ProjectWrite, target),
+            Self::Key(action, target) => (action.scope(), target),
+            Self::Platform(action, target) => (action.scope(), target),
+            Self::Proxy(action) => (action.scope(), None),
+            Self::SiteLogs(ref action) => (action.scope(), None),
+            Self::Revoke(_) => (Scope::UsersWrite, None),
+        };
+        let target = match target {
+            Some(id) => {
+                let Some(id) = decode_id(id) else {
+                    return Denial::ProjectNotFound.response();
+                };
+                id.into_owned()
+            }
+            None => access::request_project(request)?,
+        };
+        let db = env.d1("PLATFORM")?;
+        let headers = request.headers();
+        let admin = access::admin_mode(request, &target)?;
+        let (proof, actor) = if admin {
+            for header in [
+                "X-Appwrite-Key",
+                "X-Appwrite-JWT",
+                "Authorization",
+                "X-Appwrite-Impersonate-User-Id",
+                "X-Appwrite-Impersonate-User-Email",
+                "X-Appwrite-Impersonate-User-Phone",
+            ] {
+                if headers.get(header)?.is_some_and(|value| !value.is_empty()) {
+                    return Denial::UnsupportedCredentials.response();
+                }
+            }
+            let Some(user) = session::resolve(request, &db, "console").await? else {
+                return Denial::Unauthorized.response();
+            };
+            if user.enabled == 0 {
+                return Denial::Blocked.response();
+            }
+            if user.password_reset_required != 0 {
+                return Denial::PasswordResetRequired.response();
+            }
+            if user.factors < u32::from(user.minimum_factors) {
+                return Denial::MoreFactorsRequired.response();
+            }
+            (json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string(), user.user_id)
+        } else {
+            match access::require_project(request, env, scope, &target).await? {
+                Access::Granted { key_digest: Some(key), .. } => (json!({"key": key}).to_string(), String::new()),
+                Access::Denied(denial) => return denial.response(),
+                Access::Granted { .. } => return Denial::Unauthorized.response(),
+            }
+        };
+        let has_jwt = request.headers().get("x-appwrite-jwt")?.is_some_and(|jwt| !jwt.is_empty());
+        let grant = Grant { project: &target, proof: &proof, actor: &actor, scope, has_jwt };
+        let format = model::Format::read(request, env)?;
+
+        match self {
+            Self::Revoke(credentials) => credentials.revoke(&db, &grant).await,
+            Self::UpdatePolicy(policy, _) => update_policy(request, env, &db, &grant, policy, format).await,
+            Self::UpdateControl(control, _) => control.update(request, env, &db, &grant, format).await,
+            Self::UpdateMetadata(field, _) => field.update(request, env, &db, &grant, format).await,
+            Self::Key(action, _) => action.respond(request, env, &db, &grant, format).await,
+            Self::Platform(action, _) => action.respond(request, &db, &grant, format).await,
+            Self::Proxy(action) => action.respond(request, env, &db, &grant).await,
+            Self::SiteLogs(action) => action.respond(request, &db, &grant).await,
+            action => {
+                let Some(project) = grant.read(&db).await? else {
+                    return grant.denied(&db).await;
+                };
+                let auth = serde_json::from_str(&project.auth_policy)?;
+                match action {
+                    Self::Get(_) => project.response(env, &db, &grant, &auth, format).await,
+                    Self::GetPreferences => private_json(&project.preferences()?),
+                    Self::ListPolicies => policies::list(request, &db, &project, &auth).await,
+                    Self::GetPolicy(id) => {
+                        let Some(policy) = decode_id(id).as_deref().and_then(policies::get) else {
+                            return policies::invalid_policy();
+                        };
+                        let registered = if policy.id == "passkey" {
+                            platforms::documents(&db, &project.id).await?
+                        } else {
+                            Vec::new()
+                        };
+                        private_json(&policy.view(&auth, &registered))
+                    }
+                    _ => unreachable!("writes are handled before reading the project"),
+                }
+            }
+        }
+    }
+}
+
+struct Grant<'a> {
+    project: &'a str,
+    proof: &'a str,
+    actor: &'a str,
+    scope: Scope,
+    has_jwt: bool,
+}
+
+impl Grant<'_> {
+    fn scopes(&self) -> Result<String> {
+        Ok(serde_json::to_string(self.scope.names())?)
+    }
+
+    async fn read(&self, db: &D1Database) -> Result<Option<Project>> {
+        let scopes = self.scopes()?;
+        db.prepare(format!("SELECT {COLUMNS} FROM platform_projects WHERE id=?1 AND {GRANTED}"))
+            .bind_refs([self.project, self.proof, &scopes].map(D1Type::Text).iter())?
+            .first(None)
+            .await
+    }
+
+    async fn denied(&self, db: &D1Database) -> Result<Response> {
+        if !self.actor.is_empty()
+            && db
+                .prepare(
+                    "SELECT 1 AS member FROM platform_projects p JOIN platform_memberships m
+                   ON (m.project_id,m.team_id)=('console',json_extract(p.project_metadata,'$.teamId'))
+                 WHERE p.id=?1 AND m.user_id=?2 AND m.confirmed=1 AND json_array_length(m.roles)>0",
+                )
+                .bind_refs([self.project, self.actor].map(D1Type::Text).iter())?
+                .first::<u8>(Some("member"))
+                .await?
+                .is_some()
+        {
+            return Denial::ProjectNotFound.response();
+        }
+        Denial::Unauthorized.response()
+    }
+}
+
+async fn update_policy(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    policy: &policies::Policy,
+    format: model::Format,
+) -> Result<Response> {
+    let changes = match policy.changes(request).await? {
+        Ok(changes) => changes,
+        Err(response) => return Ok(response),
+    };
+    let scopes = grant.scopes()?;
+    for _ in 0..4 {
+        let Some(project) = grant.read(db).await? else {
+            return grant.denied(db).await;
+        };
+        let mut auth: Value = serde_json::from_str(&project.auth_policy)?;
+        let previous_rp = auth["passkeyRpId"].as_str().unwrap_or_default().to_owned();
+        policy.apply(&mut auth, &changes);
+        let moving_rp = policy.id == "passkey" && !previous_rp.is_empty() && auth["passkeyRpId"] != previous_rp;
+        let encoded = auth.to_string();
+        if encoded.chars().count() > 16_384 {
+            return http::error(
+                400,
+                "general_argument_invalid",
+                "Value for `auths` is too long. It must be at most 16384 characters.",
+            );
+        }
+        let stamp = iso(Date::now().as_millis() as i64)?;
+        let args = [grant.project, grant.proof, &scopes, &project.auth_policy, &encoded, &stamp].map(D1Type::Text);
+        let update = db.prepare(format!(
+            r#"UPDATE platform_projects SET auth_policy=?5,project_metadata=json_set(project_metadata,'$."$updatedAt"',?6)
+               WHERE id=?1 AND {GRANTED} AND auth_policy=?4 AND (?7=0 OR NOT ({PASSKEYS_LIVE}))
+               RETURNING {COLUMNS}"#
+        )).bind_refs(args.iter().chain([&D1Type::Integer(i32::from(moving_rp))]))?;
+        let mut model = if policy.id == "password-strength" { policy.view(&auth, &[]) } else { project.view(&auth)? };
+        if policy.id != "password-strength" {
+            model["$updatedAt"] = json!(stamp);
+        }
+        let payload = model.to_string();
+        let event = format!("projects.{}.policies.{}.update", grant.project, policy.id);
+        let outbox = db
+            .prepare(
+                "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+             SELECT ?1,?5,?2,?2,'project/'||?1,?3,?4 WHERE changes()=1",
+            )
+            .bind_refs([grant.project, &event, &payload, &stamp, grant.actor].map(D1Type::Text).iter())?;
+        let result = db.batch(vec![update, outbox]).await?;
+        let row = result.first().ok_or_else(|| worker::Error::RustError("missing policy mutation result".into()))?;
+        if let Some(project) = row.results::<Project>()?.into_iter().next() {
+            return if policy.id == "password-strength" {
+                private_json(&model)
+            } else {
+                project.response(env, db, grant, &auth, format).await
+            };
+        }
+        if moving_rp
+            && db
+                .prepare(format!("SELECT 1 AS blocked WHERE {PASSKEYS_LIVE} AND {GRANTED}"))
+                .bind_refs(args[..3].iter())?
+                .first::<u8>(Some("blocked"))
+                .await?
+                .is_some()
+        {
+            return http::error(
+                400,
+                "general_argument_invalid",
+                "The relying party ID cannot change while users have passkeys registered or being registered.",
+            );
+        }
+    }
+    http::error(409, "general_conflict", "The project settings changed concurrently. Retry the request.")
+}
+
+impl Credentials {
+    async fn revoke(self, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+        let now = Date::now().as_millis() as i64;
+        let stamp = iso(now)?;
+        let scopes = grant.scopes()?;
+        let (name, modify) = match self {
+            Self::Sessions => ("sessions", "sessions_invalidated_at_ms=max(coalesce(sessions_invalidated_at_ms,0),?5)"),
+            Self::Passwords => ("passwords",
+                "auth_policy=CASE WHEN coalesce(unixepoch(json_extract(auth_policy,'$.passwordsInvalidatedAt'),'subsec')*1000,0)<=?5
+                 THEN json_set(auth_policy,'$.passwordsInvalidatedAt',?4) ELSE auth_policy END"),
+        };
+        let update = db
+            .prepare(format!(
+                r#"UPDATE platform_projects SET {modify},project_metadata=json_set(project_metadata,'$."$updatedAt"',?4)
+               WHERE id=?1 AND {GRANTED} RETURNING id"#
+            ))
+            .bind_refs([
+                &D1Type::Text(grant.project),
+                &D1Type::Text(grant.proof),
+                &D1Type::Text(&scopes),
+                &D1Type::Text(&stamp),
+                &D1Type::Real(now as f64),
+            ])?;
+        let event = format!("projects.{}.{name}.delete", grant.project);
+        let audit = format!("project.{name}.delete");
+        let outbox = db
+            .prepare(
+                "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+             SELECT ?1,?5,?2,?3,'project/'||?1,json_object('$id',?1),?4 WHERE changes()=1",
+            )
+            .bind_refs([grant.project, &event, &audit, &stamp, grant.actor].map(D1Type::Text).iter())?;
+        let results = db.batch(vec![update, outbox]).await?;
+        if results
+            .first()
+            .ok_or_else(|| worker::Error::RustError("missing revocation result".into()))?
+            .results::<Value>()?
+            .is_empty()
+        {
+            return grant.denied(db).await;
+        }
+        Ok(Response::empty()?.with_status(204))
+    }
+}
+
+pub async fn prune_sessions(env: &Env) -> Result<()> {
+    env.d1("PLATFORM")?
+        .prepare(
+            "DELETE FROM platform_sessions WHERE rowid IN (
+             SELECT s.rowid FROM platform_projects p JOIN platform_sessions s
+               ON s.project_id=p.id AND s.created_at_ms<=p.sessions_invalidated_at_ms
+             WHERE p.sessions_invalidated_at_ms IS NOT NULL ORDER BY p.id,s.created_at_ms LIMIT 500)",
+        )
+        .run()
+        .await?;
+    Ok(())
+}
+
+pub fn event_project(request: &Request) -> Result<String> {
+    request_target(request)
+}
+
+pub(crate) fn request_target(request: &Request) -> Result<String> {
+    match Route::lookup(&request.method(), &request.path()) {
+        Some(
+            Route::Get(Some(target))
+            | Route::UpdatePolicy(_, Some(target))
+            | Route::UpdateControl(_, Some(target))
+            | Route::UpdateMetadata(_, Some(target))
+            | Route::Key(_, Some(target))
+            | Route::Platform(_, Some(target)),
+        ) => Ok(decode_id(target).map(|target| target.into_owned()).unwrap_or_default()),
+        _ => access::request_project(request),
+    }
+}
+
+pub(crate) struct PasskeyConfiguration {
+    pub policy: String,
+    pub metadata: String,
+    pub enabled: bool,
+    pub rp: String,
+    pub name: String,
+    pub origins: Vec<String>,
+}
+
+pub(crate) async fn passkey_configuration(
+    db: &D1Database,
+    project: &str,
+    localhost: bool,
+) -> Result<Option<PasskeyConfiguration>> {
+    let project_query = db
+        .prepare(format!("SELECT {COLUMNS} FROM platform_projects WHERE id=?1"))
+        .bind_refs([&D1Type::Text(project)])?;
+    let reads = db.batch(vec![project_query, platforms::snapshot(db, project)?]).await?;
+    let [project_rows, platform_rows] = reads.as_slice() else {
+        return Err(worker::Error::RustError("invalid passkey configuration result count".into()));
+    };
+    let Some(row) = project_rows.results::<Project>()?.into_iter().next() else {
+        return Ok(None);
+    };
+    let auth: Value = serde_json::from_str(&row.auth_policy)?;
+    let enabled = auth["passkey"].as_bool().unwrap_or(false);
+    let mut rp = auth["passkeyRpId"].as_str().unwrap_or_default().to_owned();
+    let mut origins = model::passkey_origins(&auth, &platforms::decode_documents(platform_rows)?);
+    if auth["passkeyOrigins"].as_array().is_none_or(|origins| origins.is_empty()) {
+        if localhost && origins.iter().any(|origin| origin == "http://localhost") {
+            rp = "localhost".to_owned();
+        }
+        origins.retain(|origin| {
+            matches!(origin.as_str(), "http://localhost" | "https://localhost") == (rp == "localhost")
+        });
+    }
+    Ok(Some(PasskeyConfiguration {
+        policy: row.auth_policy,
+        metadata: row.project_metadata,
+        rp,
+        name: row.display_name.unwrap_or_default(),
+        enabled,
+        origins,
+    }))
+}
+
+fn private_json(data: &Value) -> Result<Response> {
+    let mut response = http::json_response(data)?;
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
+}

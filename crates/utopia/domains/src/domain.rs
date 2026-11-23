@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use php_std::mb;
 
 use crate::Error;
@@ -253,7 +254,10 @@ impl<'l> Domain<'l> {
             let shown = String::from_utf8_lossy(domain);
             return Err(Error::exception(format!("'{shown}' must be a valid domain or hostname"), 0));
         }
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let lower = mb::mb_strtolower(domain);
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let lower = String::from_utf8_lossy(domain).to_lowercase().into_bytes();
         let domain = String::from_utf8(lower).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         Ok(Self { domain, list, parts: OnceLock::new() })
     }

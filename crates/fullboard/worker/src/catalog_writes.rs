@@ -1,0 +1,464 @@
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result,
+    d1::{D1Database, D1PreparedStatement, D1Type},
+    js_sys::Date as JsDate,
+};
+
+use crate::{
+    access::{self, Access, Denial, Scope},
+    collections::{COLLECTION_RESPONSE, collection_missing, database_missing, decode_id, invalid_id},
+    databases::valid_id,
+    http, identifiers, permissions,
+};
+
+pub(crate) mod schema;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Create,
+    Update,
+    Delete,
+}
+
+impl Operation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+pub struct Route<'a> {
+    id: Option<&'a str>,
+    database: Option<&'a str>,
+    tables: bool,
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+struct Check {
+    authorized: u8,
+    parent: u8,
+    linked: u8,
+    present: u8,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    payload: String,
+}
+
+const KEY_AUTH: &str = "SELECT 1 FROM platform_project_keys k
+    JOIN json_each(k.scopes) held JOIN json_each(?4) required ON required.value = held.value
+    WHERE k.project_id = ?1 AND k.secret_digest = ?3
+      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?6 AS INTEGER))";
+const PARENT: &str = "SELECT 1 FROM platform_database_catalog
+                      WHERE project_id = ?1 AND id = ?5 AND type IN ('legacy', 'tablesdb')";
+const LINKS: &str = "SELECT 1 FROM platform_collection_schema
+    WHERE project_id = ?1 AND database_id = ?5 AND kind = 'attribute'
+      AND json_extract(definition, '$.type') = 'relationship'
+      AND (collection_id = ?2 OR json_extract(definition, '$.relatedCollection') = ?2)";
+const TABLE_PAYLOAD: &str = "
+    json_set(json_remove(payload, '$.documentSecurity', '$.attributes'),
+      '$.rowSecurity', json(payload -> '$.documentSecurity'),
+      '$.columns', json((SELECT json_group_array(json(
+        CASE WHEN json_type(value, '$.relatedCollection') IS NOT NULL
+          THEN json_set(json_remove(value, '$.relatedCollection'), '$.relatedTable', value ->> '$.relatedCollection')
+          ELSE value END)) FROM json_each(payload, '$.attributes'))),
+      '$.indexes', json((SELECT json_group_array(json(
+        CASE WHEN json_type(value, '$.attributes') IS NOT NULL
+          THEN json_set(json_remove(value, '$.attributes'), '$.columns', json(value -> '$.attributes'))
+          ELSE value END)) FROM json_each(payload, '$.indexes'))))";
+
+impl<'a> Route<'a> {
+    pub fn lookup(path: &'a str, method: Method) -> Option<Self> {
+        let operation = match method {
+            Method::Post => Operation::Create,
+            Method::Put => Operation::Update,
+            Method::Delete => Operation::Delete,
+            _ => return None,
+        };
+        let mut segments = path.strip_prefix("/v1/")?.split('/');
+        let (tables, collection_segment) = match segments.next()? {
+            "databases" => (false, "collections"),
+            "tablesdb" => (true, "tables"),
+            _ => return None,
+        };
+        let first_id = segments.next();
+        let (database, id) = match segments.next() {
+            None => (None, first_id),
+            Some(segment) if segment == collection_segment => (first_id, segments.next()),
+            _ => return None,
+        };
+        if segments.next().is_some()
+            || first_id == Some("")
+            || id == Some("")
+            || (operation == Operation::Create) != id.is_none()
+        {
+            return None;
+        }
+        Some(Self { id, database, tables, operation })
+    }
+
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let scope = match (self.database.is_some(), self.tables) {
+            (false, _) => Scope::DatabasesWrite,
+            (true, false) => Scope::CollectionsWrite,
+            (true, true) => Scope::TablesWrite,
+        };
+        let (project, digest) = match access::require(request, env, scope).await? {
+            Access::Granted { project, key_digest: Some(digest), .. } => (project, digest),
+            Access::Granted { .. } => return Denial::Unauthorized.response(),
+            Access::Denied(denial) => return denial.response(),
+        };
+        let database = match self.database {
+            Some(encoded) => match decode_id(encoded) {
+                Some(id) => id,
+                None => return invalid_id("databaseId"),
+            },
+            None => "".into(),
+        };
+        let creating = self.operation == Operation::Create;
+        let body = if self.operation == Operation::Delete
+            || request.inner().body().is_none()
+            || request.headers().get("content-length")?.as_deref() == Some("0")
+        {
+            Map::new()
+        } else {
+            match request.json::<Map<String, Value>>().await {
+                Ok(body) => body,
+                Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
+            }
+        };
+        let (id_parameter, entity) = match (self.database.is_some(), self.tables) {
+            (false, _) => ("databaseId", "database"),
+            (true, false) => ("collectionId", "collection"),
+            (true, true) => ("tableId", "table"),
+        };
+        let id = if let Some(encoded) = self.id {
+            match decode_id(encoded) {
+                Some(id) => id.into_owned(),
+                None => return invalid_id(id_parameter),
+            }
+        } else {
+            match body.get(id_parameter).and_then(Value::as_str) {
+                Some("unique()") => identifiers::unique()?,
+                Some(id) if valid_id(id) => id.to_owned(),
+                _ => return invalid_id(id_parameter),
+            }
+        };
+        let clock = Date::now();
+        let milliseconds = clock.as_millis().to_string();
+        let now = String::from(JsDate::from(clock).to_iso_string());
+        let data = match self.parameters(&body, &id, &database, &now) {
+            Ok(data) => data,
+            Err(problem) => return problem.response(),
+        };
+        let definitions = if creating && self.database.is_some() {
+            match schema::parse(&body, self.tables, &now) {
+                Ok(definitions) => definitions,
+                Err(problem) => return problem.response(),
+            }
+        } else {
+            Vec::new()
+        };
+
+        let scopes = serde_json::to_string(scope.names())?;
+        let db = env.d1("PLATFORM")?;
+        let target = Target {
+            route: self,
+            db: &db,
+            parameters: [&project, &id, &digest, &scopes, &database, &milliseconds],
+            entity,
+        };
+        target.apply(data, definitions, &now).await
+    }
+
+    fn parameters(
+        &self,
+        body: &Map<String, Value>,
+        id: &str,
+        database: &str,
+        now: &str,
+    ) -> std::result::Result<Map<String, Value>, Input> {
+        if self.operation == Operation::Delete {
+            return Ok(Map::new());
+        }
+        let creating = self.operation == Operation::Create;
+        let mut output = Map::new();
+        let name = text(body, "name", 128)?;
+        if creating && name.is_none_or(str::is_empty) {
+            return Err(Input::invalid("Invalid `name` param: Expected a non-empty string of at most 128 characters"));
+        }
+        if let Some(name) = name.filter(|value| !value.is_empty()) {
+            output.insert("name".to_owned(), Value::from(name));
+        }
+        if let Some(description) = text(body, "description", 1024)?.or(creating.then_some("")) {
+            output.insert("description".to_owned(), Value::from(description));
+        }
+        output.insert("enabled".to_owned(), Value::from(flag(body, "enabled", true)?));
+        if self.database.is_some() {
+            let field = if self.tables { "rowSecurity" } else { "documentSecurity" };
+            output.insert("documentSecurity".to_owned(), Value::from(flag(body, field, false)?));
+            flag(body, "purge", false)?;
+            if let Some(value) = body.get("permissions").filter(|value| !value.is_null()) {
+                output.insert("$permissions".to_owned(), Value::from(collection_grants(value)?));
+            } else if creating {
+                output.insert("$permissions".to_owned(), json!([]));
+            }
+        }
+        if creating {
+            output.insert("$id".to_owned(), Value::from(id));
+            output.insert("$createdAt".to_owned(), Value::from(now));
+            output.insert("$updatedAt".to_owned(), Value::from(now));
+            if self.database.is_some() {
+                output.insert("databaseId".to_owned(), Value::from(database));
+                output.insert("bytesMax".to_owned(), Value::from(0));
+                output.insert("bytesUsed".to_owned(), Value::from(0));
+            } else {
+                output.insert("type".to_owned(), Value::from(if self.tables { "tablesdb" } else { "legacy" }));
+                output.insert("status".to_owned(), Value::from("ready"));
+            }
+        }
+        Ok(output)
+    }
+}
+
+struct Target<'a> {
+    route: Route<'a>,
+    db: &'a D1Database,
+    parameters: [&'a str; 6],
+    entity: &'static str,
+}
+
+impl Target<'_> {
+    async fn apply(
+        &self,
+        data: Map<String, Value>,
+        definitions: Vec<schema::Definition>,
+        now: &str,
+    ) -> Result<Response> {
+        let [_, id, _, _, database, _] = self.parameters;
+        let operation = self.route.operation;
+        let creating = operation == Operation::Create;
+        let deleting = operation == Operation::Delete;
+        let collection = self.route.database.is_some();
+        let (table, identity, response) = if collection {
+            (
+                "platform_collection_catalog",
+                "c.project_id = ?1 AND c.id = ?2 AND c.database_id = ?5",
+                COLLECTION_RESPONSE,
+            )
+        } else {
+            (
+                "platform_database_catalog",
+                "c.project_id = ?1 AND c.id = ?2 AND ?5 = '' AND c.type IN ('legacy', 'tablesdb')",
+                "c.response",
+            )
+        };
+        let parent = if collection { format!("EXISTS ({PARENT})") } else { "?5 = ''".to_owned() };
+        let links = if collection && deleting { format!("EXISTS ({LINKS})") } else { "0".to_owned() };
+        let target = format!("{identity} AND ({parent}) AND NOT ({links}) AND EXISTS ({KEY_AUTH})");
+        let check = self.bind(
+            format!(
+                "SELECT EXISTS ({KEY_AUTH}) AS authorized, ({parent}) AS parent, ({links}) AS linked,
+                            EXISTS (SELECT 1 FROM {table} c WHERE {identity}) AS present"
+            ),
+            &[],
+        )?;
+
+        let token = if deleting { String::new() } else { identifiers::mutation_token()? };
+        let name = operation.name();
+        let event = if collection {
+            let group = if self.route.tables { "tables" } else { "collections" };
+            format!("databases.{database}.{group}.{id}.{name}")
+        } else {
+            format!("databases.{id}.{name}")
+        };
+        let audit = format!("{}.{name}", self.entity);
+        let resource =
+            if collection { format!("database/{database}/{}/{id}", self.entity) } else { format!("database/{id}") };
+        let payload = if self.route.tables && collection { TABLE_PAYLOAD } else { "payload" };
+        let outbox = self.bind(
+            format!("WITH model AS (
+                         SELECT {response} AS payload FROM {table} c
+                         WHERE {target} AND (?7 = '' OR c.mutation_token = ?7)
+                     )
+                     INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+                     SELECT ?1, '', ?8, ?9, ?10, {payload}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM model
+                     RETURNING payload"),
+            &[&token, &event, &audit, &resource],
+        )?;
+        let mut statements = vec![check];
+        if creating {
+            let payload = serde_json::to_string(&data)?;
+            let sequence = "coalesce((SELECT last_sequence FROM platform_catalog_sequences
+                                      WHERE project_id = ?1 AND database_id = ?5), 0) + 1";
+            let (fields, values) = if collection {
+                (
+                    "project_id, database_id, id, source_sequence, response, mutation_token",
+                    format!("?1, ?5, ?2, {sequence}, ?7, ?8"),
+                )
+            } else {
+                (
+                    "project_id, id, type, source_sequence, response, mutation_token",
+                    format!("?1, ?2, json_extract(?7, '$.type'), {sequence}, ?7, ?8"),
+                )
+            };
+            let identity = if collection { "project_id, database_id, id" } else { "project_id, id" };
+            statements.push(self.bind(
+                format!(
+                    "INSERT INTO {table} ({fields}) SELECT {values}
+                         WHERE ({parent}) AND EXISTS ({KEY_AUTH})
+                         ON CONFLICT ({identity}) DO NOTHING"
+                ),
+                &[&payload, &token],
+            )?);
+            if !definitions.is_empty() {
+                let definitions = serde_json::to_string(&definitions)?;
+                if definitions.len() > 2_000_000 {
+                    return http::error(413, "general_payload_too_large", "Schema exceeds D1's value size limit.");
+                }
+                statements.push(self.bind(
+                    format!(r#"INSERT INTO platform_collection_schema
+                               (project_id, database_id, collection_id, kind, key, position, definition, validation)
+                               SELECT ?1, ?5, ?2, item.value ->> '$.kind', item.value ->> '$.key',
+                                      item.value ->> '$.position',
+                                      CASE WHEN item.value ->> '$.kind' = 'index' THEN
+                                           json_set(item.value -> '$.definition', '$."$id"',
+                                                    coalesce(d.source_sequence, d.rowid) || '_' || c.source_sequence || '_' || (item.value ->> '$.key'))
+                                           ELSE item.value -> '$.definition' END,
+                                      CASE WHEN item.value ->> '$.kind' = 'attribute' THEN item.value -> '$.validation' END
+                               FROM platform_collection_catalog c
+                               JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
+                               JOIN json_each(?8) item
+                               WHERE {target} AND c.mutation_token = ?7"#),
+                    &[&token, &definitions],
+                )?);
+            }
+        } else if !deleting {
+            let patch = serde_json::to_string(&data)?;
+            statements.push(self.bind(
+                format!(
+                    r#"UPDATE {table} AS c SET mutation_token = ?8,
+                           response = CASE WHEN json_patch(c.response, ?7) = c.response THEN c.response
+                                      ELSE json_set(json_patch(c.response, ?7), '$."$updatedAt"', ?9) END
+                           WHERE {target}"#
+                ),
+                &[&patch, &token, now],
+            )?);
+        }
+        let event_index = statements.len();
+        statements.push(outbox);
+        if deleting {
+            statements.push(self.bind(format!("DELETE FROM {table} AS c WHERE {target}"), &[])?);
+        }
+
+        let results = self.db.batch(statements).await?;
+        let result_error = || worker::Error::RustError("missing catalog mutation result".to_owned());
+        let check = results
+            .first()
+            .ok_or_else(result_error)?
+            .results::<Check>()?
+            .pop()
+            .ok_or_else(|| worker::Error::RustError("missing catalog condition row".to_owned()))?;
+        if check.authorized == 0 {
+            return Denial::Unauthorized.response();
+        }
+        if check.parent == 0 {
+            return database_missing(database);
+        }
+        let event = results.get(event_index).ok_or_else(result_error)?.results::<Event>()?.pop();
+        let Some(event) = event else {
+            if check.present != 0 && check.linked != 0 {
+                return http::error(
+                    501,
+                    "general_query_unsupported",
+                    "Deletion of collections with relationships has not been ported.",
+                );
+            }
+            if creating {
+                let article = if collection { "A " } else { "" };
+                let entity = if collection { self.entity } else { "Database" };
+                return http::error(
+                    409,
+                    &format!("{}_already_exists", self.entity),
+                    &format!(
+                        "{article}{entity} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+                    ),
+                );
+            }
+            return if collection { collection_missing(self.route.tables, id) } else { database_missing(id) };
+        };
+        if deleting {
+            return Ok(Response::empty()?.with_status(204));
+        }
+        let payload: Map<String, Value> = serde_json::from_str(&event.payload)?;
+        Ok(http::json_response(&payload)?.with_status(if creating { 201 } else { 200 }))
+    }
+
+    fn bind(&self, sql: String, extra: &[&str]) -> Result<D1PreparedStatement> {
+        let args = self.parameters.into_iter().chain(extra.iter().copied()).map(D1Type::Text).collect::<Vec<_>>();
+        self.db.prepare(sql).bind_refs(args.iter())
+    }
+}
+
+pub(crate) struct Input {
+    message: String,
+    code: &'static str,
+    status: u16,
+}
+
+impl Input {
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+        Self { message: message.into(), code: "general_argument_invalid", status: 400 }
+    }
+
+    pub(crate) fn unsupported(message: impl Into<String>) -> Self {
+        Self { message: message.into(), code: "general_query_unsupported", status: 501 }
+    }
+
+    pub(crate) fn response(self) -> Result<Response> {
+        http::error(self.status, self.code, &self.message)
+    }
+}
+
+fn text<'a>(body: &'a Map<String, Value>, name: &str, max: usize) -> std::result::Result<Option<&'a str>, Input> {
+    body.get(name)
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value.as_str().filter(|value| value.chars().count() <= max).ok_or_else(|| {
+                Input::invalid(format!("Invalid `{name}` param: Expected a string of at most {max} characters"))
+            })
+        })
+        .transpose()
+}
+
+fn flag(body: &Map<String, Value>, name: &str, default: bool) -> std::result::Result<bool, Input> {
+    match body.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        _ => Err(Input::invalid(format!("Invalid `{name}` param: Expected a boolean"))),
+    }
+}
+
+fn collection_grants(value: &Value) -> std::result::Result<Vec<String>, Input> {
+    let invalid = || Input::invalid("Invalid `permissions` param: Expected up to 100 valid permissions");
+    let array = value.as_array().filter(|items| items.len() <= 100).ok_or_else(invalid)?;
+    let mut grants = Vec::new();
+    for value in array {
+        let (action, role) = value.as_str().and_then(|raw| permissions::parse(raw, true)).ok_or_else(invalid)?;
+        let actions: &[&str] = if action == "write" { &["create", "update", "delete"] } else { &[action] };
+        for action in actions {
+            let grant = permissions::format(action, role);
+            if !grants.contains(&grant) {
+                grants.push(grant);
+            }
+        }
+    }
+    Ok(grants)
+}

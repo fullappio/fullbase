@@ -1,0 +1,254 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "platform_realtime_webhost_create_update_delete",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "unregistered",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "https://child.client-socket.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "unregistered",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (child.client-socket.example.com) as a new Web platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/project/platforms/web",
+          "headers": {
+            "x-appwrite-project": "parity-platform-a",
+            "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+          },
+          "status": 201,
+          "body": {
+            "platformId": "realtime-web-a",
+            "name": "Socket",
+            "hostname": "*.client-socket.example.com"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "registered",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "https://child.client-socket.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "registered",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "open",
+          "socket": "other_project",
+          "path": "/v1/realtime?project=parity-platform-b",
+          "headers": {
+            "origin": "https://child.client-socket.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "other_project",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (child.client-socket.example.com) as a new Web platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/project/platforms/web/realtime-web-a",
+          "headers": {
+            "x-appwrite-project": "parity-platform-a",
+            "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+          },
+          "status": 200,
+          "body": {
+            "name": "Updated socket",
+            "hostname": "socket-new.example.com"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "old_host",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "https://child.client-socket.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "old_host",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (child.client-socket.example.com) as a new Web platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "new_host",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "https://socket-new.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "new_host",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/project/platforms/realtime-web-a",
+          "headers": {
+            "x-appwrite-project": "parity-platform-a",
+            "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+          },
+          "status": 204
+        },
+        {
+          "op": "open",
+          "socket": "deleted_host",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "https://socket-new.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "deleted_host",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (socket-new.example.com) as a new Web platform on your project console dashboard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "platform_realtime_registered_android_scheme",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "unregistered_android",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "appwrite-android://com.example.socket"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "unregistered_android",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (com.example.socket) as a new Android platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/project/platforms/android",
+          "headers": {
+            "x-appwrite-project": "parity-platform-a",
+            "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+          },
+          "status": 201,
+          "body": {
+            "platformId": "realtime-android-a",
+            "name": "Socket",
+            "applicationId": "com.example.socket"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "registered_android",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "appwrite-android://com.example.socket"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "registered_android",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "open",
+          "socket": "foreign_android",
+          "path": "/v1/realtime?project=parity-platform-b",
+          "headers": {
+            "origin": "appwrite-android://com.example.socket"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "foreign_android",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (com.example.socket) as a new Android platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/project/platforms/realtime-android-a",
+          "headers": {
+            "x-appwrite-project": "parity-platform-a",
+            "x-appwrite-key": "standard_synthetic_parity_platform_a_writer"
+          },
+          "status": 204
+        },
+        {
+          "op": "open",
+          "socket": "deleted_android",
+          "path": "/v1/realtime?project=parity-platform-a",
+          "headers": {
+            "origin": "appwrite-android://com.example.socket"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "deleted_android",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (com.example.socket) as a new Android platform on your project console dashboard"
+          }
+        }
+      ]
+    }
+  ]
+}

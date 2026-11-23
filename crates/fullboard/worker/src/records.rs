@@ -1,0 +1,424 @@
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use worker::{
+    Env, Method, Request, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use crate::{
+    access::{self, Access, Denial, Scope},
+    account::input_with_limit,
+    catalog_page::{self, Page},
+    collections::{collection_missing, database_missing, decode_id, invalid_id},
+    database_queries::{Catalog, RecordColumn},
+    databases::valid_id,
+    http,
+    permissions::{caller_roles, format as permission},
+};
+
+pub(crate) mod schema;
+mod writes;
+
+pub struct Route<'a> {
+    database: &'a str,
+    collection: &'a str,
+    record: Option<&'a str>,
+    tables: bool,
+}
+
+#[derive(Deserialize)]
+struct Parent {
+    db_enabled: u8,
+    collection_enabled: Option<u8>,
+    record_security: Option<u8>,
+    collection_granted: u8,
+}
+
+#[derive(Deserialize)]
+struct Column {
+    definition: String,
+}
+
+#[derive(Deserialize)]
+struct Deletion {
+    found: u8,
+    granted: u8,
+    has_relationships: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueryBody {
+    queries: Option<Vec<String>>,
+    transaction_id: Option<String>,
+    total: Option<bool>,
+    ttl: Option<u32>,
+}
+
+// Keep ACLs in this source so the same visibility rules cover returned
+// records, aggregates for pagination, and cursor lookups.
+const RECORDS: &str = r#"
+    SELECT r.id AS cursor_key, r.response, coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
+    FROM platform_data_records r
+    JOIN platform_collection_catalog c
+      ON c.project_id = r.project_id AND c.database_id = r.database_id AND c.id = r.collection_id
+    JOIN platform_database_catalog d
+      ON d.project_id = r.project_id AND d.id = r.database_id
+    WHERE r.project_id = ?1 AND r.database_id = ?2 AND r.collection_id = ?3
+      AND d.type IN ('legacy', 'tablesdb')
+      AND (?5 = '1' OR (json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND (
+        EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value)
+        OR (json_extract(c.response, '$.documentSecurity') AND
+          EXISTS (SELECT 1 FROM json_each(r.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value))
+      )))
+"#;
+
+const RELATIONSHIPS: &str = "SELECT 1 FROM platform_collection_schema
+    WHERE project_id = ?1 AND database_id = ?2 AND kind = 'attribute'
+      AND json_extract(definition, '$.type') = 'relationship'
+      AND (collection_id = ?3 OR json_extract(definition, '$.relatedCollection') = ?3)";
+
+impl<'a> Route<'a> {
+    pub fn lookup(path: &'a str) -> Option<Self> {
+        let mut segments = path.strip_prefix("/v1/")?.split('/');
+        let (tables, parent, child) = match segments.next()? {
+            "databases" => (false, "collections", "documents"),
+            "tablesdb" => (true, "tables", "rows"),
+            _ => return None,
+        };
+        let database = segments.next().filter(|part| !part.is_empty())?;
+        if segments.next()? != parent {
+            return None;
+        }
+        let collection = segments.next().filter(|part| !part.is_empty())?;
+        if segments.next()? != child {
+            return None;
+        }
+        let record = segments.next();
+        if record == Some("") || segments.next().is_some() {
+            return None;
+        }
+        Some(Self { database, collection, record, tables })
+    }
+
+    pub fn supports(&self, method: Method) -> bool {
+        match method {
+            Method::Get => true,
+            Method::Patch | Method::Delete => self.record.is_some(),
+            Method::Post => self.record.is_none() || self.record == Some("query"),
+            _ => false,
+        }
+    }
+
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let query_post = request.method() == Method::Post && self.record == Some("query");
+        let action = match request.method() {
+            Method::Delete => "delete",
+            Method::Post if !query_post => "create",
+            Method::Patch => "update",
+            _ => "read",
+        };
+        let scope = match (self.tables, action != "read") {
+            (true, true) => Scope::RowsWrite,
+            (true, false) => Scope::RowsRead,
+            (false, true) => Scope::DocumentsWrite,
+            (false, false) => Scope::DocumentsRead,
+        };
+        let (parent_parameter, record_parameter, entity, group, not_found) = if self.tables {
+            ("tableId", "rowId", "Row", "rows", "row_not_found")
+        } else {
+            ("collectionId", "documentId", "Document", "documents", "document_not_found")
+        };
+        let (project, session, project_key) = match access::require(request, env, scope).await? {
+            Access::Granted { project, session, key_digest } => (project, session, key_digest.is_some()),
+            Access::Denied(denial) => return denial.response(),
+        };
+        let Some(database) = decode_id(self.database) else {
+            return invalid_id("databaseId");
+        };
+        let Some(collection) = decode_id(self.collection) else {
+            return invalid_id(parent_parameter);
+        };
+        let record = if query_post { None } else { self.record };
+        let id = record.and_then(decode_id);
+        if record.is_some() && id.is_none() {
+            return invalid_id(record_parameter);
+        }
+
+        let roles = caller_roles(session.as_ref())?;
+        let permissions: Vec<_> = roles.iter().map(|role| permission(action, role)).collect();
+        let permissions = serde_json::to_string(&permissions)?;
+        let bypass = if project_key { "1" } else { "0" };
+        let db = env.d1("PLATFORM")?;
+        let fixed = [project.as_str(), &database, &collection, &permissions, bypass];
+        let parent = parent(&db, &fixed[..4]).await?;
+        let Some(parent) = parent.filter(|parent| project_key || parent.db_enabled != 0) else {
+            return database_missing(&database);
+        };
+        let Some(enabled) = parent.collection_enabled else {
+            return collection_missing(self.tables, &collection);
+        };
+        if enabled == 0 && !project_key {
+            return collection_missing(self.tables, &collection);
+        }
+        let missing_record = |id: &str| {
+            http::error(404, not_found, &format!("{entity} with the requested ID '{id}' could not be found."))
+        };
+        if action == "delete"
+            && let Some(id) = &id
+        {
+            let actor = session.as_ref().map_or("", |user| user.user_id.as_str());
+            return match self.delete(request, &db, fixed, id, actor).await? {
+                Some(response) => Ok(response),
+                None => missing_record(id),
+            };
+        }
+        if matches!(action, "create" | "update") {
+            let target = writes::Target {
+                db: &db,
+                args: fixed,
+                roles: &roles,
+                actor: session.as_ref().map(|user| user.user_id.as_str()),
+                tables: self.tables,
+                collection_granted: parent.collection_granted != 0,
+            };
+            return target.respond(request, id.as_deref()).await;
+        }
+        if id.is_none() && !project_key && parent.record_security != Some(1) && parent.collection_granted == 0 {
+            return Denial::Unauthorized.response();
+        }
+        let normalized;
+        let request = if query_post {
+            let body = match input_with_limit::<QueryBody>(request, 512_000).await? {
+                Ok(body) => body,
+                Err(response) => return Ok(response),
+            };
+            let mut url = request.url()?;
+            url.set_query(None);
+            {
+                let mut params = url.query_pairs_mut();
+                for query in body.queries.unwrap_or_default() {
+                    params.append_pair("queries[]", &query);
+                }
+                if let Some(transaction) = &body.transaction_id {
+                    params.append_pair("transactionId", transaction);
+                }
+                if let Some(ttl) = body.ttl {
+                    params.append_pair("ttl", &ttl.to_string());
+                }
+                if let Some(total) = body.total {
+                    params.append_pair("total", &total.to_string());
+                }
+            }
+            normalized = Request::new(url.as_str(), Method::Get)?;
+            &normalized
+        } else {
+            request
+        };
+        for (name, value) in request.url()?.query_pairs() {
+            if name == "transactionId" {
+                if !valid_id(&value) {
+                    return invalid_id("transactionId");
+                }
+                return http::error(501, "general_query_unsupported", "Transactional reads have not been ported.");
+            }
+            if name == "ttl" && id.is_none() {
+                match value.parse::<u32>() {
+                    Ok(0) => {}
+                    Ok(1..=86400) => {
+                        return http::error(501, "general_query_unsupported", "Cached lists have not been ported.");
+                    }
+                    _ => {
+                        return http::error(
+                            400,
+                            "general_argument_invalid",
+                            "Invalid `ttl` param: Value must be between 0 and 86400",
+                        );
+                    }
+                }
+            }
+        }
+
+        let columns = columns(&db, &fixed[..3]).await?;
+        let catalog = Catalog::Records(&columns);
+        if let Some(id) = id {
+            return match catalog_page::first(request, &db, catalog, RECORDS, &fixed, &id).await? {
+                Page::Rejected(response) => Ok(response),
+                Page::Rows { mut documents, .. } => {
+                    let Some(mut record) = documents.pop() else {
+                        return missing_record(&id);
+                    };
+                    record_model(&mut record, &columns, self.tables);
+                    let mut response = http::json_response(&record)?;
+                    response.headers_mut().set("X-Debug-Operations", "1")?;
+                    Ok(response)
+                }
+            };
+        }
+
+        match catalog_page::read(request, &db, catalog, RECORDS, &fixed, entity).await? {
+            Page::Rejected(response) => Ok(response),
+            Page::Rows { total, mut documents } => {
+                for record in &mut documents {
+                    record_model(record, &columns, self.tables);
+                }
+                http::json_response(&json!({ "total": total, group: documents }))
+            }
+        }
+    }
+
+    async fn delete(
+        &self,
+        request: &mut Request,
+        db: &D1Database,
+        [project, database, collection, permissions, bypass]: [&str; 5],
+        id: &str,
+        actor: &str,
+    ) -> Result<Option<Response>> {
+        if let Some(response) = unsupported_transaction(request).await? {
+            return Ok(Some(response));
+        }
+        let (parents, records, parent, record) = if self.tables {
+            ("tables", "rows", "table", "row")
+        } else {
+            ("collections", "documents", "collection", "document")
+        };
+        let event = format!("databases.{database}.{parents}.{collection}.{records}.{id}.delete");
+        let audit = format!("{record}.delete");
+        let resource = format!("database/{database}/{parent}/{collection}/{record}/{id}");
+
+        let record_key = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
+        let authorized = format!("SELECT response FROM ({RECORDS}) WHERE cursor_key = ?6");
+        let args = [project, database, collection, permissions, bypass, id].map(D1Type::Text);
+        let state = db
+            .prepare(format!(
+                "SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
+                        EXISTS ({authorized}) AS granted, EXISTS ({RELATIONSHIPS}) AS has_relationships"
+            ))
+            .bind_refs(args.iter())?;
+        let log = db
+            .prepare(format!(
+                r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+                   SELECT ?1, ?7, ?8, ?9, ?10,
+                          CASE WHEN ?11 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
+                               ELSE response END,
+                          strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                   FROM ({authorized}) WHERE NOT EXISTS ({RELATIONSHIPS})"#,
+            ))
+            .bind_refs(args.iter().chain(
+                [&D1Type::Text(actor), &D1Type::Text(&event), &D1Type::Text(&audit), &D1Type::Text(&resource), &D1Type::Text(record)],
+            ))?;
+        let delete = db
+            .prepare(format!(
+                "DELETE FROM platform_data_records
+                 WHERE {record_key} AND EXISTS ({authorized}) AND NOT EXISTS ({RELATIONSHIPS})"
+            ))
+            .bind_refs(args.iter())?;
+        // A failed statement aborts the batch. Both mutations use the same
+        // predicates and the outbox records the payload before deletion.
+        let results = db.batch(vec![state, log, delete]).await?;
+        let [state, _, _] = results.as_slice() else {
+            return Err(worker::Error::RustError("unexpected record deletion result count".to_owned()));
+        };
+        let state = state
+            .results::<Deletion>()?
+            .pop()
+            .ok_or_else(|| worker::Error::RustError("missing record deletion result".to_owned()))?;
+        if state.found == 0 {
+            return Ok(None);
+        }
+        if state.granted == 0 {
+            return Ok(Some(Denial::Unauthorized.response()?));
+        }
+        if state.has_relationships != 0 {
+            return Ok(Some(http::error(
+                501,
+                "general_query_unsupported",
+                "Deletion with relationships has not been ported.",
+            )?));
+        }
+        let mut response = Response::empty()?.with_status(204);
+        response.headers_mut().set("X-Debug-Operations", "1")?;
+        Ok(Some(response))
+    }
+}
+
+async fn unsupported_transaction(request: &mut Request) -> Result<Option<Response>> {
+    let in_query = request.url()?.query_pairs().any(|(name, _)| name == "transactionId");
+    let in_body = if request.inner().body().is_some() {
+        let body = request.text().await?;
+        let body = body.trim();
+        if body.is_empty() {
+            false
+        } else {
+            match serde_json::from_str::<Map<String, Value>>(body) {
+                Ok(body) => body.get("transactionId").is_some_and(|value| !value.is_null()),
+                Err(_) => return Ok(Some(http::error(400, "general_argument_invalid", "Invalid JSON object")?)),
+            }
+        }
+    } else {
+        false
+    };
+    if in_query || in_body {
+        return Ok(Some(http::error(501, "general_query_unsupported", "Transactional deletion has not been ported.")?));
+    }
+    Ok(None)
+}
+
+async fn parent(db: &D1Database, args: &[&str]) -> Result<Option<Parent>> {
+    db.prepare(
+        r#"SELECT coalesce(json_extract(d.response, '$.enabled'), 0) AS db_enabled,
+                  CASE WHEN c.id IS NOT NULL THEN coalesce(json_extract(c.response, '$.enabled'), 0) END AS collection_enabled,
+                  json_extract(c.response, '$.documentSecurity') AS record_security,
+                  EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p
+                          JOIN json_each(?4) a ON a.value = p.value) AS collection_granted
+           FROM platform_database_catalog d
+           LEFT JOIN platform_collection_catalog c ON c.project_id = d.project_id AND c.database_id = d.id AND c.id = ?3
+           WHERE d.project_id = ?1 AND d.id = ?2 AND d.type IN ('legacy', 'tablesdb')"#,
+    )
+    .bind_refs(args.iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
+    .first::<Parent>(None)
+    .await
+}
+
+async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<RecordColumn>> {
+    let rows = db
+        .prepare(
+            "SELECT definition FROM platform_collection_schema
+             WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = 'attribute'",
+        )
+        .bind_refs(args.iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
+        .all()
+        .await?
+        .results::<Column>()?;
+
+    Ok(rows.into_iter().map(|row| serde_json::from_str(&row.definition)).collect::<serde_json::Result<_>>()?)
+}
+
+fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool) {
+    record.remove("$tenant");
+    record.remove("$collection");
+    if tables && let Some(id) = record.remove("$collectionId") {
+        record.insert("$tableId".to_owned(), id);
+    }
+    for column in columns {
+        if !column.available() {
+            record.remove(&column.key);
+        } else if column.kind == "relationship"
+            && let Some(value) = record.get_mut(&column.key)
+        {
+            store_relation_ids(value);
+        }
+    }
+}
+
+fn store_relation_ids(value: &mut Value) {
+    match value {
+        Value::Array(items) => *items = items.iter().filter_map(relation_id).collect(),
+        _ => *value = relation_id(value).unwrap_or(Value::Null),
+    }
+}
+
+fn relation_id(value: &Value) -> Option<Value> {
+    value.as_str().or_else(|| value.get("$id").and_then(Value::as_str)).filter(|id| valid_id(id)).map(|id| json!(id))
+}

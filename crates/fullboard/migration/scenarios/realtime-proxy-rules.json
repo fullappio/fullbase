@@ -1,0 +1,73 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "proxy_realtime_verified_origin_and_revocation",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "registered",
+          "path": "/v1/realtime?project=parity-proxy-a",
+          "headers": {
+            "origin": "https://api.seed-proxy.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "registered",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/subscriptions": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "open",
+          "socket": "foreign",
+          "path": "/v1/realtime?project=parity-proxy-b",
+          "headers": {
+            "origin": "https://api.seed-proxy.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "foreign",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (api.seed-proxy.example.com) as a new Web platform on your project console dashboard"
+          }
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/proxy/rules/imported-api-a",
+          "headers": {
+            "x-appwrite-project": "parity-proxy-a",
+            "x-appwrite-key": "standard_synthetic_proxy_a_writer"
+          },
+          "status": 204
+        },
+        {
+          "op": "open",
+          "socket": "deleted",
+          "path": "/v1/realtime?project=parity-proxy-a",
+          "headers": {
+            "origin": "https://api.seed-proxy.example.com"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "deleted",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Invalid Origin. Register your new client (api.seed-proxy.example.com) as a new Web platform on your project console dashboard"
+          }
+        }
+      ]
+    }
+  ]
+}

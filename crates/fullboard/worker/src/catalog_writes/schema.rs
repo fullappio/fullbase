@@ -1,0 +1,271 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use super::{Input, flag, text};
+use crate::{databases::valid_id, records::schema::normalize_default};
+
+#[derive(Serialize)]
+pub(crate) struct Definition {
+    kind: &'static str,
+    pub(crate) key: String,
+    position: usize,
+    pub(crate) definition: Map<String, Value>,
+    pub(crate) validation: Option<Map<String, Value>>,
+}
+
+pub(super) fn parse(body: &Map<String, Value>, tables: bool, now: &str) -> Result<Vec<Definition>, Input> {
+    let field = if tables { "columns" } else { "attributes" };
+    let columns = list(body, field)?;
+    let indexes = list(body, "indexes")?;
+    let mut attributes = BTreeMap::new();
+    let mut entries = Vec::with_capacity(columns.len() + indexes.len());
+    for (position, entry) in columns.iter().enumerate() {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| Input::invalid(format!("Attribute at position {position} must be an object")))?;
+        let definition = attribute(entry, position, now)?;
+        let array = definition.definition.get("array").and_then(Value::as_bool) == Some(true);
+        if attributes.insert(definition.key.clone(), array).is_some() {
+            return Err(Input::invalid(format!("Duplicate attribute key: {}", definition.key)));
+        }
+        entries.push(definition);
+    }
+    let mut keys = BTreeSet::new();
+    for (position, entry) in indexes.iter().enumerate() {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| Input::invalid(format!("Index at position {position} must be an object")))?;
+        let definition = index(entry, &attributes, position, now, tables)?;
+        if !keys.insert(definition.key.clone()) {
+            return Err(Input::invalid(format!("Duplicate index key: {}", definition.key)));
+        }
+        entries.push(definition);
+    }
+    Ok(entries)
+}
+
+pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) -> Result<Definition, Input> {
+    let key = key(entry, "attribute")?;
+    let source =
+        text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Attribute '{key}' must have a type")))?;
+    let mut format = text(entry, "format", 64)?.unwrap_or("");
+    let kind = match source {
+        "string" | "varchar" | "text" | "mediumtext" | "longtext" | "integer" | "double" | "boolean" | "datetime" => {
+            source
+        }
+        "bigint" | "biginteger" => "bigint",
+        "email" | "enum" | "ip" | "url" => {
+            format = source;
+            "string"
+        }
+        "relationship" => {
+            return Err(Input::invalid(
+                "Relationship attributes cannot be created inline. Use the create relationship endpoint instead.",
+            ));
+        }
+        "point" | "linestring" | "polygon" => {
+            return Err(Input::unsupported("Spatial attributes have not been ported."));
+        }
+        _ => return Err(Input::invalid(format!("Invalid type for attribute '{key}': {source}"))),
+    };
+    let filters = list(entry, "filters")?;
+    if filters.iter().any(|value| value.as_str() == Some("encrypt")) || flag(entry, "encrypt", false)? {
+        return Err(Input::unsupported("Encrypted attributes have not been ported."));
+    }
+    if !filters.is_empty() {
+        return Err(Input::invalid(format!("Invalid filters for attribute '{key}'")));
+    }
+    if !format.is_empty()
+        && !(kind == "string" && matches!(format, "email" | "enum" | "ip" | "url")
+            || kind == "datetime" && format == "datetime")
+    {
+        return Err(Input::invalid(format!("Invalid format for attribute '{key}': {format}")));
+    }
+
+    let required = flag(entry, "required", false)?;
+    let array = flag(entry, "array", false)?;
+    let signed = flag(entry, "signed", true)?;
+    let mut default = entry.get("default").cloned().unwrap_or(Value::Null);
+    if !default.is_null() && (required || array) {
+        let option = if required { "required" } else { "array" };
+        return Err(Input::invalid(format!("Attribute '{key}' cannot have a default value when {option} is true")));
+    }
+    let description = text(entry, "description", 1024)?.unwrap_or("");
+    let mut definition = map(json!({
+        "key": key, "type": kind, "description": description, "status": "available", "error": "",
+        "required": required, "array": array, "$createdAt": now, "$updatedAt": now
+    }));
+    let size = if matches!(kind, "string" | "varchar") {
+        let format_size = match format {
+            "email" => 254,
+            "enum" => 36,
+            "ip" => 39,
+            "url" => 2000,
+            _ => 0,
+        };
+        let requested = entry
+            .get("size")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                value
+                    .as_u64()
+                    .filter(|value| *value > 0 && *value <= 1_073_741_824)
+                    .ok_or_else(|| Input::invalid(format!("Invalid size for attribute '{key}'")))
+            })
+            .transpose()?;
+        let size = requested.unwrap_or(format_size);
+        if size == 0 {
+            return Err(Input::invalid(format!("Attribute '{key}' requires a positive size")));
+        }
+        if format.is_empty() {
+            definition.insert("size".to_owned(), Value::from(size));
+        }
+        size
+    } else {
+        match kind {
+            "text" => 65_535,
+            "mediumtext" => 16_777_215,
+            "longtext" => 2_147_483_647,
+            "bigint" => 8,
+            _ => 0,
+        }
+    };
+    if !format.is_empty() || kind == "datetime" {
+        definition.insert("format".to_owned(), Value::from(if kind == "datetime" { "datetime" } else { format }));
+    }
+    if format == "enum" {
+        let elements = list(entry, "elements")?;
+        if elements.is_empty() || elements.iter().any(|value| value.as_str().is_none_or(str::is_empty)) {
+            return Err(Input::invalid(format!("Attribute '{key}' requires a non-empty list of enum elements")));
+        }
+        definition.insert("elements".to_owned(), Value::from(elements.to_vec()));
+    }
+    if matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext") && format.is_empty() {
+        definition.insert("encrypt".to_owned(), Value::from(false));
+    }
+    let mut validation = definition.clone();
+    validation.insert("size".to_owned(), Value::from(size));
+    validation.insert("signed".to_owned(), Value::from(signed));
+    if matches!(kind, "integer" | "bigint" | "double") {
+        if kind == "double" {
+            let min = entry.get("min").filter(|value| !value.is_null()).map(Value::as_f64).unwrap_or(Some(-f64::MAX));
+            let max = entry.get("max").filter(|value| !value.is_null()).map(Value::as_f64).unwrap_or(Some(f64::MAX));
+            let (Some(min), Some(max)) = (min, max) else {
+                return Err(range_error(key));
+            };
+            if min > max {
+                return Err(range_error(key));
+            }
+            definition.insert("min".to_owned(), Value::from(min));
+            definition.insert("max".to_owned(), Value::from(max));
+        } else {
+            let min = entry.get("min").filter(|value| !value.is_null()).map(Value::as_i64).unwrap_or(Some(i64::MIN));
+            let max = entry.get("max").filter(|value| !value.is_null()).map(Value::as_i64).unwrap_or(Some(i64::MAX));
+            let (Some(min), Some(max)) = (min, max) else {
+                return Err(range_error(key));
+            };
+            if min > max {
+                return Err(range_error(key));
+            }
+            definition.insert("min".to_owned(), Value::from(min));
+            definition.insert("max".to_owned(), Value::from(max));
+            if kind == "integer" {
+                let width = if i32::try_from(min).is_ok() && i32::try_from(max).is_ok() { 4 } else { 8 };
+                validation.insert("size".to_owned(), Value::from(width));
+            }
+        }
+        validation.insert("min".to_owned(), definition["min"].clone());
+        validation.insert("max".to_owned(), definition["max"].clone());
+    }
+    normalize_default(&validation, &mut default).map_err(Input::invalid)?;
+    definition.insert("default".to_owned(), default.clone());
+    validation.insert("default".to_owned(), default);
+    Ok(Definition { kind: "attribute", key: key.to_owned(), position, definition, validation: Some(validation) })
+}
+
+pub(crate) fn index(
+    entry: &Map<String, Value>,
+    known: &BTreeMap<String, bool>,
+    position: usize,
+    now: &str,
+    tables: bool,
+) -> Result<Definition, Input> {
+    let key = key(entry, "index")?;
+    let field = text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Index '{key}' must have a type")))?;
+    match field {
+        "key" | "unique" => {}
+        "fulltext" | "spatial" | "trigram" => return Err(Input::unsupported("This index type has not been ported.")),
+        _ => return Err(Input::invalid(format!("Invalid type for index '{key}': {field}"))),
+    }
+    let names = if tables && entry.contains_key("columns") { "columns" } else { "attributes" };
+    let attributes = list(entry, names)?;
+    if attributes.is_empty() {
+        return Err(Input::invalid(format!("Index '{key}' must have at least one attribute")));
+    }
+    let mut fields = BTreeSet::new();
+    for attribute in attributes {
+        let attribute =
+            attribute.as_str().ok_or_else(|| Input::invalid(format!("Invalid attribute in index '{key}'")))?;
+        if !fields.insert(attribute) {
+            return Err(Input::invalid(format!("Duplicate attribute '{attribute}' in index '{key}'")));
+        }
+        if !matches!(attribute, "$id" | "$createdAt" | "$updatedAt") {
+            match known.get(attribute) {
+                Some(false) => {}
+                Some(true) => {
+                    return Err(Input::invalid("Creating indexes on array attributes is not currently supported."));
+                }
+                None => return Err(Input::invalid(format!("Unknown attribute '{attribute}' in index '{key}'"))),
+            }
+        }
+    }
+    let lengths = list(entry, "lengths")?;
+    let orders = list(entry, "orders")?;
+    if entry.get("lengths").is_some_and(|value| !value.is_null()) && lengths.len() != attributes.len()
+        || entry.get("orders").is_some_and(|value| !value.is_null()) && orders.len() != attributes.len()
+    {
+        return Err(Input::invalid(format!("Orders and lengths for index '{key}' must match its attribute count")));
+    }
+    if orders.iter().any(|value| !value.is_null() && !matches!(value.as_str(), Some("" | "ASC" | "DESC")))
+        || lengths.iter().any(|value| !value.is_null() && value.as_u64().is_none())
+    {
+        return Err(Input::invalid(format!("Invalid order or length in index '{key}'")));
+    }
+    let lengths = (0..attributes.len())
+        .map(|position| {
+            lengths.get(position).and_then(Value::as_u64).filter(|length| *length != 0).map_or(Value::Null, Value::from)
+        })
+        .collect::<Vec<_>>();
+    let description = text(entry, "description", 1024)?.unwrap_or("");
+    let definition = map(json!({
+        "key": key, "type": field, "description": description, "status": "available", "error": "",
+        "attributes": attributes, "orders": orders, "lengths": lengths, "$createdAt": now, "$updatedAt": now
+    }));
+    Ok(Definition { kind: "index", key: key.to_owned(), position, definition, validation: None })
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(value) => value,
+        _ => unreachable!("schema definitions are JSON objects"),
+    }
+}
+
+fn key<'a>(entry: &'a Map<String, Value>, entity: &str) -> Result<&'a str, Input> {
+    text(entry, "key", 36)?.filter(|key| valid_id(key)).ok_or_else(|| Input::invalid(format!("Invalid {entity} key")))
+}
+
+fn list<'a>(body: &'a Map<String, Value>, field: &str) -> Result<&'a [Value], Input> {
+    match body.get(field) {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(value) => value.as_array().filter(|items| items.len() <= 100).map(Vec::as_slice).ok_or_else(|| {
+            Input::invalid(format!("Invalid `{field}` param: Expected an array of at most 100 entries"))
+        }),
+    }
+}
+
+fn range_error(key: &str) -> Input {
+    Input::invalid(format!("Invalid range for attribute '{key}'"))
+}

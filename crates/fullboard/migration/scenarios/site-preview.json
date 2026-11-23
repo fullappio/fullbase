@@ -1,0 +1,156 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "site_preview_anonymous_binary_redirect",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-preview",
+      "method": "GET",
+      "path": "/assets/block.bin?keep=1",
+      "expected_status": 302,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expect_headers": {
+        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin%3Fkeep%3D1"
+      },
+      "require_headers": [
+        "cache-control",
+        "pragma"
+      ]
+    },
+    {
+      "id": "site_preview_malformed_cookie_redirect",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-preview",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "expected_status": 302,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity",
+        "cookie": "a_jwt_console=invalid"
+      },
+      "expect_headers": {
+        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin"
+      }
+    },
+    {
+      "id": "site_preview_console_mints_session_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "console",
+        "x-appwrite-session": "eyJpZCI6InBhcml0eS1wcmV2aWV3LWNvbnNvbGUiLCJzZWNyZXQiOiJsb2NhbF9zdGF0aWNfcHJldmlld19zZXNzaW9uX2NyZWRlbnRpYWwifQ=="
+      },
+      "capture_json": {
+        "preview_jwt": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ]
+    },
+    {
+      "id": "site_preview_no_outside_redirect",
+      "contract_id": "http:app/controllers/general.php:1777:GET",
+      "method": "GET",
+      "path": "/_appwrite/authorize?jwt={{preview_jwt}}&path=%2F%2Fother.example.test",
+      "expected_status": 400,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expect_headers": {
+        "location": null,
+        "set-cookie": null
+      }
+    },
+    {
+      "id": "site_preview_exchange_returns_to_asset",
+      "contract_id": "http:app/controllers/general.php:1777:GET",
+      "method": "GET",
+      "path": "/_appwrite/authorize?jwt={{preview_jwt}}&path=%2Fassets%2Fblock.bin%3Fkeep%3D1",
+      "expected_status": 302,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expect_headers": {
+        "location": "http://preview-a.proxy-sites.example.com/assets/block.bin?keep=1"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "set-cookie",
+          "pattern": "^a_jwt_console=[^;]+;.*[Hh]ttp[Oo]nly"
+        }
+      ],
+      "capture_header_json": {
+        "private_site_cookie": {
+          "header": "Set-Cookie",
+          "cookie": "a_jwt_console"
+        }
+      }
+    },
+    {
+      "id": "site_preview_authorized_binary",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-preview",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "expected_status": 200,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "headers_from_capture": {
+        "cookie": "private_site_cookie"
+      },
+      "expected_body_sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    {
+      "id": "site_preview_same_organization_other_project_denied",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-preview",
+      "method": "GET",
+      "path": "/",
+      "expected_status": 302,
+      "headers": {
+        "host": "preview-b.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "headers_from_capture": {
+        "cookie": "private_site_cookie"
+      },
+      "expect_headers": {
+        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-b&origin=http%3A%2F%2Fpreview-b.proxy-sites.example.com&path=%2F"
+      }
+    },
+    {
+      "id": "site_preview_remove_active_console_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/sessions/current",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "console",
+        "x-appwrite-session": "eyJpZCI6InBhcml0eS1wcmV2aWV3LWNvbnNvbGUiLCJzZWNyZXQiOiJsb2NhbF9zdGF0aWNfcHJldmlld19zZXNzaW9uX2NyZWRlbnRpYWwifQ=="
+      }
+    },
+    {
+      "id": "site_preview_revoked_session_cannot_read_binary",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-preview",
+      "method": "GET",
+      "path": "/assets/block.bin",
+      "expected_status": 302,
+      "headers": {
+        "host": "preview-a.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "headers_from_capture": {
+        "cookie": "private_site_cookie"
+      },
+      "expect_headers": {
+        "location": "http://console.proxy-sites.example.com/auth/preview?projectId=parity-proxy-a&origin=http%3A%2F%2Fpreview-a.proxy-sites.example.com&path=%2Fassets%2Fblock.bin"
+      }
+    }
+  ]
+}

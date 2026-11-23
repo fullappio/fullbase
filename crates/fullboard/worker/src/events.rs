@@ -1,0 +1,184 @@
+use serde::{Deserialize, Serialize};
+use worker::{Context, Env, MessageBatch, MessageExt, Result, ScheduleContext, ScheduledEvent, d1::D1Type, event};
+
+#[derive(Deserialize, Serialize)]
+pub struct Delivery {
+    id: String,
+    #[serde(default)]
+    schema: bool,
+}
+
+#[event(scheduled)]
+pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContext) {
+    let prune = async { crate::presences::prune(&env.d1("PLATFORM")?).await };
+    if let Err(error) = prune.await {
+        worker::console_error!("Failed to prune expired presences: {error}");
+    }
+    if let Err(error) = publish_pending(&env).await {
+        worker::console_error!("Failed to schedule pending platform events: {error}");
+    }
+    if let Err(error) = publish_schema_pending(&env).await {
+        worker::console_error!("Failed to schedule pending schema changes: {error}");
+    }
+    if let Err(error) = crate::storage::collect_garbage(&env).await {
+        worker::console_error!("Failed to collect deleted file objects: {error}");
+    }
+    if let Err(error) = crate::account::prune_attempts(&env).await {
+        worker::console_error!("Failed to prune authentication counters: {error}");
+    }
+    if let Err(error) = crate::account::prune_devices(&env).await {
+        worker::console_error!("Failed to prune expired login devices: {error}");
+    }
+    if let Err(error) = crate::account::prune_passkeys(&env).await {
+        worker::console_error!("Failed to prune expired passkey requests: {error}");
+    }
+    if let Err(error) = crate::project::prune_sessions(&env).await {
+        worker::console_error!("Failed to remove revoked project sessions: {error}");
+    }
+    if let Err(error) = crate::project::keys::prune(&env).await {
+        worker::console_error!("Failed to remove expired ephemeral project keys: {error}");
+    }
+    if let Err(error) = crate::account::mfa::send_pending_email(&env).await {
+        worker::console_error!("Failed to process pending MFA mail: {error}");
+    }
+    if let Err(error) = crate::account::email_tokens::maintain(&env).await {
+        worker::console_error!("Failed to process pending account token mail: {error}");
+    }
+    if let Err(error) = crate::teams::send_pending_mail(&env).await {
+        worker::console_error!("Failed to process pending team invitation mail: {error}");
+    }
+    if let Err(error) = crate::account::mfa::prune(&env).await {
+        worker::console_error!("Failed to prune expired MFA challenges: {error}");
+    }
+    if let Err(error) = crate::project::proxy::scheduled(&env).await {
+        worker::console_error!("Failed to schedule custom hostname reconciliation: {error}");
+    }
+    if let Err(error) = crate::project::site_logs::prune(&env).await {
+        worker::console_error!("Failed to remove expired site request logs: {error}");
+    }
+}
+
+async fn publish_schema_pending(env: &Env) -> Result<()> {
+    let pending = env
+        .d1("PLATFORM")?
+        .prepare("SELECT id FROM platform_schema_jobs ORDER BY queued_at, id LIMIT 100")
+        .all()
+        .await?
+        .results::<Delivery>()?
+        .into_iter()
+        .map(|delivery| Delivery { schema: true, ..delivery })
+        .collect::<Vec<_>>();
+    if !pending.is_empty() {
+        env.queue("EVENTS")?.send_batch(pending).await?;
+    }
+    Ok(())
+}
+
+pub async fn announce_schema(env: &Env, id: String) {
+    if let Err(error) = send_schema(env, id).await {
+        worker::console_error!("Failed to enqueue schema change; the scheduler will retry: {error}");
+    }
+}
+
+async fn send_schema(env: &Env, id: String) -> Result<()> {
+    env.queue("EVENTS")?.send(Delivery { id, schema: true }).await
+}
+
+async fn publish_pending(env: &Env) -> Result<()> {
+    let db = env.d1("PLATFORM")?;
+    let pending = db
+        .prepare("SELECT CAST(id AS TEXT) AS id FROM platform_outbox WHERE dispatched_at IS NULL ORDER BY id LIMIT 100")
+        .all()
+        .await?
+        .results::<Delivery>()?;
+    publish_deliveries(env, pending).await
+}
+
+pub async fn publish_project(env: &Env, project: &str) -> Result<()> {
+    let pending = env
+        .d1("PLATFORM")?
+        .prepare(
+            "SELECT CAST(id AS TEXT) AS id FROM platform_outbox
+            WHERE project_id = ?1 AND dispatched_at IS NULL ORDER BY id LIMIT 100",
+        )
+        .bind_refs([&D1Type::Text(project)])?
+        .all()
+        .await?
+        .results::<Delivery>()?;
+    publish_deliveries(env, pending).await
+}
+
+async fn publish_deliveries(env: &Env, pending: Vec<Delivery>) -> Result<()> {
+    if !pending.is_empty() {
+        env.queue("EVENTS")?.send_batch(pending).await?;
+    }
+    Ok(())
+}
+
+#[event(queue)]
+pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context) -> Result<()> {
+    let db = env.d1("PLATFORM")?;
+    let mut signaled = BTreeSet::new();
+    for raw in batch.raw_iter() {
+        let Ok(message) = worker::Message::<Delivery>::try_from(raw) else {
+            worker::console_error!("Invalid platform event delivery");
+            continue;
+        };
+        let id = &message.body().id;
+        if message.body().schema {
+            match crate::schema_writes::apply(&db, id).await {
+                Ok(pending) => {
+                    message.ack();
+                    if pending {
+                        announce_schema(&env, id.clone()).await;
+                    }
+                }
+                Err(error) => {
+                    worker::console_error!("Failed to apply schema change: {error}");
+                    message.retry();
+                }
+            }
+            continue;
+        }
+        let id = D1Type::Text(id);
+        let project = db
+            .prepare("SELECT project_id FROM platform_outbox WHERE id = ?1")
+            .bind_refs([&id])?
+            .first::<String>(Some("project_id"))
+            .await?;
+        if let Some(project) = project
+            && !signaled.contains(&project)
+        {
+            if let Err(error) = crate::realtime::pulse(&env, &project).await {
+                worker::console_error!("Failed to notify realtime subscribers: {error}");
+                message.retry();
+                continue;
+            }
+            signaled.insert(project);
+        }
+        let record = db
+            .prepare(
+                "INSERT INTO platform_event_log (outbox_id, received_at)
+                 SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 FROM platform_outbox WHERE id = ?1
+                 ON CONFLICT (outbox_id) DO NOTHING",
+            )
+            .bind_refs([&id])?;
+        let confirm = db
+            .prepare(
+                "UPDATE platform_outbox
+                 SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = ?1)
+                 WHERE id = ?1 AND dispatched_at IS NULL",
+            )
+            .bind_refs([&id])?;
+        match db.batch(vec![record, confirm]).await {
+            Ok(_) => message.ack(),
+            Err(error) => {
+                worker::console_error!("Failed to record platform event: {error}");
+                message.retry();
+            }
+        }
+    }
+    Ok(())
+}
+use std::collections::BTreeSet;

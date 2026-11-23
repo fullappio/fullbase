@@ -27,12 +27,14 @@ image-webp.workspace = true
 jpeg-encoder.workspace = true
 kamadak-exif.workspace = true
 libheif-rs = { workspace = true, optional = true }
-php-std.workspace = true
 png.workspace = true
 skrifa = "0.50.0"
 thiserror.workspace = true
 webp = { workspace = true, optional = true }
 zeno = "0.3"
+
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+php-std.workspace = true
 
 [package.metadata.utopia]
 category = "utilities"

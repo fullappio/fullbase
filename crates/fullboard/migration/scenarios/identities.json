@@ -1,0 +1,538 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "identity_guest_list_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "identity_guest_unlink_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/identities/identity-first",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "identity_owner_credentials_from_import",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/identities/0/$id": "identity-first",
+        "/identities/1/$id": "identity-second",
+        "/identities/0/providerAccessToken": "synthetic-identity-identity-first",
+        "/identities/0/providerRefreshToken": "synthetic-historic-refresh-credential",
+        "/identities/0/providerIdToken": "synthetic-provider-id-claims-identity-first"
+      }
+    },
+    {
+      "id": "identity_total_can_be_disabled",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities?total=false&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B1%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/identities/0/$id": "identity-first"
+      }
+    },
+    {
+      "id": "identity_next_page_keeps_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities?queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22provider%22%2C%22values%22%3A%5B%5D%7D&queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B%22identity-first%22%5D%7D&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B1%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/identities/0/$id": "identity-second"
+      }
+    },
+    {
+      "id": "identity_owner_cursor_is_scoped",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22attribute%22%3A%22%22%2C%22values%22%3A%5B%22identity-unrelated%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "general_cursor_not_found"
+      }
+    },
+    {
+      "id": "identity_owner_filter_is_scoped",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22userId%22%2C%22values%22%3A%5B%22identity-other%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/identities": []
+      }
+    },
+    {
+      "id": "identity_unprivileged_selector_preserves_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-impersonate-user-id": "identity-other",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/identities/0/userId": "identity-owner",
+        "/identities/0/providerAccessToken": "synthetic-identity-identity-first"
+      }
+    },
+    {
+      "id": "identity_impersonated_reads_hide_provider_tokens",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-impersonate-user-id": "identity-owner",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LWluc3BlY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktaWRlbnRpdGllcy1hLWlkZW50aXR5LWluc3BlY3RvciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/identities/0/$id": "identity-first",
+        "/identities/0/providerAccessToken": "",
+        "/identities/0/providerRefreshToken": "",
+        "/identities/0/providerIdToken": ""
+      }
+    },
+    {
+      "id": "identity_impersonated_email_hides_provider_tokens",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-impersonate-user-email": "identity-owner@EXAMPLE.COM",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LWluc3BlY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktaWRlbnRpdGllcy1hLWlkZW50aXR5LWluc3BlY3RvciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/identities/0/$id": "identity-first",
+        "/identities/0/providerAccessToken": "",
+        "/identities/0/providerRefreshToken": "",
+        "/identities/0/providerIdToken": ""
+      }
+    },
+    {
+      "id": "identity_impersonated_delete_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/identities/identity-first",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-impersonate-user-id": "identity-owner",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LWluc3BlY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktaWRlbnRpdGllcy1hLWlkZW50aXR5LWluc3BlY3RvciJ9"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_impersonation_read_only"
+      }
+    },
+    {
+      "id": "identity_regular_session_cannot_list_users_identities",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "identity_impersonator_session_cannot_list_users_identities",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LWluc3BlY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktaWRlbnRpdGllcy1hLWlkZW50aXR5LWluc3BlY3RvciJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "identity_read_key_list_filters_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22provider%22%2C%22values%22%3A%5B%22google%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/identities/0/$id": "identity-second",
+        "/identities/0/providerAccessToken": "synthetic-identity-identity-second"
+      }
+    },
+    {
+      "id": "identity_read_key_cannot_unlink",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/users/identities/identity-second",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "identity_users_rejects_search",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities?search=identity",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_query_invalid"
+      }
+    },
+    {
+      "id": "identity_owner_cannot_unlink_another_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/identities/identity-unrelated",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_identity_not_found"
+      }
+    },
+    {
+      "id": "identity_same_id_isolated_by_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-b",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWItaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/identities/0/$id": "identity-first",
+        "/identities/0/providerAccessToken": "synthetic-identity-identity-first-different-project"
+      }
+    },
+    {
+      "id": "identity_owner_unlinks_first_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/identities/identity-first",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "identity_owner_unlink_retry_is_not_found",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/identities/identity-first",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_identity_not_found"
+      }
+    },
+    {
+      "id": "identity_other_project_unaffected_after_unlink",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-b",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWItaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/identities/0/$id": "identity-first"
+      }
+    },
+    {
+      "id": "identity_shared_address_still_reserved",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Create.php:53:POST",
+      "method": "POST",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_bad_request"
+      },
+      "json_body": {
+        "userId": "identity-reassigned-email",
+        "name": "Reassigned Email",
+        "email": "reserved-provider@example.com",
+        "password": "SyntheticIdentityPass#73"
+      }
+    },
+    {
+      "id": "identity_write_key_unlinks_last_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/users/identities/identity-second",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_write"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "identity_address_released_after_last_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Create.php:53:POST",
+      "method": "POST",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt",
+        "/passwordUpdate",
+        "/targets/0/$id",
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ],
+      "expect_json": {
+        "/$id": "identity-reassigned-email",
+        "/email": "reserved-provider@example.com"
+      },
+      "json_body": {
+        "userId": "identity-reassigned-email",
+        "name": "Reassigned Email",
+        "email": "reserved-provider@example.com",
+        "password": "SyntheticIdentityPass#73"
+      }
+    },
+    {
+      "id": "identity_last_unlink_updates_listing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/identities": []
+      }
+    },
+    {
+      "id": "identity_unverified_claim_revokes_prior_identity",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/secret"
+      ],
+      "expect_json": {
+        "/userId": "identity-claimant",
+        "/factors": [
+          "email"
+        ]
+      },
+      "json_body": {
+        "userId": "identity-claimant",
+        "secret": "703278"
+      }
+    },
+    {
+      "id": "identity_claim_previous_provider_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22userId%22%2C%22values%22%3A%5B%22identity-claimant%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/identities": []
+      }
+    },
+    {
+      "id": "identity_account_graphql_list",
+      "contract_id": "graphql:query:accountListIdentities",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW90aGVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWEtaWRlbnRpdHktb3RoZXIifQ=="
+      },
+      "json_body": {
+        "query": "{ accountListIdentities { total identities { provider providerAccessToken } } }"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/accountListIdentities/total": 1,
+        "/data/accountListIdentities/identities/0/provider": "github",
+        "/data/accountListIdentities/identities/0/providerAccessToken": "synthetic-identity-identity-unrelated"
+      }
+    },
+    {
+      "id": "identity_users_graphql_delete",
+      "contract_id": "graphql:mutation:usersDeleteIdentity",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_write"
+      },
+      "json_body": {
+        "query": "mutation { usersDeleteIdentity(identityId:\"identity-unrelated\") { status } }"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/usersDeleteIdentity/status": "OK"
+      }
+    },
+    {
+      "id": "identity_account_deletion_cascades",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LWNhc2NhZGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktaWRlbnRpdGllcy1hLWlkZW50aXR5LWNhc2NhZGUtdXNlciJ9"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "identity_cascade_hidden_from_users",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Identities/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/identities?queries%5B%5D=%7B%22method%22%3A+%22equal%22%2C+%22attribute%22%3A+%22userId%22%2C+%22values%22%3A+%5B%22identity-cascade-user%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/identities": []
+      }
+    },
+    {
+      "id": "identity_account_graphql_unlink",
+      "contract_id": "graphql:mutation:accountDeleteIdentity",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-identities-b",
+        "x-appwrite-session": "eyJpZCI6ImlkZW50aXR5LW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1pZGVudGl0aWVzLWItaWRlbnRpdHktb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { accountDeleteIdentity(identityId:\"identity-first\") { status } }"
+      },
+      "expect_json": {
+        "/data/accountDeleteIdentity/status": "OK"
+      }
+    },
+    {
+      "id": "identity_users_graphql_list",
+      "contract_id": "graphql:query:usersListIdentities",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-identities-a",
+        "x-appwrite-key": "standard_synthetic_identities_read"
+      },
+      "json_body": {
+        "query": "{ usersListIdentities { total identities { provider } } }"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/usersListIdentities/total": 0,
+        "/data/usersListIdentities/identities": []
+      }
+    }
+  ]
+}

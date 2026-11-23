@@ -3,8 +3,11 @@
 //!
 //! PHP: `Utopia\Emails\Email`.
 
-use php_std::filter::{self, FILTER_VALIDATE_EMAIL, Options};
-use php_std::{mb, string};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use php_std::{
+    filter::{self, FILTER_VALIDATE_EMAIL, Options},
+    mb, string,
+};
 
 use crate::Error;
 use crate::canonicals::{Canonical, PROVIDERS, Provider};
@@ -22,11 +25,39 @@ pub const DOMAIN_MAX_LENGTH: usize = 253;
 /// Whether the email filter accepts `value`.
 ///
 /// PHP: `filter_var($value, FILTER_VALIDATE_EMAIL) !== false`.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn filtered(value: &[u8]) -> bool {
     matches!(
         filter::filter_var(&filter::Value::Str(value.to_vec()), FILTER_VALIDATE_EMAIL, &Options::Flags(0)),
         Ok(filter::Filtered { value: filter::Value::Str(_), .. })
     )
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn filtered(value: &[u8]) -> bool {
+    let options = email_address::Options { minimum_sub_domains: 2, allow_display_text: false, ..Default::default() };
+    std::str::from_utf8(value)
+        .is_ok_and(|address| email_address::EmailAddress::parse_with_options(address, options).is_ok())
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn trimmed_lowercase(value: &[u8]) -> Vec<u8> {
+    mb::mb_strtolower(string::trim(value, string::TRIM_CHARACTERS))
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn trimmed_lowercase(value: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(value).trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']).to_lowercase().into_bytes()
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn char_count(value: &[u8]) -> usize {
+    mb::mb_strlen(value)
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn char_count(value: &[u8]) -> usize {
+    String::from_utf8_lossy(value).chars().count()
 }
 
 /// PHP `empty()` of a string.
@@ -54,7 +85,7 @@ impl Email {
     /// PHP: `new Email($email)`, up to `new Domain()` of its domain.
     pub fn new(input: impl AsRef<[u8]>) -> Result<Self, Error> {
         let input = input.as_ref();
-        let email = mb::mb_strtolower(string::trim(input, string::TRIM_CHARACTERS));
+        let email = trimmed_lowercase(input);
         if empty(&email) {
             return Err(Error::Parse(b"Email address cannot be empty".to_vec()));
         }
@@ -103,7 +134,7 @@ impl Email {
     /// PHP: `hasValidLocal()`.
     pub fn has_valid_local(&self) -> bool {
         let local = self.local();
-        if mb::mb_strlen(local) > LOCAL_MAX_LENGTH {
+        if char_count(local) > LOCAL_MAX_LENGTH {
             return false;
         }
         // `/^[a-zA-Z0-9._+-]+$/`: without `/D`, `$` also matches before one final newline.
@@ -120,7 +151,7 @@ impl Email {
     /// PHP: `hasValidDomain()`, up to `$this->domainInstance->isKnown()`.
     pub fn has_valid_domain_syntax(&self) -> bool {
         let domain = self.domain();
-        mb::mb_strlen(domain) <= DOMAIN_MAX_LENGTH && filtered(&[b"test@", domain].concat())
+        char_count(domain) <= DOMAIN_MAX_LENGTH && filtered(&[b"test@", domain].concat())
     }
 
     /// The address with the aliases of its provider removed.

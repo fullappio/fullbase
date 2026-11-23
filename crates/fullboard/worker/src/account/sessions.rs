@@ -1,0 +1,335 @@
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use super::{input, invalid_parameter, iso, policy};
+use crate::{
+    access::Denial,
+    collections::decode_id,
+    http, locale,
+    session::{self, ACTIVE_ACCOUNT, SessionUser},
+};
+
+const SESSIONS: &str = "/v1/account/sessions";
+const SESSION_FIELDS: &[&str] = &[
+    "provider",
+    "providerUid",
+    "providerAccessToken",
+    "providerAccessTokenExpiry",
+    "providerRefreshToken",
+    "ip",
+    "osCode",
+    "osName",
+    "osVersion",
+    "clientType",
+    "clientCode",
+    "clientName",
+    "clientVersion",
+    "clientEngine",
+    "clientEngineVersion",
+    "deviceName",
+    "deviceBrand",
+    "deviceModel",
+    "countryCode",
+    "mfaUpdatedAt",
+];
+
+#[derive(Deserialize)]
+pub(super) struct StoredSession {
+    id: String,
+    created_at_ms: i64,
+    pub(super) expires_at_ms: i64,
+    response: String,
+    user_name: String,
+    device_id: Option<String>,
+}
+
+pub(super) fn matches(method: &Method, path: &str) -> bool {
+    (matches!(method, Method::Get | Method::Delete) && path == SESSIONS)
+        || (matches!(method, Method::Get | Method::Delete | Method::Patch)
+            && path.strip_prefix("/v1/account/sessions/").is_some_and(|tail| !tail.is_empty() && !tail.contains('/')))
+}
+
+pub(super) async fn respond(request: &mut Request, env: &Env, user: &SessionUser, path: &str) -> Result<Response> {
+    let id = path.strip_prefix("/v1/account/sessions/");
+    let id = match id {
+        None => None,
+        Some("current") if user.has_session() => Some(user.session_id.as_str().into()),
+        Some("current") => return missing(),
+        Some(id) => match decode_id(id) {
+            Some(id) => Some(id),
+            None => return invalid_parameter("sessionId", "Value is not a valid identifier"),
+        },
+    };
+    let db = env.d1("PLATFORM")?;
+    if request.method() == Method::Delete {
+        return delete(request, &db, user, id.as_deref()).await;
+    }
+    if request.method() == Method::Patch {
+        return renew(request, env, &db, user, id.as_deref().unwrap_or_default()).await;
+    }
+    let include_total = if id.is_none() { query_boolean(request, "total")? } else { Ok(None) };
+    let total = match include_total {
+        Ok(total) => total.unwrap_or(true),
+        Err(response) => return Ok(response),
+    };
+    read(request, env, &db, user, id.as_deref(), total).await
+}
+
+async fn read(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    id: Option<&str>,
+    total: bool,
+) -> Result<Response> {
+    let sql = format!(
+        "SELECT s.id, s.created_at_ms, s.expires_at_ms, s.response,
+          coalesce(json_extract(u.account_profile, '$.name'), '') AS user_name
+         FROM platform_sessions s JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
+         WHERE s.project_id = ?1 AND s.user_id = ?2 AND (?7 IS NULL OR s.id = ?7) AND EXISTS ({ACTIVE_ACCOUNT})
+         ORDER BY s.created_at_ms, s.rowid"
+    );
+    let args = user.active_bindings(Date::now().as_millis());
+    let rows = db
+        .prepare(sql)
+        .bind_refs(args.iter().chain([&id.map_or(D1Type::Null, D1Type::Text)]))?
+        .all()
+        .await?
+        .results::<StoredSession>()?;
+    let default_locale = env.var("APP_LOCALE")?.to_string();
+    let model = |record| render_record(request, &default_locale, &user.user_id, Some(&user.session_id), record);
+    if id.is_some() {
+        return match rows.into_iter().next() {
+            Some(row) => private_json(&model(row)?, 200),
+            None => missing(),
+        };
+    }
+    if rows.is_empty() && !active(db, user).await? {
+        return Denial::Unauthorized.response();
+    }
+    let count = if total { rows.len() } else { 0 };
+    let sessions = rows.into_iter().map(model).collect::<Result<Vec<_>>>()?;
+    private_json(&json!({"total": count, "sessions": sessions}), 200)
+}
+
+async fn active(db: &D1Database, user: &SessionUser) -> Result<bool> {
+    Ok(db
+        .prepare(format!("SELECT 1 AS present WHERE EXISTS ({ACTIVE_ACCOUNT})"))
+        .bind_refs(user.active_bindings(Date::now().as_millis()).iter())?
+        .first::<u8>(Some("present"))
+        .await?
+        .is_some())
+}
+
+pub(super) fn render_record(
+    request: &Request,
+    default_locale: &str,
+    user: &str,
+    current_session_id: Option<&str>,
+    record: StoredSession,
+) -> Result<Value> {
+    let mut stored: Map<String, Value> = serde_json::from_str(&record.response)?;
+    stored.entry("$createdAt").or_insert(Value::from(iso(record.created_at_ms)?));
+    stored.entry("expire").or_insert(Value::from(iso(record.expires_at_ms)?));
+    let updated_at = stored["$createdAt"].clone();
+    stored.entry("$updatedAt").or_insert(updated_at);
+    stored.insert("$id".to_owned(), Value::from(record.id.as_str()));
+    render(request, default_locale, user, &record.user_name, stored, Some(record.id.as_str()) == current_session_id)
+}
+
+async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
+    let device = super::devices::resolve(request, db, &user.project_id).await?;
+    let now = Date::now().as_millis();
+    let mut bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
+    let target = format!("project_id = ?1 AND user_id = ?2 AND id = ?7 AND EXISTS ({ACTIVE_ACCOUNT})");
+    let snapshot = db
+        .prepare(format!("SELECT response FROM platform_sessions WHERE {target}"))
+        .bind_refs(bindings.iter())?
+        .first::<String>(Some("response"))
+        .await?;
+    let Some(snapshot) = snapshot else {
+        return missing();
+    };
+    let metadata: Value = serde_json::from_str(&snapshot)?;
+    if metadata["providerRefreshToken"].as_str().is_some_and(|token| !token.is_empty()) {
+        return http::error(
+            400,
+            "project_provider_unsupported",
+            "The chosen OAuth provider is unsupported. Please check the <a href=\"/docs/client/account?sdk=web-default#accountCreateOAuth2Session\">Create OAuth2 Session docs</a> for the complete list of supported OAuth providers.",
+        );
+    }
+    let Some(policy) = policy::policy_document(db, &user.project_id).await? else {
+        return missing();
+    };
+    let settings: policy::Policy = serde_json::from_str(&policy)?;
+    let now = Date::now().as_millis();
+    bindings[4] = D1Type::Real(now as f64);
+    let expires = now as i64 + i64::from(settings.duration()) * 1000;
+    let expiry = iso(expires)?;
+    let stamp = iso(now as i64)?;
+    let update = db
+        .prepare(format!(
+            r#"UPDATE platform_sessions SET expires_at_ms = ?8,
+                 response = json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10)
+               WHERE {target} AND response = ?11 AND EXISTS (
+                   SELECT 1 FROM platform_projects WHERE id = ?1 AND auth_policy = ?12
+               )
+               RETURNING id, created_at_ms, expires_at_ms, response, device_id,
+                 (SELECT coalesce(json_extract(account_profile, '$.name'), '') FROM platform_users
+                  WHERE project_id = ?1 AND id = ?2) AS user_name"#,
+        ))
+        .bind_refs(bindings.iter().chain([
+            &D1Type::Real(expires as f64),
+            &D1Type::Text(&expiry),
+            &D1Type::Text(&stamp),
+            &D1Type::Text(&snapshot),
+            &D1Type::Text(&policy),
+        ]))?;
+    let event = db
+        .prepare(
+            r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+              SELECT ?1, ?2, 'users.' || ?2 || '.sessions.' || s.id || '.update', 'session.update', 'user/' || ?2,
+                 json_set(json_remove(s.response, '$.secret', '$.providerAccessToken', '$.providerRefreshToken'),
+                   '$."$id"', s.id, '$.userId', ?2, '$.current', json(iif(s.id = ?3, 'true', 'false'))), ?5
+              FROM platform_sessions s WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?4 AND changes() = 1"#,
+        )
+        .bind_refs([
+            &D1Type::Text(&user.project_id),
+            &D1Type::Text(&user.user_id),
+            &D1Type::Text(&user.session_id),
+            &D1Type::Text(id),
+            &D1Type::Text(&stamp),
+        ])?;
+    let results = db.batch(vec![update, event]).await?;
+    let [updated, _] = results.as_slice() else {
+        return Err(worker::Error::RustError("incomplete session renewal result".into()));
+    };
+    let Some(record) = updated.results::<StoredSession>()?.into_iter().next() else {
+        return missing();
+    };
+    let locale = env.var("APP_LOCALE")?.to_string();
+    let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));
+    let mut response =
+        private_json(&render_record(request, &locale, &user.user_id, Some(&user.session_id), record)?, 200)?;
+    if let Some(device) = device {
+        device.refresh(db, request, &mut response, &user.project_id).await?;
+    }
+    Ok(response)
+}
+
+async fn delete(request: &mut Request, db: &D1Database, user: &SessionUser, id: Option<&str>) -> Result<Response> {
+    #[derive(Deserialize)]
+    struct DeleteOptions {
+        current: Option<bool>,
+    }
+
+    let include_current = if id.is_some() {
+        true
+    } else if request.inner().body().is_none() || request.headers().get("content-length")?.as_deref() == Some("0") {
+        match query_boolean(request, "current")? {
+            Ok(value) => value.unwrap_or(true),
+            Err(response) => return Ok(response),
+        }
+    } else {
+        match input::<DeleteOptions>(request).await? {
+            Ok(options) => options.current.unwrap_or(true),
+            Err(response) => return Ok(response),
+        }
+    };
+    if !include_current && !user.has_session() {
+        return missing();
+    }
+    let target = format!(
+        "s.project_id = ?1 AND s.user_id = ?2 AND (?7 IS NULL OR s.id = ?7)
+                   AND (?8 = 1 OR s.id <> ?3) AND EXISTS ({ACTIVE_ACCOUNT})"
+    );
+    let args = user
+        .active_bindings(Date::now().as_millis())
+        .into_iter()
+        .chain([id.map_or(D1Type::Null, D1Type::Text), D1Type::Integer(i32::from(include_current))])
+        .collect::<Vec<_>>();
+    let exists =
+        db.prepare(format!("SELECT 1 AS present WHERE EXISTS ({ACTIVE_ACCOUNT})")).bind_refs(args[..6].iter())?;
+    let from_session = i32::from(user.jwt_expires_at_ms.is_none());
+    let log = db.prepare(format!(
+        r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+           SELECT ?1, ?2, 'users.' || ?2 || '.sessions.' || s.id || '.delete', 'session.delete', 'user/' || ?2,
+                 json_set(json_remove(s.response, '$.secret', '$.providerAccessToken', '$.providerRefreshToken'),
+                   '$."$id"', s.id, '$.userId', ?2, '$.current', json(iif(s.id = ?3, 'true', 'false'))),
+                 strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           FROM platform_sessions s WHERE {target} AND (?7 IS NOT NULL OR (s.id = ?3 AND ?9 = 1))"#,
+    )).bind_refs(args.iter().chain([&D1Type::Integer(from_session)]))?;
+    let remove = db
+        .prepare(format!(
+            "WITH selected AS MATERIALIZED (SELECT s.rowid FROM platform_sessions s WHERE {target})
+          DELETE FROM platform_sessions WHERE rowid IN (SELECT rowid FROM selected) RETURNING id",
+        ))
+        .bind_refs(args.iter())?;
+    let results = db.batch(vec![exists, log, remove]).await?;
+    let [current, _, removed] = results.as_slice() else {
+        return Err(worker::Error::RustError("incomplete session deletion result".into()));
+    };
+    if current.results::<Value>()?.is_empty() {
+        return Denial::Unauthorized.response();
+    }
+    let removed = removed.results::<Value>()?;
+    if removed.is_empty() && id.is_some() {
+        return missing();
+    }
+    let mut response = Response::empty()?.with_status(204);
+    if from_session == 1 && removed.iter().any(|row| row["id"].as_str() == Some(user.session_id.as_str())) {
+        session::headers(&mut response, request, &user.project_id, None, 0)?;
+    } else if id.is_none() && include_current && !removed.is_empty() {
+        response.headers_mut().set("X-Fallback-Cookies", "[]")?;
+    }
+    Ok(response)
+}
+
+pub(super) fn render(
+    request: &Request,
+    default_locale: &str,
+    user: &str,
+    name: &str,
+    mut data: Map<String, Value>,
+    current: bool,
+) -> Result<Value> {
+    for field in SESSION_FIELDS {
+        data.entry(*field).or_insert(Value::String(String::new()));
+    }
+    data.entry("factors").or_insert(json!([]));
+    let country_code = data["countryCode"].as_str().unwrap_or_default();
+    let country_name = locale::country_name(request, default_locale, country_code)?;
+    data.insert("countryName".to_owned(), Value::from(country_name));
+    data.insert("userId".to_owned(), Value::from(user));
+    data.insert("userName".to_owned(), Value::from(name));
+    data.insert("current".to_owned(), Value::Bool(current));
+    data.insert("secret".to_owned(), Value::String(String::new()));
+    Ok(Value::Object(data))
+}
+
+pub(super) fn private_json(body: &Value, status: u16) -> Result<Response> {
+    let mut response = http::json_response(body)?.with_status(status);
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
+}
+
+pub(super) fn missing() -> Result<Response> {
+    http::error(404, "user_session_not_found", "The current user session could not be found.")
+}
+
+pub(super) fn query_boolean(request: &Request, field: &str) -> Result<std::result::Result<Option<bool>, Response>> {
+    let url = request.url()?;
+    let value = url.query_pairs().filter(|(key, _)| key == field).last().map(|(_, value)| value);
+    let value = match value.as_deref() {
+        None => None,
+        Some("true" | "1") => Some(true),
+        Some("false" | "0") => Some(false),
+        _ => return Ok(Err(invalid_parameter(field, "Value must be a valid boolean")?)),
+    };
+    Ok(Ok(value))
+}

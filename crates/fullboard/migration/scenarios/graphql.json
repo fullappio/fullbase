@@ -1,0 +1,364 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "graphql_get_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/graphql?query=%7B%20localeListCodes(total%3Afalse)%20%7B%20total%20%7D%20%7D",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/data/localeListCodes/total": 0
+      }
+    },
+    {
+      "id": "graphql_get_mutation_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/graphql?query=mutation%20%7B%20accountCreateAnonymousSession%20%7B%20current%20%7D%20%7D",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 405,
+      "compare_headers": [
+        "allow"
+      ],
+      "expect_json": {
+        "/type": "graphql_method_unsupported"
+      }
+    },
+    {
+      "id": "graphql_disabled_for_guest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/graphql?query=%7B%20localeListCodes(total%3Afalse)%20%7B%20total%20%7D%20%7D",
+      "headers": {
+        "x-appwrite-project": "parity-graph-disabled"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "general_api_disabled"
+      }
+    },
+    {
+      "id": "graphql_sdk_envelope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-sdk-graphql": "true"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": {
+          "query": "{ localeListCodes(total:false) { total } }"
+        }
+      },
+      "expect_json": {
+        "/data/localeListCodes/total": 0
+      }
+    },
+    {
+      "id": "graphql_variables_and_fragment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query First { localeListCodes(total: true) { total } } query Chosen($total: Boolean!) { chosen: localeListCodes(total: $total) { ...Counts ignored: total @skip(if: true) } } fragment Counts on LocaleCodeList { total }",
+        "operationName": "Chosen",
+        "variables": {
+          "total": false
+        }
+      },
+      "expect_json": {
+        "/data/chosen/total": 0
+      }
+    },
+    {
+      "id": "graphql_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": [
+        {
+          "query": "{ a: localeListCountries(total:false) { total } }"
+        },
+        {
+          "query": "{ b: localeListCodes(total:false) { total } }"
+        }
+      ],
+      "expect_json": {
+        "/0/data/a/total": 0,
+        "/1/data/b/total": 0
+      }
+    },
+    {
+      "id": "graphql_introspection",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ __schema { queryType { name } } }"
+      },
+      "expect_json": {
+        "/data/__schema/queryType/name": "Query"
+      }
+    },
+    {
+      "id": "graphql_graphql_media_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "content-type": "application/graphql"
+      },
+      "expected_status": 200,
+      "text_body": "{ localeListCodes(total:false) { total } }",
+      "expect_json": {
+        "/data/localeListCodes/total": 0
+      }
+    },
+    {
+      "id": "graphql_no_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 400,
+      "json_body": {},
+      "expect_json": {
+        "/type": "graphql_no_query"
+      }
+    },
+    {
+      "id": "graphql_too_many_queries",
+      "contract_id": "http:src/Appwrite/Platform/Modules/GraphQL/Http/GraphQL/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 400,
+      "json_body": [
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        },
+        {
+          "query": "{ __typename }"
+        }
+      ],
+      "expect_json": {
+        "/type": "graphql_too_many_queries"
+      }
+    },
+    {
+      "id": "graphql_limit_list_cost",
+      "contract_id": "graphql:query:tablesDBListRows",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query Cost($q: [String]) { tablesDBListRows(databaseId:\"parity-graph-db\",tableId:\"graph-items\",queries:$q) { total } }",
+        "variables": {
+          "q": [
+            "{\"method\":\"limit\",\"values\":[251]}"
+          ]
+        }
+      },
+      "expect_json": {
+        "/errors/0/message": "Max query complexity should be 250 but got 251."
+      }
+    },
+    {
+      "id": "graphql_create_row",
+      "contract_id": "graphql:mutation:tablesDBCreateRow",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Put($data: Json!) { tablesDBCreateRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-row\", data: $data) { _id _tableId } }",
+        "variables": {
+          "data": {
+            "tag": "local"
+          }
+        }
+      },
+      "expect_json": {
+        "/data/tablesDBCreateRow/_id": "graph-row",
+        "/data/tablesDBCreateRow/_tableId": "graph-items"
+      }
+    },
+    {
+      "id": "graphql_read_row",
+      "contract_id": "graphql:query:tablesDBGetRow",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query Row { tablesDBGetRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-row\") { _id _tableId } }"
+      },
+      "expect_json": {
+        "/data/tablesDBGetRow/_id": "graph-row"
+      }
+    },
+    {
+      "id": "graphql_list_rows_by_post",
+      "contract_id": "graphql:mutation:tablesDBCreateQuery",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { tablesDBCreateQuery(databaseId:\"parity-graph-db\", tableId:\"graph-items\") { total rows { _id } } }"
+      },
+      "expect_json": {
+        "/data/tablesDBCreateQuery/total": 1,
+        "/data/tablesDBCreateQuery/rows/0/_id": "graph-row"
+      }
+    },
+    {
+      "id": "graphql_isolated_tenant",
+      "contract_id": "graphql:query:tablesDBGetRow",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-b",
+        "x-appwrite-key": "standard_synthetic_parity-graph-b"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query Row { tablesDBGetRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-row\") { _id _tableId } }"
+      },
+      "expect_json": {
+        "/data/tablesDBGetRow": null
+      }
+    },
+    {
+      "id": "graphql_session_cookies",
+      "contract_id": "graphql:mutation:accountCreateEmailPasswordSession",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation Login($email:String!, $password:String!) { accountCreateEmailPasswordSession(email:$email,password:$password) { current userId } }",
+        "variables": {
+          "email": "graphql-local@example.com",
+          "password": "LocalGraphql#74example"
+        }
+      },
+      "expect_json": {
+        "/data/accountCreateEmailPasswordSession/current": true,
+        "/data/accountCreateEmailPasswordSession/userId": "parity-graph-user"
+      },
+      "require_headers": [
+        "set-cookie",
+        "x-fallback-cookies"
+      ],
+      "capture_header_json": {
+        "graphql_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-graph-a"
+        }
+      }
+    },
+    {
+      "id": "graphql_session_cookie_replay",
+      "contract_id": "graphql:query:accountGet",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ accountGet { _id } }"
+      },
+      "expect_json": {
+        "/data/accountGet/_id": "parity-graph-user"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "graphql_session"
+      }
+    },
+    {
+      "id": "graphql_multipart_file",
+      "contract_id": "graphql:mutation:storageCreateFile",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a",
+        "content-type": "multipart/form-data; boundary=ParityGraphQLBoundaryLocal"
+      },
+      "expected_status": 200,
+      "text_body": "--ParityGraphQLBoundaryLocal\r\nContent-Disposition: form-data; name=\"operations\"\r\nContent-Type: application/json\r\n\r\n{\"query\":\"mutation File($file: InputFile!) { storageCreateFile(bucketId:\\\"parity-graph-files\\\",fileId:\\\"graph-upload\\\",file:$file) { _id name } }\",\"variables\":{\"file\":null}}\r\n--ParityGraphQLBoundaryLocal\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{\"0\":[\"variables.file\"]}\r\n--ParityGraphQLBoundaryLocal\r\nContent-Disposition: form-data; name=\"0\"; filename=\"graph.txt\"\r\nContent-Type: text/plain\r\n\r\nLocal synthetic data.\r\n--ParityGraphQLBoundaryLocal--\r\n",
+      "expect_json": {
+        "/data/storageCreateFile/_id": "graph-upload",
+        "/data/storageCreateFile/name": "graph.txt"
+      }
+    }
+  ]
+}

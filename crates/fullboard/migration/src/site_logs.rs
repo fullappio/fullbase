@@ -1,0 +1,156 @@
+use std::{
+    collections::BTreeSet,
+    io::{BufRead, Write},
+};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{Result, compute, databases::Sequence, projects::literal};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    project_id: String,
+    log: Log,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Log {
+    #[serde(rename = "$id")]
+    id: String,
+    #[serde(rename = "$createdAt")]
+    created_at: String,
+    #[serde(rename = "$updatedAt")]
+    updated_at: Option<String>,
+    #[serde(rename = "$sequence")]
+    sequence: Option<Sequence>,
+    #[serde(rename = "$permissions", default)]
+    permissions: Vec<String>,
+    resource_id: String,
+    resource_type: String,
+    resource_internal_id: Sequence,
+    #[serde(default)]
+    deployment_id: String,
+    #[serde(default)]
+    trigger: String,
+    status: String,
+    #[serde(default)]
+    request_method: String,
+    #[serde(default)]
+    request_path: String,
+    #[serde(default)]
+    request_headers: Vec<Header>,
+    #[serde(default)]
+    response_status_code: u16,
+    #[serde(default)]
+    response_headers: Vec<Header>,
+    #[serde(default)]
+    duration: f64,
+    #[serde(default)]
+    logs: String,
+    #[serde(default)]
+    errors: String,
+    scheduled_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    name: String,
+    value: Value,
+}
+
+fn format_header(value: &Value) -> String {
+    match value {
+        Value::Array(values) => values.iter().map(format_header).collect::<Vec<_>>().join(", "),
+        Value::String(text) => text.clone(),
+        Value::Number(_) | Value::Bool(_) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn headers(values: &[Header], allowed: &[&str]) -> Vec<Value> {
+    values
+        .iter()
+        .filter(|header| allowed.iter().any(|name| header.name.eq_ignore_ascii_case(name)))
+        .map(|header| json!({"name":header.name,"value":format_header(&header.value)}))
+        .collect()
+}
+
+pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
+    let mut identities = BTreeSet::new();
+    let mut statements = Vec::new();
+    for (index, line) in input.lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let invalid = || format!("site log record {}: invalid export", index + 1);
+        let Record { project_id, log } = serde_json::from_str::<Record>(&line).map_err(|_| invalid())?;
+        if ![&project_id, &log.id, &log.resource_id].into_iter().all(|value| compute::id(value))
+            || (!log.deployment_id.is_empty() && !compute::id(&log.deployment_id))
+            || log.resource_type != "sites"
+            || !matches!(log.status.as_str(), "waiting" | "processing" | "completed" | "failed" | "scheduled")
+            || log.duration < 0.0
+            || log.response_status_code > 599
+            || !identities.insert((project_id.clone(), log.id.clone()))
+        {
+            return Err(invalid().into());
+        }
+        let site_sequence = compute::sequence(&log.resource_internal_id).ok_or_else(invalid)?;
+        let created_at = parse_date(&log.created_at).map_err(|_| invalid())?;
+        let updated_at = parse_date(log.updated_at.as_deref().unwrap_or(&log.created_at)).map_err(|_| invalid())?;
+        let scheduled_at = log
+            .scheduled_at
+            .as_deref()
+            .filter(|date| !date.is_empty())
+            .map(parse_date)
+            .transpose()
+            .map_err(|_| invalid())?;
+        let sequence = match &log.sequence {
+            Some(sequence) => {
+                compute::sequence(sequence).and_then(|value| value.parse::<i64>().ok()).ok_or_else(invalid)?
+            }
+            None => created_at.timestamp_micros(),
+        };
+        let document = json!({
+            "$id":log.id,"$createdAt":stamp(created_at),"$updatedAt":stamp(updated_at),
+            "$permissions":log.permissions,
+            "resourceId":log.resource_id,"resourceType":"sites","deploymentId":log.deployment_id,"trigger":log.trigger,
+            "status":log.status,"requestMethod":log.request_method,"requestPath":log.request_path,
+            "requestHeaders":headers(&log.request_headers,&["content-type","agent","content-length","host","x-appwrite-client-ip"]),
+            "responseStatusCode":log.response_status_code,"responseBody":"",
+            "responseHeaders":headers(&log.response_headers,&["content-type","content-length"]),
+            "logs":log.logs,"errors":log.errors,"duration":log.duration,"scheduledAt":scheduled_at.map(stamp)
+        });
+        let project = literal(&project_id);
+        let site = literal(&log.resource_id);
+        let site_sequence = literal(&site_sequence);
+        let id = literal(&log.id);
+        let created = created_at.timestamp_millis();
+        let document = literal(&document.to_string());
+        statements.push(format!(
+            r#"INSERT INTO platform_site_logs(project_id,site_id,site_sequence,id,created_at_ms,source_order,response)
+               VALUES ({project},{site},{site_sequence},{id},{created},{sequence},{document})
+               ON CONFLICT(project_id,id) DO UPDATE SET
+                 site_sequence=CASE WHEN site_sequence=excluded.site_sequence AND site_id=excluded.site_id
+                                      THEN site_sequence ELSE NULL END,
+                 response=CASE WHEN json_extract(excluded.response,'$."$updatedAt"')>=json_extract(response,'$."$updatedAt"')
+                                 THEN excluded.response ELSE response END;"#
+        ));
+    }
+    for statement in statements {
+        writeln!(output, "{statement}")?;
+    }
+    Ok(())
+}
+
+fn stamp(date: DateTime<Utc>) -> String {
+    date.to_rfc3339_opts(SecondsFormat::Millis, false)
+}
+
+fn parse_date(date: &str) -> std::result::Result<DateTime<Utc>, chrono::ParseError> {
+    DateTime::parse_from_rfc3339(date).map(|date| date.with_timezone(&Utc))
+}

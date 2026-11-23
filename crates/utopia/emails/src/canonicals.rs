@@ -2,8 +2,6 @@
 //!
 //! PHP: `Utopia\Emails\Canonicals\Providers\*`, as `Email` consults them.
 
-use php_std::string;
-
 use crate::Error;
 
 /// The canonical form of an address: its local part and domain with a
@@ -243,7 +241,7 @@ impl Provider {
     ///
     /// PHP: `getCanonical($local, $domain)`.
     pub fn canonical(&self, local: &[u8], domain: &[u8]) -> Result<Canonical, Error> {
-        let mut local = string::strtolower(local).into_owned();
+        let mut local = local.to_ascii_lowercase();
         if self.plus
             && let Some(plus) = local.iter().position(|&byte| byte == b'+')
             && plus > 0

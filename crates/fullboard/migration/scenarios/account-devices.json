@@ -1,0 +1,1177 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "device_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_disabled",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-off"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      }
+    },
+    {
+      "id": "device_disabled_old_credential",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-off",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_guest_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": [],
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ],
+      "capture_json": {
+        "initial_device_id": "/$id"
+      },
+      "capture_header_json": {
+        "initial_device": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "initial_fallback": {
+          "header": "x-fallback-cookies"
+        }
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 1000
+        }
+      ]
+    },
+    {
+      "id": "device_create_is_idempotent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-device": "initial_device"
+      },
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": [],
+        "/secret": ""
+      },
+      "expect_json_from_capture": {
+        "/$id": "initial_device_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "device_public_id_does_not_grant_access",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/{{initial_device_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_device_alone_is_not_signed_in",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-device": "initial_device"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "device_key_can_create_and_read_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-key": "standard_synthetic_device_key"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": []
+      },
+      "expect_json_patterns": {
+        "/secret": "^[A-Za-z0-9+/]+=*$"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "device_attach_first",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-fallback-cookies": "initial_fallback"
+      },
+      "json_body": {
+        "email": "device-one@example.com",
+        "password": "local-device-Pass-852"
+      },
+      "expect_json": {
+        "/userId": "device-one",
+        "/current": true,
+        "/userName": "Device One"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_json": {
+        "first_session_id": "/$id"
+      },
+      "capture_header_json": {
+        "device_with_one": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "session_one": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_credential_rotates_on_attach",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "initial_device"
+      },
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_second_login_requires_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "session_one"
+      },
+      "json_body": {
+        "email": "device-two@example.com",
+        "password": "local-device-Pass-852"
+      },
+      "expect_json": {
+        "/type": "user_session_already_exists"
+      }
+    },
+    {
+      "id": "device_attach_second_with_active_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_one",
+        "x-appwrite-session": "session_one"
+      },
+      "json_body": {
+        "email": "device-two@example.com",
+        "password": "local-device-Pass-852"
+      },
+      "expect_json": {
+        "/userId": "device-two",
+        "/current": true,
+        "/userName": "Device Two"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_json": {
+        "second_session_id": "/$id"
+      },
+      "capture_header_json": {
+        "device_with_two": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "session_two": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        },
+        "multi_account_fallback": {
+          "header": "x-fallback-cookies"
+        }
+      }
+    },
+    {
+      "id": "device_renew_preserves_fallback_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-fallback-cookies": "multi_account_fallback"
+      },
+      "expect_json": {
+        "/userId": "device-two",
+        "/current": true
+      },
+      "expect_json_from_capture": {
+        "/$id": "second_session_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "refreshed_fallback": {
+          "header": "x-fallback-cookies"
+        },
+        "refreshed_device_key": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "refreshed_session_key": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_renewed_fallback_authenticates",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-fallback-cookies": "refreshed_fallback"
+      },
+      "expect_json": {
+        "/$id": "device-two"
+      }
+    },
+    {
+      "id": "device_get_by_exact_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/{{initial_device_id}}",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_two"
+      },
+      "expect_json": {
+        "/sessions/0/userId": "device-one",
+        "/sessions/0/current": false,
+        "/sessions/1/userId": "device-two",
+        "/sessions/1/current": true,
+        "/sessions/0/providerAccessToken": "",
+        "/sessions/1/providerRefreshToken": "",
+        "/secret": ""
+      },
+      "expect_json_from_capture": {
+        "/$id": "initial_device_id",
+        "/activeSessionId": "second_session_id",
+        "/sessions/0/$id": "first_session_id",
+        "/sessions/1/$id": "second_session_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/activeSessionId",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName",
+        "/sessions/1/$id",
+        "/sessions/1/$createdAt",
+        "/sessions/1/$updatedAt",
+        "/sessions/1/expire",
+        "/sessions/1/ip",
+        "/sessions/1/countryCode",
+        "/sessions/1/countryName"
+      ]
+    },
+    {
+      "id": "device_wrong_target_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/different-device",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_two"
+      },
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_switch_requires_held_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_two"
+      },
+      "json_body": {
+        "sessionId": "device-adopt-session"
+      },
+      "expect_json": {
+        "/type": "user_device_session_not_found"
+      }
+    },
+    {
+      "id": "device_switch_to_first",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_two"
+      },
+      "json_body": {
+        "sessionId": null
+      },
+      "body_from_capture": {
+        "/sessionId": "first_session_id"
+      },
+      "expect_json": {
+        "/userId": "device-one",
+        "/current": true
+      },
+      "expect_json_from_capture": {
+        "/$id": "first_session_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "switched_session_one": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_switch_rotates_session_credential",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "session_one"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "device_switch_authenticates_right_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "switched_session_one"
+      },
+      "expect_json": {
+        "/$id": "device-one"
+      }
+    },
+    {
+      "id": "device_renew_reissues_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_with_two",
+        "x-appwrite-session": "switched_session_one"
+      },
+      "expect_json": {
+        "/userId": "device-one",
+        "/current": true
+      },
+      "expect_json_from_capture": {
+        "/$id": "first_session_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "renewed_device": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_replace_same_user",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-device": "renewed_device",
+        "x-appwrite-session": "switched_session_one"
+      },
+      "json_body": {
+        "email": "device-one@example.com",
+        "password": "local-device-Pass-852"
+      },
+      "expect_json": {
+        "/userId": "device-one",
+        "/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_json": {
+        "replaced_session_id": "/$id"
+      },
+      "capture_header_json": {
+        "device_after_replace": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "replaced_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_replacement_revokes_previous_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "switched_session_one"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "device_replacement_not_in_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_replace"
+      },
+      "json_body": {
+        "sessionId": null
+      },
+      "body_from_capture": {
+        "/sessionId": "first_session_id"
+      },
+      "expect_json": {
+        "/type": "user_device_session_not_found"
+      }
+    },
+    {
+      "id": "device_active_sign_out",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "x-appwrite-session": "replaced_session"
+      }
+    },
+    {
+      "id": "device_active_resets_on_sign_out",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_replace"
+      },
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions/0/userId": "device-two",
+        "/sessions/0/current": false
+      },
+      "expect_json_from_capture": {
+        "/sessions/0/$id": "second_session_id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName"
+      ]
+    },
+    {
+      "id": "device_delete_all",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Delete.php:46:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_replace"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "set-cookie",
+          "pattern": "^a_device_parity-device-a="
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "^a_device_parity-device-a_legacy="
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "^a_session_parity-device-a="
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "^a_session_parity-device-a_legacy="
+        },
+        {
+          "header": "x-fallback-cookies",
+          "pattern": "^\\[\\]$"
+        }
+      ]
+    },
+    {
+      "id": "device_delete_revokes_inactive_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-session": "session_two"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "device_delete_revokes_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_replace"
+      },
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_delete_repeat_is_not_found",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Delete.php:46:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_replace"
+      },
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_jwt_delegation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-session": "eyJpZCI6ImRldmljZS1hZG9wdCIsInNlY3JldCI6InN5bnRoZXRpYy1kZXZpY2UtYWRvcHQtc2Vzc2lvbiJ9"
+      },
+      "expected_status": 201,
+      "json_body": {},
+      "capture_json": {
+        "delegated_jwt": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ]
+    },
+    {
+      "id": "device_jwt_does_not_attach_named_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-jwt": "delegated_jwt"
+      },
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": [],
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "device_adopts_existing_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-session": "eyJpZCI6ImRldmljZS1hZG9wdCIsInNlY3JldCI6InN5bnRoZXRpYy1kZXZpY2UtYWRvcHQtc2Vzc2lvbiJ9"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/activeSessionId": "device-adopt-session",
+        "/sessions/0/current": true,
+        "/sessions/0/userId": "device-adopt"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName"
+      ],
+      "capture_header_json": {
+        "adoption_device": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_another_device_does_not_steal_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-session": "eyJpZCI6ImRldmljZS1hZG9wdCIsInNlY3JldCI6InN5bnRoZXRpYy1kZXZpY2UtYWRvcHQtc2Vzc2lvbiJ9"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": []
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "device_anonymous_attaches",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Anonymous/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/anonymous",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-device": "adoption_device"
+      },
+      "expect_json": {
+        "/provider": "anonymous",
+        "/factors": [
+          "anonymous"
+        ]
+      },
+      "expect_json_patterns": {
+        "/userId": "^[A-Za-z0-9._-]+$"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/userId"
+      ],
+      "capture_header_json": {
+        "device_after_anonymous": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "anonymous_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_token_session_attaches",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Token/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/token",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 201,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_after_anonymous",
+        "x-appwrite-session": "anonymous_session"
+      },
+      "json_body": {
+        "userId": "device-one",
+        "secret": "synthetic-device-login-token"
+      },
+      "expect_json": {
+        "/userId": "device-one",
+        "/current": true,
+        "/userName": "Device One"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_json": {
+        "token_session_id": "/$id"
+      },
+      "capture_header_json": {
+        "device_after_token": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        },
+        "token_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_imported_secret_still_works",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "old-device",
+        "/activeSessionId": "device-migrated-session",
+        "/sessions/0/userId": "device-migrated",
+        "/sessions/0/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName",
+        "/sessions/1/$id",
+        "/sessions/1/$createdAt",
+        "/sessions/1/$updatedAt",
+        "/sessions/1/expire",
+        "/sessions/1/ip",
+        "/sessions/1/countryCode",
+        "/sessions/1/countryName"
+      ]
+    },
+    {
+      "id": "device_legacy_cookie_authenticates",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "cookie": "a_device_parity-device-a_legacy=eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "old-device",
+        "/activeSessionId": "device-migrated-session",
+        "/sessions/0/userId": "device-migrated",
+        "/sessions/0/current": true
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName",
+        "/sessions/1/$id",
+        "/sessions/1/$createdAt",
+        "/sessions/1/$updatedAt",
+        "/sessions/1/expire",
+        "/sessions/1/ip",
+        "/sessions/1/countryCode",
+        "/sessions/1/countryName"
+      ]
+    },
+    {
+      "id": "device_imported_device_isolated_across_tenants",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-b",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "device_imported_other_tenant_keeps_state",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-b",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "old-device",
+        "/activeSessionId": "device-other-tenant",
+        "/sessions/0/userName": "Another Tenant"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/sessions/0/$id",
+        "/sessions/0/$createdAt",
+        "/sessions/0/$updatedAt",
+        "/sessions/0/expire",
+        "/sessions/0/ip",
+        "/sessions/0/countryCode",
+        "/sessions/0/countryName"
+      ]
+    },
+    {
+      "id": "device_rejects_expired_held_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1leHBpcnktZGV2aWNlIiwic2VjcmV0Ijoib2xkLWV4cGlyeS1kZXZpY2UtcHJvb2YifQ=="
+      },
+      "expected_status": 404,
+      "json_body": {
+        "sessionId": "device-expired-session"
+      },
+      "expect_json": {
+        "/type": "user_device_session_not_found"
+      }
+    },
+    {
+      "id": "device_rejects_blocked_held_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 403,
+      "json_body": {
+        "sessionId": "device-blocked-session"
+      },
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "device_rejects_project_invalidated_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/devices/current/session",
+      "headers": {
+        "x-appwrite-project": "parity-device-cut",
+        "x-appwrite-device": "eyJpZCI6ImN1dC1kZXZpY2UiLCJzZWNyZXQiOiJjdXQtZGV2aWNlLXByb29mIn0="
+      },
+      "expected_status": 404,
+      "json_body": {
+        "sessionId": "device-cutoff-session"
+      },
+      "expect_json": {
+        "/type": "user_device_session_not_found"
+      }
+    },
+    {
+      "id": "device_graphql_lookup",
+      "contract_id": "graphql:query:accountGetDevice",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-device-a",
+        "x-appwrite-device": "eyJpZCI6Im9sZC1kZXZpY2UiLCJzZWNyZXQiOiJvbGQtZGV2aWNlLXByb29mLWEifQ=="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query { accountGetDevice(deviceId: \"current\") { _id activeSessionId } }"
+      },
+      "expect_json": {
+        "/data/accountGetDevice/_id": "old-device",
+        "/data/accountGetDevice/activeSessionId": "device-migrated-session"
+      }
+    },
+    {
+      "id": "device_graphql_create",
+      "contract_id": "graphql:mutation:accountCreateDevice",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { accountCreateDevice { _id activeSessionId } }"
+      },
+      "expect_json": {
+        "/data/accountCreateDevice/activeSessionId": ""
+      },
+      "normalize_json_pointers": [
+        "/data/accountCreateDevice/_id"
+      ],
+      "capture_header_json": {
+        "graphql_device": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-device-a"
+        }
+      }
+    },
+    {
+      "id": "device_graphql_created_credential_works_in_rest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-device-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "graphql_device"
+      },
+      "expect_json": {
+        "/activeSessionId": "",
+        "/sessions": []
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    }
+  ]
+}

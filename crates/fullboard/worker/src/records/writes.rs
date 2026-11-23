@@ -1,0 +1,524 @@
+use std::fmt::Write;
+
+use chrono::{SecondsFormat, TimeDelta};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use worker::{
+    Date, Request, Response, Result,
+    d1::{D1Database, D1Type},
+    js_sys::Date as JsDate,
+};
+
+use super::{RECORDS, schema};
+use crate::{
+    access::Denial,
+    collections::{collection_missing, invalid_id},
+    databases::valid_id,
+    http, identifiers,
+    permissions::{self, format as permission},
+};
+
+pub(super) struct Target<'a> {
+    pub db: &'a D1Database,
+    pub args: [&'a str; 5],
+    pub roles: &'a [String],
+    pub actor: Option<&'a str>,
+    pub tables: bool,
+    pub collection_granted: bool,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    response: String,
+    mutation_token: Option<String>,
+    granted: u8,
+    read_granted: u8,
+}
+
+struct Change<'a> {
+    previous: &'a Snapshot,
+    allowed_actions: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Check {
+    eligible: u8,
+    duplicate_value: u8,
+    schema_current: u8,
+}
+
+#[derive(Deserialize)]
+struct SchemaRow {
+    revision: String,
+    definition: Option<String>,
+    hidden_key: Option<String>,
+}
+
+struct Schema {
+    revision: String,
+    attributes: Vec<schema::Attribute>,
+    hidden: Vec<String>,
+}
+
+const RECORD_KEY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
+const SAME_SCHEMA: &str = "SELECT 1 FROM platform_collection_catalog
+    WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
+      AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = ?8";
+
+const CREATE_TARGET: &str = r#"
+    SELECT coalesce(s.last_sequence, 0) + 1 AS sequence
+    FROM platform_collection_catalog c
+    JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
+    LEFT JOIN platform_record_sequences s
+      ON s.project_id = c.project_id AND s.database_id = c.database_id AND s.collection_id = c.id
+    WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND d.type IN ('legacy', 'tablesdb')
+      AND (?5 = '1' OR (json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND
+        EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value)))
+"#;
+
+// The target's unique index can contain several attributes. A different
+// value in any component, including NULL, makes the other row distinct.
+const UNIQUE_COLLISION: &str = "
+    SELECT 1 FROM platform_collection_schema s
+    JOIN platform_data_records other ON other.project_id = s.project_id AND other.database_id = s.database_id
+                                    AND other.collection_id = s.collection_id
+    WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?3 AND s.kind = 'index'
+      AND json_extract(s.definition, '$.type') = 'unique'
+      AND coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
+      AND other.id <> ?6
+      AND EXISTS (SELECT 1 FROM json_each(s.definition, '$.attributes'))
+      AND NOT EXISTS (
+        SELECT 1 FROM (
+          SELECT json_extract(?7, '$.' || json_quote(a.value)) AS candidate,
+                 json_extract(other.response, '$.' || json_quote(a.value)) AS existing,
+                 json_extract(s.definition, '$.lengths[' || a.key || ']') AS prefix
+          FROM json_each(s.definition, '$.attributes') a
+        ) AS parts
+        WHERE candidate IS NULL
+           OR CASE WHEN prefix > 0 AND typeof(candidate) = 'text' THEN substr(candidate, 1, prefix) ELSE candidate END
+              IS NOT
+              CASE WHEN prefix > 0 AND typeof(existing) = 'text' THEN substr(existing, 1, prefix) ELSE existing END
+      )";
+
+impl Target<'_> {
+    pub async fn respond(&self, request: &mut Request, id: Option<&str>) -> Result<Response> {
+        let creating = id.is_none();
+        let item = self.item();
+        let [_, database, collection, _, bypass] = self.args;
+        let project_key = bypass == "1";
+        let body = match request.json::<Map<String, Value>>().await {
+            Ok(body) => body,
+            Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
+        };
+        let url = request.url()?;
+        if let Some((_, transaction)) = url.query_pairs().find(|(key, _)| key == "transactionId") {
+            return if valid_id(&transaction) {
+                unsupported("Transactional writes have not been ported.")
+            } else {
+                invalid_id("transactionId")
+            };
+        }
+        if body.get("transactionId").is_some_and(|value| !value.is_null()) {
+            if !body["transactionId"].as_str().is_some_and(valid_id) {
+                return invalid_id("transactionId");
+            }
+            return unsupported("Transactional writes have not been ported.");
+        }
+        let mut data = match body.get("data") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(data)) => data.clone(),
+            Some(Value::Array(data)) if data.is_empty() => Map::new(),
+            Some(Value::String(data)) => match serde_json::from_str(data) {
+                Ok(data) => data,
+                Err(_) => return invalid_data(),
+            },
+            _ => return invalid_data(),
+        };
+        let group = if self.tables { "rows" } else { "documents" };
+        if creating && body.get(group).is_some_and(|value| !value.is_null()) {
+            match body[group].as_array() {
+                Some(items) if items.is_empty() => {}
+                Some(_) if !data.is_empty() => {
+                    return http::error(
+                        400,
+                        "general_bad_request",
+                        &format!("You can only send one of the following parameters: data, {group}"),
+                    );
+                }
+                Some(_) if !project_key => {
+                    return http::error(
+                        401,
+                        "general_unauthorized_scope",
+                        "The current user is not authorized to perform the requested action.",
+                    );
+                }
+                Some(_) => return unsupported("Bulk creation has not been ported."),
+                None => {
+                    return http::error(
+                        400,
+                        "general_argument_invalid",
+                        &format!("Invalid `{group}` param: Value must be an array"),
+                    );
+                }
+            }
+        }
+        if creating && data.is_empty() {
+            let message = format!("The {item} data is missing. Try again with {item} data populated");
+            return http::error(400, &format!("{item}_missing_data"), &message);
+        }
+        let provided = body.get("permissions").filter(|value| !value.is_null());
+        if !creating && data.is_empty() && provided.is_none() {
+            let message = format!(
+                "The {item} data and permissions are missing. You must provide either {item} data or permissions to be updated."
+            );
+            return http::error(400, &format!("{item}_missing_payload"), &message);
+        }
+        let id_parameter = if self.tables { "rowId" } else { "documentId" };
+        let generated;
+        let id = match id.or_else(|| body.get(id_parameter).and_then(Value::as_str)) {
+            Some("unique()") if creating => {
+                generated = identifiers::unique()?;
+                generated.as_str()
+            }
+            Some(value) if valid_id(value) => value,
+            None if creating && !body.contains_key(id_parameter) => {
+                let entity = if self.tables { "Row" } else { "Document" };
+                return http::error(
+                    400,
+                    &format!("{item}_missing_data"),
+                    &format!("{entity} ID is required when creating a single {item}."),
+                );
+            }
+            _ => return invalid_id(id_parameter),
+        };
+        if creating && !project_key && !self.collection_granted {
+            return Denial::Unauthorized.response();
+        }
+        let permissions = match self.grants(provided, creating, project_key) {
+            Ok(grants) => grants,
+            Err(rejection) => return rejection,
+        };
+        let Some(schema) = self.schema().await? else {
+            return collection_missing(self.tables, collection);
+        };
+        let attributes = &schema.attributes;
+        let operation = if creating { "create" } else { "update" };
+
+        if creating {
+            let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            if let Err(problem) = schema::validate(attributes, &mut data, None, project_key) {
+                return problem.response(item);
+            }
+            data.insert("$id".to_owned(), Value::from(id));
+            data.insert("$databaseId".to_owned(), Value::from(database));
+            data.insert("$collectionId".to_owned(), Value::from(collection));
+            data.insert("$permissions".to_owned(), Value::from(permissions.unwrap_or_default()));
+            data.entry("$createdAt").or_insert_with(|| Value::from(now.as_str()));
+            data.entry("$updatedAt").or_insert_with(|| Value::from(now.as_str()));
+            return self
+                .store(id, operation, data, None, &now, &schema)
+                .await?
+                .ok_or_else(|| worker::Error::RustError("record creation completed without a response".to_owned()));
+        }
+
+        let request_time = match request.headers().get("x-appwrite-timestamp")?.filter(|value| !value.is_empty()) {
+            Some(value) => match schema::parse_timestamp(&value) {
+                Some(time) => Some(time),
+                None => {
+                    return http::error(400, "general_argument_invalid", "Invalid X-Appwrite-Timestamp header value");
+                }
+            },
+            None => None,
+        };
+        let read_grants = self.roles.iter().map(|role| permission("read", role)).collect::<Vec<_>>();
+        let read_grants = serde_json::to_string(&read_grants)?;
+        for _ in 0..4 {
+            let Some(snapshot) = self.snapshot(id, &read_grants).await? else {
+                let entity = if self.tables { "Row" } else { "Document" };
+                return http::error(
+                    404,
+                    &format!("{item}_not_found"),
+                    &format!("{entity} with the requested ID '{id}' could not be found."),
+                );
+            };
+            if snapshot.granted == 0 && snapshot.read_granted == 0 {
+                return Denial::Unauthorized.response();
+            }
+            let mut current: Map<String, Value> = serde_json::from_str(&snapshot.response)?;
+            let mut patch = data.clone();
+            if let Err(problem) = schema::validate(attributes, &mut patch, Some(&current), project_key) {
+                return problem.response(item);
+            }
+            if let Some(permissions) = &permissions {
+                patch.insert("$permissions".to_owned(), Value::from(permissions.clone()));
+            }
+            let changed = patch.iter().any(|(key, value)| current.get(key).unwrap_or(&Value::Null) != value);
+            let (granted, allowed_actions) = if changed {
+                (snapshot.granted != 0, self.args[3])
+            } else {
+                (snapshot.read_granted != 0, read_grants.as_str())
+            };
+            if !granted {
+                return Denial::Unauthorized.response();
+            }
+            let old_updated_at = current.get("$updatedAt").and_then(Value::as_str).and_then(schema::parse_timestamp);
+            if old_updated_at.zip(request_time).is_some_and(|(old, requested)| old > requested) {
+                return self.update_conflict();
+            }
+            let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            if changed && !patch.contains_key("$updatedAt") {
+                let last = old_updated_at.and_then(|value| value.checked_add_signed(TimeDelta::milliseconds(1)));
+                let next = last
+                    .filter(|value| schema::parse_timestamp(&now).is_some_and(|now| *value > now))
+                    .map_or_else(|| now.clone(), |value| value.to_rfc3339_opts(SecondsFormat::Millis, true));
+                patch.insert("$updatedAt".to_owned(), Value::from(next));
+            }
+            current.extend(patch);
+            schema::normalize_relationships(attributes, &mut current);
+            let change = Change { previous: &snapshot, allowed_actions };
+            if let Some(response) = self.store(id, operation, current, Some(change), &now, &schema).await? {
+                return Ok(response);
+            }
+        }
+        self.update_conflict()
+    }
+
+    async fn schema(&self) -> Result<Option<Schema>> {
+        let rows = self
+            .db
+            .prepare(
+                "SELECT (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision,
+                        CASE WHEN coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
+                             THEN coalesce(s.validation, s.definition) END AS definition,
+                        CASE WHEN json_extract(s.definition, '$.status') <> 'available' THEN s.key END AS hidden_key
+                 FROM platform_collection_catalog c
+                 LEFT JOIN platform_collection_schema s
+                   ON s.project_id = c.project_id AND s.database_id = c.database_id AND s.collection_id = c.id
+                  AND s.kind = 'attribute'
+                 WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 ORDER BY s.position",
+            )
+            .bind_refs(self.args[..3].iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
+            .all()
+            .await?
+            .results::<SchemaRow>()?;
+        let Some(revision) = rows.first().map(|row| row.revision.clone()) else {
+            return Ok(None);
+        };
+        let mut attributes = Vec::new();
+        let mut hidden = Vec::new();
+        for row in rows {
+            if let Some(definition) = row.definition {
+                attributes.push(serde_json::from_str(&definition)?);
+            }
+            if let Some(key) = row.hidden_key {
+                hidden.push(key);
+            }
+        }
+        Ok(Some(Schema { revision, attributes, hidden }))
+    }
+
+    async fn snapshot(&self, id: &str, read_grants: &str) -> Result<Option<Snapshot>> {
+        let read = RECORDS.replace("?4", "?7");
+        self.db
+            .prepare(format!(
+                "SELECT stored.response, stored.mutation_token,
+                    EXISTS (SELECT 1 FROM ({RECORDS}) WHERE cursor_key = ?6) AS granted,
+                    EXISTS (SELECT 1 FROM ({read}) WHERE cursor_key = ?6) AS read_granted
+                 FROM platform_data_records stored WHERE {RECORD_KEY}"
+            ))
+            .bind_refs(self.args.into_iter().chain([id, read_grants]).map(D1Type::Text).collect::<Vec<_>>().iter())?
+            .first::<Snapshot>(None)
+            .await
+    }
+
+    async fn store(
+        &self,
+        id: &str,
+        operation: &str,
+        mut data: Map<String, Value>,
+        change: Option<Change<'_>>,
+        now: &str,
+        schema: &Schema,
+    ) -> Result<Option<Response>> {
+        let creating = change.is_none();
+        let item = self.item();
+        let [project, database, collection, _, _] = self.args;
+        let (parents, children, parent) =
+            if self.tables { ("tables", "rows", "table") } else { ("collections", "documents", "collection") };
+        let event = format!("databases.{database}.{parents}.{collection}.{children}.{id}.{operation}");
+        let audit = format!("{item}.{operation}");
+        let mut resource = format!("database/{database}/{parent}/{collection}");
+        if !creating {
+            write!(&mut resource, "/{item}/{id}").expect("String writes cannot fail");
+        }
+        let payload = serde_json::to_string(&data)?;
+        // Both the record and the event payload must fit a D1 row.
+        if payload.len() + project.len() + self.actor.unwrap_or("").len() + event.len() + resource.len() + 256
+            > 2_000_000
+        {
+            return Ok(Some(http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.")?));
+        }
+        let token = identifiers::mutation_token()?;
+        let mut scope = self.args;
+        if let Some(change) = &change {
+            scope[3] = change.allowed_actions;
+        }
+        let mut args: Vec<_> = scope.into_iter().chain([id, &payload, &schema.revision]).map(D1Type::Text).collect();
+        let eligible = if let Some(change) = change {
+            args.push(change.previous.mutation_token.as_deref().map_or(D1Type::Null, D1Type::Text));
+            args.push(D1Type::Text(&change.previous.response));
+            format!(
+                "SELECT 1 FROM platform_data_records WHERE {RECORD_KEY}
+                     AND mutation_token IS ?9 AND response = ?10
+                     AND EXISTS (SELECT 1 FROM ({RECORDS}) WHERE cursor_key = ?6)"
+            )
+        } else {
+            CREATE_TARGET.to_owned()
+        };
+        let check = self
+            .db
+            .prepare(format!(
+                "SELECT EXISTS ({eligible}) AS eligible, EXISTS ({UNIQUE_COLLISION}) AS duplicate_value,
+                              EXISTS ({SAME_SCHEMA}) AS schema_current"
+            ))
+            .bind_refs(args.iter())?;
+        args.push(D1Type::Text(&token));
+        let write = if !creating {
+            format!(
+                "UPDATE platform_data_records SET response = ?7, mutation_token = ?11
+                     WHERE {RECORD_KEY} AND EXISTS ({eligible}) AND EXISTS ({SAME_SCHEMA}) AND NOT EXISTS ({UNIQUE_COLLISION})
+                     RETURNING response"
+            )
+        } else {
+            format!(
+                r#"INSERT INTO platform_data_records (project_id, database_id, collection_id, id, source_sequence, response, mutation_token)
+                       SELECT ?1, ?2, ?3, ?6, sequence, json_set(?7, '$."$sequence"', CAST(sequence AS TEXT)), ?9
+                       FROM ({eligible}) WHERE EXISTS ({SAME_SCHEMA}) AND NOT EXISTS ({UNIQUE_COLLISION})
+                       ON CONFLICT (project_id, database_id, collection_id, id) DO NOTHING
+                       RETURNING response"#
+            )
+        };
+        let write = self.db.prepare(write).bind_refs(args.iter())?;
+        let outbox = self.db
+            .prepare(r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+                        SELECT ?1, ?6, ?7, ?8, ?9,
+                               CASE WHEN ?10 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
+                                    ELSE response END, ?11
+                        FROM platform_data_records
+                        WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?4 AND mutation_token = ?5"#)
+            .bind_refs([project, database, collection, id, &token, self.actor.unwrap_or(""), &event, &audit, &resource, item, now]
+                .map(D1Type::Text).iter())?;
+        let results = self.db.batch(vec![check, write, outbox]).await?;
+        let [check, write, _] = results.as_slice() else {
+            return Err(worker::Error::RustError("unexpected record write result count".to_owned()));
+        };
+        let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
+            data = serde_json::from_str(&row.response)?;
+            for key in &schema.hidden {
+                data.remove(key);
+            }
+            if self.tables {
+                data.remove("$collectionId");
+                data.insert("$tableId".to_owned(), Value::from(collection));
+            }
+            http::json_response(&data)?.with_status(if creating { 201 } else { 200 })
+        } else {
+            let check = check
+                .results::<Check>()?
+                .pop()
+                .ok_or_else(|| worker::Error::RustError("missing record write precondition result".to_owned()))?;
+            if check.eligible == 0 {
+                return if creating { Ok(Some(Denial::Unauthorized.response()?)) } else { Ok(None) };
+            }
+            if check.schema_current == 0 {
+                return Ok(Some(self.update_conflict()?));
+            }
+            if check.duplicate_value != 0 {
+                let (entity, column) = if self.tables { ("Row", "column") } else { ("Document", "attribute") };
+                http::error(
+                    409,
+                    &format!("{item}_unique_constraint_violation"),
+                    &format!("{entity} violates a unique {column} constraint. Try again with different value(s)."),
+                )?
+            } else if creating {
+                let entity = if self.tables { "Row" } else { "Document" };
+                http::error(
+                    409,
+                    &format!("{item}_already_exists"),
+                    &format!(
+                        "{entity} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+                    ),
+                )?
+            } else {
+                return Ok(None);
+            }
+        };
+        Ok(Some(response))
+    }
+
+    fn item(&self) -> &'static str {
+        if self.tables { "row" } else { "document" }
+    }
+
+    fn update_conflict(&self) -> Result<Response> {
+        http::error(409, &format!("{}_update_conflict", self.item()), "Remote document is newer than local.")
+    }
+
+    fn grants(
+        &self,
+        provided: Option<&Value>,
+        creating: bool,
+        project_key: bool,
+    ) -> std::result::Result<Option<Vec<String>>, Result<Response>> {
+        let Some(provided) = provided else {
+            return Ok(creating.then(|| {
+                self.actor.map_or_else(Vec::new, |actor| {
+                    ["read", "update", "delete"]
+                        .iter()
+                        .map(|action| permission(action, &format!("user:{actor}")))
+                        .collect()
+                })
+            }));
+        };
+        let invalid = || {
+            http::error(
+                400,
+                "general_argument_invalid",
+                "Invalid `permissions` param: Expected up to 100 valid permissions",
+            )
+        };
+        let array = provided.as_array().filter(|items| items.len() <= 100).ok_or_else(invalid)?;
+        let mut result = Vec::new();
+        for raw in array {
+            let (action, role) = raw.as_str().and_then(|raw| permissions::parse(raw, false)).ok_or_else(invalid)?;
+            if !project_key && !self.roles.iter().any(|owned| owned == role) {
+                return Err(http::error(
+                    401,
+                    "user_unauthorized",
+                    &format!("Permissions must be one of: ({})", self.roles.join(", ")),
+                ));
+            }
+            let actions: &[&str] = if action == "write" { &["update", "delete"] } else { &[action] };
+            for action in actions {
+                let grant = permission(action, role);
+                if !result.contains(&grant) {
+                    result.push(grant);
+                }
+            }
+        }
+        Ok(Some(result))
+    }
+}
+
+#[derive(Deserialize)]
+struct ColumnResponse {
+    response: String,
+}
+
+fn unsupported(reason: &str) -> Result<Response> {
+    http::error(501, "general_query_unsupported", reason)
+}
+
+fn invalid_data() -> Result<Response> {
+    http::error(400, "general_argument_invalid", "Invalid `data` param: Expected a JSON object")
+}

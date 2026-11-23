@@ -1,0 +1,1751 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "policy_project_metadata",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_all"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-policy-a",
+        "/teamId": "parity-policy-admin-team",
+        "/smtpPassword": "",
+        "/ldapBindPassword": ""
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_policy_read_scope_is_not_project_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_guest_cannot_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/policies",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_write_key_cannot_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/policies",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_read_key_cannot_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/AccountDevices/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_client_session_cannot_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/AccountDevices/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-session": "eyJpZCI6InBvbGljeS1yZWd1bGFyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wb2xpY3ktYS1wb2xpY3ktcmVndWxhci1wcm9vZiJ9"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_whole_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/policies",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_all"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 20,
+        "/policies/0/$id": "password-dictionary",
+        "/policies/19/$id": "account-devices"
+      }
+    },
+    {
+      "id": "policy_list_pagination",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/policies?queries%5B0%5D=%7B%22method%22%3A+%22limit%22%2C+%22values%22%3A+%5B2%5D%7D&queries%5B1%5D=%7B%22method%22%3A+%22offset%22%2C+%22values%22%3A+%5B2%5D%7D&total=false",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/policies/0/$id": "password-strength",
+        "/policies/1/$id": "password-personal-data"
+      }
+    },
+    {
+      "id": "policy_unknown_policy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/unknown",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "policy_devices_default",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "account-devices",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_console_reads_policy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLWNvbnNvbGUtcG9saWN5LWNvbnNvbGUtb3duZXItcHJvb2YifQ==",
+        "x-appwrite-mode": "admin"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "account-devices",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_scoped_admin_alias",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-policy-a",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLXNpbmdsZSIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLXBvbGljeS1jb25zb2xlLXNpbmdsZS1wcm9vZiJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_scoped_admin_cannot_cross_project_prefix",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-policy-a2",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLXNpbmdsZSIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLXBvbGljeS1jb25zb2xlLXNpbmdsZS1wcm9vZiJ9"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "policy_unconfirmed_admin_cannot_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/AccountDevices/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLXBlbmRpbmciLCJzZWNyZXQiOiJzeW50aGV0aWMtY29uc29sZS1wb2xpY3ktY29uc29sZS1wZW5kaW5nLXByb29mIn0=",
+        "x-appwrite-mode": "admin"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "policy_console_admin_cross_org_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-b",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLWNvbnNvbGUtcG9saWN5LWNvbnNvbGUtb3duZXItcHJvb2YifQ==",
+        "x-appwrite-mode": "admin"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "policy_create_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ],
+      "capture_header_json": {
+        "device_proof": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_device_parity-policy-a"
+        }
+      }
+    },
+    {
+      "id": "policy_console_legacy_alias_disables_devices",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/AccountDevices/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-policy-a/auth/account-devices",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBvbGljeS1jb25zb2xlLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLWNvbnNvbGUtcG9saWN5LWNvbnNvbGUtb3duZXItcHJvb2YifQ=="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_device_setting_changed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "account-devices",
+        "/enabled": false
+      }
+    },
+    {
+      "id": "policy_device_setting_other_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-b",
+        "x-appwrite-key": "standard_synthetic_parity_policy_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "account-devices",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_disabled_policy_refuses_old_device_proof",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_proof"
+      },
+      "expect_json": {
+        "/type": "user_device_not_found"
+      }
+    },
+    {
+      "id": "policy_disabled_policy_refuses_new_device",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/account/devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 501,
+      "expect_json": {
+        "/type": "user_auth_method_unsupported"
+      }
+    },
+    {
+      "id": "policy_enable_devices_again",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/AccountDevices/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/account-devices",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_enabled_policy_resolves_device_again",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Devices/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/account/devices/current",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-device": "device_proof"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "policy_set_session_duration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionDuration/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-duration",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "duration": 120
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_session_duration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/session-duration",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "session-duration",
+        "/duration": 120
+      }
+    },
+    {
+      "id": "policy_set_session_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionLimit/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "total": 1
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_session_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/session-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "session-limit",
+        "/total": 1
+      }
+    },
+    {
+      "id": "policy_set_session_alert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionAlert/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-alert",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_session_alert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/session-alert",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "session-alert",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_set_session_invalidation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionInvalidation/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-invalidation",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_session_invalidation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/session-invalidation",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "session-invalidation",
+        "/enabled": false
+      }
+    },
+    {
+      "id": "policy_set_user_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/UserLimit/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/user-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "total": 5
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_user_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/user-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "user-limit",
+        "/total": 5
+      }
+    },
+    {
+      "id": "policy_set_password_history",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordHistory/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-history",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "total": 4
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_password_history",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-history",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-history",
+        "/total": 4
+      }
+    },
+    {
+      "id": "policy_set_password_rotation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordRotation/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-rotation",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false,
+        "maxAge": 86400
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_password_rotation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-rotation",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-rotation",
+        "/enabled": false,
+        "/maxAge": 86400
+      }
+    },
+    {
+      "id": "policy_set_membership_privacy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/MembershipPrivacy/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/membership-privacy",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "userName": false,
+        "userAccessedAt": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_membership_privacy",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/membership-privacy",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "membership-privacy",
+        "/userName": false,
+        "/userAccessedAt": true
+      }
+    },
+    {
+      "id": "policy_set_deny_realtime_guests",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyRealtimeGuests/Update.php:29:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-realtime-guests",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_deny_realtime_guests",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/deny-realtime-guests",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "deny-realtime-guests",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_reject_duration_below_bounds",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionDuration/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-duration",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "duration": 59
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "policy_clear_session_alert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/SessionAlert/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/session-alert",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_clear_password_history",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordHistory/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-history",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "total": null
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_verify_password_history_cleared",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-history",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-history",
+        "/total": 0
+      }
+    },
+    {
+      "id": "policy_clear_user_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/UserLimit/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/user-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "total": null
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_verify_user_limit_cleared",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/user-limit",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "user-limit",
+        "/total": 0
+      }
+    },
+    {
+      "id": "policy_set_strength",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordStrength/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-strength",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "min": 16,
+        "number": true
+      },
+      "expect_json": {
+        "/$id": "password-strength",
+        "/min": 16,
+        "/number": true,
+        "/uppercase": false
+      }
+    },
+    {
+      "id": "policy_partial_strength_change",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordStrength/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-strength",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "uppercase": true
+      },
+      "expect_json": {
+        "/min": 16,
+        "/number": true,
+        "/uppercase": true
+      }
+    },
+    {
+      "id": "policy_save_dictionary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordDictionary/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true,
+        "denyList": [
+          "LocalBlocked",
+          "LOCALexact"
+        ]
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_null_keeps_dictionary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordDictionary/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false,
+        "denyList": null
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_dictionary_keys_preserved",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-dictionary",
+        "/enabled": false,
+        "/denyList": [
+          "LocalBlocked",
+          "LOCALexact"
+        ]
+      }
+    },
+    {
+      "id": "policy_replace_dictionary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordDictionary/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false,
+        "denyList": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_reject_combined_auth_settings_over_limit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordPersonalData/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-personal-data",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "enabled": true,
+        "denyList": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "policy_failed_mutation_keeps_personal_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-personal-data",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-personal-data",
+        "/enabled": false,
+        "/denyList": []
+      }
+    },
+    {
+      "id": "policy_clear_dictionary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordDictionary/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false,
+        "denyList": []
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_confirm_dictionary_cleared",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-dictionary",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-dictionary",
+        "/enabled": false,
+        "/denyList": []
+      }
+    },
+    {
+      "id": "policy_set_password_personal_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordPersonalData/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-personal-data",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false,
+        "denyList": [
+          "ForbiddenSample"
+        ]
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_password_personal_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-personal-data",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-personal-data",
+        "/enabled": false,
+        "/denyList": [
+          "ForbiddenSample"
+        ]
+      }
+    },
+    {
+      "id": "policy_set_password_pwned",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/PasswordPwned/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/password-pwned",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "sessions": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_password_pwned",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/password-pwned",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "password-pwned",
+        "/enabled": false,
+        "/sessions": true,
+        "/users": false
+      }
+    },
+    {
+      "id": "policy_set_mfa_factors",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/MFAFactors/Update.php:29:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/mfa-factors",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "phone": false,
+        "custom": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_mfa_factors",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/mfa-factors",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "mfa-factors",
+        "/email": true,
+        "/totp": true,
+        "/phone": false,
+        "/custom": true
+      }
+    },
+    {
+      "id": "policy_set_deny_aliased_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyAliasedEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-aliased-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_deny_aliased_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/deny-aliased-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "deny-aliased-email",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_reset_aliased",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyAliasedEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-aliased-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_set_deny_disposable_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyDisposableEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-disposable-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_deny_disposable_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/deny-disposable-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "deny-disposable-email",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_reset_disposable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyDisposableEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-disposable-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_set_deny_free_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyFreeEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-free-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_deny_free_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/deny-free-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "deny-free-email",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_reset_free",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyFreeEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-free-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_set_deny_corporate_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyCorporateEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-corporate-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_deny_corporate_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/deny-corporate-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "deny-corporate-email",
+        "/enabled": true
+      }
+    },
+    {
+      "id": "policy_reset_corporate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/DenyCorporateEmail/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/deny-corporate-email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_passkey_origins_include_platforms",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "passkey",
+        "/rpId": "example.com",
+        "/origins": [
+          "https://example.com",
+          "android:apk-key-hash:ERERERERERERERERERERERERERERERERERERERERERE",
+          "https://app.example.com",
+          "https://*.products.example.com",
+          "http://localhost",
+          "https://localhost"
+        ]
+      }
+    },
+    {
+      "id": "policy_passkey_refuses_new_domain_with_registered_credential",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Passkey/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rpId": "other.example.com"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "policy_passkey_does_allow_same_domain",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Passkey/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rpId": "example.com"
+      },
+      "expect_json": {
+        "/$id": "parity-policy-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_set_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Passkey/Update.php:38:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-policy-b",
+        "x-appwrite-key": "standard_synthetic_parity_policy_b_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rpId": "example.net"
+      },
+      "expect_json": {
+        "/$id": "parity-policy-b"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "policy_read_passkey",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Policies/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/project/policies/passkey",
+      "headers": {
+        "x-appwrite-project": "parity-policy-b",
+        "x-appwrite-key": "standard_synthetic_parity_policy_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "passkey",
+        "/rpId": "example.net",
+        "/origins": [
+          "https://example.net"
+        ]
+      }
+    },
+    {
+      "id": "policy_graphql_mutation",
+      "contract_id": "graphql:mutation:projectUpdatePasswordStrengthPolicy",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_write"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { projectUpdatePasswordStrengthPolicy(min: 16) { min uppercase number } }"
+      },
+      "expect_json": {
+        "/data/projectUpdatePasswordStrengthPolicy/min": 16,
+        "/data/projectUpdatePasswordStrengthPolicy/uppercase": true,
+        "/data/projectUpdatePasswordStrengthPolicy/number": true
+      }
+    },
+    {
+      "id": "policy_jwt_before_revocation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-session": "eyJpZCI6InBvbGljeS1yZWd1bGFyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wb2xpY3ktYS1wb2xpY3ktcmVndWxhci1wcm9vZiJ9"
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "saved_jwt": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ],
+      "json_body": {}
+    },
+    {
+      "id": "policy_session_scoped_key_cannot_revoke_all",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Sessions/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/sessions",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_user"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_revoke_passwords",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Passwords/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/passwords",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_all"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "policy_password_revocation_keeps_existing_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-session": "eyJpZCI6InBvbGljeS1yZWd1bGFyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wb2xpY3ktYS1wb2xpY3ktcmVndWxhci1wcm9vZiJ9"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/accessedAt"
+      ],
+      "expect_json": {
+        "/$id": "policy-regular"
+      }
+    },
+    {
+      "id": "policy_password_revocation_refuses_new_login",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 412,
+      "json_body": {
+        "email": "policy-regular@example.com",
+        "password": "Local-Synthetic-Aa7"
+      },
+      "expect_json": {
+        "/type": "user_password_reset_required"
+      }
+    },
+    {
+      "id": "policy_revoke_sessions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Sessions/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/sessions",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_all"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "policy_session_revocation_refuses_saved_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-session": "eyJpZCI6InBvbGljeS1yZWd1bGFyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wb2xpY3ktYS1wb2xpY3ktcmVndWxhci1wcm9vZiJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_session_revocation_refuses_saved_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "x-appwrite-jwt": "saved_jwt"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "policy_session_revocation_isolates_neighbor",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-policy-b",
+        "x-appwrite-session": "eyJpZCI6InBvbGljeS1yZWd1bGFyIiwic2VjcmV0Ijoic3ludGhldGljLXBhcml0eS1wb2xpY3ktYi1wb2xpY3ktcmVndWxhci1wcm9vZiJ9"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/accessedAt"
+      ],
+      "expect_json": {
+        "/$id": "policy-regular"
+      }
+    },
+    {
+      "id": "policy_set_new_password_after_revocation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Password/Update.php:44:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/policy-regular/password",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a",
+        "x-appwrite-key": "standard_synthetic_parity_policy_a_all"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "password": "Local-Synthetic-Bb8"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/passwordUpdate",
+        "/accessedAt"
+      ],
+      "expect_json": {
+        "/$id": "policy-regular"
+      }
+    },
+    {
+      "id": "policy_new_session_uses_updated_duration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-policy-a"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "email": "policy-regular@example.com",
+        "password": "Local-Synthetic-Bb8"
+      },
+      "expect_json": {
+        "/userId": "policy-regular"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/expire",
+          "seconds": 120,
+          "tolerance_ms": 1000
+        }
+      ]
+    }
+  ]
+}

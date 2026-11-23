@@ -1,0 +1,40 @@
+[package]
+name = "fullboard-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+async-graphql = { version = "=7.2.1", default-features = false, features = ["dynamic-schema"] }
+base64 = "0.23"
+bcrypt = "0.17"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false }
+getrandom = { workspace = true, features = ["wasm_js"] }
+hmac = "0.13"
+icu_properties.workspace = true
+md-5.workspace = true
+percent-encoding = "2"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+sha2_11 = { package = "sha2", version = "0.11" }
+sha3.workspace = true
+utopia-auth.workspace = true
+utopia-domains.workspace = true
+utopia-emails.workspace = true
+utopia-image = { workspace = true, features = ["ravif"] }
+web-sys = { version = "0.3", features = ["BlobPropertyBag", "Crypto", "CryptoKey", "SubtleCrypto"] }
+worker = { version = "=0.8.7", features = ["d1", "queue"] }
+
+[build-dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tree-sitter = "=0.25.10"
+tree-sitter-php = "=0.25.2"

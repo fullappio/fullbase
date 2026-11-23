@@ -1,0 +1,632 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{BufReader, Write};
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+use http::{HeaderMap, Request, Response, Uri, header::HeaderName};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use ureq::{Agent, Body};
+
+use crate::{REFERENCE, Result};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    reference: String,
+    scenarios: Vec<Scenario>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenario {
+    id: String,
+    contract_id: String,
+    method: String,
+    path: String,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    json_body: Option<Value>,
+    text_body: Option<String>,
+    expected_body_sha256: Option<String>,
+    expected_status: u16,
+    concurrent_status: Option<u16>,
+    await_status_ms: Option<u64>,
+    #[serde(default)]
+    compare_headers: Vec<String>,
+    #[serde(default)]
+    require_headers: Vec<String>,
+    #[serde(default)]
+    expect_headers: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    expect_header_patterns: Vec<HeaderPattern>,
+    #[serde(default)]
+    expect_json: BTreeMap<String, Value>,
+    #[serde(default)]
+    expect_json_from_capture: BTreeMap<String, String>,
+    #[serde(default)]
+    expect_json_patterns: BTreeMap<String, String>,
+    #[serde(default)]
+    expect_duration: Vec<DurationCheck>,
+    #[serde(default)]
+    normalize_json_pointers: Vec<String>,
+    #[serde(default)]
+    capture_json: BTreeMap<String, String>,
+    #[serde(default)]
+    capture_header_json: BTreeMap<String, HeaderCapture>,
+    #[serde(default)]
+    headers_from_capture: BTreeMap<String, String>,
+    #[serde(default)]
+    body_from_capture: BTreeMap<String, String>,
+    webauthn_fixture: Option<crate::webauthn_fixture::Fixture>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeaderCapture {
+    header: String,
+    pointer: Option<String>,
+    cookie: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeaderPattern {
+    header: String,
+    pattern: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurationCheck {
+    start: String,
+    end: String,
+    seconds: u32,
+    #[serde(default)]
+    tolerance_ms: u32,
+}
+
+impl DurationCheck {
+    fn matches(&self, body: &Value) -> bool {
+        let timestamp = |pointer| {
+            let value = body.pointer(pointer)?.as_str()?;
+            chrono::DateTime::parse_from_rfc3339(value).ok()
+        };
+        let Some((start, end)) = timestamp(&self.start).zip(timestamp(&self.end)) else { return false };
+        let expected = i64::from(self.seconds) * 1000;
+        (end - start).num_milliseconds().abs_diff(expected) <= u64::from(self.tolerance_ms)
+    }
+}
+
+type Captures = BTreeMap<String, String>;
+
+pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<()> {
+    for manifest in [
+        include_str!("../scenarios/graphql.json"),
+        include_str!("../scenarios/account-tokens.json"),
+        include_str!("../scenarios/account-contact.json"),
+        include_str!("../scenarios/account-lifecycle.json"),
+        include_str!("../scenarios/account-devices.json"),
+        include_str!("../scenarios/identities.json"),
+        include_str!("../scenarios/email-login.json"),
+        include_str!("../scenarios/email-tokens.json"),
+        include_str!("../scenarios/presences.json"),
+        include_str!("../scenarios/project-policies.json"),
+        include_str!("../scenarios/project-controls.json"),
+        include_str!("../scenarios/project-keys.json"),
+        include_str!("../scenarios/project-platforms.json"),
+        include_str!("../scenarios/http-origins.json"),
+        include_str!("../scenarios/proxy-rules.json"),
+        include_str!("../scenarios/proxy-compute-mutations.json"),
+        include_str!("../scenarios/site-static.json"),
+        include_str!("../scenarios/site-preview.json"),
+        include_str!("../scenarios/site-logs.json"),
+        include_str!("../scenarios/passkeys.json"),
+        include_str!("../scenarios/session-jwt.json"),
+        include_str!("../scenarios/teams.json"),
+        include_str!("../scenarios/users.json"),
+    ] {
+        let manifest: Manifest = serde_json::from_str(manifest)?;
+        for scenario in manifest.scenarios {
+            tests.entry(scenario.contract_id).or_default().push(scenario.id);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Report<'a> {
+    id: &'a str,
+    contract_id: &'a str,
+    state: &'static str,
+    reference_status: u16,
+    candidate_status: u16,
+    differences: Vec<String>,
+}
+
+pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
+    let [reference, candidate, manifest] = args else {
+        return Err(
+            "usage: fullboard-migration parity-http <http://loopback-a:port> <http://loopback-b:port> <manifest.json>"
+                .into(),
+        );
+    };
+    let reference = loopback_origin(reference)?;
+    let candidate = loopback_origin(candidate)?;
+    if reference == candidate {
+        return Err("the comparison requires separate reference and candidate endpoints".into());
+    }
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(File::open(manifest)?))?;
+    if manifest.reference != REFERENCE {
+        return Err("HTTP manifest reference differs from the frozen Git commit".into());
+    }
+
+    let mut ids = BTreeSet::new();
+    let mut names = Captures::new();
+    if manifest.scenarios.is_empty() {
+        return Err("HTTP manifest contains no scenarios".into());
+    }
+    for scenario in &manifest.scenarios {
+        if scenario.id.is_empty() || scenario.contract_id.is_empty() || !ids.insert(scenario.id.as_str()) {
+            return Err("every HTTP scenario needs a distinct ID and a contract ID".into());
+        }
+        // Parse both requests before starting the sequence. The URI always
+        // begins with a numeric loopback origin supplied on the command line.
+        request(&reference, scenario, &names)?;
+        request(&candidate, scenario, &names)?;
+        for name in scenario.compare_headers.iter().chain(&scenario.require_headers) {
+            HeaderName::from_bytes(name.as_bytes())?;
+        }
+        for (name, expected) in &scenario.expect_headers {
+            HeaderName::from_bytes(name.as_bytes())?;
+            if let Some(value) = expected {
+                http::HeaderValue::from_str(value)?;
+            }
+        }
+        if !(100..=599).contains(&scenario.expected_status)
+            || scenario
+                .concurrent_status
+                .is_some_and(|status| !(100..=599).contains(&status) || status == scenario.expected_status)
+            || scenario.await_status_ms.is_some_and(|time| {
+                scenario.method != "GET" || scenario.concurrent_status.is_some() || !(1..=30_000).contains(&time)
+            })
+            || scenario
+                .normalize_json_pointers
+                .iter()
+                .chain(scenario.expect_json_from_capture.keys())
+                .chain(scenario.expect_json_patterns.keys())
+                .chain(scenario.expect_duration.iter().flat_map(|check| [&check.start, &check.end]))
+                .any(|pointer| !pointer.starts_with('/'))
+            || scenario.expect_json.keys().any(|pointer| !pointer.is_empty() && !pointer.starts_with('/'))
+            || scenario.json_body.is_some() && scenario.text_body.is_some()
+            || scenario.expected_body_sha256.as_ref().is_some_and(|digest| {
+                digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            })
+        {
+            return Err(format!("scenario {}: invalid status, request body or JSON pointer", scenario.id).into());
+        }
+        if scenario.expect_json_from_capture.values().any(|value| !names.contains_key(value)) {
+            return Err(format!("scenario {}: response assertion uses an unavailable capture", scenario.id).into());
+        }
+        for pattern in scenario.expect_json_patterns.values() {
+            Regex::new(pattern)?;
+        }
+        for check in &scenario.expect_header_patterns {
+            HeaderName::from_bytes(check.header.as_bytes())?;
+            Regex::new(&check.pattern)?;
+        }
+        for capture in scenario.capture_header_json.values() {
+            HeaderName::from_bytes(capture.header.as_bytes())?;
+            if capture.cookie.as_ref().is_some_and(|name| {
+                !capture.header.eq_ignore_ascii_case("Set-Cookie") || !capture_name(name) || capture.pointer.is_some()
+            }) {
+                return Err(format!("scenario {}: invalid Set-Cookie capture", scenario.id).into());
+            }
+        }
+        for (name, pointer) in scenario
+            .capture_json
+            .iter()
+            .map(|(name, pointer)| (name, Some(pointer.as_str())))
+            .chain(scenario.capture_header_json.iter().map(|(name, capture)| (name, capture.pointer.as_deref())))
+        {
+            if !capture_name(name)
+                || pointer.is_some_and(|pointer| !pointer.starts_with('/'))
+                || names.insert(name.clone(), "value".to_owned()).is_some()
+            {
+                return Err(format!("scenario {}: invalid or duplicate capture", scenario.id).into());
+            }
+        }
+    }
+
+    let config = Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build();
+    let agent_a = Agent::new_with_config(config.clone());
+    let agent_b = Agent::new_with_config(config);
+    let mut passed = true;
+    let mut captures_a = Captures::new();
+    let mut captures_b = Captures::new();
+    for scenario in &manifest.scenarios {
+        let report = match (request(&reference, scenario, &captures_a), request(&candidate, scenario, &captures_b)) {
+            (Ok(a), Ok(b)) => compare(&agent_a, &agent_b, a, b, scenario, &mut captures_a, &mut captures_b)?,
+            _ => Report {
+                id: &scenario.id,
+                contract_id: &scenario.contract_id,
+                state: "blocked",
+                reference_status: 0,
+                candidate_status: 0,
+                differences: vec!["captured request values unavailable or incompatible".to_owned()],
+            },
+        };
+        passed &= report.state == "passed";
+        crate::write_record(&mut output, &report)?;
+    }
+    output.flush()?;
+    if !passed {
+        return Err("HTTP parity scenarios diverged".into());
+    }
+    Ok(())
+}
+
+pub(super) fn loopback_origin(value: &str) -> Result<String> {
+    let uri: Uri = value.parse()?;
+    let Some(authority) = uri.authority() else {
+        return Err("endpoint requires a numeric loopback host and explicit port".into());
+    };
+    let host = authority.host().trim_matches(['[', ']']);
+    if uri.scheme_str() != Some("http")
+        || uri.path() != "/"
+        || uri.query().is_some()
+        || authority.port_u16().filter(|port| *port != 0).is_none()
+        || authority.as_str().contains('@')
+        || !host.parse::<IpAddr>()?.is_loopback()
+    {
+        return Err("endpoint must be an HTTP origin on numeric loopback with an explicit port".into());
+    }
+    Ok(format!("http://{authority}"))
+}
+
+fn capture_name(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn resolve_path(scenario: &Scenario, captures: &Captures) -> Result<String> {
+    let mut result = String::new();
+    let mut rest = scenario.path.as_str();
+    while let Some((prefix, suffix)) = rest.split_once("{{") {
+        let (name, remaining) = suffix.split_once("}}").ok_or("unterminated path capture")?;
+        let value = captures.get(name).ok_or("path capture was not declared in an earlier scenario")?;
+        if value.is_empty()
+            || matches!(value.as_str(), "." | "..")
+            || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+        {
+            return Err("captured path value is not an identifier".into());
+        }
+        result.push_str(prefix);
+        result.push_str(value);
+        rest = remaining;
+    }
+    result.push_str(rest);
+    Ok(result)
+}
+
+fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Request<Vec<u8>>> {
+    let path = resolve_path(scenario, captures)?;
+    if !path.starts_with('/') || path.starts_with("//") || path.contains(['#', '\\']) {
+        return Err(format!("scenario {}: invalid request path", scenario.id).into());
+    }
+    let mut builder = Request::builder().method(scenario.method.as_bytes()).uri(format!("{origin}{path}"));
+    let variables = scenario
+        .headers_from_capture
+        .iter()
+        .map(|(header, name)| {
+            captures
+                .get(name)
+                .map(|value| (header, value))
+                .ok_or("header capture was not declared in an earlier scenario")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut header_names = BTreeSet::new();
+    for (name, value) in scenario.headers.iter().chain(variables) {
+        let parsed = HeaderName::from_bytes(name.as_bytes())?;
+        if matches!(parsed.as_str(), "content-length" | "transfer-encoding") {
+            return Err(format!("scenario {}: request framing headers are computed by the client", scenario.id).into());
+        }
+        if !header_names.insert(parsed.as_str().to_owned()) {
+            return Err(format!("scenario {}: duplicate request header", scenario.id).into());
+        }
+        builder = builder.header(parsed, value.as_str());
+    }
+    if let Some(data) = &scenario.json_body {
+        let mut data = data.clone();
+        for (pointer, name) in &scenario.body_from_capture {
+            if !pointer.starts_with('/') {
+                return Err("body capture requires a JSON pointer to a field".into());
+            }
+            let source = captures.get(name).ok_or("body capture was not declared in an earlier scenario")?;
+            let destination = data.pointer_mut(pointer).ok_or("body capture has no matching field")?;
+            if !destination.is_null() {
+                return Err("body capture must replace a null placeholder".into());
+            }
+            *destination = Value::String(source.clone());
+        }
+        if let Some(fixture) = &scenario.webauthn_fixture {
+            let destination = data
+                .pointer_mut("/credential")
+                .filter(|value| value.is_null())
+                .ok_or("WebAuthn fixture requires a null credential field")?;
+            *destination = fixture.credential(captures)?;
+        }
+        if !header_names.contains("content-type") {
+            builder = builder.header("content-type", "application/json");
+        }
+        Ok(builder.body(serde_json::to_vec(&data)?)?)
+    } else if !scenario.body_from_capture.is_empty() || scenario.webauthn_fixture.is_some() {
+        Err("body capture requires a JSON request body".into())
+    } else if let Some(data) = &scenario.text_body {
+        Ok(builder.body(data.as_bytes().to_vec())?)
+    } else {
+        Ok(builder.body(Vec::new())?)
+    }
+}
+
+fn compare<'a>(
+    agent_a: &Agent,
+    agent_b: &Agent,
+    reference: Request<Vec<u8>>,
+    candidate: Request<Vec<u8>>,
+    scenario: &'a Scenario,
+    captures_a: &mut Captures,
+    captures_b: &mut Captures,
+) -> Result<Report<'a>> {
+    let (mut a, secondary_a) = exchange(agent_a, reference, scenario)
+        .map_err(|_| format!("scenario {}: reference HTTP request failed", scenario.id))?;
+    let (mut b, secondary_b) = exchange(agent_b, candidate, scenario)
+        .map_err(|_| format!("scenario {}: candidate HTTP request failed", scenario.id))?;
+    let mut differences = Vec::new();
+    let reference_status = a.status().as_u16();
+    let candidate_status = b.status().as_u16();
+    if reference_status != scenario.expected_status || candidate_status != scenario.expected_status {
+        differences.push(format!("expected HTTP {}", scenario.expected_status));
+    }
+    if let (Some(status), Some(mut left), Some(mut right)) = (scenario.concurrent_status, secondary_a, secondary_b) {
+        if left.status().as_u16() != status || right.status().as_u16() != status {
+            differences.push(format!("concurrent request expected HTTP {status}"));
+        }
+        let json = is_json(&left) && is_json(&right);
+        let left = left.body_mut().read_to_vec()?;
+        let right = right.body_mut().read_to_vec()?;
+        let equivalent = if json {
+            match (serde_json::from_slice::<Value>(&left), serde_json::from_slice::<Value>(&right)) {
+                (Ok(left), Ok(right)) => left == right,
+                _ => false,
+            }
+        } else {
+            left == right
+        };
+        if !equivalent {
+            differences.push("concurrent response body".to_owned());
+        }
+    }
+    for header in &scenario.compare_headers {
+        if !same_header(a.headers(), b.headers(), header) {
+            differences.push(format!("header {header}"));
+        }
+    }
+    for header in &scenario.require_headers {
+        if !a.headers().contains_key(header.as_str()) || !b.headers().contains_key(header.as_str()) {
+            differences.push(format!("required header {header} missing"));
+        }
+    }
+    for (name, expected) in &scenario.expect_headers {
+        for headers in [a.headers(), b.headers()] {
+            let mut values = headers.get_all(name.as_str()).iter();
+            let matches = match expected {
+                Some(expected) => {
+                    values.next().is_some_and(|value| value.as_bytes() == expected.as_bytes())
+                        && values.next().is_none()
+                }
+                None => values.next().is_none(),
+            };
+            if !matches {
+                differences.push(format!("response header {name} did not match its expected value"));
+                break;
+            }
+        }
+    }
+    for check in &scenario.expect_header_patterns {
+        let pattern = Regex::new(&check.pattern)?;
+        if [a.headers(), b.headers()].iter().any(|headers| {
+            !headers
+                .get_all(check.header.as_str())
+                .iter()
+                .any(|value| value.to_str().is_ok_and(|value| pattern.is_match(value)))
+        }) {
+            differences.push(format!("response header {} did not match required pattern", check.header));
+        }
+    }
+    let is_json_a = is_json(&a);
+    let is_json_b = is_json(&b);
+    let data_a = a.body_mut().read_to_vec()?;
+    let data_b = b.body_mut().read_to_vec()?;
+    if let Some(expected) = &scenario.expected_body_sha256
+        && [&data_a, &data_b].iter().any(|body| format!("{:x}", Sha256::digest(body)) != *expected)
+    {
+        differences.push("response body differs from the expected SHA-256".to_owned());
+    }
+    let mut next_a = Captures::new();
+    let mut next_b = Captures::new();
+    for (name, capture) in &scenario.capture_header_json {
+        match (header_capture(a.headers(), capture), header_capture(b.headers(), capture)) {
+            (Some(left), Some(right)) => {
+                next_a.insert(name.clone(), left);
+                next_b.insert(name.clone(), right);
+            }
+            _ => differences.push(format!("header capture {name} missing or empty")),
+        }
+    }
+    if is_json_a && is_json_b {
+        let parsed_a = serde_json::from_slice::<Value>(&data_a);
+        let parsed_b = serde_json::from_slice::<Value>(&data_b);
+        if let (Ok(mut parsed_a), Ok(mut parsed_b)) = (parsed_a, parsed_b) {
+            for (pointer, expected) in &scenario.expect_json {
+                if parsed_a.pointer(pointer) != Some(expected) || parsed_b.pointer(pointer) != Some(expected) {
+                    differences.push(format!("response JSON assertion at {pointer} failed"));
+                }
+            }
+            for (pointer, name) in &scenario.expect_json_from_capture {
+                let expected = captures_a.get(name).zip(captures_b.get(name));
+                if !expected.is_some_and(|(left, right)| {
+                    capture_value(&parsed_a, pointer) == Some(left.as_str())
+                        && capture_value(&parsed_b, pointer) == Some(right.as_str())
+                }) {
+                    differences.push(format!("response JSON assertion against capture at {pointer} failed"));
+                }
+            }
+            for (pointer, pattern) in &scenario.expect_json_patterns {
+                let pattern = Regex::new(pattern)?;
+                if [&parsed_a, &parsed_b].iter().any(|body| {
+                    !body.pointer(pointer).and_then(Value::as_str).is_some_and(|value| pattern.is_match(value))
+                }) {
+                    differences.push(format!("response JSON pattern at {pointer} did not match"));
+                }
+            }
+            for check in &scenario.expect_duration {
+                if !check.matches(&parsed_a) || !check.matches(&parsed_b) {
+                    differences.push(format!(
+                        "duration from {} to {} differs from {}s",
+                        check.start, check.end, check.seconds
+                    ));
+                }
+            }
+            for (name, pointer) in &scenario.capture_json {
+                let left = capture_value(&parsed_a, pointer);
+                let right = capture_value(&parsed_b, pointer);
+                match (left, right) {
+                    (Some(left), Some(right)) => {
+                        next_a.insert(name.clone(), left.to_owned());
+                        next_b.insert(name.clone(), right.to_owned());
+                    }
+                    _ => differences.push(format!("capture {name} missing or empty")),
+                }
+            }
+            for pointer in &scenario.normalize_json_pointers {
+                match (parsed_a.pointer_mut(pointer), parsed_b.pointer_mut(pointer)) {
+                    (Some(left), Some(right)) if value_kind(left) == value_kind(right) => {
+                        *left = Value::Null;
+                        *right = Value::Null;
+                    }
+                    _ => differences.push(format!("normalization path {pointer} missing or changed type")),
+                }
+            }
+            if parsed_a != parsed_b {
+                differences.push("JSON body".to_owned());
+            }
+        } else {
+            differences.push("invalid JSON body".to_owned());
+        }
+    } else if is_json_a != is_json_b
+        || data_a != data_b
+        || !scenario.normalize_json_pointers.is_empty()
+        || !scenario.capture_json.is_empty()
+        || !scenario.expect_json.is_empty()
+        || !scenario.expect_json_from_capture.is_empty()
+        || !scenario.expect_json_patterns.is_empty()
+        || !scenario.expect_duration.is_empty()
+    {
+        differences.push("response body".to_owned());
+    }
+    if differences.is_empty() {
+        captures_a.extend(next_a);
+        captures_b.extend(next_b);
+    }
+    Ok(Report {
+        id: &scenario.id,
+        contract_id: &scenario.contract_id,
+        state: if differences.is_empty() { "passed" } else { "failed" },
+        reference_status,
+        candidate_status,
+        differences,
+    })
+}
+
+fn exchange(
+    agent: &Agent,
+    request: Request<Vec<u8>>,
+    scenario: &Scenario,
+) -> Result<(Response<Body>, Option<Response<Body>>)> {
+    if let Some(milliseconds) = scenario.await_status_ms {
+        let until = Instant::now() + Duration::from_millis(milliseconds);
+        loop {
+            let response = agent.run(request.clone())?;
+            if response.status().as_u16() == scenario.expected_status || Instant::now() >= until {
+                return Ok((response, None));
+            }
+            std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));
+        }
+    }
+    if scenario.concurrent_status.is_none() {
+        return Ok((agent.run(request)?, None));
+    }
+    let (mut left, mut right) = std::thread::scope(|scope| -> Result<_> {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let peer = std::sync::Arc::clone(&barrier);
+        let second = request.clone();
+        let task = scope.spawn(move || {
+            peer.wait();
+            agent.run(second)
+        });
+        barrier.wait();
+        let first = agent.run(request)?;
+        let second = task.join().map_err(|_| "concurrent request panicked")??;
+        Ok((first, second))
+    })?;
+    if right.status().as_u16() == scenario.expected_status {
+        std::mem::swap(&mut left, &mut right);
+    }
+    Ok((left, Some(right)))
+}
+
+fn header_capture(headers: &HeaderMap, capture: &HeaderCapture) -> Option<String> {
+    if let Some(name) = &capture.cookie {
+        return headers.get_all("set-cookie").iter().find_map(|header| {
+            let pair = header.to_str().ok()?.split(';').next()?.trim();
+            let (key, value) = pair.split_once('=')?;
+            (key == name && !value.is_empty()).then(|| pair.to_owned())
+        });
+    }
+    let value = headers.get(capture.header.as_str())?.to_str().ok()?;
+    let Some(pointer) = &capture.pointer else {
+        return (!value.is_empty()).then(|| value.to_owned());
+    };
+    let value: Value = serde_json::from_str(value).ok()?;
+    capture_value(&value, pointer).map(str::to_owned)
+}
+
+fn capture_value<'a>(body: &'a Value, pointer: &str) -> Option<&'a str> {
+    body.pointer(pointer)?.as_str().filter(|value| !value.is_empty())
+}
+
+fn value_kind(value: &Value) -> std::mem::Discriminant<Value> {
+    std::mem::discriminant(value)
+}
+
+fn same_header(a: &HeaderMap, b: &HeaderMap, name: &str) -> bool {
+    a.get_all(name).iter().eq(b.get_all(name).iter())
+}
+
+fn is_json(response: &Response<Body>) -> bool {
+    response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("application/json") || kind.ends_with("+json"))
+}

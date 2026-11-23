@@ -1,0 +1,593 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "keys_guest_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/XList.php:43:GET",
+      "method": "GET",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "keys_reader_masks_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/keys-historical-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "keys-historical-a",
+        "/secret": "",
+        "/scopes": [
+          "project.read"
+        ]
+      }
+    },
+    {
+      "id": "keys_manager_retrieves_in_scope_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/keys-historical-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/secret": "syntheticunprefixedlegacyapia"
+      }
+    },
+    {
+      "id": "keys_manager_expiry_cannot_reveal_unlimited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/keys-historical-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_restricted_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/secret": ""
+      }
+    },
+    {
+      "id": "keys_foreign_id_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/keys-historical-b",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "key_not_found"
+      }
+    },
+    {
+      "id": "keys_expired_credential_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_expired_a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "project_key_expired"
+      }
+    },
+    {
+      "id": "keys_historical_unprefixed_auth",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "syntheticunprefixedlegacyapia",
+        "x-sdk-name": "Go"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-keys-a"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "keys_sdk_usage_recorded",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:38:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-keys-a/keys/keys-historical-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/sdks": [
+          "go"
+        ],
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/accessedAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "keys_list_filter_and_total_flag",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/XList.php:44:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-keys-a/keys?queries%5B0%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22name%22%2C%22values%22%3A%5B%22keys-historical-a%22%5D%7D&total=false",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/keys/0/$id": "keys-historical-a",
+        "/keys/0/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/keys/0/$updatedAt",
+        "/keys/0/accessedAt"
+      ]
+    },
+    {
+      "id": "keys_create_cannot_delegate_stored_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "key_creation_denied"
+      },
+      "json_body": {
+        "keyId": "parity-generated-a",
+        "name": "Managed",
+        "scopes": [
+          "project.read"
+        ]
+      }
+    },
+    {
+      "id": "keys_console_creates_stored_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "parity-generated-a",
+        "/description": "Created locally",
+        "/expire": ""
+      },
+      "json_body": {
+        "keyId": "parity-generated-a",
+        "name": "Managed",
+        "scopes": [
+          "project.read"
+        ],
+        "description": "Created locally"
+      },
+      "capture_json": {
+        "key_created": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "keys_create_alias_conflict",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/projects/parity-keys-a/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "key_already_exists"
+      },
+      "json_body": {
+        "keyId": "parity-generated-a",
+        "name": "Duplicate",
+        "scopes": [
+          "project.read"
+        ]
+      }
+    },
+    {
+      "id": "keys_created_key_authenticates",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_created"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "keys_cannot_expand_grant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Update.php:45:PUT",
+      "method": "PUT",
+      "path": "/v1/project/keys/parity-generated-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "key_creation_denied"
+      },
+      "json_body": {
+        "name": "Upgrade",
+        "scopes": [
+          "project.read",
+          "users.write"
+        ]
+      }
+    },
+    {
+      "id": "keys_cannot_exceed_parent_expiry",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Update.php:45:PUT",
+      "method": "PUT",
+      "path": "/v1/project/keys/parity-generated-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_restricted_a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "key_creation_denied"
+      },
+      "json_body": {
+        "name": "Upgrade",
+        "scopes": [
+          "project.read"
+        ]
+      }
+    },
+    {
+      "id": "keys_update_alias_narrows_grant",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Update.php:46:PUT",
+      "method": "PUT",
+      "path": "/v1/projects/parity-keys-a/keys/parity-generated-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/scopes": [
+          "locale.read"
+        ],
+        "/description": "Created locally"
+      },
+      "json_body": {
+        "name": "Locale durable",
+        "scopes": [
+          "locale.read"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/accessedAt",
+        "/secret"
+      ],
+      "expect_json_from_capture": {
+        "/secret": "key_created"
+      }
+    },
+    {
+      "id": "keys_scope_decrease_effective",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_created"
+      }
+    },
+    {
+      "id": "keys_remaining_scope_authenticates",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Locale/Http/Locale/Countries/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-key": "key_created"
+      }
+    },
+    {
+      "id": "keys_manager_disallows_ephemeral_wider_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Ephemeral/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/project/keys/ephemeral",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "key_creation_denied"
+      },
+      "json_body": {
+        "duration": 120,
+        "scopes": [
+          "users.read"
+        ]
+      }
+    },
+    {
+      "id": "keys_manager_issues_ephemeral",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Ephemeral/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/project/keys/ephemeral",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/scopes": [
+          "project.read"
+        ],
+        "/name": "",
+        "/description": ""
+      },
+      "json_body": {
+        "duration": 600,
+        "scopes": [
+          "project.read"
+        ]
+      },
+      "capture_json": {
+        "key_temp": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "keys_ephemeral_authenticates",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_temp"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "keys_ephemeral_tenant_binding",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-b"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_temp"
+      }
+    },
+    {
+      "id": "keys_ephemeral_scope_binding",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/XList.php:43:GET",
+      "method": "GET",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_temp"
+      }
+    },
+    {
+      "id": "keys_ephemeral_alias_mints_short_key",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Ephemeral/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/projects/parity-keys-a/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "duration": 2,
+        "scopes": [
+          "project.read"
+        ]
+      },
+      "capture_json": {
+        "key_short": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "keys_ephemeral_expiration",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/project",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_short"
+      },
+      "await_status_ms": 7000
+    },
+    {
+      "id": "keys_delete_revokes_stored_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/project/keys/parity-generated-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "keys_deleted_credential_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Locale/Http/Locale/Countries/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/locale/countries",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "key_created"
+      }
+    },
+    {
+      "id": "keys_deleted_record_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/parity-generated-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "key_not_found"
+      }
+    },
+    {
+      "id": "keys_delete_alias_cannot_touch_other_tenant",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Delete.php:38:DELETE",
+      "method": "DELETE",
+      "path": "/v1/projects/parity-keys-a/keys/keys-historical-b",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "key_not_found"
+      }
+    },
+    {
+      "id": "keys_other_tenant_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Get.php:37:GET",
+      "method": "GET",
+      "path": "/v1/project/keys/keys-historical-b",
+      "headers": {
+        "x-appwrite-project": "parity-keys-b",
+        "x-appwrite-key": "standard_synthetic_keys_reader_b"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/secret": "",
+        "/$id": "keys-historical-b"
+      }
+    },
+    {
+      "id": "keys_legacy_update_filters_missing_scopes",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Update.php:46:PUT",
+      "method": "PUT",
+      "path": "/v1/projects/parity-keys-a/keys/keys-historical-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a",
+        "x-appwrite-response-format": "1.9.0"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "name": "Legacy client update"
+      },
+      "expect_json": {
+        "/scopes": [],
+        "/secret": "syntheticunprefixedlegacyapia"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/accessedAt"
+      ]
+    }
+  ]
+}

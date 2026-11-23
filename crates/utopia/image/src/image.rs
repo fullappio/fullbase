@@ -1,9 +1,7 @@
 //! [`Image`]: a decoded image and the preview operations on it.
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 use std::path::Path;
-
-use php_std::format::{ceil, dval_to_lval};
-use php_std::value::Number;
 
 use crate::color::Color;
 use crate::decode;
@@ -67,7 +65,16 @@ fn div(a: f64, b: f64) -> Result<f64> {
 
 /// PHP's `intval()` of a float.
 fn intval(v: f64) -> i64 {
-    dval_to_lval(v)
+    // Match PHP's conversion of a float, including a non-finite value or
+    // an intermediate crop dimension beyond the signed range.
+    if !v.is_finite() {
+        return 0;
+    }
+    const SIGNED_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if (-SIGNED_LIMIT..SIGNED_LIMIT).contains(&v) {
+        return v as i64;
+    }
+    v.rem_euclid(2.0 * SIGNED_LIMIT) as u64 as i64
 }
 
 impl Image {
@@ -241,9 +248,9 @@ impl Image {
             let target_aspect = div(width as f64, height as f64)?;
             if target_aspect > original_aspect {
                 resize_width = width;
-                resize_height = intval(ceil(Number::Float(div(width as f64, original_aspect)?)));
+                resize_height = intval(div(width as f64, original_aspect)?.ceil());
             } else {
-                resize_width = intval(ceil(Number::Float(height as f64 * original_aspect)));
+                resize_width = intval((height as f64 * original_aspect).ceil());
                 resize_height = height;
             }
         }
@@ -390,6 +397,7 @@ impl Image {
     /// format over `format`, as ImageMagick does.
     ///
     /// PHP: `save($path, $type, $quality)`.
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     pub fn save(&mut self, path: impl AsRef<Path>, format: OutputFormat, quality: i64) -> Result<()> {
         let path = path.as_ref();
         let text = path.to_string_lossy();
@@ -523,6 +531,7 @@ fn crop_coordinates(
 }
 
 /// The format ImageMagick infers from a file name's extension.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn extension_format(path: &Path) -> Option<Format> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
@@ -536,6 +545,7 @@ fn extension_format(path: &Path) -> Option<Format> {
     })
 }
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn create_dir(dir: &str) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);

@@ -10,6 +10,8 @@
 pub mod firebase;
 pub mod phpass;
 pub mod scrypt;
+pub mod secrets;
+pub mod totp;
 
 /// PHP `random_bytes($length)`: bytes from the operating system's CSPRNG.
 ///
@@ -29,7 +31,9 @@ pub fn random_bytes(length: usize) -> Vec<u8> {
 /// Argon2, which hashes these characters as its salt).
 #[must_use]
 pub fn password_salt(length: usize) -> Vec<u8> {
-    let encoded = php_std::encoding::base64_encode(&random_bytes(length * 3 / 4 + 1));
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let encoded = STANDARD.encode(random_bytes(length * 3 / 4 + 1));
     encoded.bytes().take(length).map(|b| if b == b'+' { b'.' } else { b }).collect()
 }
 

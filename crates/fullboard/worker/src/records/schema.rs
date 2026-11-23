@@ -1,0 +1,270 @@
+use std::net::IpAddr;
+
+use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use worker::{Response, Result};
+
+use super::store_relation_ids;
+use crate::http;
+
+#[derive(Deserialize)]
+pub(super) struct Attribute {
+    pub key: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    array: bool,
+    #[serde(default)]
+    required: bool,
+    #[serde(default)]
+    default: Value,
+    #[serde(default)]
+    encrypt: bool,
+    status: Option<String>,
+    size: Option<usize>,
+    signed: Option<bool>,
+    format: Option<String>,
+    #[serde(default)]
+    elements: Vec<String>,
+    min: Option<Value>,
+    max: Option<Value>,
+}
+
+pub(super) enum Problem {
+    Invalid(String),
+    Unsupported(&'static str),
+}
+
+impl Problem {
+    pub fn response(self, item: &str) -> Result<Response> {
+        match self {
+            Self::Invalid(message) => http::error(
+                400,
+                &format!("{item}_invalid_structure"),
+                &format!("Invalid document structure: {message}"),
+            ),
+            Self::Unsupported(message) => http::error(501, "general_query_unsupported", message),
+        }
+    }
+}
+
+pub(super) fn validate(
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+) -> std::result::Result<(), Problem> {
+    for field in
+        ["$id", "$sequence", "$databaseId", "$collectionId", "$tableId", "$permissions", "$tenant", "$collection"]
+    {
+        data.remove(field);
+    }
+    for field in ["$createdAt", "$updatedAt"] {
+        if let Some(value) = data.remove(field)
+            && allow_timestamps
+            && !value.is_null()
+            && value.as_str() != Some("")
+        {
+            let value = value.as_str().and_then(timestamp).ok_or_else(|| {
+                Problem::Invalid(format!("Attribute \"{field}\" has invalid type. Value must be valid date."))
+            })?;
+            data.insert(field.to_owned(), Value::String(value));
+        }
+    }
+
+    for (key, value) in data.iter_mut().filter(|(key, _)| !matches!(key.as_str(), "$createdAt" | "$updatedAt")) {
+        let attribute = attributes
+            .iter()
+            .find(|attribute| attribute.key == *key)
+            .ok_or_else(|| Problem::Invalid(format!("Unknown attribute: \"{key}\"")))?;
+        if attribute.kind == "relationship" {
+            return Err(Problem::Unsupported("Writes of relationship attributes have not been ported."));
+        }
+        let stored_as_null = previous.is_some_and(|document| document.get(key).is_none_or(Value::is_null));
+        if previous.is_some() && is_operator(value) {
+            return Err(Problem::Unsupported("Attribute mutation operators have not been ported."));
+        }
+        attribute.validate(value, stored_as_null)?;
+    }
+
+    if previous.is_none() {
+        for attribute in attributes {
+            if !data.contains_key(&attribute.key) {
+                let mut value = attribute.default.clone();
+                attribute.validate(&mut value, false)?;
+                data.insert(attribute.key.clone(), value);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn normalize_relationships(attributes: &[Attribute], data: &mut Map<String, Value>) {
+    for attribute in attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+        if let Some(value) = data.get_mut(&attribute.key) {
+            store_relation_ids(value);
+        }
+    }
+}
+
+impl Attribute {
+    fn validate(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
+        if value.is_null() && self.required && !stored_as_null {
+            return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", self.key)));
+        }
+        if value.is_null() {
+            return Ok(());
+        }
+        if self.status.as_deref().is_some_and(|status| status != "available") {
+            return Err(Problem::Unsupported("Writes during attribute provisioning have not been ported."));
+        }
+        if self.encrypt {
+            return Err(Problem::Unsupported("Writes of encrypted attributes have not been ported."));
+        }
+        if self.array {
+            let values = value
+                .as_array_mut()
+                .ok_or_else(|| Problem::Invalid(format!("Attribute \"{}\" must be an array", self.key)))?;
+            for (index, value) in values.iter_mut().enumerate() {
+                if self.required || !value.is_null() {
+                    self.scalar(value, &format!("{}['{index}']", self.key))?;
+                }
+            }
+            Ok(())
+        } else {
+            self.scalar(value, &self.key)
+        }
+    }
+
+    fn scalar(&self, value: &mut Value, label: &str) -> std::result::Result<(), Problem> {
+        // BigInt uses the string wire representation when the client cannot
+        // express the whole signed 64-bit range as a JSON number.
+        if self.kind == "bigint"
+            && let Some(number) = value.as_str().and_then(|value| value.parse::<i64>().ok())
+        {
+            *value = Value::from(number);
+        }
+        let valid = match self.kind.as_str() {
+            "string" | "varchar" => {
+                value.as_str().is_some_and(|text| self.size.is_none_or(|size| text.chars().count() <= size))
+            }
+            "text" | "mediumtext" | "longtext" => {
+                value.as_str().is_some_and(|text| self.size.is_none_or(|size| text.len() <= size))
+            }
+            "int" | "integer" => value.as_i64().is_some_and(|number| {
+                let wide = self.size.map_or_else(
+                    || {
+                        let fits = |value: Option<&Value>| {
+                            value.and_then(integer_bound).is_some_and(|value| i32::try_from(value).is_ok())
+                        };
+                        !(fits(self.min.as_ref()) && fits(self.max.as_ref()))
+                    },
+                    |size| size >= 8,
+                );
+                let limit = if wide { i64::MAX } else { i64::from(i32::MAX) };
+                (if self.signed == Some(false) { 0 } else { -limit }..=limit).contains(&number)
+                    && self.in_integer_range(number)
+            }),
+            "bigint" => value
+                .as_i64()
+                .is_some_and(|number| (self.signed != Some(false) || number >= 0) && self.in_integer_range(number)),
+            "double" | "float" => value.as_f64().is_some_and(|number| {
+                (self.signed != Some(false) || number >= 0.0)
+                    && self.min.as_ref().and_then(Value::as_f64).is_none_or(|min| number >= min)
+                    && self.max.as_ref().and_then(Value::as_f64).is_none_or(|max| number <= max)
+            }),
+            "bool" | "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
+            "datetime" => {
+                if let Some(normalized) = value.as_str().and_then(timestamp) {
+                    *value = Value::String(normalized);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => return Err(Problem::Unsupported("Writes for this attribute type have not been ported.")),
+        };
+        if !valid {
+            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid type. Expected {}.", self.kind)));
+        }
+
+        let valid_format = match self.format.as_deref() {
+            None | Some("" | "datetime" | "intRange" | "bigintRange" | "floatRange") => true,
+            Some("enum") => value.as_str().is_some_and(|text| self.elements.iter().any(|item| item == text)),
+            Some("ip") => value.as_str().is_some_and(|text| text.parse::<IpAddr>().is_ok()),
+            _ => return Err(Problem::Unsupported("Writes for this attribute format have not been ported.")),
+        };
+        if !valid_format {
+            return Err(Problem::Invalid(format!("Attribute \"{label}\" has invalid format.")));
+        }
+        Ok(())
+    }
+
+    fn in_integer_range(&self, number: i64) -> bool {
+        self.min.as_ref().and_then(integer_bound).is_none_or(|min| number >= min)
+            && self.max.as_ref().and_then(integer_bound).is_none_or(|max| number <= max)
+    }
+}
+
+fn integer_bound(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
+}
+
+fn is_operator(value: &Value) -> bool {
+    fn method(value: &Value) -> bool {
+        value.get("method").and_then(Value::as_str).is_some_and(|method| {
+            matches!(
+                method,
+                "increment"
+                    | "decrement"
+                    | "multiply"
+                    | "divide"
+                    | "modulo"
+                    | "power"
+                    | "arrayAppend"
+                    | "arrayPrepend"
+                    | "arrayRemove"
+                    | "arrayInsert"
+                    | "arrayUnique"
+                    | "arrayIntersect"
+                    | "arrayDiff"
+                    | "arrayFilter"
+                    | "stringConcat"
+                    | "stringReplace"
+                    | "toggle"
+            )
+        })
+    }
+    method(value)
+        || value
+            .as_str()
+            .and_then(|value| serde_json::from_str::<Value>(value).ok())
+            .is_some_and(|value| method(&value))
+}
+
+fn timestamp(value: &str) -> Option<String> {
+    Some(parse_timestamp(value)?.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Value) -> std::result::Result<(), String> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let attribute: Attribute =
+        serde_json::from_value(Value::Object(definition.clone())).map_err(|error| error.to_string())?;
+    match attribute.validate(value, false) {
+        Ok(()) => Ok(()),
+        Err(Problem::Invalid(message)) => Err(message),
+        Err(Problem::Unsupported(message)) => Err(message.to_owned()),
+    }
+}
+
+pub(super) fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|date| date.with_timezone(&Utc))
+        .ok()
+        .or_else(|| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f").map(|date| date.and_utc()).ok())
+        .or_else(|| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).map(|date| date.and_utc()))
+}

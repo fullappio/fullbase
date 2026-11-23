@@ -1,0 +1,382 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "teams-create-a",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/teams",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a",
+        "X-Appwrite-Key": "standard_parity_teams_a_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "teamId": "parity-directory-team",
+        "name": "Migration Annuaire a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "teams-create-b",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/teams",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-b",
+        "X-Appwrite-Key": "standard_parity_teams_b_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "teamId": "parity-directory-team",
+        "name": "Migration Annuaire b"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "teams-session-owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/users/parity-team-owner-user/sessions",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a",
+        "X-Appwrite-Key": "standard_parity_teams_a_key"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "owner": "/secret"
+      }
+    },
+    {
+      "id": "teams-session-member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Sessions/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/users/parity-team-member-user/sessions",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a",
+        "X-Appwrite-Key": "standard_parity_teams_a_key"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expire",
+        "/secret"
+      ],
+      "capture_json": {
+        "member": "/secret"
+      }
+    },
+    {
+      "id": "teams-hide-from-non-member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      }
+    },
+    {
+      "id": "teams-add-owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Create.php:58:POST",
+      "method": "POST",
+      "path": "/v1/teams/parity-directory-team/memberships",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a",
+        "X-Appwrite-Key": "standard_parity_teams_a_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "parity-team-owner-user",
+        "roles": [
+          "owner"
+        ],
+        "membershipId": "parity-team-owner"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/joined",
+        "/invited"
+      ]
+    },
+    {
+      "id": "teams-add-member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Create.php:58:POST",
+      "method": "POST",
+      "path": "/v1/teams/parity-directory-team/memberships",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a",
+        "X-Appwrite-Key": "standard_parity_teams_a_key"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "userId": "parity-team-member-user",
+        "roles": [
+          "viewer"
+        ],
+        "membershipId": "parity-team-member"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/joined",
+        "/invited"
+      ]
+    },
+    {
+      "id": "teams-owner-rename",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Name/Update.php:31:PUT",
+      "method": "PUT",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "owner"
+      },
+      "json_body": {
+        "name": "Nouveau nom"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "teams-member-cannot-rename",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Name/Update.php:31:PUT",
+      "method": "PUT",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 401,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      },
+      "json_body": {
+        "name": "Interdit"
+      }
+    },
+    {
+      "id": "teams-owner-update-preferences",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Preferences/Update.php:32:PUT",
+      "method": "PUT",
+      "path": "/v1/teams/parity-directory-team/prefs",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "owner"
+      },
+      "json_body": {
+        "prefs": {
+          "color": "blue"
+        }
+      }
+    },
+    {
+      "id": "teams-member-read-preferences",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Preferences/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/teams/parity-directory-team/prefs",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      }
+    },
+    {
+      "id": "teams-owner-update-roles",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/parity-directory-team/memberships/parity-team-member",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "owner"
+      },
+      "json_body": {
+        "roles": [
+          "billing"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/joined",
+        "/invited"
+      ]
+    },
+    {
+      "id": "teams-list-own-memberships",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Memberships/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/account/memberships",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      },
+      "normalize_json_pointers": [
+        "/memberships/0/$createdAt",
+        "/memberships/0/$updatedAt",
+        "/memberships/0/joined",
+        "/memberships/0/invited"
+      ]
+    },
+    {
+      "id": "teams-role-opens-storage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/parity-team-bucket/files/parity-team-file",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      }
+    },
+    {
+      "id": "teams-remove-member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Delete.php:34:DELETE",
+      "method": "DELETE",
+      "path": "/v1/teams/parity-directory-team/memberships/parity-team-member",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "owner"
+      }
+    },
+    {
+      "id": "teams-membership-revocation-closes-storage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/parity-team-bucket/files/parity-team-file",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      }
+    },
+    {
+      "id": "teams-hide-after-revocation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 404,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "member"
+      }
+    },
+    {
+      "id": "teams-invalid-invitation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Status/Update.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/parity-invitation/memberships/parity-pending/status",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "userId": "parity-team-invitee",
+        "secret": "wrong-proof"
+      }
+    },
+    {
+      "id": "teams-accept-imported-invitation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Status/Update.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/parity-invitation/memberships/parity-pending/status",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "userId": "parity-team-invitee",
+        "secret": "parity-teams-Synthetic-invitation-proof"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/joined"
+      ]
+    },
+    {
+      "id": "teams-invitation-replay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Memberships/Status/Update.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/teams/parity-invitation/memberships/parity-pending/status",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "userId": "parity-team-invitee",
+        "secret": "parity-teams-Synthetic-invitation-proof"
+      }
+    },
+    {
+      "id": "teams-delete-team",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Delete.php:34:DELETE",
+      "method": "DELETE",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-a"
+      },
+      "expected_status": 204,
+      "headers_from_capture": {
+        "X-Appwrite-Session": "owner"
+      }
+    },
+    {
+      "id": "teams-preserve-other-project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Teams/Http/Teams/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/teams/parity-directory-team",
+      "headers": {
+        "X-Appwrite-Project": "parity-teams-b",
+        "X-Appwrite-Key": "standard_parity_teams_b_key"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    }
+  ]
+}
