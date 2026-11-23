@@ -50,6 +50,7 @@ pub enum Scope {
     TopicsWrite,
     SubscribersRead,
     SubscribersWrite,
+    TargetsWrite,
     PresencesRead,
     PresencesWrite,
     UserSessionsRead,
@@ -114,6 +115,7 @@ impl Scope {
             Self::TopicsWrite => &["topics.write"],
             Self::SubscribersRead => &["subscribers.read"],
             Self::SubscribersWrite => &["subscribers.write"],
+            Self::TargetsWrite => &["targets.write"],
             Self::PresencesRead => &["presences.read"],
             Self::PresencesWrite => &["presences.write"],
             Self::UserSessionsRead => &["users.read", "sessions.read"],
@@ -323,7 +325,7 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
 
         let scopes: Vec<String> = serde_json::from_str(&key.scopes)?;
         let permitted = match scope {
-            Scope::Account | Scope::AccountMfa => false,
+            Scope::Account | Scope::AccountMfa | Scope::TargetsWrite => false,
             Scope::Public | Scope::HealthRead | Scope::Graphql => true,
             _ => scopes.iter().any(|name| scope.names().contains(&name.as_str())),
         };
@@ -372,6 +374,7 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::TeamsWrite
         | Scope::SubscribersRead
         | Scope::SubscribersWrite
+        | Scope::TargetsWrite
         | Scope::PresencesRead
         | Scope::PresencesWrite
         | Scope::ExecutionsRead => session.is_some(),

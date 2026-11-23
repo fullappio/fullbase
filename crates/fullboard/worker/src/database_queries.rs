@@ -33,6 +33,7 @@ pub enum Catalog<'a> {
     Presences,
     Topics,
     Subscribers,
+    Targets,
     Records(&'a [RecordColumn]),
 }
 
@@ -93,7 +94,10 @@ impl Field {
             (Subscribers, "topicId") => ("topic_id", Text),
             (Subscribers, "targetId") => ("target_id", Text),
             (Subscribers, "userId") => ("user_id", Text),
-            (Subscribers, "providerType") => ("provider_type", Text),
+            (Subscribers | Targets, "providerType") => ("provider_type", Text),
+            (Targets, "providerId") => ("provider_id", Text),
+            (Targets, "identifier") => ("identifier", Text),
+            (Targets, "userId") => ("user_id", Text),
             (Users, "name") => ("json_extract(response, '$.name')", Text),
             (Users, "email") => ("contact_email", Text),
             (Users, "phone") => ("contact_phone", Text),

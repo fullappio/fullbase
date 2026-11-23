@@ -1,4 +1,5 @@
 mod subscribers;
+pub(crate) mod targets;
 mod topics;
 
 use serde_json::{Map, Value, json};
@@ -16,7 +17,9 @@ use crate::{
 const AUTHORIZED: &str = r#"EXISTS (
     SELECT 1 FROM platform_users u JOIN platform_projects p ON p.id=u.project_id
     WHERE (u.project_id,u.id)=(?1,json_extract(?2,'$.member'))
-      AND p.rest_enabled=1 AND coalesce(json_extract(p.services,'$.messaging'),1)<>0
+      AND p.rest_enabled=1
+      AND CASE WHEN json_extract(?2,'$.account')=1 THEN p.account_enabled
+               ELSE coalesce(json_extract(p.services,'$.messaging'),1) END<>0
       AND u.enabled=1 AND u.password_reset_required=0
       AND coalesce(json_extract(?2,'$.jwtExpiry'),9223372036854775807)>CAST(unixepoch('subsec')*1000 AS INTEGER)
       AND (
@@ -108,7 +111,11 @@ impl Grant {
     ) -> Result<std::result::Result<Self, Denial>> {
         let project = access::request_project(request)?;
         let scopes = serde_json::to_string(scope.names())?;
+        let account = matches!(scope, Scope::TargetsWrite);
         let (proof, actor, member) = if access::admin_mode(request, &project)? {
+            if account {
+                return Ok(Err(Denial::UnsupportedCredentials));
+            }
             let (proof, actor) = match project::console_proof(request, db).await? {
                 Ok(proof) => proof,
                 Err(denial) => return Ok(Err(denial)),
@@ -120,7 +127,7 @@ impl Grant {
                 Access::Granted { session: Some(user), .. } => (
                     json!({
                         "member":user.user_id, "memberSession":user.session_id, "memberDigest":user.digest,
-                        "jwtExpiry":user.jwt_expires_at_ms,
+                        "jwtExpiry":user.jwt_expires_at_ms, "account":account,
                     })
                     .to_string(),
                     user.user_id,
