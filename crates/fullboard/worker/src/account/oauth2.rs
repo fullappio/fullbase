@@ -26,6 +26,11 @@ fn form_component(value: &str) -> String {
     encoded.strip_prefix('=').unwrap_or_default().to_owned()
 }
 
+pub(super) fn vipps_credentials(client: &str, secret: &str) -> String {
+    let encode = |value| form_component(value).replace('*', "%2A");
+    format!("{}:{}", encode(client), encode(secret))
+}
+
 fn decode_state<'a>(provider: &str, state: &'a str) -> Cow<'a, str> {
     if pkce::encodes_state(provider) {
         return Cow::Owned(pkce::decode_state(state).unwrap_or_default());

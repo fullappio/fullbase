@@ -10,6 +10,7 @@ use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 use super::super::{
     apple, hosted_gitlab, microsoft_endpoint, pkce,
     transport::{self, Transport},
+    vipps_credentials,
 };
 
 pub(super) struct Code<'a> {
@@ -99,6 +100,10 @@ impl Code<'_> {
                 "workos" => "https://api.workos.com/user_management/authenticate",
                 "yammer" => "https://www.yammer.com/oauth2/access_token",
                 "zoho" => "https://accounts.zoho.com/oauth/v2/token",
+                "tradeshift" => "https://api.tradeshift.com/tradeshift/auth/token",
+                "tradeshiftBox" => "https://api-sandbox.tradeshift.com/tradeshift/auth/token",
+                "vipps" => "https://api.vipps.no/access-management-1.0/access/oauth2/token",
+                "vippsSandbox" => "https://apitest.vipps.no/access-management-1.0/access/oauth2/token",
                 "google" => "https://oauth2.googleapis.com/token",
                 "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
                 "microsoft" => "https://login.microsoftonline.com/",
@@ -200,6 +205,8 @@ impl Code<'_> {
                 | "roblox"
                 | "strava"
                 | "stripe"
+                | "tradeshift"
+                | "tradeshiftBox"
                 | "workos"
                 | "yammer"
                 | "yandex"
@@ -225,12 +232,21 @@ impl Code<'_> {
                 | "reddit"
                 | "salesforce"
                 | "spotify"
+                | "tradeshift"
+                | "tradeshiftBox"
+                | "vipps"
+                | "vippsSandbox"
                 | "x"
                 | "yahoo"
                 | "yandex"
                 | "zoom"
         ) {
-            let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
+            let credentials = if matches!(self.provider, "vipps" | "vippsSandbox") {
+                vipps_credentials(self.app_id, secret)
+            } else {
+                format!("{}:{secret}", self.app_id)
+            };
+            let proof = STANDARD.encode(credentials);
             headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
             if matches!(self.provider, "huggingface" | "x") {
                 fields.push(("client_id", self.app_id));
@@ -407,7 +423,9 @@ pub(in crate::account) async fn profile_photo(
     }
     let (profile, photo_key) = match provider {
         "amazon" | "apple" | "appwrite" | "bird" | "bitly" | "cloudflare" | "microsoft" | "podio" | "resend"
-        | "stripe" | "webflow" => return Some(String::new()),
+        | "stripe" | "tradeshift" | "tradeshiftBox" | "vipps" | "vippsSandbox" | "webflow" => {
+            return Some(String::new());
+        }
         "bitbucket" => {
             let profile = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await.ok()?;
             return photo(&profile["links"]["avatar"]["href"]);

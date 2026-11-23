@@ -69,6 +69,18 @@ impl Profile {
             "workos" => ("workos", "https://api.workos.com/user_management/authorize", &[]),
             "yammer" => ("yammer", "https://www.yammer.com/oauth2/oauth2/authorize", &[]),
             "zoho" => ("zoho", "https://accounts.zoho.com/oauth/v2/auth", &["email", "profile"]),
+            "tradeshift" => ("tradeshift", "https://api.tradeshift.com/tradeshift/auth/login", &["openid", "offline"]),
+            "tradeshiftBox" => {
+                ("tradeshiftBox", "https://api-sandbox.tradeshift.com/tradeshift/auth/login", &["openid", "offline"])
+            }
+            "vipps" => {
+                ("vipps", "https://api.vipps.no/access-management-1.0/access/oauth2/auth", &["openid", "name", "email"])
+            }
+            "vippsSandbox" => (
+                "vippsSandbox",
+                "https://apitest.vipps.no/access-management-1.0/access/oauth2/auth",
+                &["openid", "name", "email"],
+            ),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -115,12 +127,15 @@ impl Profile {
         {
             let mut query = url.query_pairs_mut();
             query.append_pair(if self.name == "tiktok" { "client_key" } else { "client_id" }, app_id);
-            if matches!(self.name, "paypal" | "paypalSandbox") {
+            if matches!(self.name, "paypal" | "paypalSandbox" | "tradeshift" | "tradeshiftBox") {
                 let mut callback = callback.clone();
                 if callback.host_str() == Some("localhost") {
                     callback.set_host(Some("127.0.0.1"))?;
                 }
-                query.append_pair("redirect_uri", callback.as_str()).append_pair("flowEntry", "static");
+                query.append_pair("redirect_uri", callback.as_str());
+                if matches!(self.name, "paypal" | "paypalSandbox") {
+                    query.append_pair("flowEntry", "static");
+                }
             } else if !matches!(self.name, "bitbucket" | "yandex") {
                 query.append_pair("redirect_uri", callback.as_str());
             }

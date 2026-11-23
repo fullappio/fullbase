@@ -286,6 +286,26 @@ pub(super) async fn profile(
             .await?;
             Ok(claims(&user["id"], &user["full_name"], &user["email"], &user["mugshot_url"]))
         }
+        "tradeshift" | "tradeshiftBox" => {
+            let endpoint = if provider == "tradeshiftBox" {
+                "https://api-sandbox.tradeshift.com/tradeshift/rest/external/account/info/user"
+            } else {
+                "https://api.tradeshift.com/tradeshift/rest/external/account/info/user"
+            };
+            let user =
+                user_info_with(transport, endpoint, "Bearer", access, &[("Content-Type", "application/json")]).await?;
+            let name = profile_name(&user, "FirstName", "LastName");
+            Ok(claims(&user["Id"], &json!(name), &user["Username"], &Value::Null))
+        }
+        "vipps" | "vippsSandbox" => {
+            let endpoint = if provider == "vippsSandbox" {
+                "https://apitest.vipps.no/vipps-userinfo-api/userinfo"
+            } else {
+                "https://api.vipps.no/vipps-userinfo-api/userinfo"
+            };
+            let user = user_info(transport, endpoint, "Bearer", &form_component(access)).await?;
+            Ok(attested(&user["sub"], &user["name"], &user["email"], &Value::Null, &user["email_verified"]))
+        }
         "gitlab" => gitlab(transport, access).await,
         "reddit" => {
             let agent = reddit_agent(client);

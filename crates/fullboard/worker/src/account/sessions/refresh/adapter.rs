@@ -221,7 +221,7 @@ impl Adapter {
             }
             Basic | BasicId | BasicUrlencoded | BasicRefreshOnly | Yandex => {
                 let credential = if matches!(self.wire, BasicUrlencoded) {
-                    format!("{}:{}", form_component(&self.id), form_component(&client_secret))
+                    crate::account::oauth2::vipps_credentials(&self.id, &client_secret)
                 } else {
                     format!("{}:{}", self.id, client_secret)
                 };
@@ -340,12 +340,6 @@ impl Adapter {
             id_token: None,
         })
     }
-}
-
-fn form_component(input: &str) -> String {
-    let mut url = Url::parse("https://oauth-form.invalid/").expect("static URL");
-    url.query_pairs_mut().append_pair("", input);
-    url.query().unwrap_or_default().trim_start_matches('=').to_owned()
 }
 
 fn set(headers: &Headers, name: &str, value: &str) -> std::result::Result<(), Rejection> {
