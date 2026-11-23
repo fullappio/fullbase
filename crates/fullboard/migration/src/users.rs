@@ -115,6 +115,7 @@ struct UserRows {
     account_profile: String,
     memberships: Vec<MembershipRow>,
     sessions: Vec<SessionRow>,
+    target_sessions: Vec<(String, String)>,
     tokens: Option<Vec<AccountToken>>,
     credentials: Credentials,
     identities: Option<identities::Snapshot>,
@@ -219,6 +220,13 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let totp_verified = rows.mfa.verified();
         let minimum_factors =
             if user.mfa && (user.email_verification || user.phone_verification || totp_verified) { 2 } else { 1 };
+        // Replacing imported sessions must leave the incoming snapshot's targets available for rebinding.
+        if !rows.target_sessions.is_empty() || user.fields.contains_key("targets") {
+            writeln!(
+                output,
+                "DELETE FROM platform_messaging_target_sessions WHERE project_id={project} AND user_id={id};"
+            )?;
+        }
         writeln!(
             output,
             "INSERT INTO platform_users (project_id, id, enabled, password_reset_required, minimum_factors, prefs, account_profile, email, password_hash, password_algorithm, password_options, password_changed_at_ms, password_history, source_sequence) VALUES ({project}, {id}, {enabled}, {reset}, {minimum_factors}, {prefs}, {account}, {email}, {hash}, {algorithm}, {options}, {changed_at}, {history}, {sequence}) ON CONFLICT(project_id, id) DO UPDATE SET enabled = excluded.enabled, password_reset_required = excluded.password_reset_required, minimum_factors = excluded.minimum_factors, prefs = excluded.prefs, account_profile = excluded.account_profile, email = excluded.email, password_hash = excluded.password_hash, password_algorithm = excluded.password_algorithm, password_options = excluded.password_options, password_changed_at_ms = excluded.password_changed_at_ms, password_history = excluded.password_history, source_sequence = coalesce(excluded.source_sequence, platform_users.source_sequence);"
@@ -298,6 +306,16 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 "INSERT INTO platform_sessions (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors, response, mfa_checked_at_ms, device_id, source_session_sequence, provider_credentials) VALUES ({project}, {id}, {session_id}, '{digest}', {created_at}, {expires_at}, {factors}, {response}, {mfa_checked_at}, {device_id}, {sequence}, {provider_credentials});"
             )?;
         }
+        for (target, session) in &rows.target_sessions {
+            writeln!(
+                output,
+                "INSERT INTO platform_messaging_target_sessions(project_id,user_id,target_id,session_id)
+              VALUES ({project},{id},{},{})
+              ON CONFLICT(project_id,user_id,target_id) DO UPDATE SET session_id=excluded.session_id;",
+                literal(target),
+                literal(session)
+            )?;
+        }
     }
     output.flush()?;
     Ok(())
@@ -325,6 +343,7 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
     };
     let preferences = serde_json::to_string(&prefs)?;
     let account_profile = serde_json::to_string(&profile(&record.user, prefs, line)?)?;
+    let target_sessions = target_sessions(&record.user, line)?;
     let mut session_ids = BTreeSet::new();
     let mut session_digests = BTreeSet::new();
     let mut sessions = Vec::new();
@@ -390,6 +409,7 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
         account_profile,
         memberships,
         sessions,
+        target_sessions,
         tokens,
         credentials,
         identities,
@@ -660,6 +680,24 @@ fn profile(user: &User, prefs: Map<String, Value>, line: usize) -> Result<Value>
     };
     profile["targets"] = Value::Array(targets);
     Ok(profile)
+}
+
+fn target_sessions(user: &User, line: usize) -> Result<Vec<(String, String)>> {
+    let mut bindings = Vec::new();
+    let mut ids = BTreeSet::new();
+    for target in user.fields.get("targets").and_then(Value::as_array).into_iter().flatten() {
+        let Some(fields) = target.as_object() else { continue };
+        let session = string_field(fields, "sessionId", line)?;
+        if session.is_empty() {
+            continue;
+        }
+        let target = string_field(fields, "$id", line)?;
+        if !valid_id(target) || !valid_id(session) || !ids.insert(target) {
+            return Err(format!("user record {line}: invalid or duplicate target session binding").into());
+        }
+        bindings.push((target.to_owned(), session.to_owned()));
+    }
+    Ok(bindings)
 }
 
 fn target(value: &Value, line: usize) -> Result<Value> {

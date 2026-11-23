@@ -261,6 +261,12 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Utopia/Response/Model/Subscriber.php" => {
             return Some("crates/fullboard/worker/migrations/0066_messaging_topics.sql");
         }
+        "src/Appwrite/Utopia/Response/Model/Target.php" => {
+            return Some("crates/fullboard/worker/migrations/0067_messaging_target_sessions.sql");
+        }
+        "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
+            return Some("crates/fullboard/worker/src/database_queries.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Topics.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
@@ -268,6 +274,22 @@ fn port_target(source: &str) -> Option<&'static str> {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         _ => (),
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Users/Http/Users/Targets/") {
+        return match action {
+            "Get.php" | "XList.php" => Some("crates/fullboard/worker/src/messaging/targets.rs"),
+            "Create.php" | "Update.php" | "Delete.php" => {
+                Some("crates/fullboard/worker/src/messaging/targets/writes.rs")
+            }
+            _ => None,
+        };
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/") {
+        return match action {
+            "Create.php" => Some("crates/fullboard/worker/src/messaging/targets/writes/registration.rs"),
+            "Update.php" | "Delete.php" => Some("crates/fullboard/worker/src/messaging/targets/writes.rs"),
+            _ => None,
+        };
     }
     if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Topics/") {
         return match action {

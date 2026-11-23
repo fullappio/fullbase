@@ -1,0 +1,514 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "target_create_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-owner/targets",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "email-target",
+        "name": "Contact",
+        "providerType": "email",
+        "identifier": "contact@targets.example.test",
+        "providerId": "mail-provider"
+      },
+      "expect_json": {
+        "/providerType": "email",
+        "/providerId": "mail-provider",
+        "/name": "Contact",
+        "/expired": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_invalid_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-owner/targets",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "invalid-email",
+        "providerType": "email",
+        "identifier": "invalid!"
+      },
+      "expect_json": {
+        "/type": "general_invalid_email"
+      }
+    },
+    {
+      "id": "target_invalid_phone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-owner/targets",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "invalid-phone",
+        "providerType": "sms",
+        "identifier": "2025550102"
+      },
+      "expect_json": {
+        "/type": "general_invalid_phone"
+      }
+    },
+    {
+      "id": "target_create_sms",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-neighbor/targets",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "sms-target",
+        "providerType": "sms",
+        "identifier": "+12025550102",
+        "name": "Mobile"
+      },
+      "expect_json": {
+        "/providerId": null,
+        "/providerType": "sms"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_duplicate_identifier",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-neighbor/targets",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "other-email",
+        "providerType": "email",
+        "identifier": "contact@targets.example.test"
+      },
+      "expect_json": {
+        "/type": "user_target_already_exists"
+      }
+    },
+    {
+      "id": "target_duplicate_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-neighbor/targets",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "email-target",
+        "providerType": "email",
+        "identifier": "other@targets.example.test"
+      },
+      "expect_json": {
+        "/type": "user_target_already_exists"
+      }
+    },
+    {
+      "id": "target_create_same_id_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Create.php:40:POST",
+      "method": "POST",
+      "path": "/v1/users/target-owner/targets",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-b",
+        "x-appwrite-key": "standard_synthetic_parity-target-b"
+      },
+      "json_body": {
+        "targetId": "email-target",
+        "providerType": "email",
+        "identifier": "contact@targets.example.test",
+        "name": "Other tenant"
+      },
+      "expect_json": {
+        "/name": "Other tenant"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_get_by_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/userId": "target-owner",
+        "/providerId": "mail-provider"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_get_other_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/users/target-neighbor/targets/email-target",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/type": "user_target_not_found"
+      }
+    },
+    {
+      "id": "target_list_provider_filter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/users/target-owner/targets?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22providerType%22%2C%22values%22%3A%5B%22email%22%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/targets/0/$id": "email-target",
+        "/total": 0
+      },
+      "normalize_json_pointers": [
+        "/targets/0/$createdAt",
+        "/targets/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_update_contact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "identifier": "next@targets.example.test",
+        "name": "Next"
+      },
+      "expect_json": {
+        "/identifier": "next@targets.example.test",
+        "/expired": false,
+        "/providerId": "mail-provider"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_reject_wrong_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "providerId": "apns-production"
+      },
+      "expect_json": {
+        "/type": "provider_incorrect_type"
+      }
+    },
+    {
+      "id": "target_reject_missing_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "providerId": "missing-provider"
+      },
+      "expect_json": {
+        "/type": "provider_not_found"
+      }
+    },
+    {
+      "id": "target_subscribe_managed_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/messaging/topics/target-topic/subscribers",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "json_body": {
+        "targetId": "email-target",
+        "subscriberId": "email-subscriber"
+      },
+      "expect_json": {
+        "/target/identifier": "next@targets.example.test"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/target/$createdAt",
+        "/target/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_delete_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      }
+    },
+    {
+      "id": "target_target_subscription_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/target-topic/subscribers/email-subscriber",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/type": "subscriber_not_found"
+      },
+      "await_status_ms": 6000
+    },
+    {
+      "id": "target_register_reuse_push",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/account/targets/push",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW93bmVyIn0="
+      },
+      "json_body": {
+        "targetId": "new-push",
+        "identifier": "rotated-device-token",
+        "bundleId": "com.example.targets",
+        "environment": "production"
+      },
+      "expect_json": {
+        "/$id": "oldest-push",
+        "/providerId": "apns-production",
+        "/expired": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_retain_push_subscription",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/target-topic/subscribers/oldest-subscriber",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/targetId": "oldest-push",
+        "/target/identifier": "rotated-device-token"
+      },
+      "normalize_json_pointers": [
+        "/target/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_claimed_target_id_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/account/targets/push",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW93bmVyIn0="
+      },
+      "json_body": {
+        "targetId": "oldest-push",
+        "identifier": "rotated-device-token"
+      },
+      "expect_json": {
+        "/type": "user_target_already_exists"
+      }
+    },
+    {
+      "id": "target_foreign_push_target_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/targets/oldest-push/push",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1uZWlnaGJvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW5laWdoYm9yIn0="
+      },
+      "json_body": {
+        "identifier": "unrelated-device"
+      },
+      "expect_json": {
+        "/type": "user_target_not_found"
+      }
+    },
+    {
+      "id": "target_push_change_environment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Update.php:38:PUT",
+      "method": "PUT",
+      "path": "/v1/account/targets/oldest-push/push",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW93bmVyIn0="
+      },
+      "json_body": {
+        "identifier": "sandbox-device-token",
+        "bundleId": "com.example.targets",
+        "environment": "sandbox"
+      },
+      "expect_json": {
+        "/providerId": "apns-sandbox",
+        "/identifier": "sandbox-device-token"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_account_register_new_push",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/account/targets/push",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1uZWlnaGJvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW5laWdoYm9yIn0="
+      },
+      "json_body": {
+        "targetId": "providerless-push",
+        "identifier": "other-install-token"
+      },
+      "expect_json": {
+        "/$id": "providerless-push",
+        "/providerId": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "target_account_delete_own_push",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Targets/Push/Delete.php:35:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/targets/providerless-push/push",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1uZWlnaGJvciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW5laWdoYm9yIn0="
+      }
+    },
+    {
+      "id": "target_account_revoke_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Delete.php:42:DELETE",
+      "method": "DELETE",
+      "path": "/v1/account/sessions/current",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-session": "eyJpZCI6InRhcmdldC1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1wYXJpdHktdGFyZ2V0LWEtdGFyZ2V0LW93bmVyIn0="
+      }
+    },
+    {
+      "id": "target_session_target_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/users/target-owner/targets/oldest-push",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/type": "user_target_not_found"
+      },
+      "await_status_ms": 6000
+    },
+    {
+      "id": "target_session_subscription_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/messaging/topics/target-topic/subscribers/oldest-subscriber",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-target-a",
+        "x-appwrite-key": "standard_synthetic_parity-target-a"
+      },
+      "expect_json": {
+        "/type": "subscriber_not_found"
+      },
+      "await_status_ms": 6000
+    },
+    {
+      "id": "target_unchanged_tenant_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Targets/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/users/target-owner/targets/email-target",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-target-b",
+        "x-appwrite-key": "standard_synthetic_parity-target-b"
+      },
+      "expect_json": {
+        "/name": "Other tenant"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    }
+  ]
+}
