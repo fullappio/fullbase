@@ -40,7 +40,7 @@ async fn serve(wire: &mut worker::Socket, env: &Env, db: &D1Database, id: &str) 
                 return Ok(Some(reason));
             }
             let mut send = async |bytes: &[u8]| write(wire, bytes).await;
-            if let Some(reason) = subscriptions::flush(db, &mut send, &mut socket).await? {
+            if let Some(reason) = subscriptions::flush(db, &mut send, &mut socket, None).await? {
                 return Ok(Some(reason));
             }
             next_check = now + interval;
@@ -72,7 +72,7 @@ async fn serve(wire: &mut worker::Socket, env: &Env, db: &D1Database, id: &str) 
         }
         buffer.drain(..consumed);
         if consumed != 0
-            && let Some(reason) = subscriptions::flush(db, &mut send, &mut socket).await?
+            && let Some(reason) = subscriptions::flush(db, &mut send, &mut socket, None).await?
         {
             return Ok(Some(reason));
         }

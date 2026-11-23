@@ -5,7 +5,10 @@ pub(crate) mod tcp;
 
 pub(crate) use auth::prune;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::lock::Mutex;
@@ -152,7 +155,7 @@ impl DurableObject for MqttBroker {
             socket.encrypted_fragment =
                 Some(auth_secrets::seal(&self.env, "", "", "mqtt-fragment", &id, &STANDARD.encode(remaining))?);
         }
-        if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket).await? {
+        if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket, None).await? {
             return self.disconnect(&ws, &id, reason).await;
         }
         store.put(&id, socket).await?;
@@ -195,7 +198,7 @@ impl DurableObject for MqttBroker {
             }
             let save = !socket.filters.is_empty() || socket.last_lease != last_lease;
             let mut send = async |frame: &[u8]| ws.send_with_bytes(frame);
-            if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket).await? {
+            if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket, None).await? {
                 self.disconnect(&ws, &id, reason).await?;
                 continue;
             }
@@ -297,16 +300,42 @@ async fn handle_packet(
                 return Ok(Some(0x87));
             }
             let mut reasons = Vec::with_capacity(requested.len());
-            for filter in requested {
+            let mut replay = Vec::new();
+            let mut seen = BTreeSet::new();
+            for filter in &requested {
                 let previous = socket.filters.remove(filter.topic);
                 if let Some(subscription) =
                     subscriptions::open(env, db, identity, &socket.client, filter.topic, filter.qos, previous).await?
                 {
+                    if subscription.replaying() && seen.insert(filter.topic) {
+                        replay.push(filter.topic);
+                    }
                     reasons.push(subscription.qos);
                     socket.filters.insert(filter.topic.into(), subscription);
                 } else {
                     reasons.push(0x80);
                 }
+            }
+            if !replay.is_empty()
+                && let Some(reason) = subscriptions::flush(db, send, socket, Some(&replay)).await?
+            {
+                return Ok(Some(reason));
+            }
+            let identity = socket.identity.as_ref().expect("authenticated socket");
+            if !identity.active(db).await? {
+                return Ok(Some(0x87));
+            }
+            for (filter, reason) in requested.iter().zip(&mut reasons) {
+                if *reason == 0x80 {
+                    continue;
+                }
+                if let Some(subscription) = socket.filters.get(filter.topic)
+                    && subscription.authorized(db, identity, filter.topic).await?
+                {
+                    continue;
+                }
+                socket.filters.remove(filter.topic);
+                *reason = 0x80;
             }
             send(&packet::acknowledgment(0x90, packet, &reasons)).await?;
         }

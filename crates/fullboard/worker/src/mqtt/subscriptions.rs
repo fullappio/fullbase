@@ -28,6 +28,18 @@ pub(super) struct Subscription {
     pending: VecDeque<Pending>,
 }
 
+impl Subscription {
+    pub(super) fn replaying(&self) -> bool {
+        self.qos > 0 && self.replay_after < self.replay_to
+    }
+
+    pub(super) async fn authorized(&self, db: &D1Database, identity: &Identity, wire: &str) -> Result<bool> {
+        Ok(lookup(db, identity, wire)
+            .await?
+            .is_some_and(|topic| topic.generation == self.generation || reserved(wire).is_some()))
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Pending {
     id: u16,
@@ -244,6 +256,7 @@ pub(super) async fn flush(
     db: &D1Database,
     send: &mut impl AsyncFnMut(&[u8]) -> Result<()>,
     socket: &mut Socket,
+    replay_filters: Option<&[&str]>,
 ) -> Result<Option<u8>> {
     let Some(identity) = socket.identity.clone() else {
         return Ok(None);
@@ -257,16 +270,24 @@ pub(super) async fn flush(
     let mut slots = usize::from(socket.receive_maximum)
         .min(64)
         .saturating_sub(socket.filters.values().map(|sub| sub.pending.len()).sum::<usize>());
+    let budget = if replay_filters.is_some() { slots } else { PAGE };
     let mut sent = 0;
     let mut used: Vec<u16> = socket.filters.values().flat_map(|sub| sub.pending.iter().map(|item| item.id)).collect();
     let mut revoked = Vec::new();
-    let names: Vec<_> = socket.filters.keys().cloned().collect();
-    let first = names.partition_point(|wire| wire <= &socket.scan_after);
+    let (names, first) = if let Some(filters) = replay_filters {
+        (filters.iter().map(|wire| (*wire).to_owned()).collect::<Vec<_>>(), 0)
+    } else {
+        let names: Vec<_> = socket.filters.keys().cloned().collect();
+        let first = names.partition_point(|wire| wire <= &socket.scan_after);
+        (names, first)
+    };
     for wire in names[first..].iter().chain(&names[..first]) {
-        if sent >= PAGE {
+        if sent >= budget {
             break;
         }
-        socket.scan_after.clone_from(wire);
+        if replay_filters.is_none() {
+            socket.scan_after.clone_from(wire);
+        }
         let sub = socket.filters.get_mut(wire).expect("known subscribed topic");
         let Some(topic) = lookup(db, &identity, wire).await? else {
             revoked.push(wire.clone());
@@ -289,8 +310,11 @@ pub(super) async fn flush(
             continue;
         }
         let start = sub.cursor;
-        let replaying = sub.replay_after < sub.replay_to && sub.qos > 0;
-        let remaining = PAGE - sent;
+        let replaying = sub.replaying();
+        if replay_filters.is_some() && !replaying {
+            continue;
+        }
+        let remaining = budget - sent;
         let limit = if sub.qos > 0 { remaining.min(slots) } else { remaining };
         let rows = if replaying {
             backlog(db, &identity, sub, topic.expiry, limit as u32).await?
