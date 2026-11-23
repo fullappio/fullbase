@@ -127,6 +127,17 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 return Err(invalid("deployment is repeated or is not owned by this resource").into());
             }
             let created_at = timestamp(&build.created_at).map_err(|_| invalid("invalid deployment creation date"))?;
+            let build_time = |field| {
+                build
+                    .profile
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .and_then(|value| timestamp(value).ok())
+                    .map_or_else(|| "NULL".to_owned(), |time| time.to_string())
+            };
+            let started = build_time("buildStartedAt");
+            let ended = build_time("buildEndedAt");
             let branch = build.provider_branch.as_deref().unwrap_or_default();
             let installation = build.installation_id.as_deref().unwrap_or_default();
             if branch.chars().count() > 255
@@ -159,15 +170,16 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             let document = literal(&serde_json::to_string(&document)?);
             statements.push(format!(
                 "INSERT INTO platform_compute_deployments(
-                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file,document
-                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback},{document})
+                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file,document,build_started_at_ms,build_ended_at_ms
+                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback},{document},{started},{ended})
                  ON CONFLICT(project_id,id) DO UPDATE SET
                      resource_id=CASE WHEN resource_id=excluded.resource_id AND resource_kind=excluded.resource_kind
                          AND resource_sequence=excluded.resource_sequence AND source_sequence=excluded.source_sequence
                          THEN resource_id ELSE NULL END,
                      created_at_ms=excluded.created_at_ms,provider_branch=excluded.provider_branch,
                      installation_id=excluded.installation_id,status=excluded.status,adapter=excluded.adapter,
-                     fallback_file=excluded.fallback_file,document=excluded.document;"
+                     fallback_file=excluded.fallback_file,document=excluded.document,
+                     build_started_at_ms=excluded.build_started_at_ms,build_ended_at_ms=excluded.build_ended_at_ms;"
             ));
         }
     }

@@ -350,6 +350,12 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Sites/Http/Sites/Delete.php" => {
             Some("crates/fullboard/worker/src/project/compute/mutations.rs")
         }
+        "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Status/Update.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Delete.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Status/Update.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Delete.php" => {
+            Some("crates/fullboard/worker/src/project/compute/deployment_mutation.rs")
+        }
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
         {
