@@ -1,0 +1,81 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "native_archive_submitted_for_functions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "native-function-a",
+        "content-range": "bytes 0-150/151",
+        "x-sdk-language": "cli"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "true"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/$id": "native-function-a",
+        "/resourceType": "functions",
+        "/entrypoint": "index.js",
+        "/type": "cli",
+        "/status": "waiting",
+        "/sourceSize": 151,
+        "/totalSize": 151,
+        "/activate": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    },
+    {
+      "id": "native_archive_submitted_for_sites",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/sites/shared-site/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "native-site-a",
+        "content-range": "bytes 0-148/149"
+      },
+      "multipart": {
+        "fields": {
+          "outputDirectory": ".",
+          "activate": "true"
+        },
+        "file": {
+          "field": "code",
+          "filename": "site.tar.gz",
+          "base64": "H4sIAAAAAAACA+3SvQrCMBSG4cxeRXsDtkiwS8jg4H2IDRipTYgnUO/etA4Fd3XwfZbv/AxnOX7s3bS9yG1QH9MWe62XLN5zXq71Mu86vVNVq74g3+WUykn1n0zdh7M8oqvmH7BGvAzOHv0kOTnTvFoT7SGM15CTaaLdKAAAAAAAAAAAAAAAAADAzz0Bhdx3SgAoAAA="
+        }
+      },
+      "expect_json": {
+        "/$id": "native-site-a",
+        "/resourceType": "sites",
+        "/status": "waiting",
+        "/sourceSize": 149,
+        "/activate": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "native_archive_ready_for_functions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/native-function-a",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/$id": "native-function-a",
+        "/resourceId": "shared-job",
+        "/resourceType": "functions",
+        "/status": "ready",
+        "/activate": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId",
+        "/buildDuration",
+        "/buildLogs",
+        "/buildSize",
+        "/totalSize",
+        "/screenshotLight",
+        "/screenshotDark"
+      ]
+    },
+    {
+      "id": "native_archive_is_served_after_automatic_activation_functions",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/",
+      "expected_status": 200,
+      "headers": {
+        "host": "activate-default.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_body_sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
+    },
+    {
+      "id": "native_archive_ready_for_sites",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/native-site-a",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/$id": "native-site-a",
+        "/resourceId": "shared-site",
+        "/resourceType": "sites",
+        "/status": "ready",
+        "/activate": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId",
+        "/buildDuration",
+        "/buildLogs",
+        "/buildSize",
+        "/totalSize",
+        "/screenshotLight",
+        "/screenshotDark"
+      ]
+    },
+    {
+      "id": "native_archive_is_served_after_automatic_activation_sites",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-static",
+      "method": "GET",
+      "path": "/",
+      "expected_status": 200,
+      "headers": {
+        "host": "activate-site.proxy-sites.example.com",
+        "accept-encoding": "identity"
+      },
+      "expected_body_sha256": "54bcdb5d7c2d71bc36928180f824f0d3d61f6d25c1a281930eeb179d87ece2b0"
+    }
+  ]
+}

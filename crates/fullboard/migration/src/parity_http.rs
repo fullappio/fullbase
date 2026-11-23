@@ -200,6 +200,8 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/compute-mutations.json"),
         include_str!("../scenarios/deployment-mutations.json"),
         include_str!("../scenarios/deployment-uploads.json"),
+        include_str!("../scenarios/native-build-uploads.json"),
+        include_str!("../scenarios/native-build-results.json"),
         include_str!("../scenarios/passkeys.json"),
         include_str!("../scenarios/session-jwt.json"),
         include_str!("../scenarios/teams.json"),

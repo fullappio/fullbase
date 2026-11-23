@@ -79,6 +79,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::project::function_executions::jobs::scheduled(&env).await {
         worker::console_error!("Failed to dispatch or recover function executions: {error}");
     }
+    if let Err(error) = crate::compute_builds::scheduled(&env).await {
+        worker::console_error!("Failed to recover or process native deployment builds: {error}");
+    }
 }
 
 async fn publish_schema_pending(env: &Env) -> Result<()> {

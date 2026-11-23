@@ -1,0 +1,204 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use worker::{
+    Env, HttpMetadata, Result,
+    d1::{D1Database, D1PreparedStatement, D1Type},
+};
+
+use super::{CLAIMED, Deployment, Job, Options, archive, node, source};
+use crate::{site_paths, worker_bundle};
+
+#[derive(Serialize)]
+pub(super) struct Asset {
+    directory: bool,
+    sha256: String,
+    size: u64,
+    modified_at: u64,
+    content_type: String,
+}
+
+pub(super) enum Artifact {
+    Site { digest: String, assets: String, entries: usize, size: u64 },
+    Worker { digest: String, size: u64 },
+}
+
+impl Artifact {
+    pub fn adapter(&self) -> &'static str {
+        match self {
+            Self::Site { .. } => "static",
+            Self::Worker { .. } => "",
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Site { size, .. } | Self::Worker { size, .. } => *size,
+        }
+    }
+
+    pub fn append_publication(
+        &self,
+        db: &D1Database,
+        base: &[D1Type<'_>; 3],
+        deployment: &Deployment,
+        statements: &mut Vec<D1PreparedStatement>,
+    ) -> Result<()> {
+        let guard = format!(
+            "{CLAIMED} AND EXISTS (
+               SELECT 1 FROM platform_compute_deployments WHERE (project_id,id,source_sequence)=(?1,?2,?4) AND status='ready'
+            )"
+        );
+        let sequence = D1Type::Text(&deployment.source_sequence);
+        let common = base.iter().chain([&sequence]);
+        match self {
+            Self::Site { digest, assets, entries, .. } => {
+                let digest = D1Type::Text(digest);
+                statements.push(
+                    db.prepare(format!(
+                        "INSERT INTO platform_site_asset_sets(project_id,deployment_id,site_id,digest,entries)
+                     SELECT ?1,?2,?5,?6,?7 WHERE {guard}"
+                    ))
+                    .bind_refs(common.clone().chain([
+                        &D1Type::Text(&deployment.resource_id),
+                        &digest,
+                        &D1Type::Integer(*entries as i32),
+                    ]))?,
+                );
+                statements.push(db.prepare(format!(
+                    "INSERT INTO platform_site_assets(project_id,deployment_id,asset_set,path,directory,sha256,size,modified_at,content_type)
+                     SELECT ?1,?2,?5,key,json_extract(value,'$.directory'),json_extract(value,'$.sha256'),
+                         json_extract(value,'$.size'),json_extract(value,'$.modified_at'),json_extract(value,'$.content_type')
+                     FROM json_each(?6) WHERE {guard}"
+                )).bind_refs(common.clone().chain([&digest,&D1Type::Text(assets)]))?);
+                statements.push(
+                    db.prepare(format!(
+                        "INSERT INTO platform_site_publications(project_id,deployment_id,asset_set)
+                     SELECT ?1,?2,?5 WHERE {guard}"
+                    ))
+                    .bind_refs(common.chain([&digest]))?,
+                );
+            }
+            Self::Worker { digest, size } => {
+                statements.push(db.prepare(format!(
+                    "INSERT INTO platform_compute_worker_bundles(
+                         project_id,deployment_id,deployment_sequence,resource_kind,resource_id,resource_sequence,digest,byte_length
+                     ) SELECT ?1,?2,?4,?5,?6,?7,?8,?9 WHERE {guard}"
+                )).bind_refs(common.chain([
+                    &D1Type::Text(&deployment.resource_kind),&D1Type::Text(&deployment.resource_id),
+                    &D1Type::Text(&deployment.resource_sequence),&D1Type::Text(digest),&D1Type::Real(*size as f64),
+                ]))?);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn prepare(
+    env: &Env,
+    db: &D1Database,
+    job: &Job,
+    deployment: &Deployment,
+) -> Result<std::result::Result<Artifact, String>> {
+    let options: Options = serde_json::from_str(&deployment.options)?;
+    if !options.commands.trim().is_empty() {
+        return Ok(Err("Native builds require a prepared archive and cannot run shell build commands.".to_owned()));
+    }
+    let archive = match source(env, db, job, deployment).await? {
+        Ok(archive) => archive,
+        Err(error) => return Ok(Err(error)),
+    };
+    match deployment.resource_kind.as_str() {
+        "site" if options.adapter == "static" => static_site(env, job, deployment, archive, &options.output).await,
+        "site" | "function" => match compute_bundle(archive, &options, deployment) {
+            Ok(bytes) => publish_bundle(env, job, deployment, bytes).await.map(Ok),
+            Err(error) => Ok(Err(error)),
+        },
+        _ => Err("Unknown native build resource type.".into()),
+    }
+}
+
+async fn static_site(
+    env: &Env,
+    job: &Job,
+    deployment: &Deployment,
+    source: archive::Source,
+    output: &str,
+) -> Result<std::result::Result<Artifact, String>> {
+    let (files, directories) = match source.into_output(output) {
+        Ok(output) => output,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut assets = BTreeMap::new();
+    for directory in directories {
+        assets.insert(
+            directory,
+            Asset { directory: true, sha256: String::new(), size: 0, modified_at: 0, content_type: String::new() },
+        );
+    }
+    let mut size = 0;
+    for (path, file) in &files {
+        let length = file.bytes.len() as u64;
+        size += length;
+        assets.insert(
+            path.clone(),
+            Asset {
+                directory: false,
+                sha256: file.digest.clone(),
+                size: length,
+                modified_at: file.modified_at,
+                content_type: mime_guess::from_path(path).first_or_octet_stream().to_string(),
+            },
+        );
+    }
+    let manifest = serde_json::to_string(&assets)?;
+    let digest = format!("{:x}", Sha256::digest(manifest.as_bytes()));
+    let bucket = env.bucket("SITES")?;
+    for (path, file) in files {
+        let key = site_paths::object_key(&job.project_id, &deployment.resource_id, &job.deployment_id, &digest, &path);
+        if key.len() > 1024 {
+            return Ok(Err("Deployment asset path exceeds the R2 object key size limit.".into()));
+        }
+        bucket
+            .put(key, file.bytes)
+            .http_metadata(HttpMetadata {
+                content_type: Some(assets[&path].content_type.clone()),
+                ..Default::default()
+            })
+            .execute()
+            .await?;
+    }
+    Ok(Ok(Artifact::Site { digest, assets: manifest, entries: assets.len(), size }))
+}
+
+fn compute_bundle(
+    source: archive::Source,
+    options: &Options,
+    deployment: &Deployment,
+) -> std::result::Result<Vec<u8>, String> {
+    let (mut files, _) = source.into_output(&options.output)?;
+    let entrypoint = if deployment.resource_kind == "site" { "worker.json" } else { &options.entrypoint };
+    let entrypoint = archive::normalize(entrypoint)?;
+    if deployment.runtime.starts_with("node-") && !entrypoint.ends_with(".json") {
+        return node::bundle(files, &entrypoint);
+    }
+    let file =
+        files.remove(&entrypoint).ok_or_else(|| "Deployment entrypoint is absent from the archive.".to_owned())?;
+    worker_bundle::Bundle::parse(&file.bytes)?;
+    Ok(file.bytes)
+}
+
+async fn publish_bundle(env: &Env, job: &Job, deployment: &Deployment, bytes: Vec<u8>) -> Result<Artifact> {
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let size = bytes.len() as u64;
+    let key = worker_bundle::object_key(
+        &job.project_id,
+        &deployment.resource_kind,
+        &deployment.resource_id,
+        &job.deployment_id,
+        &digest,
+    );
+    env.bucket("BUILDS")?.put(key, bytes).execute().await?;
+    Ok(Artifact::Worker { digest, size })
+}

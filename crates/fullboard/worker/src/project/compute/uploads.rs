@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use worker::{
     Date, Env, FormData, FormEntry, Request, Response, Result,
-    d1::{D1Database, D1Type},
+    d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
 use super::{GRANTED, Grant, private_json, resource_missing};
@@ -117,7 +117,7 @@ pub(super) async fn respond(
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let state_bindings =
         [&base[0], &base[1], &base[2], &D1Type::Text(&deployment), &D1Type::Integer(range.number as i32)];
-    let stored = current(db, state_bindings).await?;
+    let stored = current(db, state_bindings)?.first::<Stored>(None).await?;
     if let Some(stored) = &stored {
         if !belongs(stored, kind, resource_id, &row.source_sequence) {
             return compute_runtime::deployment_missing();
@@ -240,6 +240,21 @@ pub(super) async fn respond(
            AND (d.project_id,d.id)=(?1,?4)
            AND coalesce(json_extract(r.document,'$.latestDeploymentCreatedAt'),'')<=json_extract(d.document,'$.\"$createdAt\"')"
     ).bind_refs([grant.project,kind.name(),resource_id,&deployment,&row.source_sequence].map(D1Type::Text).iter())?);
+    statements.push(db.prepare(
+        "UPDATE platform_compute_deployments AS pending
+         SET document=json_set(pending.document,'$.activate',json('false'))
+         WHERE (pending.project_id,pending.resource_kind,pending.resource_id,pending.resource_sequence)=(?1,?2,?3,?5)
+           AND pending.id<>?4 AND pending.status IN ('waiting','building') AND json_extract(pending.document,'$.activate')=1
+           AND EXISTS (SELECT 1 FROM platform_compute_build_intents
+                       WHERE (project_id,deployment_id)=(pending.project_id,pending.id))
+           AND EXISTS (
+               SELECT 1 FROM platform_compute_deployments d
+               JOIN platform_compute_uploads u ON (u.project_id,u.deployment_id)=(d.project_id,d.id)
+               JOIN platform_compute_upload_parts p ON (p.project_id,p.deployment_id)=(u.project_id,u.deployment_id)
+               WHERE (d.project_id,d.id,p.object_key)=(?1,?4,?6) AND u.received=u.parts
+                 AND json_extract(d.document,'$.activate')=1
+           )"
+    ).bind_refs([grant.project,kind.name(),resource_id,&deployment,&row.source_sequence,&key].map(D1Type::Text).iter())?);
     statements.push(
         db.prepare(
             "DELETE FROM platform_storage_gc WHERE object_key=?1
@@ -247,9 +262,12 @@ pub(super) async fn respond(
         )
         .bind_refs([&D1Type::Text(&key)])?,
     );
-    db.batch(statements).await?;
+    statements.push(current(db, state_bindings)?);
+    let result = db.batch(statements).await?;
 
-    let Some(stored) = current(db, state_bindings).await? else {
+    let Some(stored) =
+        result.last().ok_or("Missing deployment upload result.")?.results::<Stored>()?.into_iter().next()
+    else {
         return if grant.read(db).await?.is_some() { retry() } else { grant.denied(db).await };
     };
     if !belongs(&stored, kind, resource_id, &row.source_sequence) {
@@ -264,7 +282,7 @@ pub(super) async fn respond(
     accepted(&stored.document)
 }
 
-async fn current(db: &D1Database, bindings: [&D1Type<'_>; 5]) -> Result<Option<Stored>> {
+fn current(db: &D1Database, bindings: [&D1Type<'_>; 5]) -> Result<D1PreparedStatement> {
     db.prepare(format!(
         "SELECT d.resource_kind,d.resource_id,d.resource_sequence,d.source_sequence,d.document,d.status,
              u.source_size,u.received,u.parts,p.sha256
@@ -273,9 +291,7 @@ async fn current(db: &D1Database, bindings: [&D1Type<'_>; 5]) -> Result<Option<S
          LEFT JOIN platform_compute_upload_parts p ON (p.project_id,p.deployment_id,p.number)=(d.project_id,d.id,?5)
          WHERE d.project_id=?1 AND d.id=?4 AND {GRANTED}"
     ))
-    .bind_refs(bindings)?
-    .first(None)
-    .await
+    .bind_refs(bindings)
 }
 
 fn belongs(stored: &Stored, kind: Kind, id: &str, sequence: &str) -> bool {

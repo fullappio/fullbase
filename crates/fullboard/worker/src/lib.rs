@@ -4,6 +4,7 @@ mod auth_secrets;
 mod catalog_page;
 mod catalog_writes;
 mod collections;
+mod compute_builds;
 mod compute_catalog;
 #[path = "../../compute_models.rs"]
 mod compute_models;
