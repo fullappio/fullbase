@@ -5,6 +5,8 @@ CREATE TABLE platform_oauth2_flows (
     state_digest TEXT NOT NULL,
     user_id TEXT,
     provider_revision TEXT NOT NULL,
+    callback_uri TEXT NOT NULL,
+    scopes TEXT NOT NULL CHECK (json_type(scopes)='array'),
     expires_at_ms INTEGER NOT NULL,
     PRIMARY KEY(project_id,provider,nonce)
 ) STRICT;

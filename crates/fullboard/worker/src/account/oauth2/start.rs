@@ -147,8 +147,9 @@ impl<'a> Start<'a> {
         limiter.headers(&mut response)?;
         let rows = db
             .prepare(
-                "INSERT INTO platform_oauth2_flows(project_id,provider,nonce,state_digest,user_id,provider_revision,expires_at_ms)
-                 SELECT id,?2,?3,?4,?5,?6,?7 FROM platform_projects
+                "INSERT INTO platform_oauth2_flows(project_id,provider,nonce,state_digest,user_id,provider_revision,expires_at_ms,
+                                                   callback_uri,scopes)
+                 SELECT id,?2,?3,?4,?5,?6,?7,?10,?11 FROM platform_projects
                  WHERE id=?1 AND coalesce(CAST(json_extract(project_metadata,'$.sourceSequence') AS TEXT),'')=?8
                    AND (SELECT sealed_settings FROM platform_project_oauth2
                         WHERE project_id=?1 AND project_sequence=?8) IS ?9
@@ -164,6 +165,8 @@ impl<'a> Start<'a> {
                 &D1Type::Real((now + TTL_MS) as f64),
                 &D1Type::Text(&snapshot.sequence),
                 &snapshot.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text),
+                &D1Type::Text(callback.as_str()),
+                &D1Type::Text(&serde_json::to_string(&scopes)?),
             ])?
             .first::<String>(Some("nonce"))
             .await?;

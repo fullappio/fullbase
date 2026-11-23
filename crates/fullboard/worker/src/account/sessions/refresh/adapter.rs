@@ -1,13 +1,11 @@
-mod apple;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures_util::StreamExt;
 use serde_json::{Value, json};
-use worker::{AbortSignal, Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect, Response, Result, Url};
+use worker::{Env, Headers, Method, Request, RequestInit, RequestRedirect, Response, Result, Url};
 
-use crate::{http, identifiers};
-
-const MAX_RESPONSE_BYTES: usize = 65_536;
+use crate::{
+    account::oauth2::{apple, transport},
+    http, identifiers,
+};
 
 #[derive(Clone, Copy)]
 enum Wire {
@@ -340,24 +338,10 @@ fn set(headers: &Headers, name: &str, value: &str) -> std::result::Result<(), Re
 }
 
 async fn send(url: Url, init: RequestInit) -> std::result::Result<Vec<u8>, Rejection> {
-    let failed = |_| Rejection::Provider;
-    let request = Request::new_with_init(url.as_str(), &init).map_err(failed)?;
-    let signal: AbortSignal = web_sys::AbortSignal::timeout_with_u32(10_000).into();
-    let mut response = Fetch::Request(request).send_with_signal(&signal).await.map_err(failed)?;
-    match response.status_code() {
-        200..=299 => (),
-        400 => return Err(Rejection::Invalid("OAuth2 provider rejected the bad request.")),
-        401 => return Err(Rejection::Unauthorized),
-        _ => return Err(Rejection::Provider),
+    match transport::send(&url, init).await {
+        Ok(bytes) => Ok(bytes),
+        Err(transport::Error::Status(400)) => Err(Rejection::Invalid("OAuth2 provider rejected the bad request.")),
+        Err(transport::Error::Status(401)) => Err(Rejection::Unauthorized),
+        Err(_) => Err(Rejection::Provider),
     }
-    let mut bytes = Vec::new();
-    let mut stream = response.stream().map_err(failed)?;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(failed)?;
-        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
-            return Err(Rejection::Provider);
-        }
-        bytes.extend(chunk);
-    }
-    Ok(bytes)
 }

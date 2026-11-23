@@ -12,7 +12,7 @@ use worker::{
 
 use crate::public_keys::subtle;
 
-pub(super) async fn client_secret(client_id: &str, settings: &Value) -> Option<String> {
+pub(in crate::account) async fn client_secret(client_id: &str, settings: &Value) -> Option<String> {
     let pem = settings["p8"].as_str()?;
     let key = settings["keyID"].as_str()?.trim();
     let team = settings["teamID"].as_str()?.trim();
