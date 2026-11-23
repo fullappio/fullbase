@@ -44,6 +44,12 @@ pub(super) const CASES: &[Case] = &[
     Case { name: "figma", token: "/api.figma.com/v1/oauth/token", wire: Wire::Basic, pkce: false },
     Case { name: "notion", token: "/api.notion.com/v1/oauth/token", wire: Wire::Basic, pkce: false },
     Case { name: "patreon", token: "/www.patreon.com/api/oauth2/token", wire: Wire::Form, pkce: false },
+    Case { name: "facebook", token: "/graph.facebook.com/v2.8/oauth/access_token", wire: Wire::QueryGet, pkce: false },
+    Case { name: "huggingface", token: "/huggingface.co/oauth/token", wire: Wire::Basic, pkce: false },
+    Case { name: "naver", token: "/nid.naver.com/oauth2.0/token", wire: Wire::Form, pkce: false },
+    Case { name: "strava", token: "/www.strava.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "wordpress", token: "/public-api.wordpress.com/oauth2/token", wire: Wire::Form, pkce: false },
+    Case { name: "zoom", token: "/zoom.us/oauth/token", wire: Wire::Basic, pkce: false },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -146,7 +152,12 @@ impl Case {
         format!("fixture-{}-client", self.name)
     }
     pub(super) fn subject(&self) -> String {
-        if self.name == "etsy" { "42".to_owned() } else { format!("subject-{}", self.name) }
+        match self.name {
+            "etsy" => "42".into(),
+            "strava" => "774".into(),
+            "wordpress" => "775".into(),
+            _ => format!("subject-{}", self.name),
+        }
     }
     pub(super) fn access(&self) -> String {
         match self.name {
@@ -164,7 +175,7 @@ impl Case {
         if self.name == "resend" { String::new() } else { format!("Fixture {}", self.name) }
     }
     pub(super) fn email(&self) -> String {
-        if matches!(self.name, "reddit" | "resend" | "roblox") {
+        if matches!(self.name, "reddit" | "resend" | "roblox" | "strava") {
             String::new()
         } else {
             format!("{}@oauth-wire.example.test", self.name)
@@ -172,20 +183,33 @@ impl Case {
     }
 
     pub(super) fn verifies_email(&self) -> bool {
-        matches!(self.name, "appwrite" | "atlassian" | "bitbucket" | "dropbox" | "patreon" | "railway" | "vercel" | "x")
+        matches!(
+            self.name,
+            "appwrite"
+                | "atlassian"
+                | "bitbucket"
+                | "dropbox"
+                | "huggingface"
+                | "patreon"
+                | "railway"
+                | "vercel"
+                | "wordpress"
+                | "x"
+                | "zoom"
+        )
     }
 
     pub(super) fn steps(&self, base: &str, state: &str, challenge: Option<String>) -> Vec<Step> {
         let client = self.client();
         let callback = format!("{base}{PREFIX}/callback/{}/{PROJECT}", self.name);
         let mut params: BTreeMap<String, String> = BTreeMap::from([("code".into(), CODE.into())]);
-        if !matches!(self.name, "bitbucket" | "roblox") {
+        if !matches!(self.name, "bitbucket" | "naver" | "roblox" | "strava") {
             params.insert("redirect_uri".into(), callback);
         }
         if self.wire != Wire::QueryGet {
             params.insert("grant_type".into(), "authorization_code".into());
         }
-        if self.wire != Wire::Basic || self.name == "x" {
+        if self.wire != Wire::Basic || matches!(self.name, "huggingface" | "x") {
             params.insert("client_id".into(), client.clone());
         }
         if !matches!(self.wire, Wire::Basic | Wire::Public) {
@@ -196,6 +220,8 @@ impl Case {
         }
         if self.name == "vk" {
             params.insert("device_id".into(), VK_DEVICE.into());
+        }
+        if matches!(self.name, "naver" | "vk") {
             params.insert("state".into(), state.into());
         }
         let access = self.access();
@@ -212,7 +238,7 @@ impl Case {
             if self.name == "slack" { json!({"ok":true,"authed_user":token}) } else { token },
         );
         step.challenge = challenge;
-        step.form_response = self.name == "cloudflare";
+        step.form_response = matches!(self.name, "cloudflare" | "huggingface");
         if self.wire == Wire::Basic {
             let value = STANDARD.encode(format!("{client}:{SECRET}"));
             step.headers.push(("authorization", format!("Basic {value}")));
@@ -337,6 +363,41 @@ impl Case {
                 user.query.insert("fields[user]".into(), "full_name,email,image_url,is_email_verified".into());
                 steps.push(user);
             }
+            "facebook" => {
+                let mut user = Step::new(
+                    "GET",
+                    "/graph.facebook.com/v2.8/me",
+                    json!({"id":id,"name":name,"email":email,"picture":{"data":{"url":"https://example.test/facebook.png"}}}),
+                );
+                user.query.insert("fields".into(), "email,name,picture".into());
+                user.query.insert("access_token".into(), access);
+                steps.push(user);
+            }
+            "huggingface" => steps.push(Step::bearer(
+                "/huggingface.co/oauth/userinfo",
+                &access,
+                json!({"sub":id,"name":name,"email":email,"email_verified":true}),
+            )),
+            "naver" => steps.push(Step::bearer(
+                "/openapi.naver.com/v1/nid/me",
+                &access,
+                json!({"response":{"id":id,"nickname":name,"email":email}}),
+            )),
+            "strava" => steps.push(Step::bearer(
+                "/www.strava.com/api/v3/athlete",
+                &access,
+                json!({"id":774,"firstname":"Fixture","lastname":"strava","profile":"images/placeholder.png"}),
+            )),
+            "wordpress" => steps.push(Step::bearer(
+                "/public-api.wordpress.com/rest/v1/me",
+                &access,
+                json!({"ID":775,"username":name,"email":email,"verified":true,"email_verified":true}),
+            )),
+            "zoom" => steps.push(Step::bearer(
+                "/api.zoom.us/v2/users/me",
+                &access,
+                json!({"id":id,"first_name":"Fixture","last_name":"zoom","email":email,"verified":1}),
+            )),
             _ => steps.extend(pkce::profiles(self, &client, &access, &id, &name, &email)),
         }
         if self.renews() {

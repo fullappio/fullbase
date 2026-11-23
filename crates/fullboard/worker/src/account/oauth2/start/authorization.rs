@@ -38,6 +38,12 @@ impl Profile {
             "slack" => ("slack", "https://slack.com/oauth/v2/authorize", &["openid", "email", "profile"]),
             "spotify" => ("spotify", "https://accounts.spotify.com/authorize", &["user-read-email"]),
             "twitch" => ("twitch", "https://id.twitch.tv/oauth2/authorize", &["user:read:email"]),
+            "facebook" => ("facebook", "https://www.facebook.com/v2.8/dialog/oauth", &["email"]),
+            "huggingface" => ("huggingface", "https://huggingface.co/oauth/authorize", &["openid", "profile", "email"]),
+            "naver" => ("naver", "https://nid.naver.com/oauth2.0/authorize", &[]),
+            "strava" => ("strava", "https://www.strava.com/oauth/authorize", &["read"]),
+            "wordpress" => ("wordpress", "https://public-api.wordpress.com/oauth2/authorize", &["auth"]),
+            "zoom" => ("zoom", "https://zoom.us/oauth/authorize", &["user_info:read"]),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -87,12 +93,13 @@ impl Profile {
             if self.name != "bitbucket" {
                 query.append_pair("redirect_uri", callback.as_str());
             }
-            if self.name == "etsy" {
+            if matches!(self.name, "etsy" | "wordpress") {
                 for (index, scope) in scopes.iter().enumerate() {
                     query.append_pair(&format!("scope[{index}]"), scope);
                 }
-            } else if !matches!(self.name, "dropbox" | "notion") && (self.name != "box" || !scopes.is_empty()) {
-                let separator = if self.name == "linear" { "," } else { " " };
+            } else if !matches!(self.name, "dropbox" | "naver" | "notion") && (self.name != "box" || !scopes.is_empty())
+            {
+                let separator = if matches!(self.name, "linear" | "strava") { "," } else { " " };
                 query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, &scopes.join(separator));
             }
             if self.name == "amazon" {
@@ -102,7 +109,7 @@ impl Profile {
             } else {
                 query.append_pair("state", state);
             }
-            if !matches!(self.name, "github" | "slack" | "mock") {
+            if !matches!(self.name, "facebook" | "github" | "slack" | "mock") {
                 query.append_pair("response_type", "code");
             }
             if let Some(challenge) = challenge {

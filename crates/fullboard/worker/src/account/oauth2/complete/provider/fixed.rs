@@ -70,6 +70,47 @@ pub(super) async fn profile(
             let profile = user_info(transport, "https://api.box.com/2.0/users/me", "Bearer", access).await?;
             Ok(claims(&profile["id"], &profile["name"], &profile["login"], &profile["avatar_url"]))
         }
+        "facebook" => {
+            let mut url = Url::parse("https://graph.facebook.com/v2.8/me").expect("static Facebook profile endpoint");
+            url.query_pairs_mut().append_pair("fields", "email,name,picture").append_pair("access_token", access);
+            let mut init = RequestInit::new();
+            init.with_method(Method::Get).with_headers(provider_headers()?);
+            let user = provider_json(transport, url.as_str(), init).await?;
+            Ok(claims(&user["id"], &user["name"], &user["email"], &user["picture"]["data"]["url"]))
+        }
+        "huggingface" => {
+            let user = user_info(transport, "https://huggingface.co/oauth/userinfo", "Bearer", access).await?;
+            if !user.is_object() || !user["error"].is_null() {
+                return Err(unavailable());
+            }
+            Ok(attested(&user["sub"], &user["name"], &user["email"], &user["picture"], &user["email_verified"]))
+        }
+        "naver" => {
+            let envelope = user_info(transport, "https://openapi.naver.com/v1/nid/me", "Bearer", access).await?;
+            let user = &envelope["response"];
+            if !user.is_object() {
+                return Err(unavailable());
+            }
+            let name = user["name"].as_str().or_else(|| user["nickname"].as_str());
+            Ok(claims(&user["id"], &json!(name), &user["email"], &user["profile_image"]))
+        }
+        "strava" => {
+            let user = user_info(transport, "https://www.strava.com/api/v3/athlete", "Bearer", access).await?;
+            let name = profile_name(&user, "firstname", "lastname");
+            let picture = user["profile"].as_str().filter(|url| url.starts_with("https://"));
+            Ok(claims(&user["id"], &json!(name.trim()), &Value::Null, &json!(picture)))
+        }
+        "wordpress" => {
+            let user = user_info(transport, "https://public-api.wordpress.com/rest/v1/me", "Bearer", access).await?;
+            let email = if user["verified"] == true { &user["email"] } else { &Value::Null };
+            Ok(attested(&user["ID"], &user["username"], email, &user["avatar_URL"], &user["email_verified"]))
+        }
+        "zoom" => {
+            let user = user_info(transport, "https://api.zoom.us/v2/users/me", "Bearer", access).await?;
+            let name = profile_name(&user, "first_name", "last_name");
+            let verified = json!(user["verified"].as_i64() == Some(1));
+            Ok(attested(&user["id"], &json!(name), &user["email"], &user["pic_url"], &verified))
+        }
         "gitlab" => gitlab(transport, access).await,
         "reddit" => {
             let agent = reddit_agent(client);
@@ -110,6 +151,10 @@ pub(super) async fn profile(
         }
         _ => Err(Failure::Unsupported),
     }
+}
+
+fn profile_name(user: &Value, first: &str, last: &str) -> String {
+    format!("{} {}", user[first].as_str().unwrap_or_default(), user[last].as_str().unwrap_or_default())
 }
 
 fn claims(id: &Value, name: &Value, email: &Value, picture: &Value) -> Value {

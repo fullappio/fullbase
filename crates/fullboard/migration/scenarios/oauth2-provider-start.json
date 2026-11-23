@@ -277,6 +277,115 @@
           "pattern": "^https://www\\.patreon\\.com/oauth2/authorize\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_facebook",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/facebook?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": null,
+        "client_id": "fixture-facebook-client",
+        "scope": "email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.facebook\\.com/v2\\.8/dialog/oauth\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_huggingface",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/huggingface?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-huggingface-client",
+        "scope": "openid profile email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://huggingface\\.co/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_naver",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/naver?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-naver-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://nid\\.naver\\.com/oauth2\\.0/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_strava",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/strava?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-strava-client",
+        "scope": "read"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.strava\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_wordpress",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/wordpress?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-wordpress-client",
+        "scope": null,
+        "scope[0]": "auth"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://public-api\\.wordpress\\.com/oauth2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_zoom",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/zoom?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-zoom-client",
+        "scope": "user_info:read"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://zoom\\.us/oauth/authorize\\?"
+        }
+      ]
     }
   ]
 }

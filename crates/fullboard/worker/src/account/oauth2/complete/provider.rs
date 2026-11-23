@@ -74,6 +74,12 @@ impl Code<'_> {
                 "discord" => "https://discordapp.com/api/oauth2/token",
                 "github" => "https://github.com/login/oauth/access_token",
                 "gitlab" => "https://gitlab.com/oauth/token",
+                "facebook" => "https://graph.facebook.com/v2.8/oauth/access_token",
+                "huggingface" => "https://huggingface.co/oauth/token",
+                "naver" => "https://nid.naver.com/oauth2.0/token",
+                "strava" => "https://www.strava.com/oauth/token",
+                "wordpress" => "https://public-api.wordpress.com/oauth2/token",
+                "zoom" => "https://zoom.us/oauth/token",
                 "google" => "https://oauth2.googleapis.com/token",
                 "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
                 "microsoft" => "https://login.microsoftonline.com/",
@@ -164,19 +170,22 @@ impl Code<'_> {
     async fn tokens(&self, endpoint: &str, secret: &str) -> std::result::Result<Value, Failure> {
         let headers = provider_headers()?;
         let mut fields = vec![("code", self.code)];
-        if !matches!(self.provider, "bitbucket" | "roblox") {
+        if !matches!(self.provider, "bitbucket" | "naver" | "roblox" | "strava") {
             fields.push(("redirect_uri", self.callback));
         }
-        if !matches!(self.provider, "github" | "slack") {
+        if !matches!(self.provider, "facebook" | "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
         if matches!(self.provider, "appwrite" | "discord" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
-        if matches!(self.provider, "bitbucket" | "figma" | "notion" | "railway" | "reddit" | "spotify" | "x") {
+        if matches!(
+            self.provider,
+            "bitbucket" | "figma" | "huggingface" | "notion" | "railway" | "reddit" | "spotify" | "x" | "zoom"
+        ) {
             let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
             headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
-            if self.provider == "x" {
+            if matches!(self.provider, "huggingface" | "x") {
                 fields.push(("client_id", self.app_id));
             }
         } else {
@@ -191,13 +200,16 @@ impl Code<'_> {
         if self.provider == "vk" {
             fields.extend([("device_id", self.device), ("state", self.wire_state)]);
         }
+        if self.provider == "naver" {
+            fields.push(("state", self.wire_state));
+        }
         if self.provider == "reddit" {
             headers.set("User-Agent", &fixed::reddit_agent(self.app_id)).map_err(|_| unavailable())?;
         }
         let mut url = Url::parse(endpoint).map_err(|_| unavailable())?;
         let mut init = RequestInit::new();
-        init.with_method(if self.provider == "slack" { Method::Get } else { Method::Post });
-        if matches!(self.provider, "gitlab" | "slack" | "twitch") {
+        init.with_method(if matches!(self.provider, "facebook" | "slack") { Method::Get } else { Method::Post });
+        if matches!(self.provider, "facebook" | "gitlab" | "slack" | "twitch") {
             url.query_pairs_mut().extend_pairs(fields);
         } else {
             let content_type = if self.provider == "amazon" {
@@ -213,7 +225,7 @@ impl Code<'_> {
         let bytes = provider_bytes(self.transport, &url, init).await?;
         let mut token: Value = match serde_json::from_slice(&bytes) {
             Ok(token) => token,
-            Err(_) if self.provider == "cloudflare" => Value::Object(
+            Err(_) if matches!(self.provider, "cloudflare" | "huggingface") => Value::Object(
                 form_urlencoded::parse(&bytes)
                     .map(|(key, value)| (key.into_owned(), Value::String(value.into_owned())))
                     .collect(),
@@ -338,8 +350,10 @@ pub(in crate::account) async fn profile_photo(
             "picture",
         ),
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
-        "atlassian" | "box" | "dropbox" | "figma" | "gitlab" | "notion" | "patreon" | "reddit" | "slack"
-        | "spotify" | "twitch" => (fixed::profile(transport, provider, client, access).await.ok()?, "picture"),
+        "atlassian" | "box" | "dropbox" | "facebook" | "figma" | "gitlab" | "huggingface" | "naver" | "notion"
+        | "patreon" | "reddit" | "slack" | "spotify" | "strava" | "twitch" | "wordpress" | "zoom" => {
+            (fixed::profile(transport, provider, client, access).await.ok()?, "picture")
+        }
         _ if pkce::Provider::get(provider).is_some() => {
             let token = json!({"id_token":id_token});
             (pkce_profile::profile(transport, provider, client, secret, &token, access).await.ok()?, "picture")

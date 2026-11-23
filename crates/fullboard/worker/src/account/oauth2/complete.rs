@@ -339,6 +339,12 @@ fn name(provider: &str) -> &str {
     match provider {
         "amazon" => "Amazon",
         "apple" => "Apple",
+        "facebook" => "Facebook",
+        "huggingface" => "Hugging Face",
+        "naver" => "Naver",
+        "strava" => "Strava",
+        "wordpress" => "WordPress",
+        "zoom" => "Zoom",
         "atlassian" => "Atlassian",
         "dropbox" => "Dropbox",
         "figma" => "Figma",
