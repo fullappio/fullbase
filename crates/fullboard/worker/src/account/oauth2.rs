@@ -1,5 +1,6 @@
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use worker::{Env, Method, Request, Response, Result, Url, url::form_urlencoded};
 
 use crate::{origin, project::oauth_provider_ids};
@@ -17,6 +18,61 @@ const SESSION: &str = "/v1/account/sessions/oauth2";
 const CACHE_CONTROL: &str = "no-store, no-cache, must-revalidate, max-age=0";
 const CALLBACK_FIELDS: [(&str, usize); 5] =
     [("code", 2048), ("state", 2560), ("error", 2048), ("error_description", 2048), ("device_id", 256)];
+
+fn form_component(value: &str) -> String {
+    let encoded = form_urlencoded::Serializer::new(String::new()).append_pair("", value).finish();
+    encoded.strip_prefix('=').unwrap_or_default().to_owned()
+}
+
+fn decode_state<'a>(provider: &str, state: &'a str) -> Cow<'a, str> {
+    if provider != "amazon" || state.starts_with('{') {
+        return Cow::Borrowed(state);
+    }
+    let decoded = html_entities(state).replace('+', " ");
+    Cow::Owned(percent_decode_str(&decoded).decode_utf8_lossy().into_owned())
+}
+
+fn html_entities(value: &str) -> String {
+    let mut decoded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some((prefix, suffix)) = rest.split_once('&') {
+        decoded.push_str(prefix);
+        let entity = suffix
+            .as_bytes()
+            .iter()
+            .take(13)
+            .position(|byte| *byte == b';')
+            .map(|end| (&suffix[..end], &suffix[end + 1..]));
+        let character = entity.and_then(|(entity, _)| match entity {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "nbsp" => Some('\u{a0}'),
+            entity if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+            }
+            entity if entity.starts_with('#') => entity[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        });
+        if let (Some(character), Some((_, tail))) = (character, entity) {
+            decoded.push(character);
+            rest = tail;
+        } else {
+            decoded.push('&');
+            rest = suffix;
+        }
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
+pub(super) fn hosted_gitlab(settings: &Value) -> bool {
+    settings["endpoint"]
+        .as_str()
+        .is_none_or(|endpoint| endpoint.is_empty() || endpoint.trim_end_matches('/') == "https://gitlab.com")
+}
 
 pub(super) fn microsoft_endpoint(settings: &Value, operation: &str) -> Option<Url> {
     let tenant = settings["tenantID"].as_str().filter(|tenant| {

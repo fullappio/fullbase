@@ -1,0 +1,91 @@
+use serde_json::{Value, json};
+use worker::{Method, RequestInit, Url};
+
+use crate::account::oauth2::html_entities;
+
+use super::{Failure, identifier, provider_headers, provider_json, unavailable, user_info, user_info_with};
+
+pub(super) async fn profile(provider: &str, client: &str, access: &str) -> Result<Value, Failure> {
+    match provider {
+        "amazon" => {
+            let mut url = Url::parse("https://api.amazon.com/user/profile").expect("static Amazon profile endpoint");
+            url.query_pairs_mut().append_pair("access_token", access);
+            let mut init = RequestInit::new();
+            init.with_method(Method::Get).with_headers(provider_headers()?);
+            let profile = provider_json(url.as_str(), init).await?;
+            Ok(claims(&profile["user_id"], &profile["name"], &profile["email"], &Value::Null))
+        }
+        "bitbucket" => bitbucket(access).await,
+        "box" => {
+            let profile = user_info("https://api.box.com/2.0/users/me", "Bearer", access).await?;
+            Ok(claims(&profile["id"], &profile["name"], &profile["login"], &profile["avatar_url"]))
+        }
+        "gitlab" => gitlab(access).await,
+        "reddit" => {
+            let agent = reddit_agent(client);
+            let profile =
+                user_info_with("https://oauth.reddit.com/api/v1/me", "Bearer", access, &[("User-Agent", &agent)])
+                    .await?;
+            let photo = json!(html_entities(profile["icon_img"].as_str().unwrap_or_default()));
+            Ok(claims(&profile["id"], &profile["name"], &Value::Null, &photo))
+        }
+        "slack" => {
+            let envelope = user_info("https://slack.com/api/users.identity", "Bearer", access).await?;
+            let user = &envelope["user"];
+            let photo = ["image_512", "image_192", "image_72"]
+                .iter()
+                .find_map(|field| user[field].as_str().filter(|url| !url.is_empty()));
+            Ok(claims(&user["id"], &user["name"], &user["email"], &json!(photo)))
+        }
+        "spotify" => {
+            let profile = user_info("https://api.spotify.com/v1/me", "Bearer", access).await?;
+            Ok(claims(&profile["id"], &profile["display_name"], &profile["email"], &profile["images"][0]["url"]))
+        }
+        "twitch" => {
+            let envelope =
+                user_info_with("https://api.twitch.tv/helix/users", "Bearer", access, &[("Client-Id", client)]).await?;
+            let user = &envelope["data"][0];
+            Ok(claims(&user["id"], &user["display_name"], &user["email"], &user["profile_image_url"]))
+        }
+        _ => Err(Failure::Unsupported),
+    }
+}
+
+fn claims(id: &Value, name: &Value, email: &Value, picture: &Value) -> Value {
+    json!({"sub":identifier(id),"name":name,"email":email,"email_verified":false,"picture":picture})
+}
+
+async fn bitbucket(access: &str) -> Result<Value, Failure> {
+    let user = user_info("https://api.bitbucket.org/2.0/user", "Bearer", access).await?;
+    let emails = user_info("https://api.bitbucket.org/2.0/user/emails", "Bearer", access).await?;
+    let email = emails["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["is_confirmed"] == true)
+        .and_then(|row| row["email"].as_str());
+    let mut profile = claims(&user["uuid"], &user["display_name"], &json!(email), &user["links"]["avatar"]["href"]);
+    profile["email_verified"] = json!(email.is_some());
+    Ok(profile)
+}
+
+async fn gitlab(access: &str) -> Result<Value, Failure> {
+    if let Ok(mut profile) = user_info("https://gitlab.com/oauth/userinfo", "Bearer", access).await {
+        let subject = identifier(&profile["sub"]);
+        if let Some(profile) = profile.as_object_mut() {
+            profile.insert("sub".to_owned(), json!(subject));
+            let verified = profile.get("email_verified").is_some_and(|field| field == true);
+            profile.insert("email_verified".to_owned(), json!(verified));
+        }
+        return Ok(profile);
+    }
+    let user = user_info("https://gitlab.com/api/v4/user", "Bearer", access).await?;
+    if !user.is_object() {
+        return Err(unavailable());
+    }
+    Ok(claims(&user["id"], &user["name"], &user["email"], &user["avatar_url"]))
+}
+
+pub(super) fn reddit_agent(client: &str) -> String {
+    format!("web:{client}:1.0 (by Appwrite)")
+}

@@ -127,6 +127,9 @@ impl<'a> Start<'a> {
         let Some(profile) = authorization::Profile::get(env, &request_url, &provider) else {
             return http::error(400, "project_provider_unsupported", "The chosen OAuth provider is unsupported.");
         };
+        if provider == "gitlab" && !super::hosted_gitlab(&serde_json::from_str(secret).unwrap_or_default()) {
+            return http::error(400, "project_provider_unsupported", "The configured GitLab endpoint is unsupported.");
+        }
         let actor = user.as_ref().map(|user| user.user_id.as_str());
         let nonce = identifiers::mutation_token()?;
         let state = State {
@@ -139,6 +142,9 @@ impl<'a> Start<'a> {
         };
         let wire = serde_json::to_string(&state)?;
         if wire.chars().count() > 2560 {
+            return invalid_parameter("state", "Login state params exceed 2560 chars");
+        }
+        if provider == "amazon" && super::form_component(&wire).len() > 2560 {
             return invalid_parameter("state", "Login state params exceed 2560 chars");
         }
         let scopes = profile.scopes(&scopes);

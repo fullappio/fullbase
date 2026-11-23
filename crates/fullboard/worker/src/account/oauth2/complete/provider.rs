@@ -1,9 +1,12 @@
+mod fixed;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Database, url::form_urlencoded};
 
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
-use super::super::{apple, microsoft_endpoint, transport};
+use super::super::{apple, hosted_gitlab, microsoft_endpoint, transport};
 
 pub(super) struct Code<'a> {
     pub provider: &'a str,
@@ -42,15 +45,26 @@ impl Code<'_> {
             return Ok(self.mock());
         }
         let endpoint = match self.provider {
+            "amazon" => "https://api.amazon.com/auth/o2/token",
             "apple" => "https://appleid.apple.com/auth/token",
+            "bitbucket" => "https://bitbucket.org/site/oauth2/access_token",
+            "box" => "https://account.box.com/api/oauth2/token",
             "discord" => "https://discordapp.com/api/oauth2/token",
             "github" => "https://github.com/login/oauth/access_token",
+            "gitlab" => "https://gitlab.com/oauth/token",
             "google" => "https://oauth2.googleapis.com/token",
             "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
             "microsoft" => "https://login.microsoftonline.com/",
+            "reddit" => "https://www.reddit.com/api/v1/access_token",
+            "slack" => "https://slack.com/api/oauth.v2.access",
+            "spotify" => "https://accounts.spotify.com/api/token",
+            "twitch" => "https://id.twitch.tv/oauth2/token",
             _ => return Ok(Err(Failure::Unsupported)),
         };
         let settings = serde_json::from_str::<Value>(self.secret).unwrap_or_default();
+        if self.provider == "gitlab" && !hosted_gitlab(&settings) {
+            return Ok(Err(Failure::Unsupported));
+        }
         let microsoft = if self.provider == "microsoft" {
             let Some(url) = microsoft_endpoint(&settings, "token") else {
                 return Ok(Err(Failure::Rejected("Microsoft tenant is required")));
@@ -98,7 +112,7 @@ impl Code<'_> {
             "discord" => discord(&access).await,
             "linkedin" => linkedin(&access).await,
             "microsoft" => microsoft_claims(&access).await,
-            _ => unreachable!("authorization endpoint checked before exchange"),
+            _ => fixed::profile(self.provider, self.app_id, &access).await,
         };
         let claims = match claims {
             Ok(value) => value,
@@ -121,24 +135,47 @@ impl Code<'_> {
     }
 
     async fn tokens(&self, endpoint: &str, secret: &str) -> std::result::Result<Value, Failure> {
-        let mut fields = vec![
-            ("code", self.code),
-            ("client_id", self.app_id),
-            ("client_secret", secret),
-            ("redirect_uri", self.callback),
-        ];
-        if self.provider != "github" {
+        let headers = provider_headers()?;
+        let mut fields = vec![("code", self.code)];
+        if self.provider != "bitbucket" {
+            fields.push(("redirect_uri", self.callback));
+        }
+        if !matches!(self.provider, "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
         if matches!(self.provider, "discord" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
-        let payload = form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
-        let headers = provider_headers()?;
-        headers.set("Content-Type", "application/x-www-form-urlencoded").map_err(|_| unavailable())?;
+        if matches!(self.provider, "bitbucket" | "reddit" | "spotify") {
+            let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
+            headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
+        } else {
+            fields.extend([("client_id", self.app_id), ("client_secret", secret)]);
+        }
+        if self.provider == "reddit" {
+            headers.set("User-Agent", &fixed::reddit_agent(self.app_id)).map_err(|_| unavailable())?;
+        }
+        let mut url = Url::parse(endpoint).map_err(|_| unavailable())?;
         let mut init = RequestInit::new();
-        init.with_method(Method::Post).with_headers(headers).with_body(Some(payload.into()));
-        provider_json(endpoint, init).await
+        init.with_method(if self.provider == "slack" { Method::Get } else { Method::Post });
+        if matches!(self.provider, "gitlab" | "slack" | "twitch") {
+            url.query_pairs_mut().extend_pairs(fields);
+        } else {
+            let content_type = if self.provider == "amazon" {
+                "application/x-www-form-urlencoded;charset=UTF-8"
+            } else {
+                "application/x-www-form-urlencoded"
+            };
+            headers.set("Content-Type", content_type).map_err(|_| unavailable())?;
+            let payload = form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
+            init.with_body(Some(payload.into()));
+        }
+        init.with_headers(headers);
+        let mut token = provider_json(url.as_str(), init).await?;
+        if self.provider == "slack" {
+            token = token["authed_user"].take();
+        }
+        Ok(token)
     }
 
     fn mock(&self) -> std::result::Result<Identity, Failure> {
@@ -234,8 +271,20 @@ fn provider_headers() -> std::result::Result<Headers, Failure> {
 }
 
 async fn user_info(endpoint: &str, scheme: &str, token: &str) -> std::result::Result<Value, Failure> {
+    user_info_with(endpoint, scheme, token, &[]).await
+}
+
+async fn user_info_with(
+    endpoint: &str,
+    scheme: &str,
+    token: &str,
+    extra: &[(&str, &str)],
+) -> std::result::Result<Value, Failure> {
     let headers = provider_headers()?;
     headers.set("Authorization", &format!("{scheme} {token}")).map_err(|_| unavailable())?;
+    for (name, value) in extra {
+        headers.set(name, value).map_err(|_| unavailable())?;
+    }
     let mut init = RequestInit::new();
     init.with_method(Method::Get).with_headers(headers);
     provider_json(endpoint, init).await

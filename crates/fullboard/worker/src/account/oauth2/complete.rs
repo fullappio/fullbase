@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    CALLBACK, SESSION, oauth_provider_ids, query_params, redirect, request_origin,
+    CALLBACK, SESSION, decode_state, oauth_provider_ids, query_params, redirect, request_origin,
     start::{State, Targets, nonces},
     validate_fields,
 };
@@ -86,8 +86,8 @@ impl<'a> Return<'a> {
         let Some(snapshot) = OAuthSnapshot::read(&db, &project).await? else {
             return Denial::ProjectNotFound.response();
         };
-        let wire = text(&params, "state");
-        let Ok(state) = serde_json::from_str::<State>(wire) else {
+        let wire = decode_state(&provider, text(&params, "state"));
+        let Ok(state) = serde_json::from_str::<State>(&wire) else {
             return http::error(401, "user_oauth2_state_invalid", INVALID_STATE);
         };
         if state.nonce.len() != 32 || !state.nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -95,7 +95,7 @@ impl<'a> Return<'a> {
         }
         let condition =
             format!("project_id=?1 AND provider=?2 AND nonce=?3 AND state_digest=?4 AND expires_at_ms>{CLOCK_MS}");
-        let digest = session::digest(wire);
+        let digest = session::digest(&wire);
         let values = [&project, provider.as_ref(), &state.nonce, &digest].map(D1Type::Text);
         let Some(flow) = db
             .prepare(format!(
@@ -312,12 +312,20 @@ fn text<'a>(params: &'a serde_json::Map<String, serde_json::Value>, key: &str) -
 
 fn name(provider: &str) -> &str {
     match provider {
+        "amazon" => "Amazon",
         "apple" => "Apple",
+        "bitbucket" => "Bitbucket",
+        "box" => "Box",
         "discord" => "Discord",
         "github" => "GitHub",
+        "gitlab" => "GitLab",
         "google" => "Google",
         "linkedin" => "LinkedIn",
         "microsoft" => "Microsoft",
+        "reddit" => "Reddit",
+        "slack" => "Slack",
+        "spotify" => "Spotify",
+        "twitch" => "Twitch",
         "mock" => "Mock",
         "mock-link-only" => "MockLinkOnly",
         "mock-no-email" => "MockNoEmail",

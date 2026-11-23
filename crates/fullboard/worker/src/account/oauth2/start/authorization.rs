@@ -1,7 +1,7 @@
 use serde_json::Value;
 use worker::{Env, Result, Url};
 
-use super::super::microsoft_endpoint;
+use super::super::{form_component, microsoft_endpoint};
 use crate::oauth2_mock;
 
 const MOCK: &[&str] = &["mock", "mock-unverified", "mock-no-email", "mock-link-only"];
@@ -15,13 +15,21 @@ pub(super) struct Profile {
 impl Profile {
     pub(super) fn get(env: &Env, request: &Url, provider: &str) -> Option<Self> {
         let (name, endpoint, scopes): (_, _, &[_]) = match provider {
+            "amazon" => ("amazon", "https://www.amazon.com/ap/oa", &["profile"]),
             "apple" => ("apple", "https://appleid.apple.com/auth/authorize", &["name", "email"]),
+            "bitbucket" => ("bitbucket", "https://bitbucket.org/site/oauth2/authorize", &[]),
+            "box" => ("box", "https://account.box.com/api/oauth2/authorize", &[]),
             "discord" => ("discord", "https://discordapp.com/api/oauth2/authorize", &["identify", "email"]),
             "github" => ("github", "https://github.com/login/oauth/authorize", &["user:email"]),
+            "gitlab" => ("gitlab", "https://gitlab.com/oauth/authorize", &["read_user", "openid", "email"]),
             "linkedin" => {
                 ("linkedin", "https://www.linkedin.com/oauth/v2/authorization", &["openid", "profile", "email"])
             }
             "microsoft" => ("microsoft", "", &["offline_access", "user.read"]),
+            "reddit" => ("reddit", "https://www.reddit.com/api/v1/authorize", &["identity"]),
+            "slack" => ("slack", "https://slack.com/oauth/v2/authorize", &["openid", "email", "profile"]),
+            "spotify" => ("spotify", "https://accounts.spotify.com/authorize", &["user-read-email"]),
+            "twitch" => ("twitch", "https://id.twitch.tv/oauth2/authorize", &["user:read:email"]),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -66,12 +74,19 @@ impl Profile {
         };
         {
             let mut query = url.query_pairs_mut();
-            query
-                .append_pair("client_id", app_id)
-                .append_pair("redirect_uri", callback.as_str())
-                .append_pair("scope", scope)
-                .append_pair("state", state);
-            if matches!(self.name, "google" | "discord" | "apple" | "linkedin" | "microsoft") {
+            query.append_pair("client_id", app_id);
+            if self.name != "bitbucket" {
+                query.append_pair("redirect_uri", callback.as_str());
+            }
+            if self.name != "box" || !scope.is_empty() {
+                query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, scope);
+            }
+            if self.name == "amazon" {
+                query.append_pair("state", &form_component(state));
+            } else {
+                query.append_pair("state", state);
+            }
+            if !matches!(self.name, "github" | "slack" | "mock") {
                 query.append_pair("response_type", "code");
             }
             if self.name == "apple" {
@@ -82,6 +97,12 @@ impl Profile {
             }
             if self.name == "google" {
                 query.append_pair("access_type", "offline");
+            }
+            if self.name == "reddit" {
+                query.append_pair("duration", "permanent");
+            }
+            if self.name == "twitch" {
+                query.append_pair("force_verify", "1");
             }
             if matches!(self.name, "google" | "github" | "discord" | "microsoft") {
                 let prompt = settings["prompt"]
