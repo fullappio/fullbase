@@ -6,9 +6,13 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use crate::{account::input_named_fields, auth_secrets, http};
+use crate::{access::Denial, account::input_named_fields, auth_secrets, http};
 
-use super::{Format, GRANTED, Grant, PURPOSE, Provider, StoredSettings, private_json, provider, settings};
+use super::{
+    super::{COLUMNS, Project},
+    CATALOG, Format, GRANTED, Grant, PURPOSE, Provider, StoredSettings, legacy_write_grant, private_json, provider,
+    settings,
+};
 
 pub(in crate::project) async fn respond(
     request: &mut Request,
@@ -43,17 +47,63 @@ pub(in crate::project) async fn respond(
         if let Err(message) = patch.apply(provider, &mut config).await {
             return http::error(400, "general_argument_invalid", &message);
         }
-        let encoded = serde_json::to_string(&config)?;
-        if encoded.chars().count() > 16_384 {
-            return http::error(
-                400,
-                "general_argument_invalid",
-                "Value for `oAuthProviders` is too long. It must be at most 16384 characters.",
-            );
-        }
         let result = provider.view(&config);
-        if persist(env, db, grant, &row, provider, &encoded, &result).await? {
-            return private_json(&provider.format(result, format));
+        match persist(env, db, grant, &row, &provider.id, &config, Some(&result)).await? {
+            Write::Updated(_) => return private_json(&provider.format(result, format)),
+            Write::TooLarge => return too_large(),
+            Write::Retry => (),
+        }
+    }
+    http::error(409, "general_conflict", "The project settings changed concurrently. Retry the request.")
+}
+
+pub(in crate::project) async fn legacy(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    format: Format,
+) -> Result<Response> {
+    let input = match input_named_fields(request, &["provider", "appId", "secret", "enabled"], 16_384).await? {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let Some(provider) =
+        input.get("provider").and_then(Value::as_str).filter(|id| CATALOG.known_ids.iter().any(|known| known == *id))
+    else {
+        return crate::account::invalid_parameter(
+            "provider",
+            &format!("Value must be one of ({})", CATALOG.known_ids.join(", ")),
+        );
+    };
+    let changes =
+        (|| Ok::<_, String>((text(&input, "appId", 256)?, text(&input, "secret", 512)?, boolean(&input, "enabled")?)))(
+        );
+    let (app_id, secret, enabled) = match changes {
+        Ok(changes) => changes,
+        Err(message) => return http::error(400, "general_argument_invalid", &message),
+    };
+    let changes = [("Appid", json!(app_id)), ("Secret", json!(secret)), ("Enabled", json!(enabled))];
+    for _ in 0..4 {
+        let Some(row) = settings(db, grant).await? else {
+            return Denial::ProjectNotFound.response();
+        };
+        if row.legacy_write_allowed == 0 {
+            return Denial::Unauthorized.response();
+        }
+        let mut config = row.open(env, grant.project)?;
+        for (suffix, value) in &changes {
+            if !value.is_null() {
+                config.insert(format!("{provider}{suffix}"), value.clone());
+            }
+        }
+        match persist(env, db, grant, &row, provider, &config, None).await? {
+            Write::Updated(project) => {
+                let auth = serde_json::from_str(&project.auth_policy)?;
+                return project.response(env, db, grant, &auth, format).await;
+            }
+            Write::TooLarge => return too_large(),
+            Write::Retry => (),
         }
     }
     http::error(409, "general_conflict", "The project settings changed concurrently. Retry the request.")
@@ -262,33 +312,47 @@ impl Patch {
     }
 }
 
+enum Write {
+    Updated(Project),
+    TooLarge,
+    Retry,
+}
+
 async fn persist(
     env: &Env,
     db: &D1Database,
     grant: &Grant<'_>,
     previous: &StoredSettings,
-    provider: &Provider,
-    encoded: &str,
-    view: &Value,
-) -> Result<bool> {
+    provider_id: &str,
+    config: &Map<String, Value>,
+    audit_view: Option<&Value>,
+) -> Result<Write> {
+    let encoded = serde_json::to_string(config)?;
+    if encoded.chars().count() > 16_384 {
+        return Ok(Write::TooLarge);
+    }
     let stamp = crate::account::iso(Date::now().as_millis() as i64)?;
-    let sealed = auth_secrets::seal(env, grant.project, "", PURPOSE, &previous.sequence, encoded)?;
+    let sealed = auth_secrets::seal(env, grant.project, "", PURPOSE, &previous.sequence, &encoded)?;
     let scopes = grant.scopes()?;
     let mut metadata: Value = serde_json::from_str(&previous.project_metadata)?;
     if !metadata["oAuthProviders"].is_object() {
         metadata["oAuthProviders"] = json!({});
     }
-    metadata["oAuthProviders"][&provider.id] = json!({"appId": view[&provider.client_id], "enabled": view["enabled"]});
+    metadata["oAuthProviders"][provider_id] = json!({
+        "appId": config.get(&format!("{provider_id}Appid")).and_then(Value::as_str).unwrap_or_default(),
+        "enabled": config.get(&format!("{provider_id}Enabled")).and_then(Value::as_bool).unwrap_or_default(),
+    });
     metadata["$updatedAt"] = json!(stamp);
     let metadata = metadata.to_string();
+    let write_grant = legacy_write_grant(grant);
     let update = db
         .prepare(format!(
             r#"INSERT INTO platform_project_oauth2(project_id,project_sequence,sealed_settings)
             SELECT p.id,?4,?5 FROM platform_projects p
             LEFT JOIN platform_project_oauth2 o ON o.project_id=p.id AND o.project_sequence=?4
-            WHERE p.id=?1 AND {GRANTED} AND p.project_metadata=?6 AND o.sealed_settings IS ?7
-            ON CONFLICT(project_id) DO UPDATE SET project_sequence=excluded.project_sequence,sealed_settings=excluded.sealed_settings
-            RETURNING 1 AS updated"#
+            WHERE p.id=?1 AND {GRANTED} AND ({write_grant})
+              AND p.project_metadata=?6 AND o.sealed_settings IS ?7
+            ON CONFLICT(project_id) DO UPDATE SET project_sequence=excluded.project_sequence,sealed_settings=excluded.sealed_settings"#
         ))
         .bind_refs(
             [grant.project, grant.proof, &scopes, &previous.sequence, &sealed, &previous.project_metadata]
@@ -296,26 +360,42 @@ async fn persist(
                 .chain([&previous.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text)]),
         )?;
     let projection = db
-        .prepare("UPDATE platform_projects SET project_metadata=?2 WHERE id=?1 AND changes()=1")
+        .prepare(format!(
+            "UPDATE platform_projects SET project_metadata=?2 WHERE id=?1 AND changes()=1 RETURNING {COLUMNS}"
+        ))
         .bind_refs([grant.project, &metadata].map(D1Type::Text).iter())?;
-    let event = format!("oauth2.{}.update", provider.id);
-    let audit = format!("project.{event}");
-    let resource = format!("project.oauth2/{}", provider.id);
-    let payload = view.to_string();
-    let outbox = db
-        .prepare(
-            "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-             SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE changes()=1",
-        )
-        .bind_refs(
-            [grant.project, grant.actor, &event, &audit, &resource, &payload, &stamp].map(D1Type::Text).iter(),
-        )?;
-    let result = db.batch(vec![update, projection, outbox]).await?;
-    let changed = result
-        .first()
+    let mut statements = vec![update, projection];
+    if let Some(view) = audit_view {
+        let event = format!("oauth2.{provider_id}.update");
+        let audit = format!("project.{event}");
+        let resource = format!("project.oauth2/{provider_id}");
+        let payload = view.to_string();
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                 SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE changes()=1",
+            )
+            .bind_refs(
+                [grant.project, grant.actor, &event, &audit, &resource, &payload, &stamp].map(D1Type::Text).iter(),
+            )?,
+        );
+    }
+    let result = db.batch(statements).await?;
+    let updated = result
+        .get(1)
         .ok_or_else(|| worker::Error::RustError("missing OAuth2 mutation result".into()))?
-        .results::<Map<String, Value>>()?;
-    Ok(!changed.is_empty())
+        .results::<Project>()?
+        .into_iter()
+        .next();
+    Ok(updated.map_or(Write::Retry, Write::Updated))
+}
+
+fn too_large() -> Result<Response> {
+    http::error(
+        400,
+        "general_argument_invalid",
+        "Value for `oAuthProviders` is too long. It must be at most 16384 characters.",
+    )
 }
 
 fn invalid(field: &str, reason: &str) -> String {

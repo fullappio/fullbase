@@ -9,7 +9,9 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use crate::{account::invalid_parameter, auth_secrets, collections::decode_id, database_queries::pagination, http};
+use crate::{
+    access::Scope, account::invalid_parameter, auth_secrets, collections::decode_id, database_queries::pagination, http,
+};
 
 use super::{GRANTED, Grant, model::Format, private_json};
 
@@ -41,6 +43,7 @@ struct StoredSettings {
     sequence: String,
     sealed_settings: Option<String>,
     project_metadata: String,
+    legacy_write_allowed: u8,
 }
 
 pub(super) fn has_provider(id: &str) -> bool {
@@ -53,9 +56,10 @@ fn provider(id: &str) -> Option<&'static Provider> {
 
 async fn settings(db: &D1Database, grant: &Grant<'_>) -> Result<Option<StoredSettings>> {
     let scopes = grant.scopes()?;
+    let write_grant = legacy_write_grant(grant);
     db.prepare(format!(
         r#"SELECT coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'') AS sequence,
-                  o.sealed_settings, p.project_metadata
+                  o.sealed_settings, p.project_metadata, ({write_grant}) AS legacy_write_allowed
             FROM platform_projects p LEFT JOIN platform_project_oauth2 o
               ON o.project_id=p.id
              AND o.project_sequence=coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'')
@@ -64,6 +68,14 @@ async fn settings(db: &D1Database, grant: &Grant<'_>) -> Result<Option<StoredSet
     .bind_refs([grant.project, grant.proof, &scopes].map(D1Type::Text).iter())?
     .first(None)
     .await
+}
+
+fn legacy_write_grant(grant: &Grant<'_>) -> std::borrow::Cow<'static, str> {
+    if matches!(grant.scope, Scope::ProjectsWrite) {
+        GRANTED.replace("read(\"team:", "update(\"team:").into()
+    } else {
+        "1".into()
+    }
 }
 
 pub(super) async fn read(

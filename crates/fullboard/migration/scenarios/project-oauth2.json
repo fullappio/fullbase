@@ -615,6 +615,76 @@
         "/clientSecret": "",
         "/enabled": false
       }
+    },
+    {
+      "id": "project_oauth2_legacy_updates_masked_projection",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-oauth2-a/oauth2",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-response-format": "1.9.4"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "provider": "github",
+        "appId": "synthetic-legacy-github-a",
+        "secret": "synthetic-oauth-private-legacy-github",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "parity-oauth2-a",
+        "/oAuthProviders/20": {
+          "key": "github",
+          "name": "GitHub",
+          "appId": "synthetic-legacy-github-a",
+          "secret": "",
+          "enabled": true
+        }
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "project_oauth2_legacy_settings_visible_on_current_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "synthetic-legacy-github-a",
+        "/enabled": true,
+        "/clientSecret": "",
+        "/prompt": []
+      }
+    },
+    {
+      "id": "project_oauth2_legacy_denies_other_organization",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/projects/parity-oauth2-b/oauth2",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ==",
+        "x-appwrite-response-format": "1.9.4"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "provider": "github",
+        "appId": "synthetic-legacy-github-a",
+        "secret": "synthetic-oauth-private-legacy-github",
+        "enabled": true
+      },
+      "expect_json": {
+        "/type": "project_not_found"
+      }
     }
   ]
 }

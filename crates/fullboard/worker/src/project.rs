@@ -75,6 +75,7 @@ pub enum Route<'a> {
     GetPreferences,
     OAuth2Read(Option<&'a str>),
     OAuth2Update(&'a str),
+    OAuth2Legacy(&'a str),
     Variables(compute::variables::Route<'a>),
     UpdateMetadata(metadata::Field, Option<&'a str>),
     Key(keys::Route<'a>, Option<&'a str>),
@@ -183,6 +184,7 @@ impl<'a> Route<'a> {
             (Method::Put, Some((project, "labels"))) if !project.is_empty() => {
                 Some(Self::UpdateMetadata(metadata::Field::Labels, Some(project)))
             }
+            (Method::Patch, Some((project, "oauth2"))) if !project.is_empty() => Some(Self::OAuth2Legacy(project)),
             (Method::Patch, Some((project, action))) if !project.is_empty() => {
                 if let Some(policy) = action.strip_prefix("auth/").and_then(policies::legacy) {
                     return Some(Self::UpdatePolicy(policy, Some(project)));
@@ -204,6 +206,7 @@ impl<'a> Route<'a> {
             Self::GetPreferences => (Scope::ProjectRead, None),
             Self::OAuth2Read(_) => (Scope::ProjectOAuth2Read, None),
             Self::OAuth2Update(_) => (Scope::ProjectOAuth2Write, None),
+            Self::OAuth2Legacy(id) => (Scope::ProjectsWrite, Some(id)),
             Self::Variables(action) => (action.project_scope(), None),
             Self::ListPolicies | Self::GetPolicy(_) => (Scope::PoliciesRead, None),
             Self::UpdatePolicy(_, target) => (Scope::PoliciesWrite, target),
@@ -228,6 +231,9 @@ impl<'a> Route<'a> {
             None => access::request_project(request)?,
         };
         let db = env.d1("PLATFORM")?;
+        if matches!(self, Self::OAuth2Legacy(_)) && access::request_project(request)? != "console" {
+            return http::error(401, "general_access_forbidden", "Access to this API is forbidden.");
+        }
         let headers = request.headers();
         let admin = access::admin_mode(request, &target)?;
         if let Self::FunctionExecutions(action) = self
@@ -298,6 +304,7 @@ impl<'a> Route<'a> {
             Self::Variables(action) => action.respond_project(request, env, &db, &grant).await,
             Self::OAuth2Read(id) => oauth2::read(request, env, &db, &grant, id, format).await,
             Self::OAuth2Update(id) => oauth2::update::respond(request, env, &db, &grant, id, format).await,
+            Self::OAuth2Legacy(_) => oauth2::update::legacy(request, env, &db, &grant, format).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;
