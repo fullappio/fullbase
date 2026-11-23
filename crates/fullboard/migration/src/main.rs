@@ -110,6 +110,12 @@ const RECORD_QUERY_MUTATION_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Delete.php",
 ];
+const RECORD_BATCH_UPSERT_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Upsert.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Upsert.php",
+];
 const CATALOG_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Update.php",
@@ -776,6 +782,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         path if RECORD_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records.rs"),
         path if RECORD_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes.rs"),
         path if RECORD_UPSERT_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes/upsert.rs"),
+        path if RECORD_BATCH_UPSERT_ACTIONS.contains(&path) => {
+            Some("crates/fullboard/worker/src/records/writes/bulk.rs")
+        }
         path if RECORD_QUERY_MUTATION_ACTIONS.contains(&path) => {
             Some("crates/fullboard/worker/src/records/writes/mutations.rs")
         }
@@ -836,6 +845,7 @@ fn port_state(source: &str) -> &'static str {
             || RECORD_ACTIONS.contains(&path)
             || RECORD_WRITE_ACTIONS.contains(&path)
             || RECORD_UPSERT_ACTIONS.contains(&path)
+            || RECORD_BATCH_UPSERT_ACTIONS.contains(&path)
             || RECORD_QUERY_MUTATION_ACTIONS.contains(&path)
             || CATALOG_WRITE_ACTIONS.contains(&path)
             || schema_write_action(path)

@@ -1,0 +1,101 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_record_bulk_upserts",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "observer",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=documentsdb.bulk-documents.collections.bulk-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "documentsdb.bulk-documents.collections.bulk-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "documents": [
+              {
+                "$id": "filter-doc-a",
+                "title": "Live edit"
+              },
+              {
+                "$id": "filter-doc-b",
+                "title": "beta",
+                "meta": {
+                  "keep": true,
+                  "value": 1
+                },
+                "optional": 7
+              },
+              {
+                "$id": "filter-doc-live",
+                "title": "Live create",
+                "$permissions": [
+                  "read(\"any\")"
+                ]
+              }
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.filter-doc-a.upsert",
+            "/data/payload/$id": "filter-doc-a",
+            "/data/payload/title": "Live edit"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.filter-doc-live.upsert",
+            "/data/payload/$id": "filter-doc-live",
+            "/data/payload/title": "Live create"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "observer",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}
