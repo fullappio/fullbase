@@ -19,6 +19,7 @@ use crate::{
 
 pub(crate) mod schema;
 mod writes;
+pub(crate) use writes::{create_target, same_schema, same_unique_values};
 
 pub struct Route<'a> {
     database: &'a str,
@@ -216,6 +217,7 @@ impl<'a> Route<'a> {
                 args: fixed,
                 roles: &roles,
                 actor,
+                session: session.as_ref(),
                 family: self.family,
                 privileged,
                 collection_granted: parent.collection_granted != 0,

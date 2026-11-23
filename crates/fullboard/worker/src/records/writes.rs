@@ -20,6 +20,8 @@ use crate::{
     databases::{Family, valid_id},
     http, identifiers,
     permissions::{self, format as permission},
+    session::SessionUser,
+    transactions::{self, StagedCreate},
 };
 
 pub(super) struct Target<'a> {
@@ -27,6 +29,7 @@ pub(super) struct Target<'a> {
     pub args: [&'a str; 5],
     pub roles: &'a [String],
     pub actor: Option<&'a str>,
+    pub session: Option<&'a SessionUser>,
     pub family: Family,
     pub privileged: bool,
     pub collection_granted: bool,
@@ -70,7 +73,7 @@ struct Schema {
 }
 
 const RECORD_KEY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
-fn same_schema(revision: &str) -> String {
+pub(crate) fn same_schema(revision: &str) -> String {
     format!(
         "SELECT 1 FROM platform_collection_catalog
          WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
@@ -78,7 +81,7 @@ fn same_schema(revision: &str) -> String {
     )
 }
 
-fn create_target(family: Family) -> String {
+pub(crate) fn create_target(family: Family) -> String {
     let types = family.allowed_types();
     let authorized = privileged_gate();
     format!(
@@ -105,7 +108,7 @@ const UNIQUE_INDEXES: &str = "
       AND coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
       AND EXISTS (SELECT 1 FROM json_each(s.definition, '$.attributes'))";
 
-fn same_unique_values(candidate: &str, existing: &str) -> String {
+pub(crate) fn same_unique_values(candidate: &str, existing: &str) -> String {
     format!(
         "NOT EXISTS (
         SELECT 1 FROM (
@@ -136,18 +139,20 @@ impl Target<'_> {
             Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
         };
         let url = request.url()?;
-        if let Some((_, transaction)) = url.query_pairs().find(|(key, _)| key == "transactionId") {
-            return if valid_id(&transaction) {
-                unsupported("Transactional writes have not been ported.")
-            } else {
-                invalid_id("transactionId")
-            };
-        }
-        if body.get("transactionId").is_some_and(|value| !value.is_null()) {
-            if !body["transactionId"].as_str().is_some_and(valid_id) {
+        let transaction = url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value);
+        let transaction = if let Some(value) = body.get("transactionId").filter(|value| !value.is_null()) {
+            let Some(value) = value.as_str() else { return invalid_id("transactionId") };
+            Some(std::borrow::Cow::Borrowed(value))
+        } else {
+            transaction
+        };
+        if let Some(id) = &transaction {
+            if !valid_id(id) {
                 return invalid_id("transactionId");
             }
-            return unsupported("Transactional writes have not been ported.");
+            if request.method() != Method::Post || !creating {
+                return unsupported("This operation cannot yet be staged in a transaction.");
+            }
         }
         if creating && request.method() == Method::Put {
             return self.bulk_upsert(env, &body).await;
@@ -165,6 +170,9 @@ impl Target<'_> {
                         "general_bad_request",
                         &format!("You can only send one of the following parameters: data, {group}"),
                     );
+                }
+                Some(_) if transaction.is_some() => {
+                    return unsupported("Bulk creation cannot yet be staged in a transaction.");
                 }
                 Some(items) => return self.bulk_create(env, &body, items).await,
                 None => {
@@ -219,6 +227,39 @@ impl Target<'_> {
         let operation = if creating { "create" } else { "update" };
 
         if creating {
+            if let Some(transaction) = transaction {
+                let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+                if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), "", &schema) {
+                    return problem.response(item);
+                }
+                for key in ["$createdAt", "$updatedAt"] {
+                    if data[key] == "" {
+                        data.remove(key);
+                    }
+                }
+                let mut args = self.args;
+                args[4] = &proof;
+                let result = transactions::stage_create(
+                    self.db,
+                    StagedCreate {
+                        args,
+                        family: self.family,
+                        transaction: &transaction,
+                        record: id,
+                        revision: &schema.revision,
+                        data: &data,
+                    },
+                )
+                .await?;
+                if let Some(rejected) = result {
+                    return Ok(rejected);
+                }
+                data.entry("$createdAt".to_owned()).or_insert_with(|| Value::from(""));
+                data.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(""));
+                data.insert("$sequence".to_owned(), Value::from(""));
+                let response = self.public_record(&serde_json::to_string(&data)?, &schema)?;
+                return Ok(http::json_response(&response)?.with_status(201));
+            }
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
             if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
                 return problem.response(item);

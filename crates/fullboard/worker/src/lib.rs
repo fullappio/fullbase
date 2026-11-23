@@ -40,6 +40,7 @@ mod site_paths;
 mod static_sites;
 mod storage;
 mod teams;
+mod transactions;
 mod upload_range;
 #[path = "../../worker_bundle.rs"]
 mod worker_bundle;
@@ -188,6 +189,10 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     }
 
     if let Some(route) = storage::tokens::Route::lookup(&path, request.method()) {
+        return route.respond(request, env).await;
+    }
+
+    if let Some(route) = transactions::Route::lookup(&path, request.method()) {
         return route.respond(request, env).await;
     }
 

@@ -40,6 +40,7 @@ pub enum Catalog<'a> {
     Topics,
     Subscribers,
     Targets,
+    Transactions,
     Records(&'a [RecordColumn], Family),
 }
 
@@ -93,7 +94,8 @@ impl Field {
             (Files, "folder") => ("json_extract(response, '$.folder')", Text),
             (Files, "key") => ("json_extract(response, '$.key')", Text),
             (FileTokens, "expire") => ("json_extract(response, '$.expire')", Text),
-            (Messages, "status") => ("json_extract(response,'$.status')", Text),
+            (Messages | Transactions, "status") => ("json_extract(response,'$.status')", Text),
+            (Transactions, "expiresAt") => ("json_extract(response,'$.expiresAt')", Text),
             (Messages, "scheduledAt") => ("json_extract(response,'$.scheduledAt')", Text),
             (Messages, "deliveredAt") => ("json_extract(response,'$.deliveredAt')", Text),
             (Messages, "deliveredTotal") => ("json_extract(response,'$.deliveredTotal')", Integer),
