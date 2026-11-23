@@ -15,8 +15,7 @@ use crate::{
 
 use super::{GRANTED, Grant, model::Format, private_json};
 
-pub(crate) const SETTINGS_PURPOSE: &str = "project-oauth2";
-use SETTINGS_PURPOSE as PURPOSE;
+const PURPOSE: &str = "project-oauth2";
 
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/project-oauth2-providers.json")))
@@ -39,6 +38,35 @@ struct Provider {
     prompt_limit: usize,
     prompt_values: Vec<String>,
     native: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OAuthSnapshot {
+    pub auth_policy: String,
+    pub sequence: String,
+    pub sealed_settings: Option<String>,
+}
+
+impl OAuthSnapshot {
+    pub(crate) async fn read(db: &D1Database, project: &str) -> Result<Option<Self>> {
+        db.prepare(
+            r#"SELECT p.auth_policy,
+                   coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'') AS sequence,
+                   o.sealed_settings FROM platform_projects p
+             LEFT JOIN platform_project_oauth2 o ON o.project_id=p.id
+              AND o.project_sequence=coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'')
+             WHERE p.id=?1"#,
+        )
+        .bind_refs([&D1Type::Text(project)])?
+        .first(None)
+        .await
+    }
+
+    pub(crate) fn settings(&self, env: &Env, project: &str) -> Result<Map<String, Value>> {
+        let Some(sealed) = &self.sealed_settings else { return Ok(Map::new()) };
+        let decoded = auth_secrets::open(env, project, "", PURPOSE, &self.sequence, sealed)?;
+        Ok(serde_json::from_str(&decoded)?)
+    }
 }
 
 #[derive(Deserialize)]

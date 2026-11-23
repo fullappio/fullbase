@@ -2,16 +2,13 @@ mod store;
 mod token;
 
 use serde::Deserialize;
-use serde_json::{Map, Value};
-use worker::{
-    Date, Env, Method, Request, Response, Result,
-    d1::{D1Database, D1Type},
-};
+use serde_json::Value;
+use worker::{Date, Env, Method, Request, Response, Result};
 
 use crate::{
     access::{self, Access, Denial, Scope},
-    auth_secrets, http,
-    project::OAUTH2_SETTINGS_PURPOSE,
+    http,
+    project::OAuthSnapshot,
 };
 
 use super::{
@@ -55,35 +52,6 @@ impl Input {
     }
 }
 
-#[derive(Deserialize)]
-struct Project {
-    auth_policy: String,
-    sequence: String,
-    sealed_settings: Option<String>,
-}
-
-impl Project {
-    async fn read(db: &D1Database, project: &str) -> Result<Option<Self>> {
-        db.prepare(
-            r#"SELECT p.auth_policy,
-                   coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'') AS sequence,
-                   o.sealed_settings FROM platform_projects p
-             LEFT JOIN platform_project_oauth2 o ON o.project_id=p.id
-              AND o.project_sequence=coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'')
-             WHERE p.id=?1"#,
-        )
-        .bind_refs([&D1Type::Text(project)])?
-        .first(None)
-        .await
-    }
-
-    fn settings(&self, env: &Env, project: &str) -> Result<Map<String, Value>> {
-        let Some(sealed) = &self.sealed_settings else { return Ok(Map::new()) };
-        let decoded = auth_secrets::open(env, project, "", OAUTH2_SETTINGS_PURPOSE, &self.sequence, sealed)?;
-        Ok(serde_json::from_str(&decoded)?)
-    }
-}
-
 pub(in crate::account) async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     if let Some(response) = lifecycle::reject_targeted_mutation(request).await? {
         return Ok(response);
@@ -108,7 +76,7 @@ pub(in crate::account) async fn respond(request: &mut Request, env: &Env) -> Res
     }
 
     let db = env.d1("PLATFORM")?;
-    let Some(snapshot) = Project::read(&db, &project).await? else {
+    let Some(snapshot) = OAuthSnapshot::read(&db, &project).await? else {
         return Denial::ProjectNotFound.response();
     };
     let settings = snapshot.settings(env, &project)?;

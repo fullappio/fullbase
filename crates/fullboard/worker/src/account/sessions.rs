@@ -1,3 +1,5 @@
+mod refresh;
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
@@ -5,7 +7,10 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{input, invalid_parameter, iso, policy};
+use super::{
+    abuse::{Kind, Reservation},
+    input, invalid_parameter, iso, policy,
+};
 use crate::{
     access::Denial,
     auth_secrets,
@@ -15,6 +20,7 @@ use crate::{
 };
 
 const SESSIONS: &str = "/v1/account/sessions";
+const SESSION_TARGET: &str = "project_id = ?1 AND user_id = ?2 AND id = ?7";
 const PROVIDER_PURPOSE: &str = "session-provider";
 const PROVIDER_CREDENTIALS: &[&str] = &["providerAccessToken", "providerRefreshToken"];
 const SESSION_FIELDS: &[&str] = &[
@@ -73,7 +79,24 @@ pub(super) async fn respond(request: &mut Request, env: &Env, user: &SessionUser
         return delete(request, &db, user, id.as_deref()).await;
     }
     if request.method() == Method::Patch {
-        return renew(request, env, &db, user, id.as_deref().unwrap_or_default()).await;
+        let ip = policy::client_ip(request)?;
+        let reservation = match Reservation::acquire(
+            env,
+            &db,
+            &user.project_id,
+            &ip,
+            Kind::SessionRenewal(path),
+            false,
+            Date::now().as_millis() as i64,
+        )
+        .await?
+        {
+            Ok(reservation) => reservation,
+            Err(response) => return Ok(response),
+        };
+        let mut response = renew(request, env, &db, user, id.as_deref().unwrap_or_default()).await?;
+        reservation.headers(&mut response)?;
+        return Ok(response);
     }
     let include_total = if id.is_none() { query_boolean(request, "total")? } else { Ok(None) };
     let total = match include_total {
@@ -196,10 +219,9 @@ struct RenewalSnapshot {
 }
 
 async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
-    let device = super::devices::resolve(request, db, &user.project_id).await?;
     let now = Date::now().as_millis();
-    let mut bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
-    let target = format!("project_id = ?1 AND user_id = ?2 AND id = ?7 AND EXISTS ({ACTIVE_ACCOUNT})");
+    let bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
+    let target = format!("{SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})");
     let snapshot = db
         .prepare(format!("SELECT response, provider_credentials FROM platform_sessions WHERE {target}"))
         .bind_refs(bindings.iter())?
@@ -213,40 +235,82 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
     } else {
         serde_json::from_str(&snapshot.response)?
     };
-    if metadata["providerRefreshToken"].as_str().is_some_and(|token| !token.is_empty()) {
-        return http::error(
-            400,
-            "project_provider_unsupported",
-            "The chosen OAuth provider is unsupported. Please check the <a href=\"/docs/client/account?sdk=web-default#accountCreateOAuth2Session\">Create OAuth2 Session docs</a> for the complete list of supported OAuth providers.",
-        );
-    }
-    let Some(policy) = policy::policy_document(db, &user.project_id).await? else {
-        return missing();
+    let previous = metadata["providerRefreshToken"].as_str().filter(|token| !token.is_empty() && *token != "0");
+    let Some(previous) = previous else {
+        let Some(policy) = policy::policy_document(db, &user.project_id).await? else { return missing() };
+        return save_renewal(request, env, db, user, id, &snapshot, &policy, None).await;
     };
-    let settings: policy::Policy = serde_json::from_str(&policy)?;
+    let lease = match refresh::Refresh::reserve(request, env, db, user, id, &snapshot).await? {
+        Ok(lease) => lease,
+        Err(response) => return Ok(response),
+    };
+    let result = async {
+        let renewal = match lease.exchange(env, user, id, previous).await? {
+            Ok(renewal) => renewal,
+            Err(response) => return Ok(response),
+        };
+        save_renewal(request, env, db, user, id, &snapshot, &lease.config.auth_policy, Some(&renewal)).await
+    }
+    .await;
+    if !result.as_ref().is_ok_and(|response| response.status_code() == 200) {
+        // An isolate or D1 failure leaves a time-limited reservation.
+        if let Ok(release) = lease.release(db, user, id) {
+            let _ = release.run().await;
+        }
+    }
+    result
+}
+
+async fn save_renewal(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    id: &str,
+    snapshot: &RenewalSnapshot,
+    policy: &str,
+    renewed: Option<&refresh::Applied<'_>>,
+) -> Result<Response> {
+    let device = super::devices::resolve(request, db, &user.project_id).await?;
+    let settings: policy::Policy = serde_json::from_str(policy)?;
     let now = Date::now().as_millis();
-    bindings[4] = D1Type::Real(now as f64);
     let expires = now as i64 + i64::from(settings.duration()) * 1000;
     let expiry = iso(expires)?;
     let stamp = iso(now as i64)?;
+    let provider = refresh::same_provider_config(17, 18);
+    let lease = refresh::current_lease(14);
+    fn string(value: Option<&str>) -> D1Type<'_> {
+        value.map_or(D1Type::Null, D1Type::Text)
+    }
     let update = db
         .prepare(format!(
             r#"UPDATE platform_sessions SET expires_at_ms = ?8,
-                 response = json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10)
-               WHERE {target} AND response = ?11 AND provider_credentials IS ?13 AND EXISTS (
-                   SELECT 1 FROM platform_projects WHERE id = ?1 AND auth_policy = ?12
+                 response = iif(?14 IS NULL, json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10),
+                      json_set(json_remove(response,'$.providerAccessToken','$.providerRefreshToken'),
+                          '$.expire',?9,'$."$updatedAt"',?10,'$.providerAccessTokenExpiry',?16)),
+                 provider_credentials = iif(?14 IS NULL, provider_credentials, ?15)
+               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
+                 AND response = ?11 AND provider_credentials IS ?13 AND EXISTS (
+                   SELECT 1 FROM platform_projects p WHERE p.id = ?1 AND p.auth_policy = ?12
+                      AND (?14 IS NULL OR (({provider}) AND {lease}))
                )
                RETURNING id, created_at_ms, expires_at_ms, response, device_id, provider_credentials,
                  (SELECT coalesce(json_extract(account_profile, '$.name'), '') FROM platform_users
                   WHERE project_id = ?1 AND id = ?2) AS user_name"#,
         ))
-        .bind_refs(bindings.iter().chain([
+        .bind_refs(user.active_bindings(now).iter().chain([
+            &D1Type::Text(id),
             &D1Type::Real(expires as f64),
             &D1Type::Text(&expiry),
             &D1Type::Text(&stamp),
             &D1Type::Text(&snapshot.response),
-            &D1Type::Text(&policy),
-            &snapshot.provider_credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
+            &D1Type::Text(policy),
+            &string(snapshot.provider_credentials.as_deref()),
+            &string(renewed.map(|data| data.lease.nonce())),
+            &string(renewed.map(|data| data.sealed.as_str())),
+            &string(renewed.map(|data| data.expiry.as_str())),
+            &string(renewed.map(|data| data.lease.config.sequence.as_str())),
+            &string(renewed.and_then(|data| data.lease.config.sealed_settings.as_deref())),
         ]))?;
     let event = db
         .prepare(
@@ -263,12 +327,26 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
             &D1Type::Text(id),
             &D1Type::Text(&stamp),
         ])?;
-    let results = db.batch(vec![update, event]).await?;
-    let [updated, _] = results.as_slice() else {
-        return Err(worker::Error::RustError("incomplete session renewal result".into()));
-    };
+    let mut statements = vec![update, event];
+    if let Some(photo) = renewed.and_then(|data| data.photo) {
+        statements.push(
+            db.prepare(
+                r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?4)
+               WHERE project_id=?1 AND user_id=?2 AND changes()=1 AND (provider,provider_uid)=(
+                   SELECT json_extract(response,'$.provider'),json_extract(response,'$.providerUid')
+                   FROM platform_sessions WHERE project_id=?1 AND user_id=?2 AND id=?3)"#,
+            )
+            .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, photo].map(D1Type::Text).iter())?,
+        );
+    }
+    if let Some(data) = renewed {
+        statements.push(data.lease.release(db, user, id)?);
+    }
+    let results = db.batch(statements).await?;
+    let updated =
+        results.first().ok_or_else(|| worker::Error::RustError("incomplete session renewal result".into()))?;
     let Some(record) = updated.results::<StoredSession>()?.into_iter().next() else {
-        return missing();
+        return if renewed.is_some() { refresh::conflict() } else { missing() };
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));

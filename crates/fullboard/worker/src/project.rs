@@ -14,7 +14,7 @@ pub(crate) mod site_logs;
 
 pub(crate) use compute::descriptors::runtime_size as compute_runtime_size;
 pub(crate) use compute::variables::bindings as compute_variables;
-pub(crate) use oauth2::SETTINGS_PURPOSE as OAUTH2_SETTINGS_PURPOSE;
+pub(crate) use oauth2::OAuthSnapshot;
 pub(crate) use oauth2::update::configure_mock_native;
 pub(crate) use platforms::allows_origin_scheme;
 

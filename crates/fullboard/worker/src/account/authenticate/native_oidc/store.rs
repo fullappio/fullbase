@@ -13,7 +13,7 @@ use super::{
         NewSession, OPEN_PROJECT, account_profile, contact_target, devices, email_policy, inserted, iso, password,
         valid_email,
     },
-    Grant, Input, Project, Reservation,
+    Grant, Input, OAuthSnapshot, Reservation,
     token::Verified,
 };
 
@@ -72,7 +72,7 @@ const EMAIL_FREE: &str = r#"(json_extract(?5,'$.rawEmail') IS NULL OR NOT EXISTS
     ))"#;
 
 pub(super) struct SignIn {
-    pub snapshot: Project,
+    pub snapshot: OAuthSnapshot,
     pub input: Input,
     pub verified: Verified,
     pub active: Option<SessionUser>,
@@ -416,7 +416,7 @@ struct Identity {
 struct Write<'a> {
     account: Option<&'a Account>,
     grant: &'a Grant,
-    project: &'a Project,
+    project: &'a OAuthSnapshot,
     subject: &'a str,
     profile: &'a Value,
     effective_email: Option<&'a str>,
