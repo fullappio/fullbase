@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use worker::Request;
 
-use crate::databases::valid_id;
+use crate::{compute_catalog::Kind, compute_models, databases::valid_id};
 
 #[derive(Clone, Copy)]
 pub enum Catalog<'a> {
@@ -22,6 +22,8 @@ pub enum Catalog<'a> {
     ProjectKeys,
     ProjectPlatforms,
     ProxyRules,
+    ComputeResources(Kind),
+    ComputeDeployments,
     SiteLogs,
     FunctionExecutions,
     Teams,
@@ -109,6 +111,28 @@ impl Field {
                 ("json_extract(response, '$.key')", Text)
             }
             (ProxyRules, "domain") => ("domain", Text),
+            (ComputeResources(_), "name") => ("json_extract(response, '$.name')", Text),
+            (ComputeResources(_), "enabled") => ("json_extract(response, '$.enabled')", Boolean),
+            (ComputeResources(_), "deploymentId") => ("json_extract(response, '$.deploymentId')", Text),
+            (ComputeResources(_), "installationId") => ("json_extract(response, '$.installationId')", Text),
+            (ComputeResources(Kind::Function), "runtime") => ("json_extract(response, '$.runtime')", Text),
+            (ComputeResources(Kind::Function), "schedule") => ("json_extract(response, '$.schedule')", Text),
+            (ComputeResources(Kind::Function), "scheduleNext") => ("schedule_next", Text),
+            (ComputeResources(Kind::Function), "schedulePrevious") => ("schedule_previous", Text),
+            (ComputeResources(Kind::Function), "timeout") => ("json_extract(response, '$.timeout')", Integer),
+            (ComputeResources(Kind::Function), "entrypoint") => ("json_extract(response, '$.entrypoint')", Text),
+            (ComputeResources(Kind::Function), "commands") => ("json_extract(response, '$.commands')", Text),
+            (ComputeResources(Kind::Site), "framework") => ("json_extract(response, '$.framework')", Text),
+            (ComputeResources(Kind::Site), "buildCommand") => ("json_extract(response, '$.buildCommand')", Text),
+            (ComputeResources(Kind::Site), "installCommand") => ("json_extract(response, '$.installCommand')", Text),
+            (ComputeResources(Kind::Site), "outputDirectory") => ("json_extract(response, '$.outputDirectory')", Text),
+            (ComputeDeployments, "buildSize") => ("json_extract(response, '$.buildSize')", Integer),
+            (ComputeDeployments, "sourceSize") => ("json_extract(response, '$.sourceSize')", Integer),
+            (ComputeDeployments, "totalSize") => ("json_extract(response, '$.totalSize')", Integer),
+            (ComputeDeployments, "buildDuration") => ("json_extract(response, '$.buildDuration')", Integer),
+            (ComputeDeployments, "activate") => ("json_extract(response, '$.activate')", Boolean),
+            (ComputeDeployments, "type") => ("json_extract(response, '$.type')", Text),
+            (ComputeDeployments, "status") => ("json_extract(response, '$.status')", Text),
             (SiteLogs | FunctionExecutions, "status") => ("json_extract(response, '$.status')", Text),
             (SiteLogs | FunctionExecutions, "responseStatusCode") => {
                 ("json_extract(response, '$.responseStatusCode')", Integer)
@@ -310,11 +334,17 @@ impl<'a> QueryPlan<'a> {
                     }
                 }
                 "search" if !value.is_empty() => {
-                    if matches!(catalog, Catalog::Identities) {
+                    if matches!(catalog, Catalog::Identities | Catalog::ComputeDeployments) {
                         return Err(QueryError::Invalid);
                     }
-                    if !matches!(catalog, Catalog::Users | Catalog::Teams | Catalog::Memberships | Catalog::ProxyRules)
-                    {
+                    if !matches!(
+                        catalog,
+                        Catalog::Users
+                            | Catalog::Teams
+                            | Catalog::Memberships
+                            | Catalog::ProxyRules
+                            | Catalog::ComputeResources(_)
+                    ) {
                         return Err(QueryError::Unsupported);
                     }
                     let condition = query.search(&value)?;
@@ -366,6 +396,19 @@ impl<'a> QueryPlan<'a> {
                             }
                         }
                         "select" => match catalog {
+                            Catalog::ComputeDeployments => {
+                                if wire.values.is_empty() {
+                                    return Err(QueryError::Invalid);
+                                }
+                                let model = compute_models::defaults("deployment");
+                                for value in &wire.values {
+                                    let name = value.as_str().ok_or(QueryError::Invalid)?;
+                                    if name != "*" && !model.contains_key(name) {
+                                        return Err(QueryError::Invalid);
+                                    }
+                                    query.selections.push(name.to_owned());
+                                }
+                            }
                             Catalog::Records(columns) => {
                                 if wire.values.is_empty() {
                                     return Err(QueryError::Invalid);
@@ -393,6 +436,7 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::ProjectKeys
                             | Catalog::ProjectPlatforms
                             | Catalog::ProxyRules
+                            | Catalog::ComputeResources(_)
                             | Catalog::SiteLogs
                             | Catalog::FunctionExecutions => {
                                 return Err(QueryError::Invalid);
@@ -611,6 +655,7 @@ impl<'a> QueryPlan<'a> {
             Catalog::Teams => ("team_rowid", "platform_teams_search"),
             Catalog::Memberships => ("membership_rowid", "platform_memberships_search"),
             Catalog::ProxyRules => ("sequence", "platform_proxy_rules_search"),
+            Catalog::ComputeResources(_) => ("resource_rowid", "platform_compute_search"),
             _ => return Err(QueryError::Unsupported),
         };
         let expression = terms

@@ -2,6 +2,8 @@ mod candidate;
 mod collections;
 mod compute;
 mod compute_bundles;
+#[path = "../../compute_models.rs"]
+mod compute_models;
 mod databases;
 mod devices;
 mod graphql_registry;
@@ -320,6 +322,16 @@ fn port_target(source: &str) -> Option<&'static str> {
         }
         "src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/create.rs")
+        }
+        "src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Functions/XList.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Sites/Get.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Sites/XList.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Deployments/XList.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Get.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/XList.php" => {
+            Some("crates/fullboard/worker/src/project/compute.rs")
         }
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>

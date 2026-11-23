@@ -4,9 +4,10 @@ use std::{
 };
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::{
-    Result,
+    Result, compute_models,
     databases::Sequence,
     projects::{literal, timestamp},
 };
@@ -33,6 +34,8 @@ struct Resource {
     timeout: Option<u32>,
     #[serde(default)]
     execute: Vec<String>,
+    #[serde(flatten)]
+    profile: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -45,13 +48,15 @@ struct Deployment {
     #[serde(rename = "$createdAt")]
     created_at: String,
     resource_id: String,
-    resource_type: String,
+    resource_type: Option<String>,
     resource_internal_id: Sequence,
     provider_branch: Option<String>,
     installation_id: Option<String>,
     status: String,
     adapter: Option<String>,
     fallback_file: Option<String>,
+    #[serde(flatten)]
+    profile: Map<String, Value>,
 }
 
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
@@ -89,18 +94,33 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             return Err(invalid("invalid execute roles").into());
         }
         let execute = literal(&serde_json::to_string(&resource.execute)?);
+        let mut document = compute_models::document(kind, &resource.profile);
+        document.insert("$id".to_owned(), resource.id.as_str().into());
+        if let Some(timeout) = resource.timeout {
+            document.insert("timeout".to_owned(), timeout.into());
+        }
+        for field in ["scheduleNext", "schedulePrevious"] {
+            if let Some(value) = resource.profile.get(field).and_then(Value::as_str) {
+                document.insert(field.to_owned(), value.into());
+            }
+        }
+        let document = literal(&serde_json::to_string(&document)?);
         statements.push(format!(
-            "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,enabled,request_timeout_seconds,execute_roles)
-             VALUES ({project},'{kind}',{resource_id},{resource_sequence},{active},{enabled},{timeout},{execute})
+            "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,enabled,request_timeout_seconds,execute_roles,document)
+             VALUES ({project},'{kind}',{resource_id},{resource_sequence},{active},{enabled},{timeout},{execute},{document})
              ON CONFLICT(project_id,kind,id) DO UPDATE SET
                  source_sequence=CASE WHEN source_sequence=excluded.source_sequence THEN source_sequence ELSE NULL END,
                  active_deployment_id=excluded.active_deployment_id,enabled=excluded.enabled,
-                 request_timeout_seconds=excluded.request_timeout_seconds,execute_roles=excluded.execute_roles;"
+                 request_timeout_seconds=excluded.request_timeout_seconds,execute_roles=excluded.execute_roles,
+                 document=excluded.document;"
         ));
         for build in builds {
+            let type_name = build.resource_type.as_deref().unwrap_or_default();
+            let typed = self::kind(type_name) == Some(kind);
+            let legacy_function = type_name.is_empty() && kind == "function";
             if !id(&build.id)
                 || build.resource_id != resource.id
-                || self::kind(&build.resource_type) != Some(kind)
+                || !(typed || legacy_function)
                 || sequence(&build.resource_internal_id).as_ref() != Some(&generation)
                 || !deployments.insert((project_id.clone(), build.id.clone()))
             {
@@ -129,17 +149,25 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 return Err(invalid("invalid build adapter or fallback file").into());
             }
             let (adapter, fallback) = (literal(adapter), literal(fallback));
+            let mut document = compute_models::document("deployment", &build.profile);
+            document.insert("$id".to_owned(), build.id.as_str().into());
+            document.insert("$createdAt".to_owned(), build.created_at.as_str().into());
+            document.insert(
+                "resourceType".to_owned(),
+                if legacy_function { "".to_owned() } else { format!("{kind}s") }.into(),
+            );
+            let document = literal(&serde_json::to_string(&document)?);
             statements.push(format!(
                 "INSERT INTO platform_compute_deployments(
-                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file
-                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback})
+                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file,document
+                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback},{document})
                  ON CONFLICT(project_id,id) DO UPDATE SET
                      resource_id=CASE WHEN resource_id=excluded.resource_id AND resource_kind=excluded.resource_kind
                          AND resource_sequence=excluded.resource_sequence AND source_sequence=excluded.source_sequence
                          THEN resource_id ELSE NULL END,
                      created_at_ms=excluded.created_at_ms,provider_branch=excluded.provider_branch,
                      installation_id=excluded.installation_id,status=excluded.status,adapter=excluded.adapter,
-                     fallback_file=excluded.fallback_file;"
+                     fallback_file=excluded.fallback_file,document=excluded.document;"
             ));
         }
     }

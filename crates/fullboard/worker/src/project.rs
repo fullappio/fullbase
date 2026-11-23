@@ -1,3 +1,4 @@
+mod compute;
 mod controls;
 pub(crate) mod function_executions;
 pub(crate) mod keys;
@@ -71,6 +72,7 @@ pub enum Route<'a> {
     Proxy(proxy::Route<'a>),
     SiteLogs(site_logs::Route<'a>),
     FunctionExecutions(function_executions::Route<'a>),
+    Compute(compute::Route<'a>),
     RuntimeList,
     Revoke(Credentials),
 }
@@ -116,6 +118,9 @@ impl<'a> Route<'a> {
         }
         if let Some(route) = function_executions::Route::lookup(method, path) {
             return Some(Self::FunctionExecutions(route));
+        }
+        if let Some(route) = compute::Route::lookup(method, path) {
+            return Some(Self::Compute(route));
         }
         if let Some(tail) =
             path.strip_prefix("/v1/project/policies/").filter(|tail| !tail.is_empty() && !tail.contains('/'))
@@ -181,6 +186,7 @@ impl<'a> Route<'a> {
             Self::Proxy(action) => (action.scope(), None),
             Self::SiteLogs(ref action) => (action.scope(), None),
             Self::FunctionExecutions(ref action) => (action.scope(), None),
+            Self::Compute(action) => (action.scope(), None),
             Self::RuntimeList => (Scope::Public, None),
             Self::Revoke(_) => (Scope::UsersWrite, None),
         };
@@ -254,6 +260,7 @@ impl<'a> Route<'a> {
             Self::Proxy(action) => action.respond(request, env, &db, &grant).await,
             Self::SiteLogs(action) => action.respond(request, &db, &grant).await,
             Self::FunctionExecutions(action) => action.respond_admin(request, env, &db, &grant).await,
+            Self::Compute(action) => action.respond(request, &db, &grant).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;

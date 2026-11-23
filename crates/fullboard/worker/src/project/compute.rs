@@ -1,0 +1,209 @@
+use serde_json::{Value, json};
+use worker::{
+    Method, Request, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use super::{GRANTED, Grant, private_json};
+use crate::{
+    access::{Denial, Scope},
+    account::invalid_parameter,
+    catalog_page::{self, Page},
+    collections::decode_id,
+    compute_catalog::Kind,
+    compute_models,
+    database_queries::Catalog,
+    http,
+};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Route<'a> {
+    List(Kind),
+    Get(Kind, &'a str),
+    Deployments(Kind, &'a str, Option<&'a str>),
+}
+
+impl<'a> Route<'a> {
+    pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        if *method != Method::Get {
+            return None;
+        }
+        let tail = path.strip_prefix("/v1/")?;
+        let (collection, suffix) = tail.split_once('/').unwrap_or((tail, ""));
+        let kind = match collection {
+            "functions" => Kind::Function,
+            "sites" => Kind::Site,
+            _ => return None,
+        };
+        if suffix.is_empty() {
+            return Some(Self::List(kind));
+        }
+        let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
+        if id.is_empty() {
+            return None;
+        }
+        if operation.is_empty() {
+            if matches!(id, "templates" | "specifications")
+                || matches!(kind, Kind::Site) && id == "frameworks"
+                || matches!(kind, Kind::Function) && id == "runtimes"
+            {
+                return None;
+            }
+            return Some(Self::Get(kind, id));
+        }
+        if operation == "deployments" {
+            return Some(Self::Deployments(kind, id, None));
+        }
+        let deployment = operation.strip_prefix("deployments/").filter(|id| !id.is_empty() && !id.contains('/'))?;
+        Some(Self::Deployments(kind, id, Some(deployment)))
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Self::List(kind) | Self::Get(kind, _) | Self::Deployments(kind, _, _) => kind,
+        }
+    }
+
+    pub fn scope(self) -> Scope {
+        match self.kind() {
+            Kind::Function => Scope::FunctionsRead,
+            Kind::Site => Scope::SitesRead,
+        }
+    }
+
+    pub(super) async fn respond(self, request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+        let Some(project) = grant.read(db).await? else {
+            return grant.denied(db).await;
+        };
+        let (collection, label, parameter) = match self.kind() {
+            Kind::Function => ("functions", "Function", "functionId"),
+            Kind::Site => ("sites", "Site", "siteId"),
+        };
+        if project.rest_enabled == 0 {
+            return Denial::ApiDisabled.response();
+        }
+        if serde_json::from_str::<Value>(&project.services)?[collection] == false {
+            return Denial::ServiceDisabled.response();
+        }
+        let kind = self.kind();
+        let scopes = grant.scopes()?;
+        let base = [grant.project, grant.proof, &scopes, kind.name()];
+        if let Self::Deployments(_, parent, deployment) = self {
+            let Some(parent) = decode_id(parent) else {
+                return invalid_parameter(parameter, "Value is not a valid identifier");
+            };
+            return deployments(request, db, &base, &parent, deployment, kind).await;
+        }
+        let defaults = serde_json::to_string(compute_models::defaults(kind.name()))?;
+        let execute = match kind {
+            Kind::Function => ", '$.execute', json(r.execute_roles)",
+            Kind::Site => "",
+        };
+        let source = format!(
+            r#"SELECT r.id AS cursor_key,r.rowid AS resource_rowid,
+                      CASE WHEN r.source_sequence NOT GLOB '*[^0-9]*' THEN CAST(r.source_sequence AS INTEGER)
+                           ELSE r.rowid END AS sequence, 1 AS eligible,
+                      json_extract(r.document,'$.scheduleNext') AS schedule_next,
+                      json_extract(r.document,'$.schedulePrevious') AS schedule_previous,
+                      json_remove(json_set(
+                        CASE WHEN r.document='{{}}' THEN json(?5) ELSE r.document END,
+                        '$."$id"',r.id,'$.enabled',json(CASE WHEN r.enabled=1 THEN 'true' ELSE 'false' END),
+                        '$.deploymentId',r.active_deployment_id{execute}
+                      ),'$.scheduleNext','$.schedulePrevious') AS response
+               FROM platform_compute_resources r WHERE r.project_id=?1 AND r.kind=?4 AND {GRANTED}"#
+        );
+        let args = [base[0], base[1], base[2], base[3], &defaults];
+        if let Self::Get(_, raw) = self {
+            let Some(id) = decode_id(raw) else {
+                return invalid_parameter(parameter, "Value is not a valid identifier");
+            };
+            return match get(db, &source, &args, &id).await? {
+                Some(document) => private_json(&document),
+                None => resource_missing(kind),
+            };
+        }
+        list(request, db, Catalog::ComputeResources(kind), &source, &args, label, collection).await
+    }
+}
+
+async fn deployments(
+    request: &Request,
+    db: &D1Database,
+    base: &[&str; 4],
+    resource: &str,
+    raw: Option<&str>,
+    kind: Kind,
+) -> Result<Response> {
+    let deployment = match raw.map(decode_id) {
+        Some(None) => return invalid_parameter("deploymentId", "Value is not a valid identifier"),
+        Some(Some(id)) => Some(id),
+        None => None,
+    };
+    let parent = db.prepare(format!(
+        "SELECT 1 AS present FROM platform_compute_resources WHERE project_id=?1 AND kind=?4 AND id=?5 AND {GRANTED}"
+    )).bind_refs(base.iter().copied().chain([resource]).map(D1Type::Text).collect::<Vec<_>>().iter())?
+        .first::<u8>(Some("present")).await?;
+    if parent.is_none() {
+        return resource_missing(kind);
+    }
+    let defaults = serde_json::to_string(compute_models::defaults("deployment"))?;
+    let source = format!(
+        r#"SELECT d.id AS cursor_key,
+                  CASE WHEN d.source_sequence NOT GLOB '*[^0-9]*' THEN CAST(d.source_sequence AS INTEGER)
+                       ELSE d.rowid END AS sequence,1 AS eligible,
+                  json_set(CASE WHEN d.document='{{}}' THEN json(?6) ELSE d.document END,
+                    '$."$id"',d.id,
+                    '$."$createdAt"',coalesce(json_extract(d.document,'$."$createdAt"'),
+                       strftime('%Y-%m-%dT%H:%M:%f+00:00',d.created_at_ms/1000.0,'unixepoch')),
+                    '$.resourceId',d.resource_id,
+                    '$.resourceType',coalesce(json_extract(d.document,'$.resourceType'),d.resource_kind||'s'),
+                    '$.status',d.status,'$.providerBranch',d.provider_branch
+                  ) AS response
+           FROM platform_compute_deployments d JOIN platform_compute_resources r ON
+               (r.project_id,r.kind,r.id,r.source_sequence)=
+               (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence)
+           WHERE d.project_id=?1 AND d.resource_kind=?4 AND d.resource_id=?5 AND {GRANTED}
+             AND (?7='1' OR coalesce(json_extract(d.document,'$.resourceType'),d.resource_kind||'s')=d.resource_kind||'s')"#
+    );
+    let direct = if deployment.is_some() { "1" } else { "0" };
+    let args = [base[0], base[1], base[2], base[3], resource, &defaults, direct];
+    if let Some(id) = deployment {
+        return match get(db, &source, &args, &id).await? {
+            Some(document) => private_json(&document),
+            None => crate::compute_runtime::deployment_missing(),
+        };
+    }
+    list(request, db, Catalog::ComputeDeployments, &source, &args, "Deployment", "deployments").await
+}
+
+async fn get(db: &D1Database, source: &str, args: &[&str], id: &str) -> Result<Option<Value>> {
+    let parameter = args.len() + 1;
+    let row = db
+        .prepare(format!("SELECT response FROM ({source}) WHERE cursor_key=?{parameter}"))
+        .bind_refs(args.iter().copied().chain([id]).map(D1Type::Text).collect::<Vec<_>>().iter())?
+        .first::<String>(Some("response"))
+        .await?;
+    row.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
+}
+
+async fn list(
+    request: &Request,
+    db: &D1Database,
+    catalog: Catalog<'_>,
+    source: &str,
+    args: &[&str],
+    label: &'static str,
+    collection: &str,
+) -> Result<Response> {
+    match catalog_page::read(request, db, catalog, source, args, label).await? {
+        Page::Rows { total, documents } => private_json(&json!({"total":total,(collection):documents})),
+        Page::Rejected(response) => Ok(response),
+    }
+}
+
+fn resource_missing(kind: Kind) -> Result<Response> {
+    match kind {
+        Kind::Function => http::error(404, "function_not_found", "Function with the requested ID could not be found."),
+        Kind::Site => http::error(404, "site_not_found", "Site with the requested ID could not be found."),
+    }
+}

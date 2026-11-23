@@ -1,0 +1,203 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_catalog_get_function",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/name": "Épicerie",
+        "/runtime": "node-24",
+        "/timeout": 45,
+        "/enabled": true
+      }
+    },
+    {
+      "id": "compute_catalog_get_disabled_function_in_another_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_compute_b"
+      },
+      "expect_json": {
+        "/name": "Tâche B",
+        "/runtime": "rust-1.99",
+        "/enabled": false
+      }
+    },
+    {
+      "id": "compute_catalog_search_list_functions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/functions?search=%C3%89picerie",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/functions/0/$id": "shared-job"
+      }
+    },
+    {
+      "id": "compute_catalog_list_functions_after_cursor",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/functions?queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D&queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22values%22%3A%5B%22other-job%22%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/functions/0/$id": "shared-job"
+      }
+    },
+    {
+      "id": "compute_catalog_get_site",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/framework": "astro",
+        "/adapter": "static",
+        "/fallbackFile": "/index.html"
+      }
+    },
+    {
+      "id": "compute_catalog_list_sites_filter_framework",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/sites?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22framework%22%2C%22values%22%3A%5B%22astro%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/sites/0/name": "Archive éditoriale"
+      }
+    },
+    {
+      "id": "compute_catalog_get_function_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/shared-build",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/resourceId": "shared-job",
+        "/status": "ready",
+        "/sourceSize": 144,
+        "/providerCommitHash": "synthetic-a"
+      }
+    },
+    {
+      "id": "compute_catalog_get_legacy_untyped_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/untyped-build",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/resourceType": "",
+        "/status": "ready"
+      }
+    },
+    {
+      "id": "compute_catalog_list_typed_deployments_with_field_selection",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22status%22%2C%22values%22%3A%5B%22ready%22%5D%7D&queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22status%22%2C%22providerCommitHash%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/deployments/0/$id": "shared-build",
+        "/deployments/0/providerCommitHash": "synthetic-a"
+      }
+    },
+    {
+      "id": "compute_catalog_get_site_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/site-build",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/screenshotLight": "illustration-a",
+        "/resourceType": "sites"
+      }
+    },
+    {
+      "id": "compute_catalog_list_site_deployments",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22sourceSize%22%2C%22values%22%3A%5B144%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/deployments/0/$id": "site-build"
+      }
+    },
+    {
+      "id": "compute_catalog_deployment_from_other_parent_is_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/foreign-build",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_a"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    },
+    {
+      "id": "compute_catalog_site_only_scope_cannot_read_functions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_sites_only_a"
+      },
+      "expect_json": {}
+    }
+  ]
+}
