@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
+
 use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use worker::{
     Date, Env, FormEntry, Headers, Method, Request, RequestInit, Response, Result,
     d1::D1Type,
-    js_sys::{Date as JsDate, Uint8Array},
+    js_sys::{Array, Date as JsDate, Uint8Array},
+    wasm_bindgen::{JsCast, JsValue},
 };
 
 use crate::{
@@ -176,7 +179,60 @@ pub(crate) async fn input_named_fields(
         FormEntry::Field(text) => Some(Value::String(text)),
         FormEntry::File(_) => None,
     };
-    Ok(Ok(names.iter().filter_map(|name| field(name).map(|value| ((*name).to_owned(), value))).collect()))
+    let mut fields = Map::new();
+    let mut arrays = BTreeMap::new();
+    for &name in names {
+        let field_name = if let Some(array) = name.strip_suffix("[]") {
+            arrays.insert(array, (BTreeMap::<u32, usize>::new(), Vec::new()));
+            array
+        } else {
+            name
+        };
+        if let Some(value) = field(field_name) {
+            fields.insert(field_name.to_owned(), value);
+        }
+    }
+    if !arrays.is_empty() {
+        let raw: JsValue = form.into();
+        let raw: web_sys::FormData = raw.unchecked_into();
+        for entry in raw.entries() {
+            let entry: Array = entry?.unchecked_into();
+            let Some(key) = entry.get(0).as_string() else { continue };
+            let value = entry.get(1).as_string().map_or(Value::Null, Value::String);
+            if let Some((indices, items)) = arrays.get_mut(key.as_str()) {
+                indices.clear();
+                items.clear();
+                fields.insert(key, value);
+                continue;
+            }
+            let Some((name, index)) = key.strip_suffix(']').and_then(|key| key.split_once('[')) else {
+                continue;
+            };
+            let Some((indices, items)) = arrays.get_mut(name) else { continue };
+            let position = if index.is_empty() {
+                indices.last_key_value().map_or(Some(0_u32), |(largest, _)| largest.checked_add(1))
+            } else {
+                index.parse().ok()
+            };
+            let Some(position) = position else {
+                fields.insert(name.to_owned(), Value::Object(Map::new()));
+                arrays.remove(name);
+                continue;
+            };
+            if let Some(&index) = indices.get(&position) {
+                items[index] = value;
+            } else {
+                indices.insert(position, items.len());
+                items.push(value);
+            }
+        }
+        for (name, (_, items)) in arrays {
+            if !items.is_empty() {
+                fields.insert(name.to_owned(), Value::Array(items));
+            }
+        }
+    }
+    Ok(Ok(fields))
 }
 
 async fn body_bytes(request: &mut Request, limit: usize) -> Result<std::result::Result<Vec<u8>, Response>> {

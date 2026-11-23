@@ -53,6 +53,7 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
             },
             "prompt_limit": prompt_limit(&methods, &base, prompt_values.len())?,
             "prompt_values": prompt_values,
+            "native": settings.contains_key("idToken"),
         }));
         let params = provider_parameters(&methods, &base)?;
         result.push(json!({"$id":id,"parameters":params}));

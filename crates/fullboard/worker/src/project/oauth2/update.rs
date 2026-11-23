@@ -114,10 +114,10 @@ impl Provider {
         let mut fields = vec![self.client_id.as_str(), self.secret.as_str(), "enabled"];
         fields.extend(self.extra_fields().iter().map(|(name, _)| *name));
         if self.prompt.is_some() {
-            fields.push("prompt");
+            fields.push("prompt[]");
         }
-        if self.native() {
-            fields.extend(["nativeEnabled", "nativeClientIds"]);
+        if self.native {
+            fields.extend(["nativeEnabled", "nativeClientIds[]"]);
         }
         if self.id == "oidc" {
             fields.extend(["maxAge", "tokenUrl", "userInfoUrl"]);
@@ -141,8 +141,8 @@ impl Patch {
         let client_id = text(data, &provider.client_id, 256)?;
         let credential = text(data, &provider.secret, if apple { 4096 } else { 512 })?;
         let enabled = boolean(data, "enabled")?;
-        let native_enabled = if provider.native() { boolean(data, "nativeEnabled")? } else { None };
-        let native_ids = if provider.native() { strings(data, "nativeClientIds", 20)? } else { None };
+        let native_enabled = if provider.native { boolean(data, "nativeEnabled")? } else { None };
+        let native_ids = if provider.native { strings(data, "nativeClientIds", 20)? } else { None };
         let mut secret_fields = Map::new();
         for (field, key) in provider.extra_fields() {
             let value = supplied(data, field);

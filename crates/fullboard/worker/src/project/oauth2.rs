@@ -36,6 +36,7 @@ struct Provider {
     prompt: Option<Vec<String>>,
     prompt_limit: usize,
     prompt_values: Vec<String>,
+    native: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,10 +136,6 @@ impl StoredSettings {
 }
 
 impl Provider {
-    fn native(&self) -> bool {
-        matches!(self.id.as_str(), "apple" | "google")
-    }
-
     fn format(&self, mut view: Value, format: Format) -> Value {
         if self.id == "oidc" && format.before((1, 9, 4)) {
             let view = view.as_object_mut().expect("OAuth2 model is an object");
@@ -170,7 +167,7 @@ impl Provider {
         if let Some(default) = &self.prompt {
             result["prompt"] = parameter_list(secret.get("prompt")).unwrap_or_else(|| json!(default));
         }
-        if self.native() {
+        if self.native {
             result["nativeEnabled"] =
                 json!(settings.get(&self.key("NativeEnabled")).and_then(Value::as_bool).unwrap_or_default());
             result["nativeClientIds"] =

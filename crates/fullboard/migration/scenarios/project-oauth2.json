@@ -685,6 +685,28 @@
       "expect_json": {
         "/type": "project_not_found"
       }
+    },
+    {
+      "id": "project_oauth2_patch_native_clients_from_indexed_form",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Google/Update.php:104:PATCH",
+      "method": "PATCH",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_write",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "expected_status": 200,
+      "text_body": "nativeClientIds%5B0%5D=synthetic-form-native-b&nativeClientIds%5B1%5D=synthetic-other-form-native-b",
+      "expect_json": {
+        "/enabled": false,
+        "/nativeEnabled": true,
+        "/nativeClientIds": [
+          "synthetic-form-native-b",
+          "synthetic-other-form-native-b"
+        ],
+        "/clientSecret": ""
+      }
     }
   ]
 }
