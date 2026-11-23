@@ -279,6 +279,16 @@ pub(super) async fn respond(
     if stored.sha256.as_deref() != Some(&hash) {
         return retry();
     }
+    if stored.received == stored.parts && stored.status == "waiting" {
+        let build = crate::compute_builds::BuildWake {
+            project_id: grant.project.to_owned(),
+            deployment_id: deployment,
+            deployment_sequence: stored.source_sequence,
+        };
+        if let Err(error) = crate::events::send_builds(env, vec![build]).await {
+            worker::console_error!("Failed to enqueue deployment build; the scheduler will recover it: {error}");
+        }
+    }
     accepted(&stored.document)
 }
 

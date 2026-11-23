@@ -4,7 +4,7 @@ mod node;
 pub(crate) mod objects;
 mod output;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use worker::{
@@ -17,6 +17,13 @@ use crate::{account::iso, identifiers};
 use artifacts::Artifact;
 
 const LEASE_MS: i64 = 120_000;
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct BuildWake {
+    pub project_id: String,
+    pub deployment_id: String,
+    pub deployment_sequence: String,
+}
 
 #[derive(Deserialize)]
 struct Job {
@@ -62,35 +69,54 @@ const CLAIMED: &str = "EXISTS (
 )";
 
 pub(crate) async fn scheduled(env: &Env) -> Result<()> {
-    let db = env.d1("PLATFORM")?;
-    let lease = identifiers::unique()?;
-    let now = Date::now().as_millis() as i64;
-    let jobs = db
+    let due = env
+        .d1("PLATFORM")?
         .prepare(
-            "UPDATE platform_compute_build_intents SET lease=?1,lease_until_ms=?2,attempts=attempts+1
-         WHERE rowid=(
-           SELECT b.rowid FROM platform_compute_build_intents b
-           JOIN platform_compute_deployments d ON (d.project_id,d.id)=(b.project_id,b.deployment_id)
-           WHERE b.lease_until_ms<=?3 AND d.status IN ('waiting','building')
-           ORDER BY b.lease_until_ms,b.created_at_ms,b.project_id,b.deployment_id LIMIT 1
-         ) RETURNING project_id,deployment_id,attempts",
+            "SELECT b.project_id,b.deployment_id,d.source_sequence AS deployment_sequence
+         FROM platform_compute_build_intents b
+         JOIN platform_compute_deployments d ON (d.project_id,d.id)=(b.project_id,b.deployment_id)
+         WHERE b.lease_until_ms<=unixepoch('subsec')*1000 AND d.status IN ('waiting','building')
+         ORDER BY b.lease_until_ms,b.created_at_ms,b.project_id,b.deployment_id LIMIT 100",
         )
-        .bind_refs([&D1Type::Text(&lease), &D1Type::Real((now + LEASE_MS) as f64), &D1Type::Real(now as f64)])?
         .all()
         .await?
-        .results::<Job>()?;
-    for job in jobs {
-        let bindings = [job.project_id.as_str(), &job.deployment_id, &lease].map(D1Type::Text);
-        let start = db
-            .prepare(format!(
-                "UPDATE platform_compute_deployments
+        .results::<BuildWake>()?;
+    crate::events::send_builds(env, due).await
+}
+
+pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Result<()> {
+    let lease = identifiers::unique()?;
+    let now = Date::now().as_millis() as i64;
+    let job = db
+        .prepare(
+            "UPDATE platform_compute_build_intents SET lease=?1,lease_until_ms=?2,attempts=attempts+1
+         WHERE (project_id,deployment_id)=(?4,?5) AND lease_until_ms<=?3 AND EXISTS (
+           SELECT 1 FROM platform_compute_deployments WHERE (project_id,id,source_sequence)=(?4,?5,?6)
+               AND status IN ('waiting','building')
+         ) RETURNING project_id,deployment_id,attempts",
+        )
+        .bind_refs([
+            &D1Type::Text(&lease),
+            &D1Type::Real((now + LEASE_MS) as f64),
+            &D1Type::Real(now as f64),
+            &D1Type::Text(&wake.project_id),
+            &D1Type::Text(&wake.deployment_id),
+            &D1Type::Text(&wake.deployment_sequence),
+        ])?
+        .first::<Job>(None)
+        .await?;
+    let Some(job) = job else { return Ok(()) };
+    let bindings = [job.project_id.as_str(), &job.deployment_id, &lease].map(D1Type::Text);
+    let start = db
+        .prepare(format!(
+            "UPDATE platform_compute_deployments
              SET status='building',build_started_at_ms=coalesce(build_started_at_ms,?4)
              WHERE (project_id,id)=(?1,?2) AND {CLAIMED} AND status IN ('waiting','building')"
-            ))
-            .bind_refs(bindings.iter().chain([&D1Type::Real(now as f64)]))?;
-        let load = db
-            .prepare(format!(
-                "SELECT d.resource_kind,d.resource_id,d.resource_sequence,d.source_sequence,d.document,
+        ))
+        .bind_refs(bindings.iter().chain([&D1Type::Real(now as f64)]))?;
+    let load = db
+        .prepare(format!(
+            "SELECT d.resource_kind,d.resource_id,d.resource_sequence,d.source_sequence,d.document,
                     d.build_started_at_ms AS started_at_ms,u.options,u.source_size,u.parts,
                     coalesce(json_extract(r.document,'$.runtime'),'') AS runtime
              FROM platform_compute_deployments d
@@ -98,18 +124,16 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
              JOIN platform_compute_resources r ON (r.project_id,r.kind,r.id,r.source_sequence)
               =(d.project_id,d.resource_kind,d.resource_id,d.resource_sequence)
              WHERE (d.project_id,d.id)=(?1,?2) AND {CLAIMED} AND d.status='building' AND u.received=u.parts"
-            ))
-            .bind_refs(bindings.iter())?;
-        let result = db.batch(vec![start, load]).await?;
-        let Some(deployment) = result[1].results::<Deployment>()?.into_iter().next() else { continue };
-        let outcome = if job.attempts > 5 {
-            Err("Build could not be recovered after repeated storage interruptions.".to_owned())
-        } else {
-            artifacts::prepare(env, &db, &job, &deployment, &lease).await?
-        };
-        finish(&db, &job, &deployment, &lease, outcome).await?;
-    }
-    Ok(())
+        ))
+        .bind_refs(bindings.iter())?;
+    let result = db.batch(vec![start, load]).await?;
+    let Some(deployment) = result[1].results::<Deployment>()?.into_iter().next() else { return Ok(()) };
+    let outcome = if job.attempts > 5 {
+        Err("Build could not be recovered after repeated storage interruptions.".to_owned())
+    } else {
+        artifacts::prepare(env, db, &job, &deployment, &lease).await?
+    };
+    finish(db, &job, &deployment, &lease, outcome).await
 }
 
 async fn source(

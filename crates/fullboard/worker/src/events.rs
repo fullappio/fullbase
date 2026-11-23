@@ -3,6 +3,7 @@ use worker::{
     Context, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext, ScheduledEvent, d1::D1Type, event,
 };
 
+use crate::compute_builds::BuildWake;
 use crate::project::function_executions::{
     event_dispatch,
     recurring::{self, ScheduleWake},
@@ -17,6 +18,8 @@ pub struct Delivery {
     function_project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     function_schedule: Option<ScheduleWake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build: Option<BuildWake>,
 }
 
 #[event(scheduled)]
@@ -110,7 +113,9 @@ pub async fn announce_schema(env: &Env, id: String) {
 }
 
 async fn send_schema(env: &Env, id: String) -> Result<()> {
-    env.queue("EVENTS")?.send(Delivery { id, schema: true, function_project: None, function_schedule: None }).await
+    env.queue("EVENTS")?
+        .send(Delivery { id, schema: true, function_project: None, function_schedule: None, build: None })
+        .await
 }
 
 pub(crate) async fn send_function_execution(env: &Env, project: &str, id: &str) -> Result<()> {
@@ -120,6 +125,7 @@ pub(crate) async fn send_function_execution(env: &Env, project: &str, id: &str) 
             schema: false,
             function_project: Some(project.to_owned()),
             function_schedule: None,
+            build: None,
         })
         .await
 }
@@ -136,13 +142,34 @@ pub(crate) async fn send_function_executions<'a>(
             schema: false,
             function_project: Some(project.to_owned()),
             function_schedule: None,
+            build: None,
         })
         .collect();
     publish_deliveries(env, deliveries).await
 }
 
+pub(crate) async fn send_builds(env: &Env, builds: Vec<BuildWake>) -> Result<()> {
+    let pending = builds
+        .into_iter()
+        .map(|build| Delivery {
+            id: String::new(),
+            schema: false,
+            function_project: None,
+            function_schedule: None,
+            build: Some(build),
+        })
+        .collect();
+    publish_deliveries(env, pending).await
+}
+
 pub(crate) async fn defer_function_schedule(env: &Env, schedule: ScheduleWake, delay: u32) -> Result<()> {
-    let wake = Delivery { id: String::new(), schema: false, function_project: None, function_schedule: Some(schedule) };
+    let wake = Delivery {
+        id: String::new(),
+        schema: false,
+        function_project: None,
+        function_schedule: Some(schedule),
+        build: None,
+    };
     env.queue("EVENTS")?.send(MessageBuilder::new(wake).delay_seconds(delay).build()).await
 }
 
@@ -186,6 +213,16 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             worker::console_error!("Invalid platform event delivery");
             continue;
         };
+        if let Some(build) = &message.body().build {
+            match crate::compute_builds::consume(&env, &db, build).await {
+                Ok(()) => message.ack(),
+                Err(error) => {
+                    worker::console_error!("Failed to process a deployment build: {error}");
+                    message.retry();
+                }
+            }
+            continue;
+        }
         if let Some(key) = &message.body().function_schedule {
             match recurring::wake(&env, &db, key).await {
                 Ok(()) => message.ack(),
