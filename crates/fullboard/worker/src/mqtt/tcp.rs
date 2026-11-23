@@ -1,3 +1,5 @@
+mod websocket;
+
 use std::{pin::pin, time::Duration};
 
 use futures_util::future::{Either, select};
@@ -9,28 +11,47 @@ use crate::identifiers;
 use super::{CHECK_INTERVAL, Socket, auth, handle_packet, maintain, maximum_packet, packet, subscriptions};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const WEBSOCKET_PORT: u16 = 8084;
+
+trait Transport {
+    async fn receive(&mut self, buffer: &mut Vec<u8>) -> Result<bool>;
+    async fn send(&mut self, bytes: &[u8]) -> Result<()>;
+    async fn finish(&mut self);
+}
 
 pub(crate) async fn accept(mut wire: worker::Socket, env: &Env) -> Result<()> {
+    let address = wire.opened().await?.local_address;
+    let port = address.as_deref().and_then(|address| address.rsplit_once(':')).and_then(|(_, port)| port.parse().ok());
+    if port == Some(WEBSOCKET_PORT) {
+        if let Some(mut upgraded) = websocket::upgrade(&mut wire, maximum_packet(env)).await {
+            return run(&mut upgraded, env).await;
+        }
+        let _ = wire.close().await;
+        return Ok(());
+    }
+    run(&mut wire, env).await
+}
+
+async fn run(wire: &mut impl Transport, env: &Env) -> Result<()> {
     let db = env.d1("PLATFORM")?;
     let id = identifiers::mutation_token()?;
-    let result = serve(&mut wire, env, &db, &id).await;
+    let result = serve(wire, env, &db, &id).await;
     if let Ok(Some(reason)) = result
         && reason != 0
     {
-        let _ = write(&mut wire, &packet::close_packet(reason)).await;
+        let _ = write(wire, &packet::close_packet(reason)).await;
     }
-    let _ = wire.close().await;
+    wire.finish().await;
     let released = auth::release(&db, &id).await;
     result?;
     released
 }
 
-async fn serve(wire: &mut worker::Socket, env: &Env, db: &D1Database, id: &str) -> Result<Option<u8>> {
+async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) -> Result<Option<u8>> {
     let mut socket = Socket { last_active: Date::now().as_millis(), ..Socket::default() };
     let maximum = maximum_packet(env);
     let interval = CHECK_INTERVAL.as_millis() as u64;
     let mut next_check = socket.last_active + interval;
-    let mut chunk = [0; 4096];
     let mut buffer = Vec::new();
 
     loop {
@@ -46,16 +67,14 @@ async fn serve(wire: &mut worker::Socket, env: &Env, db: &D1Database, id: &str) 
             next_check = now + interval;
         }
 
-        // The SDK keeps any pending JS stream read inside the socket when the timer wins.
         let delay = Delay::from(Duration::from_millis(next_check.saturating_sub(Date::now().as_millis())));
-        let read = match select(pin!(wire.read(&mut chunk)), pin!(delay)).await {
+        let received = match select(pin!(wire.receive(&mut buffer)), pin!(delay)).await {
             Either::Left((read, _)) => read?,
             Either::Right(_) => continue,
         };
-        if read == 0 {
+        if !received {
             return Ok(None);
         }
-        buffer.extend_from_slice(&chunk[..read]);
         let mut send = async |bytes: &[u8]| write(wire, bytes).await;
         let mut consumed = 0;
         while consumed < buffer.len() {
@@ -79,9 +98,27 @@ async fn serve(wire: &mut worker::Socket, env: &Env, db: &D1Database, id: &str) 
     }
 }
 
-async fn write(wire: &mut worker::Socket, bytes: &[u8]) -> Result<()> {
-    match select(pin!(wire.write_all(bytes)), pin!(Delay::from(WRITE_TIMEOUT))).await {
-        Either::Left((written, _)) => Ok(written?),
+async fn write(wire: &mut impl Transport, bytes: &[u8]) -> Result<()> {
+    match select(pin!(wire.send(bytes)), pin!(Delay::from(WRITE_TIMEOUT))).await {
+        Either::Left((written, _)) => written,
         Either::Right(_) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
+    }
+}
+
+impl Transport for worker::Socket {
+    async fn receive(&mut self, buffer: &mut Vec<u8>) -> Result<bool> {
+        // The SDK retains a pending stream read when an alarm wins the select.
+        let mut chunk = [0; 4096];
+        let read = self.read(&mut chunk).await?;
+        buffer.extend_from_slice(&chunk[..read]);
+        Ok(read != 0)
+    }
+
+    async fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        Ok(self.write_all(bytes).await?)
+    }
+
+    async fn finish(&mut self) {
+        let _ = self.close().await;
     }
 }

@@ -16,7 +16,7 @@ bcrypt = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 crc32fast = "1.5"
 flate2 = "=1.1.11"
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 getrandom = { workspace = true, features = ["wasm_js"] }
 hmac = "0.13"
 icu_properties.workspace = true
@@ -31,12 +31,17 @@ sha2_11 = { package = "sha2", version = "0.11" }
 sha3.workspace = true
 tar = { version = "=0.4.46", default-features = false }
 tokio = { version = "1", default-features = false, features = ["io-util"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 utopia-auth.workspace = true
 utopia-domains.workspace = true
 utopia-emails.workspace = true
 utopia-image = { workspace = true, features = ["ravif"] }
 web-sys = { version = "0.3", features = ["BlobPropertyBag", "Crypto", "CryptoKey", "SubtleCrypto"] }
 worker = { version = "=0.8.7", features = ["d1", "queue"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Tungstenite uses rand with getrandom 0.4. Select the Workers Web Crypto backend.
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }
