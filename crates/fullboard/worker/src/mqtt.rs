@@ -192,12 +192,13 @@ impl DurableObject for MqttBroker {
                 self.disconnect(&ws, &id, reason).await?;
                 continue;
             }
+            let save = !socket.filters.is_empty() || socket.last_lease != last_lease;
             let mut send = async |frame: &[u8]| ws.send_with_bytes(frame);
             if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket).await? {
                 self.disconnect(&ws, &id, reason).await?;
                 continue;
             }
-            if !socket.filters.is_empty() || socket.last_lease != last_lease {
+            if save {
                 store.put(&id, socket).await?;
             }
         }
