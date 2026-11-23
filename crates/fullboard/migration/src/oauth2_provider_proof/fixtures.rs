@@ -95,6 +95,32 @@ pub(super) const CASES: &[Case] = &[
         wire: Wire::Basic,
         pkce: false,
     },
+    Case { name: "auth0", token: "/auth0.issuer.example.test/oauth/token", wire: Wire::Form, pkce: false },
+    Case {
+        name: "authentik",
+        token: "/authentik.issuer.example.test/application/o/token/",
+        wire: Wire::Form,
+        pkce: false,
+    },
+    Case {
+        name: "fusionauth",
+        token: "/fusionauth.issuer.example.test/sso/oauth2/token",
+        wire: Wire::Form,
+        pkce: false,
+    },
+    Case {
+        name: "keycloak",
+        token: "/keycloak.issuer.example.test/realms/my%20realm/protocol/openid-connect/token",
+        wire: Wire::Form,
+        pkce: false,
+    },
+    Case { name: "okta", token: "/okta.issuer.example.test/oauth2/fixture/v1/token", wire: Wire::Form, pkce: false },
+    Case {
+        name: "gitlab_custom",
+        token: "/gitlab.issuer.example.test/code/oauth/token",
+        wire: Wire::QueryPost,
+        pkce: false,
+    },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -192,7 +218,8 @@ impl Case {
     pub(super) fn renews(&self) -> bool {
         matches!(
             self.name,
-            "bitly"
+            "auth0"
+                | "bitly"
                 | "instagram"
                 | "line"
                 | "podio"
@@ -203,6 +230,14 @@ impl Case {
                 | "workos"
                 | "zoho"
         )
+    }
+
+    pub(super) fn project(&self) -> &'static str {
+        if self.name == "gitlab_custom" { "parity-oauth-custom" } else { PROJECT }
+    }
+
+    pub(super) fn provider(&self) -> &'static str {
+        if self.name == "gitlab_custom" { "gitlab" } else { self.name }
     }
 
     fn client(&self) -> String {
@@ -263,14 +298,20 @@ impl Case {
         matches!(
             self.name,
             "appwrite"
+                | "auth0"
+                | "authentik"
                 | "atlassian"
                 | "autodesk"
                 | "bitbucket"
                 | "bitly"
                 | "dailymotion"
                 | "dropbox"
+                | "fusionauth"
+                | "gitlab_custom"
                 | "huggingface"
                 | "kakao"
+                | "keycloak"
+                | "okta"
                 | "patreon"
                 | "paypal"
                 | "paypalSandbox"
@@ -291,7 +332,7 @@ impl Case {
 
     pub(super) fn steps(&self, base: &str, state: &str, challenge: Option<String>) -> Vec<Step> {
         let client = self.client();
-        let callback = format!("{base}{PREFIX}/callback/{}/{PROJECT}", self.name);
+        let callback = format!("{base}{PREFIX}/callback/{}/{}", self.provider(), self.project());
         let mut params: BTreeMap<String, String> = BTreeMap::from([("code".into(), CODE.into())]);
         if !matches!(
             self.name,
@@ -322,6 +363,7 @@ impl Case {
         }
         let scope = match self.name {
             "appwrite" => Some("openid profile email"),
+            "auth0" | "authentik" | "fusionauth" | "keycloak" | "okta" => Some("openid profile email offline_access"),
             "dailymotion" => Some("userinfo email"),
             "disqus" => Some("read email"),
             "zoho" => Some("email profile"),
@@ -607,7 +649,7 @@ impl Case {
             exchange.headers.push(("authorization", self.basic_authorization()));
             return vec![exchange];
         }
-        if matches!(self.name, "instagram" | "workos" | "zoho") {
+        if matches!(self.name, "auth0" | "instagram" | "workos" | "zoho") {
             return special::renewal_steps(self, exchange);
         }
         if matches!(self.name, "bitly" | "podio") {

@@ -808,6 +808,116 @@
           "pattern": "^https://apitest\\.vipps\\.no/access-management-1\\.0/access/oauth2/auth\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_auth0",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/auth0?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-auth0-client",
+        "scope": "openid profile email offline_access",
+        "prompt": "login"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://auth0\\.issuer\\.example\\.test/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_authentik",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/authentik?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-authentik-client",
+        "scope": "openid profile email offline_access"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://authentik\\.issuer\\.example\\.test/application/o/authorize/\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_fusionauth",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/fusionauth?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-fusionauth-client",
+        "scope": "openid profile email offline_access"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://fusionauth\\.issuer\\.example\\.test/sso/oauth2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_keycloak",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/keycloak?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-keycloak-client",
+        "scope": "openid profile email offline_access"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://keycloak\\.issuer\\.example\\.test/realms/my%20realm/protocol/openid-connect/auth\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_okta",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/okta?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-okta-client",
+        "scope": "openid profile email offline_access",
+        "prompt": "login consent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://okta\\.issuer\\.example\\.test/oauth2/fixture/v1/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_gitlab_custom",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/gitlab?project=parity-oauth-custom",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-gitlab_custom-client",
+        "scope": "read_user openid email"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://gitlab\\.issuer\\.example\\.test/code/oauth/authorize\\?"
+        }
+      ]
     }
   ]
 }

@@ -36,6 +36,10 @@ const PREFIX: &str = "/v1/account/sessions/oauth2";
 pub(super) fn append_test_ids(tests: &mut BTreeMap<String, Vec<String>>) {
     let contract = "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET";
     tests
+        .entry("http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET".into())
+        .or_default()
+        .push("oauth2_wire_reject_private_endpoint".into());
+    tests
         .entry(contract.to_owned())
         .or_default()
         .extend(fixtures::CASES.iter().map(|case| format!("oauth2_wire_{}", case.name)));
@@ -108,15 +112,32 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
             .timeout_global(Some(Duration::from_secs(20)))
             .build();
         let agent = Agent::new_with_config(config);
-        let result = fixtures::CASES.iter().try_for_each(|case| {
-            let request_count = case.run(&agent, &candidate, &expected)?;
+        let result = (|| -> Result<()> {
+            let denied = request(
+                &agent,
+                &candidate,
+                "/v1/account/sessions/oauth2/auth0?project=parity-oauth-private",
+                &[],
+                400,
+            )?;
+            if denied.headers().contains_key("location") {
+                return Err("unsafe OAuth2 authorization endpoint was accepted".into());
+            }
             write_record(
                 &mut output,
-                &json!({"id":format!("oauth2_wire_{}",case.name),"state":"passed",
-                "target":"candidate_local_provider_fixture","upstream_requests":request_count}),
+                &json!({"id":"oauth2_wire_reject_private_endpoint","state":"passed",
+               "target":"candidate_local_provider_fixture","upstream_requests":0}),
             )?;
-            Ok::<(), Box<dyn std::error::Error>>(())
-        });
+            fixtures::CASES.iter().try_for_each(|case| {
+                let request_count = case.run(&agent, &candidate, &expected)?;
+                write_record(
+                    &mut output,
+                    &json!({"id":format!("oauth2_wire_{}",case.name),"state":"passed",
+                "target":"candidate_local_provider_fixture","upstream_requests":request_count}),
+                )?;
+                Ok::<(), Box<dyn std::error::Error>>(())
+            })
+        })();
         stop.store(true, Ordering::Relaxed);
         match serve.join().map_err(|_| "OAuth2 fixture panicked")? {
             Ok(()) => result?,
@@ -136,14 +157,16 @@ impl fixtures::Case {
         session: Option<&str>,
     ) -> Result<(http::Response<Body>, usize)> {
         let session_headers: Vec<_> = session.into_iter().map(|proof| ("x-appwrite-session", proof)).collect();
-        let key = format!("a_oauth2_{PROJECT}");
+        let project = self.project();
+        let provider = self.provider();
+        let key = format!("a_oauth2_{project}");
         let query = form_urlencoded::Serializer::new(String::new())
-            .append_pair("project", PROJECT)
+            .append_pair("project", project)
             .append_pair("success", SUCCESS)
             .append_pair("failure", FAILURE)
             .append_pair("state", "fixture-state")
             .finish();
-        let start = request(agent, base, &format!("{PREFIX}/{}?{query}", self.name), &session_headers, 301)?;
+        let start = request(agent, base, &format!("{PREFIX}/{provider}?{query}"), &session_headers, 301)?;
         let consent = location(start.headers())?;
         if consent.scheme_str() != Some("https") {
             return Err("provider authorization must use its HTTPS endpoint".into());
@@ -199,9 +222,9 @@ impl fixtures::Case {
             callback.append_pair("device_id", VK_DEVICE);
         }
         let query = callback.finish();
-        let relay = request(agent, base, &format!("{PREFIX}/callback/{}/{PROJECT}?{query}", self.name), &[], 301)?;
+        let relay = request(agent, base, &format!("{PREFIX}/callback/{provider}/{project}?{query}"), &[], 301)?;
         let landing = location(relay.headers())?;
-        let expected_path = format!("{PREFIX}/{}/redirect", self.name);
+        let expected_path = format!("{PREFIX}/{provider}/redirect");
         if landing.path() != expected_path
             || format!(
                 "{}://{}",
@@ -268,16 +291,17 @@ impl fixtures::Case {
         let fallback =
             signed_in.headers().get("x-fallback-cookies").ok_or("missing OAuth2 session fallback")?.to_str()?;
         let fallback: Value = serde_json::from_str(fallback)?;
-        let proof = fallback[format!("a_session_{PROJECT}")].as_str().ok_or("missing issued session proof")?;
+        let project = self.project();
+        let proof = fallback[format!("a_session_{project}")].as_str().ok_or("missing issued session proof")?;
         let mut session = request(
             agent,
             base,
             "/v1/account/sessions/current",
-            &[("x-appwrite-project", PROJECT), ("x-appwrite-session", proof)],
+            &[("x-appwrite-project", project), ("x-appwrite-session", proof)],
             200,
         )?;
         let session: Value = serde_json::from_slice(&session.body_mut().read_to_vec()?)?;
-        if session["provider"] != self.name
+        if session["provider"] != self.provider()
             || session["providerUid"] != self.subject()
             || session["providerAccessToken"] != self.access()
             || session["providerRefreshToken"] != self.refresh()
@@ -289,7 +313,7 @@ impl fixtures::Case {
             agent,
             base,
             "/v1/account",
-            &[("x-appwrite-project", PROJECT), ("x-appwrite-session", proof)],
+            &[("x-appwrite-project", project), ("x-appwrite-session", proof)],
             200,
         )?;
         let account: Value = serde_json::from_slice(&account.body_mut().read_to_vec()?)?;
@@ -301,7 +325,7 @@ impl fixtures::Case {
         }
         if self.renews() {
             let path = "/v1/account/sessions/current";
-            let headers = [("x-appwrite-project", PROJECT), ("x-appwrite-session", proof)];
+            let headers = [("x-appwrite-project", project), ("x-appwrite-session", proof)];
             send(agent, base, "PATCH", path, &headers, 200)?;
             let mut readback = request(agent, base, path, &headers, 200)?;
             let readback: Value = serde_json::from_slice(&readback.body_mut().read_to_vec()?)?;

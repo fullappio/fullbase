@@ -112,6 +112,39 @@ pub(super) fn profile_steps(case: &Case, access: &str) -> Option<Vec<Step>> {
             };
             vec![Step::bearer(path, access, json!({"sub":id,"name":name,"email":email,"email_verified":true}))]
         }
+        "auth0" => {
+            vec![oidc_profile(case, "/auth0.issuer.example.test/userinfo", access, "https://example.test/auth0-start")]
+        }
+        "authentik" => vec![oidc_profile(
+            case,
+            "/authentik.issuer.example.test/application/o/userinfo/",
+            access,
+            "https://example.test/authentik-start",
+        )],
+        "fusionauth" => vec![oidc_profile(
+            case,
+            "/fusionauth.issuer.example.test/sso/oauth2/userinfo",
+            access,
+            "https://example.test/fusionauth-start",
+        )],
+        "keycloak" => vec![oidc_profile(
+            case,
+            "/keycloak.issuer.example.test/realms/my%20realm/protocol/openid-connect/userinfo",
+            access,
+            "https://example.test/keycloak-start",
+        )],
+        "okta" => vec![oidc_profile(
+            case,
+            "/okta.issuer.example.test/oauth2/fixture/v1/userinfo",
+            access,
+            "https://example.test/okta-start",
+        )],
+        "gitlab_custom" => vec![oidc_profile(
+            case,
+            "/gitlab.issuer.example.test/code/oauth/userinfo",
+            access,
+            "https://example.test/gitlab_custom-start",
+        )],
         "workos" | "zoho" => Vec::new(),
         "yammer" => vec![Step::bearer(
             "/www.yammer.com/api/v1/users/current.json",
@@ -135,6 +168,18 @@ pub(super) fn renewal_steps(case: &Case, mut exchange: Step) -> Vec<Step> {
                 .extend([("grant_type".into(), "ig_refresh_token".into()), ("access_token".into(), case.refresh())]);
             vec![renewal, instagram_profile(ROTATED_ACCESS, "https://example.test/instagram-renewed")]
         }
+        "auth0" => {
+            exchange.form.extend([("client_id".into(), case.client()), ("client_secret".into(), SECRET.into())]);
+            vec![
+                exchange,
+                oidc_profile(
+                    case,
+                    "/auth0.issuer.example.test/userinfo",
+                    ROTATED_ACCESS,
+                    "https://example.test/auth0-renewed",
+                ),
+            ]
+        }
         "workos" | "zoho" => {
             exchange.form.extend([("client_id".into(), case.client()), ("client_secret".into(), SECRET.into())]);
             if case.name == "workos" {
@@ -146,6 +191,16 @@ pub(super) fn renewal_steps(case: &Case, mut exchange: Step) -> Vec<Step> {
         }
         _ => unreachable!("special OAuth2 renewal must have a fixture"),
     }
+}
+
+fn oidc_profile(case: &Case, path: &'static str, access: &str, photo: &str) -> Step {
+    Step::bearer(
+        path,
+        access,
+        json!({
+            "sub":case.subject(),"name":case.display_name(),"email":case.email(),"email_verified":true,"picture":photo,
+        }),
+    )
 }
 
 fn instagram_profile(access: &str, photo: &str) -> Step {
