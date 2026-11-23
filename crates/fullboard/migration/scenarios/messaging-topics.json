@@ -3,7 +3,7 @@
   "scenarios": [
     {
       "id": "messaging_imported_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/seed",
       "expected_status": 200,
@@ -20,7 +20,7 @@
     },
     {
       "id": "messaging_imported_subscriber",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/seed/subscribers/seed-sub",
       "expected_status": 200,
@@ -36,7 +36,7 @@
     },
     {
       "id": "messaging_same_id_other_project",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/seed",
       "expected_status": 200,
@@ -51,7 +51,7 @@
     },
     {
       "id": "messaging_create_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:37:POST",
       "method": "POST",
       "path": "/v1/messaging/topics",
       "expected_status": 201,
@@ -81,7 +81,7 @@
     },
     {
       "id": "messaging_duplicate_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:37:POST",
       "method": "POST",
       "path": "/v1/messaging/topics",
       "expected_status": 409,
@@ -99,7 +99,7 @@
     },
     {
       "id": "messaging_key_scope",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:33:PATCH",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:34:PATCH",
       "method": "PATCH",
       "path": "/v1/messaging/topics/live",
       "expected_status": 401,
@@ -116,7 +116,7 @@
     },
     {
       "id": "messaging_reset_topic_fields",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:33:PATCH",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Update.php:34:PATCH",
       "method": "PATCH",
       "path": "/v1/messaging/topics/live",
       "expected_status": 200,
@@ -141,7 +141,7 @@
     },
     {
       "id": "messaging_get_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live",
       "expected_status": 200,
@@ -163,7 +163,7 @@
     },
     {
       "id": "messaging_search_topics_no_total",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:35:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:36:GET",
       "method": "GET",
       "path": "/v1/messaging/topics?search=North&total=false",
       "expected_status": 200,
@@ -182,7 +182,7 @@
     },
     {
       "id": "messaging_count_filtered_topics",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:35:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/XList.php:36:GET",
       "method": "GET",
       "path": "/v1/messaging/topics?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22pushTotal%22%2C%22values%22%3A%5B1%5D%7D",
       "expected_status": 200,
@@ -197,7 +197,7 @@
     },
     {
       "id": "messaging_topic_cross_tenant",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live",
       "expected_status": 404,
@@ -211,7 +211,7 @@
     },
     {
       "id": "messaging_subscribe_role_denied",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/restricted/subscribers",
       "expected_status": 401,
@@ -229,7 +229,7 @@
     },
     {
       "id": "messaging_subscribe_foreign_target_denied",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 404,
@@ -247,7 +247,7 @@
     },
     {
       "id": "messaging_subscribe_owned_target",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 201,
@@ -271,7 +271,7 @@
     },
     {
       "id": "messaging_subscribe_duplicate_target",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 409,
@@ -289,7 +289,7 @@
     },
     {
       "id": "messaging_subscribe_sms_target",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 201,
@@ -311,7 +311,7 @@
     },
     {
       "id": "messaging_subscribe_concurrent",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:37:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Create.php:38:POST",
       "method": "POST",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 201,
@@ -334,7 +334,7 @@
     },
     {
       "id": "messaging_all_channel_counts",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live",
       "expected_status": 200,
@@ -354,7 +354,7 @@
     },
     {
       "id": "messaging_get_subscriber",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live/subscribers/email-sub",
       "expected_status": 200,
@@ -373,7 +373,7 @@
     },
     {
       "id": "messaging_get_subscriber_other_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:29:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Get.php:30:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/seed/subscribers/email-sub",
       "expected_status": 404,
@@ -387,7 +387,7 @@
     },
     {
       "id": "messaging_filter_subscribers",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:39:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live/subscribers?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22providerType%22%2C%22values%22%3A%5B%22sms%22%5D%7D",
       "expected_status": 200,
@@ -406,7 +406,7 @@
     },
     {
       "id": "messaging_foreign_member_cannot_unsubscribe",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:34:DELETE",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:35:DELETE",
       "method": "DELETE",
       "path": "/v1/messaging/topics/live/subscribers/email-sub",
       "expected_status": 404,
@@ -420,7 +420,7 @@
     },
     {
       "id": "messaging_delete_own_subscription",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:34:DELETE",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/Delete.php:35:DELETE",
       "method": "DELETE",
       "path": "/v1/messaging/topics/live/subscribers/email-sub",
       "expected_status": 204,
@@ -431,7 +431,7 @@
     },
     {
       "id": "messaging_count_after_unsubscribe",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:27:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Get.php:28:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live",
       "expected_status": 200,
@@ -451,7 +451,7 @@
     },
     {
       "id": "messaging_delete_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Delete.php:31:DELETE",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Delete.php:32:DELETE",
       "method": "DELETE",
       "path": "/v1/messaging/topics/live",
       "expected_status": 204,
@@ -462,7 +462,7 @@
     },
     {
       "id": "messaging_removed_topic_subscribers",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:39:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 404,
@@ -476,7 +476,7 @@
     },
     {
       "id": "messaging_recreate_topic",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:36:POST",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Create.php:37:POST",
       "method": "POST",
       "path": "/v1/messaging/topics",
       "expected_status": 201,
@@ -500,7 +500,7 @@
     },
     {
       "id": "messaging_no_inherited_subscribers",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:38:GET",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Topics/Subscribers/XList.php:39:GET",
       "method": "GET",
       "path": "/v1/messaging/topics/live/subscribers",
       "expected_status": 200,
