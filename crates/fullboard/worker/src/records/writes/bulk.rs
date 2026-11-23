@@ -5,7 +5,9 @@ use worker::{Date, Env, Error, Response, Result, d1::D1Type, js_sys::Date as JsD
 use super::{
     ColumnResponse, Target, UNIQUE_INDEXES, create_target, record_event_namespace, same_schema, same_unique_values,
 };
-use crate::{access::Denial, collections::collection_missing, databases::valid_id, http, identifiers, origin};
+use crate::{
+    access::Denial, collections::collection_missing, databases::valid_id, http, identifiers, origin, permissions,
+};
 
 #[derive(Deserialize)]
 struct Decision {
@@ -19,8 +21,7 @@ impl Target<'_> {
         let item = self.item();
         let [project, database, collection, _, _] = self.args;
         let max_items = origin::variable(env, "_APP_LIMIT_DATABASE_BATCH")
-            .and_then(|value| value.parse::<usize>().ok())
-            .map_or(100, |limit| limit.max(1));
+            .map_or(100, |value| value.parse::<isize>().unwrap_or_default().max(1) as usize);
         if items.len() > max_items {
             return http::error(
                 400,
@@ -83,16 +84,17 @@ impl Target<'_> {
         let mut statements = Vec::with_capacity(items.len() + 5);
 
         for (position, value) in items.iter().enumerate() {
-            let mut document = match value {
-                Value::Object(fields) => fields.clone(),
-                Value::Array(empty) if empty.is_empty() => Map::new(),
-                _ => {
-                    return http::error(
-                        400,
-                        "general_argument_invalid",
-                        &format!("Invalid `{group}` param: Expected JSON objects"),
-                    );
-                }
+            let Some(mut document) = (match value {
+                Value::Object(fields) => Some(fields.clone()),
+                Value::Array(empty) if empty.is_empty() => Some(Map::new()),
+                Value::String(encoded) => serde_json::from_str(encoded).ok(),
+                _ => None,
+            }) else {
+                return http::error(
+                    400,
+                    "general_argument_invalid",
+                    &format!("Invalid `{group}` param: Expected JSON objects"),
+                );
             };
             let provided_id = document.remove("$id");
             let id = match provided_id.as_ref() {
@@ -103,14 +105,14 @@ impl Target<'_> {
                     return http::error(
                         400,
                         "general_bad_request",
-                        "ID must be at most 36 characters and contain only a-z, A-Z, 0-9, underscores, hyphens, and periods. It must start with an alphanumeric character.",
+                        "Parameter must contain at most 36 chars. Valid chars are a-z, A-Z, 0-9, period, hyphen, and underscore. Can't start with a special char",
                     );
                 }
             };
             let provided = document.remove("$permissions");
-            let permissions = match self.grants(provided.as_ref().filter(|value| !value.is_null()), false, true) {
-                Ok(permissions) => permissions.unwrap_or_default(),
-                Err(_) => return http::error(400, "general_bad_request", "Expected a valid array of permissions"),
+            let permissions = match batch_permissions(provided) {
+                Ok(permissions) => permissions,
+                Err(message) => return http::error(400, "general_bad_request", message),
             };
             if let Err(problem) = self.prepare_create(&mut document, &id, permissions, &now, &schema) {
                 return problem.response(item);
@@ -236,4 +238,25 @@ impl Target<'_> {
         }
         Ok(http::json_response(&json!({"total": documents.len(), group: documents}))?.with_status(201))
     }
+}
+
+fn batch_permissions(provided: Option<Value>) -> std::result::Result<Vec<String>, &'static str> {
+    let grants = match provided {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(grants)) => grants,
+        _ => return Err("Permissions must be an array of strings."),
+    };
+    let mut result = Vec::new();
+    for grant in grants {
+        let grant = grant.as_str().ok_or("Every permission must be of type string.")?;
+        let (action, role) = permissions::parse(grant, true).ok_or("Expected a valid permission")?;
+        let actions: &[&str] = if action == "write" { &["update", "delete"] } else { &[action] };
+        for action in actions {
+            let permission = permissions::format(action, role);
+            if !result.contains(&permission) {
+                result.push(permission);
+            }
+        }
+    }
+    Ok(result)
 }

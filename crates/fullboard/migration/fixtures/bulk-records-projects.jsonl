@@ -1,0 +1,2 @@
+{"$id":"parity-bulk-red","$sequence":4601,"name":"parity-bulk-red","keys":[{"secret":"standard_synthetic_parity-bulk-red","scopes":["documents.read","documents.write","rows.read","rows.write","documentsdb.documents.read","documentsdb.documents.write","vectorsdb.documents.read","vectorsdb.documents.write"]}]}
+{"$id":"parity-bulk-blue","$sequence":4602,"name":"parity-bulk-blue","keys":[{"secret":"standard_synthetic_parity-bulk-blue","scopes":["documentsdb.documents.read","documentsdb.documents.write"]}]}

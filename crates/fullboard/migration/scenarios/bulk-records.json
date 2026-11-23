@@ -1,0 +1,548 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "bulk_records_legacy_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-legacy-a",
+            "$permissions": [
+              "read(\"any\")",
+              "write(\"any\")"
+            ],
+            "tag": "alpha"
+          },
+          {
+            "$id": "bulk-legacy-b",
+            "tag": "beta"
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "bulk-legacy-a",
+        "/documents/0/$collectionId": "bulk-items",
+        "/documents/0/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")",
+          "delete(\"any\")"
+        ],
+        "/documents/1/$id": "bulk-legacy-b"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_legacy_persisted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "bulk-legacy-a",
+        "/$collectionId": "bulk-items"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_table_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "bulk-table-a",
+            "$permissions": [
+              "read(\"any\")",
+              "write(\"any\")"
+            ],
+            "tag": "alpha"
+          },
+          {
+            "$id": "bulk-table-b",
+            "tag": "beta"
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/rows/0/$id": "bulk-table-a",
+        "/rows/0/$tableId": "bulk-items",
+        "/rows/0/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")",
+          "delete(\"any\")"
+        ],
+        "/rows/1/$id": "bulk-table-b"
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence",
+        "/rows/1/$createdAt",
+        "/rows/1/$updatedAt",
+        "/rows/1/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_table_persisted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-table-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "bulk-table-a",
+        "/$tableId": "bulk-items"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_document_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-document-a",
+            "$permissions": [
+              "read(\"any\")",
+              "write(\"any\")"
+            ],
+            "details": {
+              "position": 0
+            }
+          },
+          {
+            "$id": "bulk-document-b",
+            "details": {
+              "position": 1
+            }
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "bulk-document-a",
+        "/documents/0/$collectionId": "bulk-items",
+        "/documents/0/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")",
+          "delete(\"any\")"
+        ],
+        "/documents/1/$id": "bulk-document-b"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_document_persisted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-document-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "bulk-document-a",
+        "/$collectionId": "bulk-items"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_vector_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-vector-a",
+            "$permissions": [
+              "read(\"any\")",
+              "write(\"any\")"
+            ],
+            "embeddings": [
+              1,
+              0,
+              0
+            ],
+            "metadata": {
+              "position": 0
+            }
+          },
+          {
+            "embeddings": [
+              0,
+              1,
+              0
+            ],
+            "metadata": {
+              "position": 1
+            }
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "bulk-vector-a",
+        "/documents/0/$collectionId": "bulk-items",
+        "/documents/0/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")",
+          "delete(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/1/$id"
+      ]
+    },
+    {
+      "id": "bulk_records_vector_persisted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-vector-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "bulk-vector-a",
+        "/$collectionId": "bulk-items"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "bulk_records_existing_id_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-doc-skipped"
+          },
+          {
+            "$id": "bulk-document-a"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "document_already_exists",
+        "/message": "Document with the requested ID 'bulk-document-a' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+      }
+    },
+    {
+      "id": "bulk_records_existing_id_rolls_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-doc-skipped",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "bulk_records_repeated_id_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-repeat",
+            "tag": "gamma"
+          },
+          {
+            "$id": "bulk-repeat",
+            "tag": "delta"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "document_already_exists",
+        "/message": "Document with the requested ID 'bulk-repeat' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+      }
+    },
+    {
+      "id": "bulk_records_repeated_id_rolls_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-repeat",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "bulk_records_unique_value_repeated_within_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "bulk-twin-a",
+            "tag": "same"
+          },
+          {
+            "$id": "bulk-twin-b",
+            "tag": "same"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "row_unique_constraint_violation"
+      }
+    },
+    {
+      "id": "bulk_records_unique_value_conflicts_with_stored_row",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "bulk-unique-skipped",
+            "tag": "new"
+          },
+          {
+            "$id": "bulk-conflicting-value",
+            "tag": "alpha"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "row_unique_constraint_violation"
+      }
+    },
+    {
+      "id": "bulk_records_unique_value_rolls_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-unique-skipped",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "bulk_records_vector_wrong_dimension",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-vector-skipped",
+            "embeddings": [
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "$id": "bulk-vector-invalid",
+            "embeddings": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "bulk_records_vector_wrong_dimension_rolls_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-vector-skipped",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "bulk_records_guest_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-guest-skipped"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "bulk_records_single_id_with_batch_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "documentId": "bulk-single-refused",
+        "documents": [
+          {
+            "$id": "bulk-argument-skipped"
+          }
+        ]
+      },
+      "expect_json": {
+        "/type": "general_bad_request"
+      }
+    },
+    {
+      "id": "bulk_records_same_id_in_another_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-document-a",
+            "details": {
+              "tenant": "blue"
+            }
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "bulk-document-a",
+        "/documents/0/details/tenant": "blue"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    }
+  ]
+}
