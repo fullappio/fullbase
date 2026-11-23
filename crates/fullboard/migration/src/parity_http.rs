@@ -46,6 +46,8 @@ struct Scenario {
     #[serde(default)]
     expect_headers: BTreeMap<String, Option<String>>,
     #[serde(default)]
+    expect_location_query: BTreeMap<String, Option<String>>,
+    #[serde(default)]
     expect_header_patterns: Vec<HeaderPattern>,
     #[serde(default)]
     expect_json: BTreeMap<String, Value>,
@@ -187,6 +189,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/oauth2-login.json"),
         include_str!("../scenarios/oauth2-mock.json"),
         include_str!("../scenarios/oauth2-fixed.json"),
+        include_str!("../scenarios/oauth2-provider-start.json"),
         include_str!("../scenarios/project-controls.json"),
         include_str!("../scenarios/project-keys.json"),
         include_str!("../scenarios/catalog-projects.json"),
@@ -579,6 +582,26 @@ fn compare<'a>(
             if !matches {
                 differences.push(format!("response header {name} did not match its expected value"));
                 break;
+            }
+        }
+    }
+    if !scenario.expect_location_query.is_empty() {
+        for headers in [a.headers(), b.headers()] {
+            let uri = headers
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<Uri>().ok());
+            let Some(uri) = uri else {
+                differences.push("response Location URL missing or invalid".to_owned());
+                break;
+            };
+            let query = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).collect::<Vec<_>>();
+            for (name, expected) in &scenario.expect_location_query {
+                let mut observed =
+                    query.iter().filter(|(key, _)| key.as_ref() == name).map(|(_, value)| value.as_ref());
+                if observed.next() != expected.as_deref() || observed.next().is_some() {
+                    differences.push(format!("response Location parameter {name} did not match its expected value"));
+                }
             }
         }
     }

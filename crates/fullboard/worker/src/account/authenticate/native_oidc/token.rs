@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use worker::{
-    AbortSignal, Date, Env, Fetch, Method, Request, RequestInit, RequestRedirect, Response, Result,
+    AbortSignal, Date, Env, Fetch, Method, Request, RequestInit, RequestRedirect, Response, Result, Url,
     d1::{D1Database, D1Type},
 };
 
-use crate::{http, identifiers, oidc_mock, public_keys::PublicKey};
+use crate::{account::oauth2::transport::Transport, http, identifiers, oidc_mock, public_keys::PublicKey};
 
 const SKEW: f64 = 60.0;
 const MAX_AGE: f64 = 86_400.0;
@@ -123,7 +123,8 @@ pub(super) async fn verify(
             .filter(|key| key["kid"] == kid)
             .and_then(|key| serde_json::from_value(key).ok())
     } else {
-        match key_for(db, &profile.jwks_url, kid).await? {
+        let target = Transport::for_request(request, env)?.target(&Url::parse(&profile.jwks_url)?);
+        match key_for(db, target.as_str(), kid).await? {
             Ok(key) => key,
             Err(reason) => return Ok(Err(reason)),
         }

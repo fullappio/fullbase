@@ -1,0 +1,189 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_provider_start_amazon",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/amazon?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-amazon-client",
+        "scope": "profile",
+        "response_type": "code"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.amazon\\.com/ap/oa\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=%257B"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_bitbucket",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/bitbucket?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-bitbucket-client",
+        "scope": "",
+        "response_type": "code",
+        "redirect_uri": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://bitbucket\\.org/site/oauth2/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_box",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/box?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-box-client",
+        "scope": null,
+        "response_type": "code"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://account\\.box\\.com/api/oauth2/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_gitlab",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/gitlab?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-gitlab-client",
+        "scope": "read_user openid email",
+        "response_type": "code"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://gitlab\\.com/oauth/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_reddit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/reddit?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-reddit-client",
+        "scope": "identity",
+        "response_type": "code",
+        "duration": "permanent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.reddit\\.com/api/v1/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_slack",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/slack?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-slack-client",
+        "user_scope": "openid email profile",
+        "response_type": null,
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://slack\\.com/oauth/v2/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_spotify",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/spotify?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-spotify-client",
+        "scope": "user-read-email",
+        "response_type": "code"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://accounts\\.spotify\\.com/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_twitch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/twitch?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "client_id": "fixture-twitch-client",
+        "scope": "user:read:email",
+        "response_type": "code",
+        "force_verify": "1"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://id\\.twitch\\.tv/oauth2/authorize\\?"
+        },
+        {
+          "header": "set-cookie",
+          "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
+        }
+      ]
+    }
+  ]
+}

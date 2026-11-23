@@ -22,6 +22,7 @@ use crate::{
 use super::{
     CALLBACK, SESSION, decode_state, oauth_provider_ids, query_params, redirect, request_origin,
     start::{State, Targets, nonces},
+    transport::Transport,
     validate_fields,
 };
 
@@ -161,6 +162,7 @@ impl<'a> Return<'a> {
             return http::error(401, "user_oauth2_state_invalid", INVALID_STATE);
         }
         if has_code {
+            let transport = Transport::for_request(request, env)?;
             let scopes = serde_json::from_str::<Vec<String>>(&flow.scopes)?.join(" ");
             let code = provider::Code {
                 provider: &provider,
@@ -170,6 +172,7 @@ impl<'a> Return<'a> {
                 callback: &flow.callback_uri,
                 scopes: &scopes,
                 user: text(&params, "user"),
+                transport: &transport,
             };
             let issued = match code.exchange(request, env, &db).await? {
                 Ok(identity) => identity,

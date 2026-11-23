@@ -32,6 +32,7 @@ pub(super) struct Adapter {
     provider: String,
     id: String,
     stored_secret: String,
+    transport: transport::Transport,
 }
 
 pub(super) struct Tokens {
@@ -157,6 +158,7 @@ impl Adapter {
             provider: provider.to_owned(),
             id: id.to_owned(),
             stored_secret: secret.to_owned(),
+            transport: transport::Transport::for_request(request, env)?,
         }))
     }
 
@@ -249,7 +251,7 @@ impl Adapter {
         }
         let method = if matches!(self.wire, QueryGet | Instagram) { Method::Get } else { Method::Post };
         init.with_method(method).with_headers(headers).with_redirect(RequestRedirect::Error);
-        let data = send(url, init).await?;
+        let data = send(&self.transport, url, init).await?;
         let tokens = self.decode(&data)?;
         let access = tokens["access_token"].as_str().filter(|token| !token.is_empty()).ok_or(Rejection::Provider)?;
         let refresh = if matches!(self.wire, Instagram) {
@@ -328,8 +330,8 @@ fn set(headers: &Headers, name: &str, value: &str) -> std::result::Result<(), Re
     headers.set(name, value).map_err(|_| Rejection::Provider)
 }
 
-async fn send(url: Url, init: RequestInit) -> std::result::Result<Vec<u8>, Rejection> {
-    match transport::send(&url, init).await {
+async fn send(client: &transport::Transport, url: Url, init: RequestInit) -> std::result::Result<Vec<u8>, Rejection> {
+    match client.send(&url, init).await {
         Ok(bytes) => Ok(bytes),
         Err(transport::Error::Status(400)) => Err(Rejection::Invalid("OAuth2 provider rejected the bad request.")),
         Err(transport::Error::Status(401)) => Err(Rejection::Unauthorized),

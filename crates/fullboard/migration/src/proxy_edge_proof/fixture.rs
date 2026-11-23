@@ -1,9 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpStream,
-    time::Duration,
-};
+use std::{collections::BTreeMap, net::TcpStream};
 
 use serde_json::{Value, json};
 
@@ -46,59 +41,15 @@ impl Default for State {
 }
 
 pub(super) fn respond(mut stream: TcpStream, state: &std::sync::Mutex<State>) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let mut input = BufReader::new(&mut stream);
-    let mut first = String::new();
-    if input.by_ref().take(8_192).read_line(&mut first)? == 0 {
-        return Ok(());
+    let Some(request) = crate::loopback_http::read(&mut stream)? else { return Ok(()) };
+    if request.headers().contains_key("authorization") {
+        return Err("unexpected credential in fixture request".into());
     }
-    let mut word = first.split_ascii_whitespace();
-    let (Some(method), Some(path), Some("HTTP/1.1" | "HTTP/1.0"), None) =
-        (word.next(), word.next(), word.next(), word.next())
-    else {
-        return Err("invalid loopback fixture request line".into());
-    };
-    let mut size = None;
-    let mut remaining = 16_384;
-    loop {
-        let mut header = String::new();
-        let read = input.by_ref().take(remaining).read_line(&mut header)? as u64;
-        remaining -= read;
-        if read == 0 || remaining == 0 || !header.ends_with("\r\n") {
-            return Err("invalid loopback fixture headers".into());
-        }
-        if header == "\r\n" {
-            break;
-        }
-        let Some((key, value)) = header.trim_end().split_once(':') else {
-            return Err("invalid loopback fixture header".into());
-        };
-        if key.eq_ignore_ascii_case("content-length") {
-            if size.replace(value.trim().parse::<usize>()?).is_some() {
-                return Err("duplicate fixture content length".into());
-            }
-        }
-        if key.eq_ignore_ascii_case("transfer-encoding") || key.eq_ignore_ascii_case("authorization") {
-            return Err("unexpected transfer encoding or credential in fixture request".into());
-        }
-    }
-    let size = size.unwrap_or(0);
-    if size > 16_384 {
-        return Err("fixture body exceeds size limit".into());
-    }
-    let mut body = vec![0; size];
-    input.read_exact(&mut body)?;
-    let payload = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body)? };
-    let (status, response) = handle(method, path, payload, &mut state.lock().expect("fixture state lock"))?;
-    let body = serde_json::to_vec(&response)?;
-    write!(
-        stream,
-        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
-    stream.write_all(&body)?;
-    Ok(())
+    let path = request.uri().path_and_query().ok_or("missing fixture request path")?.as_str();
+    let payload = if request.body().is_empty() { Value::Null } else { serde_json::from_slice(request.body())? };
+    let (status, response) =
+        handle(request.method().as_str(), path, payload, &mut state.lock().expect("fixture state lock"))?;
+    crate::loopback_http::json(&mut stream, status, &response)
 }
 
 fn handle(method: &str, path: &str, data: Value, state: &mut State) -> Result<(u16, Value)> {

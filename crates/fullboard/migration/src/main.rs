@@ -9,6 +9,8 @@ mod databases;
 mod devices;
 mod graphql_registry;
 mod local_wrangler;
+mod loopback_http;
+mod oauth2_provider_proof;
 mod oidc_mock;
 mod parity_http;
 mod parity_realtime;
@@ -267,12 +269,20 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php" => {
             Some("crates/fullboard/worker/src/account/oauth2/complete.rs")
         }
-        "src/Appwrite/Auth/OAuth2/Apple.php"
+        "src/Appwrite/Auth/OAuth2/Amazon.php"
+        | "src/Appwrite/Auth/OAuth2/Apple.php"
+        | "src/Appwrite/Auth/OAuth2/Bitbucket.php"
+        | "src/Appwrite/Auth/OAuth2/Box.php"
         | "src/Appwrite/Auth/OAuth2/Discord.php"
         | "src/Appwrite/Auth/OAuth2/Github.php"
+        | "src/Appwrite/Auth/OAuth2/Gitlab.php"
         | "src/Appwrite/Auth/OAuth2/Google.php"
         | "src/Appwrite/Auth/OAuth2/Linkedin.php"
         | "src/Appwrite/Auth/OAuth2/Microsoft.php"
+        | "src/Appwrite/Auth/OAuth2/Reddit.php"
+        | "src/Appwrite/Auth/OAuth2/Slack.php"
+        | "src/Appwrite/Auth/OAuth2/Spotify.php"
+        | "src/Appwrite/Auth/OAuth2/Twitch.php"
         | "src/Appwrite/Auth/OAuth2/Mock.php"
         | "src/Appwrite/Auth/OAuth2/MockLinkOnly.php"
         | "src/Appwrite/Auth/OAuth2/MockNoEmail.php"
@@ -939,6 +949,9 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "proxy-edge-proof") {
         return proxy_edge_proof::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
+    if args.first().is_some_and(|mode| mode == "oauth2-provider-proof") {
+        return oauth2_provider_proof::run(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
     if args.first().is_some_and(|mode| mode == "site-assets") {
         return site_assets::prepare(&args[1..]);
     }
@@ -980,7 +993,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -1020,6 +1033,7 @@ fn main() -> Result<()> {
     let patterns = RoutePatterns::new()?;
     let mut prepared_tests = parity_realtime::scenario_ids()?;
     parity_http::append_scenario_ids(&mut prepared_tests)?;
+    oauth2_provider_proof::append_test_ids(&mut prepared_tests);
     let mut output = BufWriter::new(io::stdout().lock());
     for entry in tree.split_terminator('\0') {
         let source = parse_tree_entry(entry)?;

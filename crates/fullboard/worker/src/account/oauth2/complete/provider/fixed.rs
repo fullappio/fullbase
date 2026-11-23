@@ -3,34 +3,44 @@ use worker::{Method, RequestInit, Url};
 
 use crate::account::oauth2::html_entities;
 
-use super::{Failure, identifier, provider_headers, provider_json, unavailable, user_info, user_info_with};
+use super::{Failure, Transport, identifier, provider_headers, provider_json, unavailable, user_info, user_info_with};
 
-pub(super) async fn profile(provider: &str, client: &str, access: &str) -> Result<Value, Failure> {
+pub(super) async fn profile(
+    transport: &Transport,
+    provider: &str,
+    client: &str,
+    access: &str,
+) -> Result<Value, Failure> {
     match provider {
         "amazon" => {
             let mut url = Url::parse("https://api.amazon.com/user/profile").expect("static Amazon profile endpoint");
             url.query_pairs_mut().append_pair("access_token", access);
             let mut init = RequestInit::new();
             init.with_method(Method::Get).with_headers(provider_headers()?);
-            let profile = provider_json(url.as_str(), init).await?;
+            let profile = provider_json(transport, url.as_str(), init).await?;
             Ok(claims(&profile["user_id"], &profile["name"], &profile["email"], &Value::Null))
         }
-        "bitbucket" => bitbucket(access).await,
+        "bitbucket" => bitbucket(transport, access).await,
         "box" => {
-            let profile = user_info("https://api.box.com/2.0/users/me", "Bearer", access).await?;
+            let profile = user_info(transport, "https://api.box.com/2.0/users/me", "Bearer", access).await?;
             Ok(claims(&profile["id"], &profile["name"], &profile["login"], &profile["avatar_url"]))
         }
-        "gitlab" => gitlab(access).await,
+        "gitlab" => gitlab(transport, access).await,
         "reddit" => {
             let agent = reddit_agent(client);
-            let profile =
-                user_info_with("https://oauth.reddit.com/api/v1/me", "Bearer", access, &[("User-Agent", &agent)])
-                    .await?;
+            let profile = user_info_with(
+                transport,
+                "https://oauth.reddit.com/api/v1/me",
+                "Bearer",
+                access,
+                &[("User-Agent", &agent)],
+            )
+            .await?;
             let photo = json!(html_entities(profile["icon_img"].as_str().unwrap_or_default()));
             Ok(claims(&profile["id"], &profile["name"], &Value::Null, &photo))
         }
         "slack" => {
-            let envelope = user_info("https://slack.com/api/users.identity", "Bearer", access).await?;
+            let envelope = user_info(transport, "https://slack.com/api/users.identity", "Bearer", access).await?;
             let user = &envelope["user"];
             let photo = ["image_512", "image_192", "image_72"]
                 .iter()
@@ -38,12 +48,18 @@ pub(super) async fn profile(provider: &str, client: &str, access: &str) -> Resul
             Ok(claims(&user["id"], &user["name"], &user["email"], &json!(photo)))
         }
         "spotify" => {
-            let profile = user_info("https://api.spotify.com/v1/me", "Bearer", access).await?;
+            let profile = user_info(transport, "https://api.spotify.com/v1/me", "Bearer", access).await?;
             Ok(claims(&profile["id"], &profile["display_name"], &profile["email"], &profile["images"][0]["url"]))
         }
         "twitch" => {
-            let envelope =
-                user_info_with("https://api.twitch.tv/helix/users", "Bearer", access, &[("Client-Id", client)]).await?;
+            let envelope = user_info_with(
+                transport,
+                "https://api.twitch.tv/helix/users",
+                "Bearer",
+                access,
+                &[("Client-Id", client)],
+            )
+            .await?;
             let user = &envelope["data"][0];
             Ok(claims(&user["id"], &user["display_name"], &user["email"], &user["profile_image_url"]))
         }
@@ -55,9 +71,9 @@ fn claims(id: &Value, name: &Value, email: &Value, picture: &Value) -> Value {
     json!({"sub":identifier(id),"name":name,"email":email,"email_verified":false,"picture":picture})
 }
 
-async fn bitbucket(access: &str) -> Result<Value, Failure> {
-    let user = user_info("https://api.bitbucket.org/2.0/user", "Bearer", access).await?;
-    let emails = user_info("https://api.bitbucket.org/2.0/user/emails", "Bearer", access).await?;
+async fn bitbucket(transport: &Transport, access: &str) -> Result<Value, Failure> {
+    let user = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await?;
+    let emails = user_info(transport, "https://api.bitbucket.org/2.0/user/emails", "Bearer", access).await?;
     let email = emails["values"]
         .as_array()
         .into_iter()
@@ -69,8 +85,8 @@ async fn bitbucket(access: &str) -> Result<Value, Failure> {
     Ok(profile)
 }
 
-async fn gitlab(access: &str) -> Result<Value, Failure> {
-    if let Ok(mut profile) = user_info("https://gitlab.com/oauth/userinfo", "Bearer", access).await {
+async fn gitlab(transport: &Transport, access: &str) -> Result<Value, Failure> {
+    if let Ok(mut profile) = user_info(transport, "https://gitlab.com/oauth/userinfo", "Bearer", access).await {
         let subject = identifier(&profile["sub"]);
         if let Some(profile) = profile.as_object_mut() {
             profile.insert("sub".to_owned(), json!(subject));
@@ -79,7 +95,7 @@ async fn gitlab(access: &str) -> Result<Value, Failure> {
         }
         return Ok(profile);
     }
-    let user = user_info("https://gitlab.com/api/v4/user", "Bearer", access).await?;
+    let user = user_info(transport, "https://gitlab.com/api/v4/user", "Bearer", access).await?;
     if !user.is_object() {
         return Err(unavailable());
     }

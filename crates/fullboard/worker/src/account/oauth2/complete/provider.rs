@@ -6,7 +6,10 @@ use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Data
 
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
-use super::super::{apple, hosted_gitlab, microsoft_endpoint, transport};
+use super::super::{
+    apple, hosted_gitlab, microsoft_endpoint,
+    transport::{self, Transport},
+};
 
 pub(super) struct Code<'a> {
     pub provider: &'a str,
@@ -16,6 +19,7 @@ pub(super) struct Code<'a> {
     pub callback: &'a str,
     pub scopes: &'a str,
     pub user: &'a str,
+    pub transport: &'a Transport,
 }
 
 pub(super) struct Identity {
@@ -107,12 +111,14 @@ impl Code<'_> {
                 }
                 Ok(claims)
             }
-            "google" => user_info("https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", &access).await,
-            "github" => github(&access).await,
-            "discord" => discord(&access).await,
-            "linkedin" => linkedin(&access).await,
-            "microsoft" => microsoft_claims(&access).await,
-            _ => fixed::profile(self.provider, self.app_id, &access).await,
+            "google" => {
+                user_info(self.transport, "https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", &access).await
+            }
+            "github" => github(self.transport, &access).await,
+            "discord" => discord(self.transport, &access).await,
+            "linkedin" => linkedin(self.transport, &access).await,
+            "microsoft" => microsoft_claims(self.transport, &access).await,
+            _ => fixed::profile(self.transport, self.provider, self.app_id, &access).await,
         };
         let claims = match claims {
             Ok(value) => value,
@@ -171,7 +177,7 @@ impl Code<'_> {
             init.with_body(Some(payload.into()));
         }
         init.with_headers(headers);
-        let mut token = provider_json(url.as_str(), init).await?;
+        let mut token = provider_json(self.transport, url.as_str(), init).await?;
         if self.provider == "slack" {
             token = token["authed_user"].take();
         }
@@ -202,8 +208,8 @@ impl Code<'_> {
     }
 }
 
-async fn linkedin(access: &str) -> std::result::Result<Value, Failure> {
-    let mut claims = user_info("https://api.linkedin.com/v2/userinfo", "Bearer", access).await?;
+async fn linkedin(transport: &Transport, access: &str) -> std::result::Result<Value, Failure> {
+    let mut claims = user_info(transport, "https://api.linkedin.com/v2/userinfo", "Bearer", access).await?;
     if let Some(profile) = claims.as_object_mut()
         && profile.get("name").and_then(Value::as_str).is_none()
     {
@@ -215,17 +221,17 @@ async fn linkedin(access: &str) -> std::result::Result<Value, Failure> {
     Ok(claims)
 }
 
-async fn microsoft_claims(access: &str) -> std::result::Result<Value, Failure> {
-    let profile = user_info("https://graph.microsoft.com/v1.0/me", "Bearer", access).await?;
+async fn microsoft_claims(transport: &Transport, access: &str) -> std::result::Result<Value, Failure> {
+    let profile = user_info(transport, "https://graph.microsoft.com/v1.0/me", "Bearer", access).await?;
     Ok(json!({
         "sub":identifier(&profile["id"]), "name":profile["displayName"],
         "email":profile["userPrincipalName"], "email_verified":false,
     }))
 }
 
-async fn github(access: &str) -> std::result::Result<Value, Failure> {
-    let profile = user_info("https://api.github.com/user", "token", access).await?;
-    let emails = user_info("https://api.github.com/user/emails", "token", access).await?;
+async fn github(transport: &Transport, access: &str) -> std::result::Result<Value, Failure> {
+    let profile = user_info(transport, "https://api.github.com/user", "token", access).await?;
+    let emails = user_info(transport, "https://api.github.com/user/emails", "token", access).await?;
     let verified = emails.as_array().ok_or_else(unavailable)?.iter().filter(|email| email["verified"] == true);
     let choice = verified.clone().filter(|email| email["primary"] == true).last().or_else(|| verified.last());
     Ok(json!({
@@ -235,8 +241,8 @@ async fn github(access: &str) -> std::result::Result<Value, Failure> {
     }))
 }
 
-async fn discord(access: &str) -> std::result::Result<Value, Failure> {
-    let profile = user_info("https://discordapp.com/api/users/@me", "Bearer", access).await?;
+async fn discord(transport: &Transport, access: &str) -> std::result::Result<Value, Failure> {
+    let profile = user_info(transport, "https://discordapp.com/api/users/@me", "Bearer", access).await?;
     let id = identifier(&profile["id"]);
     let photo = if let Some(avatar) = profile["avatar"].as_str().filter(|avatar| !avatar.is_empty()) {
         let extension = if avatar.starts_with("a_") { "gif" } else { "png" };
@@ -270,11 +276,17 @@ fn provider_headers() -> std::result::Result<Headers, Failure> {
     Ok(headers)
 }
 
-async fn user_info(endpoint: &str, scheme: &str, token: &str) -> std::result::Result<Value, Failure> {
-    user_info_with(endpoint, scheme, token, &[]).await
+async fn user_info(
+    transport: &Transport,
+    endpoint: &str,
+    scheme: &str,
+    token: &str,
+) -> std::result::Result<Value, Failure> {
+    user_info_with(transport, endpoint, scheme, token, &[]).await
 }
 
 async fn user_info_with(
+    transport: &Transport,
     endpoint: &str,
     scheme: &str,
     token: &str,
@@ -287,12 +299,16 @@ async fn user_info_with(
     }
     let mut init = RequestInit::new();
     init.with_method(Method::Get).with_headers(headers);
-    provider_json(endpoint, init).await
+    provider_json(transport, endpoint, init).await
 }
 
-async fn provider_json(endpoint: &str, init: RequestInit) -> std::result::Result<Value, Failure> {
+async fn provider_json(
+    transport: &Transport,
+    endpoint: &str,
+    init: RequestInit,
+) -> std::result::Result<Value, Failure> {
     let url = Url::parse(endpoint).map_err(|_| unavailable())?;
-    let bytes = transport::send(&url, init).await.map_err(|error| match error {
+    let bytes = transport.send(&url, init).await.map_err(|error| match error {
         transport::Error::Status(400 | 401) => Failure::Rejected("The provider refused the authorization code"),
         _ => unavailable(),
     })?;

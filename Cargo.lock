@@ -1215,6 +1215,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "flate2",
+ "form_urlencoded",
  "http",
  "md-5",
  "mime_guess",
