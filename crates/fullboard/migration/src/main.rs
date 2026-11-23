@@ -267,17 +267,27 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Utopia/Response/Model/Provider.php" => {
             return Some("crates/fullboard/worker/src/messaging/providers.rs");
         }
+        "src/Appwrite/Utopia/Response/Model/Message.php" => {
+            return Some("crates/fullboard/worker/src/messaging/messages.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         "src/Appwrite/Utopia/Database/Validator/Queries/Topics.php"
-        | "src/Appwrite/Utopia/Database/Validator/Queries/Providers.php" => {
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Providers.php"
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Messages.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         "src/Appwrite/Utopia/Database/Validator/Queries/Subscribers.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         _ => (),
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Messages/") {
+        return match action {
+            "Get.php" | "XList.php" | "Targets/XList.php" => Some("crates/fullboard/worker/src/messaging/messages.rs"),
+            _ => None,
+        };
     }
     if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Providers/") {
         return match action.rsplit_once('/') {

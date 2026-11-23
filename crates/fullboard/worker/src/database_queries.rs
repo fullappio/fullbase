@@ -31,6 +31,7 @@ pub enum Catalog<'a> {
     Teams,
     Memberships,
     Presences,
+    Messages,
     Providers,
     Topics,
     Subscribers,
@@ -87,6 +88,14 @@ impl Field {
             (Files, "folder") => ("json_extract(response, '$.folder')", Text),
             (Files, "key") => ("json_extract(response, '$.key')", Text),
             (FileTokens, "expire") => ("json_extract(response, '$.expire')", Text),
+            (Messages, "status") => ("json_extract(response,'$.status')", Text),
+            (Messages, "scheduledAt") => ("json_extract(response,'$.scheduledAt')", Text),
+            (Messages, "deliveredAt") => ("json_extract(response,'$.deliveredAt')", Text),
+            (Messages, "deliveredTotal") => ("json_extract(response,'$.deliveredTotal')", Integer),
+            (Messages, "description") => ("description", Text),
+            (Messages, "providerType") => ("json_extract(response,'$.providerType')", Text),
+            (Messages, "users") => ("json_extract(response,'$.users')", TextArray),
+            (Messages, "targets") => ("json_extract(response,'$.targets')", TextArray),
             (Providers | Topics, "name") => ("json_extract(response,'$.name')", Text),
             (Providers, "provider") => ("json_extract(response,'$.provider')", Text),
             (Providers, "type") => ("json_extract(response,'$.type')", Text),
@@ -375,6 +384,7 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::Projects
                             | Catalog::Teams
                             | Catalog::Memberships
+                            | Catalog::Messages
                             | Catalog::Providers
                             | Catalog::Topics
                             | Catalog::Subscribers
@@ -614,6 +624,7 @@ impl<'a> QueryPlan<'a> {
                     | Catalog::Teams
                     | Catalog::Memberships
                     | Catalog::Projects
+                    | Catalog::Messages
                     | Catalog::Providers
                     | Catalog::Topics
                     | Catalog::Subscribers
@@ -712,6 +723,7 @@ impl<'a> QueryPlan<'a> {
             Catalog::Teams => ("team_rowid", "platform_teams_search"),
             Catalog::Projects => ("project_rowid", "platform_projects_search"),
             Catalog::Memberships => ("membership_rowid", "platform_memberships_search"),
+            Catalog::Messages => ("message_rowid", "platform_messaging_message_search"),
             Catalog::Providers => ("provider_rowid", "platform_messaging_provider_search"),
             Catalog::Topics => ("topic_rowid", "platform_messaging_topic_search"),
             Catalog::Subscribers => ("subscriber_rowid", "platform_messaging_subscriber_search"),

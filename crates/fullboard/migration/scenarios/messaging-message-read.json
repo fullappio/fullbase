@@ -1,0 +1,170 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "messaging_message_redact_image",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_a"
+      },
+      "expect_json": {
+        "/data/image": {
+          "id": "test-image"
+        },
+        "/data/data": {
+          "event": "ready",
+          "object": {}
+        },
+        "/deliveredTotal": 1,
+        "/status": "sent"
+      }
+    },
+    {
+      "id": "messaging_message_read_image_with_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_with_files"
+      },
+      "expect_json": {
+        "/data/image": {
+          "id": "test-image",
+          "url": "http://127.0.0.1:18081/v1/storage/files/test-image?token=synthetic-image-capability"
+        }
+      }
+    },
+    {
+      "id": "messaging_message_same_id_other_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_b"
+      },
+      "expect_json": {
+        "/data/subject": "Tenant B only",
+        "/status": "draft"
+      }
+    },
+    {
+      "id": "messaging_message_other_tenant_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-schedule",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_b"
+      },
+      "expect_json": {
+        "/type": "message_not_found"
+      }
+    },
+    {
+      "id": "messaging_message_missing_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_parity-messaging-a"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "messaging_message_search_and_redact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages?search=Packing&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/messages/0/$id": "legacy-message",
+        "/messages/0/data/image": {
+          "id": "test-image"
+        }
+      }
+    },
+    {
+      "id": "messaging_message_query_recipients",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages?queries%5B%5D=%7B%22method%22%3A%22contains%22%2C%22attribute%22%3A%22targets%22%2C%22values%22%3A%5B%22messaging-push%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/messages/0/targets": [
+          "messaging-push"
+        ],
+        "/messages/0/data/image": {
+          "id": "test-image"
+        }
+      }
+    },
+    {
+      "id": "messaging_message_list_targets",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Targets/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message/targets",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-a",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/targets/0/$id": "messaging-push",
+        "/targets/0/providerType": "push"
+      }
+    },
+    {
+      "id": "messaging_message_list_targets_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Targets/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-message/targets",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_b"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/targets": []
+      }
+    },
+    {
+      "id": "messaging_message_list_targets_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Messages/Targets/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/messaging/messages/legacy-schedule/targets",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-messaging-b",
+        "x-appwrite-key": "standard_synthetic_messaging_messages_b"
+      },
+      "expect_json": {
+        "/type": "message_not_found"
+      }
+    }
+  ]
+}
