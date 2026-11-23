@@ -39,6 +39,7 @@ struct Socket {
     keep_alive: u16,
     maximum_packet: u32,
     receive_maximum: u16,
+    next_packet: u16,
     encrypted_fragment: Option<String>,
     filters: BTreeMap<String, Subscription>,
 }
@@ -132,8 +133,8 @@ impl DurableObject for MqttBroker {
                         }
                         Ok(Some(reason)) => return self.disconnect(&ws, &id, reason).await,
                         Err(error) => {
-                            self.cleanup(&id).await?;
                             ws.close::<&str>(Some(1011), None)?;
+                            self.cleanup(&id).await?;
                             return Err(error);
                         }
                     }
@@ -146,6 +147,9 @@ impl DurableObject for MqttBroker {
         if !remaining.is_empty() {
             socket.encrypted_fragment =
                 Some(auth_secrets::seal(&self.env, "", "", "mqtt-fragment", &id, &STANDARD.encode(remaining))?);
+        }
+        if let Some(reason) = subscriptions::flush(&db, &ws, &mut socket).await? {
+            return self.disconnect(&ws, &id, reason).await;
         }
         store.put(&id, socket).await?;
         Ok(())
@@ -183,16 +187,29 @@ impl DurableObject for MqttBroker {
             let limit = if socket.identity.is_some() { u64::from(socket.keep_alive) * 1500 } else { 15_000 };
             if now.saturating_sub(socket.last_active) > limit {
                 self.disconnect(&ws, &id, 0x8d).await?;
-            } else if let Some(identity) = &socket.identity
+                continue;
+            }
+            let mut save = !socket.filters.is_empty();
+            if let Some(identity) = &socket.identity
                 && now.saturating_sub(socket.last_lease) >= 30_000
             {
                 if !identity.active(&db).await? {
                     self.disconnect(&ws, &id, 0x87).await?;
-                } else {
-                    auth::refresh(&db, &id).await?;
-                    socket.last_lease = now;
-                    store.put(&id, socket).await?;
+                    continue;
                 }
+                if !auth::refresh(&db, &id).await? {
+                    self.disconnect(&ws, &id, 0x97).await?;
+                    continue;
+                }
+                socket.last_lease = now;
+                save = true;
+            }
+            if let Some(reason) = subscriptions::flush(&db, &ws, &mut socket).await? {
+                self.disconnect(&ws, &id, reason).await?;
+                continue;
+            }
+            if save {
+                store.put(&id, socket).await?;
             }
         }
         Ok(Response::empty()?.with_status(204))
@@ -254,12 +271,15 @@ impl MqttBroker {
                 }
                 let mut reasons = Vec::with_capacity(requested.len());
                 for filter in requested {
-                    if let Some(subscription) = subscriptions::authorize(db, identity, filter.topic, filter.qos).await?
+                    let previous = socket.filters.remove(filter.topic);
+                    if let Some(subscription) =
+                        subscriptions::open(&self.env, db, identity, &socket.client, filter.topic, filter.qos, previous)
+                            .await?
                     {
                         reasons.push(subscription.qos);
                         socket.filters.insert(filter.topic.into(), subscription);
                     } else {
-                        reasons.push(0x87);
+                        reasons.push(0x80);
                     }
                 }
                 ws.send_with_bytes(packet::acknowledgment(0x90, packet, &reasons))?;
@@ -273,9 +293,8 @@ impl MqttBroker {
                 ws.send_with_bytes(packet::acknowledgment(0xb0, packet, &reasons))?;
             }
             0x40 => {
-                if packet::puback(body).is_err() {
-                    return Ok(Some(0x81));
-                }
+                let Ok((packet_id, _)) = packet::puback(body) else { return Ok(Some(0x81)) };
+                subscriptions::ack(db, socket, packet_id).await?;
             }
             header if header >> 4 == 3 => {
                 let Ok(packet) = packet::incoming_publish(header, body) else { return Ok(Some(0x82)) };
@@ -337,11 +356,12 @@ impl MqttBroker {
     }
 
     async fn disconnect(&self, ws: &WebSocket, id: &str, reason: u8) -> Result<()> {
-        self.cleanup(id).await?;
         if reason != 0 {
             let _ = ws.send_with_bytes([0xe0, 1, reason]);
         }
-        ws.close::<&str>(Some(1000), None)
+        let closed = ws.close::<&str>(Some(1000), None);
+        self.cleanup(id).await?;
+        closed
     }
 
     async fn cleanup(&self, id: &str) -> Result<()> {

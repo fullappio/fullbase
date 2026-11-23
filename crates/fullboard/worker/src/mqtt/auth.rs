@@ -119,12 +119,13 @@ impl Identity {
     }
 }
 
-pub(super) async fn refresh(db: &D1Database, id: &str) -> Result<()> {
-    db.prepare(format!("UPDATE platform_mqtt_connections SET expires_at_ms={NOW}+90000 WHERE id=?1"))
+pub(super) async fn refresh(db: &D1Database, id: &str) -> Result<bool> {
+    Ok(db
+        .prepare(format!("UPDATE platform_mqtt_connections SET expires_at_ms={NOW}+90000 WHERE id=?1 RETURNING id"))
         .bind_refs([&D1Type::Text(id)])?
-        .run()
-        .await?;
-    Ok(())
+        .first::<String>(Some("id"))
+        .await?
+        .is_some())
 }
 
 pub(super) async fn release(db: &D1Database, id: &str) -> Result<()> {

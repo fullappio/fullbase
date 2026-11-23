@@ -51,6 +51,7 @@ CREATE INDEX platform_messaging_delivery_mqtt_pending
     WHERE mqtt_state='pending' AND kind IN ('mqtt-topic','mqtt-user');
 
 CREATE TABLE platform_messaging_mqtt_publications (
+    stream_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT NOT NULL,
     message_id TEXT NOT NULL,
     message_sequence INTEGER NOT NULL,
@@ -61,10 +62,13 @@ CREATE TABLE platform_messaging_mqtt_publications (
     payload TEXT NOT NULL CHECK (json_valid(payload)),
     published_at_ms INTEGER NOT NULL,
     notified_at_ms INTEGER,
-    PRIMARY KEY (project_id,message_id,message_sequence,delivery_key),
+    UNIQUE (project_id,message_id,message_sequence,delivery_key),
     FOREIGN KEY (project_id,ledger_id)
         REFERENCES platform_messaging_push_ledger (project_id,id) ON DELETE CASCADE
 ) STRICT;
+
+CREATE INDEX platform_messaging_mqtt_publications_stream
+    ON platform_messaging_mqtt_publications (project_id,wire_topic,stream_sequence);
 
 CREATE INDEX platform_messaging_mqtt_publications_pending
     ON platform_messaging_mqtt_publications (project_id,published_at_ms)
