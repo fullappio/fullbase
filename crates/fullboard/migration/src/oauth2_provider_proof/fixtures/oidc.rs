@@ -39,15 +39,16 @@ pub(super) fn profile(case: &Case, access: &str) -> Step {
     )
 }
 
-pub(super) fn token_query(case: &Case, step: &mut Step) {
+pub(super) fn token_fields(case: &Case, step: &mut Step) {
     if case.name == "oidc" {
         step.query.insert("realm".into(), "explicit".into());
+        step.form.insert("client_secret".into(), String::new());
     }
 }
 
 pub(super) fn renewal(case: &Case, mut exchange: Step) -> Vec<Step> {
     exchange.form.extend([("client_id".into(), case.client()), ("client_secret".into(), SECRET.into())]);
-    token_query(case, &mut exchange);
+    token_fields(case, &mut exchange);
     vec![exchange]
 }
 
@@ -58,7 +59,7 @@ pub(in crate::oauth2_provider_proof) fn imported_renewal(previous: &str, access:
     step.query.insert("realm".into(), "explicit".into());
     step.form.extend([
         ("client_id".into(), "fixture-oidc-client".into()),
-        ("client_secret".into(), SECRET.into()),
+        ("client_secret".into(), String::new()),
         ("grant_type".into(), "refresh_token".into()),
         ("refresh_token".into(), previous.into()),
     ]);

@@ -435,7 +435,7 @@ impl Case {
             step.headers.push(("content-type", media.into()));
             step.form = params;
         }
-        oidc::token_query(self, &mut step);
+        oidc::token_fields(self, &mut step);
         let mut steps = vec![step];
         let id = self.subject();
         let email = self.email();

@@ -222,11 +222,7 @@ impl Adapter {
         let decoded = serde_json::from_str::<Value>(&self.stored_secret).unwrap_or(Value::Null);
         let client_secret = match self.provider.as_str() {
             "apple" => apple::client_secret(&self.id, &decoded).await.ok_or(Rejection::Provider)?,
-            "oidc" => decoded["clientSecret"]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or(Rejection::Invalid("OpenID Connect client secret is required."))?
-                .to_owned(),
+            "oidc" => decoded["clientSecret"].as_str().unwrap_or_default().to_owned(),
             "auth0" | "authentik" | "discord" | "fusionauth" | "github" | "gitlab" | "google" | "kakao"
             | "keycloak" | "microsoft" | "okta" | "salesforce" | "zoho" => {
                 decoded["clientSecret"].as_str().unwrap_or(&self.stored_secret).to_owned()

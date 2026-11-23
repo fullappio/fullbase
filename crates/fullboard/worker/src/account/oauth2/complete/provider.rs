@@ -149,10 +149,7 @@ impl Code<'_> {
             };
             secret
         } else if self.oidc.is_some() {
-            let Some(secret) = settings["clientSecret"].as_str().filter(|secret| !secret.is_empty()) else {
-                return Ok(Err(Failure::Rejected("OpenID Connect client secret is required")));
-            };
-            secret.to_owned()
+            settings["clientSecret"].as_str().unwrap_or_default().to_owned()
         } else {
             settings["clientSecret"].as_str().unwrap_or(self.secret).to_owned()
         };
