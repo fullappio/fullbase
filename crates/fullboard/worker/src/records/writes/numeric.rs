@@ -22,9 +22,6 @@ impl Target<'_> {
         direction: Direction,
     ) -> Result<Response> {
         let text = request.text().await?;
-        if text.len() > 32_000 {
-            return http::error(413, "general_payload_too_large", "Request body exceeds the maximum size.");
-        }
         let body = if text.trim().is_empty() {
             Map::new()
         } else {

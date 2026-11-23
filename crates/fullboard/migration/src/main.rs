@@ -100,6 +100,14 @@ const RECORD_UPSERT_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php",
     "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Upsert.php",
 ];
+const RECORD_NUMERIC_ACTIONS: &[&str] = &[
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Attribute/Increment.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Attribute/Decrement.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Column/Increment.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Column/Decrement.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Increment.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Decrement.php",
+];
 const RECORD_QUERY_MUTATION_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Delete.php",
@@ -792,6 +800,7 @@ fn port_target(source: &str) -> Option<&'static str> {
         path if RECORD_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records.rs"),
         path if RECORD_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes.rs"),
         path if RECORD_UPSERT_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes/upsert.rs"),
+        path if RECORD_NUMERIC_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes/numeric.rs"),
         path if transaction_lifecycle_action(path) => Some("crates/fullboard/worker/src/transactions.rs"),
         path if RECORD_BATCH_UPSERT_ACTIONS.contains(&path) => {
             Some("crates/fullboard/worker/src/records/writes/bulk.rs")
@@ -857,6 +866,7 @@ fn port_state(source: &str) -> &'static str {
             || RECORD_WRITE_ACTIONS.contains(&path)
             || RECORD_UPSERT_ACTIONS.contains(&path)
             || RECORD_BATCH_UPSERT_ACTIONS.contains(&path)
+            || RECORD_NUMERIC_ACTIONS.contains(&path)
             || transaction_lifecycle_action(path)
             || RECORD_QUERY_MUTATION_ACTIONS.contains(&path)
             || CATALOG_WRITE_ACTIONS.contains(&path)

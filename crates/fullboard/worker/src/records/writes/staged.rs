@@ -74,6 +74,7 @@ impl Target<'_> {
         {
             return Ok(rejected);
         }
+        current.extend(preview);
         for key in ["$createdAt", "$updatedAt", "$sequence"] {
             current.entry(key.to_owned()).or_insert_with(|| Value::from(""));
         }
