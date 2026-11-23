@@ -1,0 +1,8 @@
+{
+  "mainModule": "server.js",
+  "modules": {
+    "server.js": {
+      "js": "export default { async fetch(_request, env) {\n  const matches = env.TENANT_MARKER === 'synthetic-schedule-a'\n    && env.TEST_SECRET === 'synthetic-private-a';\n  return Response.json({ matches }, {status: 200});\n} };\n"
+    }
+  }
+}

@@ -24,6 +24,7 @@ pub enum Catalog<'a> {
     ProxyRules,
     ComputeResources(Kind),
     ComputeDeployments,
+    ComputeVariables,
     SiteLogs,
     FunctionExecutions,
     Teams,
@@ -126,6 +127,10 @@ impl Field {
             (ComputeResources(Kind::Site), "buildCommand") => ("json_extract(response, '$.buildCommand')", Text),
             (ComputeResources(Kind::Site), "installCommand") => ("json_extract(response, '$.installCommand')", Text),
             (ComputeResources(Kind::Site), "outputDirectory") => ("json_extract(response, '$.outputDirectory')", Text),
+            (ComputeVariables, "key") => ("json_extract(response, '$.key')", Text),
+            (ComputeVariables, "resourceType") => ("resource_kind", Text),
+            (ComputeVariables, "resourceId") => ("resource_id", Text),
+            (ComputeVariables, "secret") => ("json_extract(response, '$.secret')", Boolean),
             (ComputeDeployments, "buildSize") => ("json_extract(response, '$.buildSize')", Integer),
             (ComputeDeployments, "sourceSize") => ("json_extract(response, '$.sourceSize')", Integer),
             (ComputeDeployments, "totalSize") => ("json_extract(response, '$.totalSize')", Integer),
@@ -334,7 +339,8 @@ impl<'a> QueryPlan<'a> {
                     }
                 }
                 "search" if !value.is_empty() => {
-                    if matches!(catalog, Catalog::Identities | Catalog::ComputeDeployments) {
+                    if matches!(catalog, Catalog::Identities | Catalog::ComputeDeployments | Catalog::ComputeVariables)
+                    {
                         return Err(QueryError::Invalid);
                     }
                     if !matches!(
@@ -437,6 +443,7 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::ProjectPlatforms
                             | Catalog::ProxyRules
                             | Catalog::ComputeResources(_)
+                            | Catalog::ComputeVariables
                             | Catalog::SiteLogs
                             | Catalog::FunctionExecutions => {
                                 return Err(QueryError::Invalid);

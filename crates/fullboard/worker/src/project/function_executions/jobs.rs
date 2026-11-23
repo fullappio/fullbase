@@ -271,7 +271,7 @@ async fn invoke(
         sequence,
     };
     let bundle = target.prepare(env, db).await?.map_err(|_| "function bundle is unavailable")?;
-    let mut response = compute_runtime::run(env, bundle, &request).await?;
+    let mut response = compute_runtime::run(env, db, &target, bundle, &request).await?;
     let headers = public_headers(response.headers(), create::RESPONSE_HEADERS);
     let _ = create::response_text(&mut response).await?;
     Ok(Outcome { status: response.status_code(), headers, deployment: deployment.clone() })

@@ -328,6 +328,11 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/create.rs")
         }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Functions/Http/Variables/")
+            || path.starts_with("src/Appwrite/Platform/Modules/Sites/Http/Variables/") =>
+        {
+            Some("crates/fullboard/worker/src/project/compute/variables.rs")
+        }
         "src/Appwrite/Platform/Modules/Functions/Http/Specifications/XList.php"
         | "src/Appwrite/Platform/Modules/Sites/Http/Specifications/XList.php"
         | "src/Appwrite/Platform/Modules/Sites/Http/Frameworks/XList.php" => {

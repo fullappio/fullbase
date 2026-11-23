@@ -21,6 +21,7 @@ pub(crate) enum Route<'a> {
     List(Kind),
     Specifications(Kind),
     Get(Kind, &'a str),
+    Variables(Kind, &'a str, variables::Route<'a>),
     Deployments(Kind, &'a str, Option<&'a str>),
     Activate(Kind, &'a str, Option<&'a str>),
     ChangeDeployment(Kind, &'a str, &'a str, deployment_mutation::Operation),
@@ -48,6 +49,9 @@ impl<'a> Route<'a> {
         let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
         if id.is_empty() {
             return None;
+        }
+        if let Some(route) = variables::Route::lookup(method, operation) {
+            return Some(Self::Variables(kind, id, route));
         }
         if let Some(deployment_path) = operation.strip_prefix("deployments/") {
             let (deployment, action) = deployment_path.split_once('/').unwrap_or((deployment_path, ""));
@@ -98,6 +102,7 @@ impl<'a> Route<'a> {
             Self::List(kind)
             | Self::Specifications(kind)
             | Self::Get(kind, _)
+            | Self::Variables(kind, _, _)
             | Self::Deployments(kind, _, _)
             | Self::Activate(kind, _, _)
             | Self::ChangeDeployment(kind, _, _, _)
@@ -109,6 +114,7 @@ impl<'a> Route<'a> {
 
     pub fn scope(self) -> Scope {
         match self {
+            Self::Variables(kind, _, route) => route.scope(kind),
             Self::Activate(kind, _, _)
             | Self::ChangeDeployment(kind, _, _, _)
             | Self::Create(kind)
@@ -148,6 +154,12 @@ impl<'a> Route<'a> {
         let scopes = grant.scopes()?;
         let base = [grant.project, grant.proof, &scopes, kind.name()];
         match self {
+            Self::Variables(_, raw, route) => {
+                let Some(id) = decode_id(raw) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                return route.respond(request, env, db, grant, kind, &id, &scopes).await;
+            }
             Self::Specifications(_) => return descriptors::specifications(request, env),
             Self::Create(_) => return mutations::write(request, env, db, grant, kind, parameter, None, &scopes).await,
             Self::Update(_, id) => {
@@ -300,3 +312,4 @@ pub(super) mod cron;
 mod deployment_mutation;
 pub(super) mod descriptors;
 mod mutations;
+pub(super) mod variables;

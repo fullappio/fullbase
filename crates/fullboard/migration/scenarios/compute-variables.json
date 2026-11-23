@@ -1,0 +1,359 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_variables_imported_secret_is_redacted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/variables/env-secret",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/value": null,
+        "/secret": true,
+        "/resourceType": "function"
+      }
+    },
+    {
+      "id": "compute_variables_secret_filter_preserves_total_option",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/variables?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22secret%22%2C%22values%22%3A%5Btrue%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/variables/0/$id": "env-secret",
+        "/variables/0/value": null
+      }
+    },
+    {
+      "id": "compute_variables_secret_id_is_private_to_its_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/variables/env-secret",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_variables_admin_b"
+      },
+      "expect_json": {
+        "/type": "variable_not_found"
+      }
+    },
+    {
+      "id": "compute_variables_public_value_is_project_scoped",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/variables/env-marker",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_variables_admin_b"
+      },
+      "expect_json": {
+        "/value": "synthetic-schedule-b"
+      }
+    },
+    {
+      "id": "compute_variables_function_receives_imported_values_at_runtime",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/executions",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/responseBody": "{\"matches\":true}",
+        "/responseStatusCode": 200,
+        "/status": "completed"
+      },
+      "json_body": {
+        "path": "/variables"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/duration",
+        "/responseHeaders",
+        "/requestHeaders"
+      ]
+    },
+    {
+      "id": "compute_variables_other_project_receives_its_own_values_at_runtime",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/executions",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_variables_admin_b"
+      },
+      "expect_json": {
+        "/responseBody": "{\"matches\":false}",
+        "/responseStatusCode": 200
+      },
+      "json_body": {
+        "path": "/variables"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/duration",
+        "/responseHeaders",
+        "/requestHeaders"
+      ]
+    },
+    {
+      "id": "compute_variables_reader_cannot_create_variable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/variables",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_reader_a"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "json_body": {
+        "variableId": "secret-api",
+        "key": "SECRET_API",
+        "value": "synthetic-private"
+      }
+    },
+    {
+      "id": "compute_variables_create_defaults_to_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/variables",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/$id": "secret-api",
+        "/secret": true,
+        "/value": null
+      },
+      "json_body": {
+        "variableId": "secret-api",
+        "key": "SECRET_API",
+        "value": "synthetic-private"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_secret_cannot_be_declassified",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/functions/worker-function/variables/secret-api",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/type": "variable_cannot_unset_secret"
+      },
+      "json_body": {
+        "secret": false
+      }
+    },
+    {
+      "id": "compute_variables_same_resource_rejects_duplicate_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/variables",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/type": "variable_already_exists"
+      },
+      "json_body": {
+        "variableId": "second-id",
+        "key": "SECRET_API",
+        "value": "fixture"
+      }
+    },
+    {
+      "id": "compute_variables_functions_write_updates_value_without_returning_it",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/functions/worker-function/variables/secret-api",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/value": null,
+        "/secret": true
+      },
+      "json_body": {
+        "description": "Rotated",
+        "value": "synthetic-rotated"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_deleting_variable_removes_it",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/worker-function/variables/secret-api",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      }
+    },
+    {
+      "id": "compute_variables_read_deleted_variable_is_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Variables/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/variables/secret-api",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/type": "variable_not_found"
+      }
+    },
+    {
+      "id": "compute_variables_site_can_create_public_variable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/sites/worker-ssr/variables",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/value": "catalogue",
+        "/secret": false,
+        "/resourceType": "site"
+      },
+      "json_body": {
+        "variableId": "site-var",
+        "key": "PUBLIC_TAG",
+        "value": "catalogue",
+        "secret": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_site_lists_public_variable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/sites/worker-ssr/variables",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/variables/0/$id": "site-var",
+        "/variables/0/value": "catalogue"
+      },
+      "normalize_json_pointers": [
+        "/variables/0/$createdAt",
+        "/variables/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_site_marks_plain_variable_as_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/sites/worker-ssr/variables/site-var",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/value": null,
+        "/secret": true
+      },
+      "json_body": {
+        "secret": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_site_small_model_redacts_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/sites/worker-ssr/variables/site-var",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/value": null,
+        "/secret": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_variables_site_can_delete_variable",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/worker-ssr/variables/site-var",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      }
+    },
+    {
+      "id": "compute_variables_site_variables_empty_after_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Variables/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/sites/worker-ssr/variables",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_variables_admin_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/variables": []
+      }
+    }
+  ]
+}

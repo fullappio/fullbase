@@ -230,7 +230,7 @@ pub(super) async fn respond(
         return Denial::Unauthorized.response();
     }
     let task = async {
-        let mut response = compute_runtime::run(env, bundle, &request).await?;
+        let mut response = compute_runtime::run(env, db, &deployment, bundle, &request).await?;
         let body = response_text(&mut response).await?;
         Ok::<_, worker::Error>((response, body))
     };

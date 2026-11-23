@@ -10,6 +10,7 @@ mod providers;
 pub(crate) mod proxy;
 pub(crate) mod site_logs;
 
+pub(crate) use compute::variables::bindings as compute_variables;
 pub(crate) use platforms::allows_origin_scheme;
 
 use serde::Deserialize;

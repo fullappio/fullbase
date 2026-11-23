@@ -12,7 +12,7 @@ use worker::{
 use crate::{
     compute_catalog::Kind,
     http, identifiers, origin,
-    project::function_executions,
+    project::{compute_variables, function_executions},
     worker_bundle::{self, Bundle, Module},
 };
 
@@ -176,7 +176,7 @@ impl Deployment<'_> {
         let id = identifiers::unique()?;
         let forwarded = forwarded_request(request, &id, "http", "")?;
         let started = Date::now().as_millis();
-        let mut response = run(env, bundle, &forwarded).await?;
+        let mut response = run(env, db, self, bundle, &forwarded).await?;
         if self.kind == "function" {
             match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
                 Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
@@ -223,8 +223,15 @@ impl Deployment<'_> {
     }
 }
 
-pub(crate) async fn run(env: &Env, bundle: Bundle, request: &Request) -> Result<Response> {
-    match invoke(env, bundle, request).await {
+pub(crate) async fn run(
+    env: &Env,
+    db: &D1Database,
+    deployment: &Deployment<'_>,
+    bundle: Bundle,
+    request: &Request,
+) -> Result<Response> {
+    let variables = compute_variables(env, db, deployment).await?;
+    match invoke(env, variables, bundle, request).await {
         Ok(response) => Ok(response),
         Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
     }
@@ -264,7 +271,12 @@ pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &st
     Ok(forwarded)
 }
 
-async fn invoke(env: &Env, bundle: Bundle, request: &Request) -> Result<Response> {
+async fn invoke(
+    env: &Env,
+    variables: serde_json::Map<String, serde_json::Value>,
+    bundle: Bundle,
+    request: &Request,
+) -> Result<Response> {
     let python = bundle.is_python();
     let modules = Object::new();
     for (name, module) in bundle.modules {
@@ -295,6 +307,10 @@ async fn invoke(env: &Env, bundle: Bundle, request: &Request) -> Result<Response
     set(&code, "mainModule", &JsValue::from(bundle.main_module))?;
     set(&code, "modules", &modules)?;
     set(&code, "globalOutbound", &JsValue::NULL)?;
+    if !variables.is_empty() {
+        let bindings = worker::js_sys::JSON::parse(&serde_json::to_string(&variables)?)?;
+        set(&code, "env", &bindings)?;
+    }
     let binding = Reflect::get(env, &JsValue::from_str("COMPUTE_LOADER"))?;
     let worker = method(&binding, "load")?.call1(&binding, &code)?;
     let entrypoint = method(&worker, "getEntrypoint")?.call0(&worker)?;
