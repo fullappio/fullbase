@@ -332,6 +332,11 @@ pub(super) async fn flush(
         if !rows.is_empty() && !identity.active(db).await? {
             return Ok(Some(0x87));
         }
+        if replaying && sub.pending.is_empty() {
+            let floor = rows.first().map_or(sub.replay_to, |row| number(&row.sequence).saturating_sub(1));
+            sub.cursor = sub.cursor.max(floor);
+            sub.sent = sub.sent.max(floor);
+        }
         let count = rows.len();
         for row in rows {
             let sequence = number(&row.sequence);

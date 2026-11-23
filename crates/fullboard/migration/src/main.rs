@@ -1104,7 +1104,10 @@ fn mqtt_contracts(path: &str) -> impl Iterator<Item = Contract<'_>> {
             ("tcp", "mqtts://<host>:8883", Some("spectrum_tls_edge_unverified")),
             ("websocket", "wss://<host>:8084", Some("legacy_websocket_port_not_ported")),
         ],
-        "src/Appwrite/Mqtt/Handler.php" => &[("session", "MQTT session authentication and authorizations", None)],
+        "src/Appwrite/Mqtt/Handler.php" => &[
+            ("session", "MQTT session authentication and authorizations", None),
+            ("controls", "MQTT connection properties, quotas and control responses", None),
+        ],
         "src/Appwrite/Mqtt/Event/Handler.php" => &[("replay", "MQTT delivery and QoS 1 replay", None)],
         "src/Appwrite/Platform/Workers/Messaging.php" => &[("result", "Native push delivery result", None)],
         _ => &[],
@@ -1229,6 +1232,7 @@ fn main() -> Result<()> {
         ("mqtt:app/mqtt.php:tcp", "tcp_stream"),
         ("mqtt:app/mqtt.php:websocket", "websocket_subprotocol"),
         ("mqtt:src/Appwrite/Mqtt/Handler.php:session", "session_isolation_and_revocation"),
+        ("mqtt:src/Appwrite/Mqtt/Handler.php:controls", "wire_responses_and_quotas"),
         ("mqtt:src/Appwrite/Mqtt/Event/Handler.php:replay", "qos1_cross_transport_replay"),
         ("mqtt:src/Appwrite/Platform/Workers/Messaging.php:result", "native_delivery_result_and_recovery"),
     ] {
