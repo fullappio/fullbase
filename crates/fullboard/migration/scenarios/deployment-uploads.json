@@ -1,0 +1,336 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_source_upload_missing_archive",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js"
+        }
+      },
+      "expect_json": {
+        "/type": "storage_file_empty"
+      }
+    },
+    {
+      "id": "function_source_upload_unknown_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/source-missing/deployments",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/type": "function_not_found"
+      }
+    },
+    {
+      "id": "function_source_upload_requires_write_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_reader"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "function_source_upload_rejects_other_extensions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.zip",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/type": "storage_file_type_unsupported"
+      }
+    },
+    {
+      "id": "function_source_upload_rejects_inverted_range",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "content-range": "bytes 1-0/2"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/type": "storage_invalid_content_range"
+      }
+    },
+    {
+      "id": "function_source_upload_persists_waiting_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-complete-a",
+        "content-range": "bytes 0-150/151",
+        "x-sdk-language": "cli"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/$id": "source-complete-a",
+        "/resourceType": "functions",
+        "/entrypoint": "index.js",
+        "/type": "cli",
+        "/status": "waiting",
+        "/sourceSize": 151,
+        "/totalSize": 151,
+        "/activate": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    },
+    {
+      "id": "function_source_upload_accepts_pending_last_part",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-pending-a",
+        "content-range": "bytes 5242880-5243030/5243031"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/$id": "source-pending-a",
+        "/status": "waiting",
+        "/sourceSize": 5243031
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    },
+    {
+      "id": "function_source_upload_replays_pending_last_part",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-pending-a",
+        "content-range": "bytes 5242880-5243030/5243031"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/$id": "source-pending-a",
+        "/status": "waiting",
+        "/sourceSize": 5243031
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    },
+    {
+      "id": "function_source_upload_rejects_changed_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/functions/shared-job/deployments",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-pending-a",
+        "content-range": "bytes 5242880-5243031/5243032"
+      },
+      "multipart": {
+        "fields": {
+          "entrypoint": "index.js",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "function.tar.gz",
+          "base64": "H4sIAAAAAAACA+3NPQrCQBiE4a09xUeqpAkbWEwh8S7BrBDRRPYHNoh3d00j2KuF79PMMM2M02BTffLqg3S2NWbN7D21bptXX/fWNFqJVl8QfehdvlT/6TIP8Wxrm66zC1466f0yHaS8ibNe7pV0+2erg02hLI5jCtHZotptFAAAAAAAAAAAAAAAAADglx4FRor/ACgAAA=="
+        }
+      },
+      "expect_json": {
+        "/type": "storage_invalid_content_range"
+      }
+    },
+    {
+      "id": "site_source_upload_rejects_collision_with_function",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/sites/shared-site/deployments",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-complete-a",
+        "content-range": "bytes 0-148/149"
+      },
+      "multipart": {
+        "fields": {
+          "outputDirectory": ".",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "site.tar.gz",
+          "base64": "H4sIAAAAAAACA+3SvQrCMBSG4cxeRXsDtkiwS8jg4H2IDRipTYgnUO/etA4Fd3XwfZbv/AxnOX7s3bS9yG1QH9MWe62XLN5zXq71Mu86vVNVq74g3+WUykn1n0zdh7M8oqvmH7BGvAzOHv0kOTnTvFoT7SGM15CTaaLdKAAAAAAAAAAAAAAAAADAzz0Bhdx3SgAoAAA="
+        }
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    },
+    {
+      "id": "site_source_upload_persists_waiting_build",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/sites/shared-site/deployments",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "x-appwrite-id": "source-site-a",
+        "content-range": "bytes 0-148/149"
+      },
+      "multipart": {
+        "fields": {
+          "outputDirectory": ".",
+          "activate": "false"
+        },
+        "file": {
+          "field": "code",
+          "filename": "site.tar.gz",
+          "base64": "H4sIAAAAAAACA+3SvQrCMBSG4cxeRXsDtkiwS8jg4H2IDRipTYgnUO/etA4Fd3XwfZbv/AxnOX7s3bS9yG1QH9MWe62XLN5zXq71Mu86vVNVq74g3+WUykn1n0zdh7M8oqvmH7BGvAzOHv0kOTnTvFoT7SGM15CTaaLdKAAAAAAAAAAAAAAAAADAzz0Bhdx3SgAoAAA="
+        }
+      },
+      "expect_json": {
+        "/$id": "source-site-a",
+        "/resourceType": "sites",
+        "/status": "waiting",
+        "/sourceSize": 149,
+        "/activate": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/buildId"
+      ]
+    },
+    {
+      "id": "function_source_upload_inaccessible_from_another_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/source-complete-a",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_compute_other"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    }
+  ]
+}

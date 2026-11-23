@@ -34,6 +34,7 @@ pub async fn collect(env: &Env) -> Result<()> {
         .prepare(
             "SELECT object_key FROM platform_storage_gc WHERE remove_after_ms <= CAST(?1 AS INTEGER)
          AND NOT EXISTS (SELECT 1 FROM platform_storage_files WHERE object_key = platform_storage_gc.object_key)
+         AND NOT EXISTS (SELECT 1 FROM platform_compute_upload_parts WHERE object_key = platform_storage_gc.object_key)
          ORDER BY remove_after_ms, object_key LIMIT 100",
         )
         .bind_refs([&D1Type::Text(&now)])?

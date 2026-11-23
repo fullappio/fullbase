@@ -33,6 +33,7 @@ mod site_paths;
 mod static_sites;
 mod storage;
 mod teams;
+mod upload_range;
 #[path = "../../worker_bundle.rs"]
 mod worker_bundle;
 

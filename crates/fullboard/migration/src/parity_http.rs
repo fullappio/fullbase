@@ -4,6 +4,7 @@ use std::io::{BufReader, Write};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, Request, Response, Uri, header::HeaderName};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,7 @@ struct Scenario {
     headers: BTreeMap<String, String>,
     json_body: Option<Value>,
     text_body: Option<String>,
+    multipart: Option<Multipart>,
     expected_body_sha256: Option<String>,
     expected_status: u16,
     concurrent_status: Option<u16>,
@@ -64,6 +66,60 @@ struct Scenario {
     #[serde(default)]
     body_from_capture: BTreeMap<String, String>,
     webauthn_fixture: Option<crate::webauthn_fixture::Fixture>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Multipart {
+    #[serde(default)]
+    fields: BTreeMap<String, String>,
+    file: Option<MultipartFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MultipartFile {
+    field: String,
+    filename: String,
+    base64: String,
+}
+
+impl Multipart {
+    const BOUNDARY: &str = "fullboard-local-parity-multipart";
+
+    fn encode(&self) -> Result<Vec<u8>> {
+        let mut body = Vec::new();
+        for (name, value) in &self.fields {
+            if !multipart_name(name) || value.contains(Self::BOUNDARY) {
+                return Err("invalid multipart field in the fixture".into());
+            }
+            write!(body, "--{}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n", Self::BOUNDARY)?;
+        }
+        if let Some(file) = &self.file {
+            if !multipart_name(&file.field) || !multipart_name(&file.filename) {
+                return Err("invalid multipart file disposition in the fixture".into());
+            }
+            let bytes = STANDARD.decode(&file.base64)?;
+            if bytes.windows(Self::BOUNDARY.len()).any(|window| window == Self::BOUNDARY.as_bytes()) {
+                return Err("multipart file contains the fixture boundary".into());
+            }
+            write!(
+                body,
+                "--{}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+                Self::BOUNDARY,
+                file.field,
+                file.filename
+            )?;
+            body.extend_from_slice(&bytes);
+            body.extend_from_slice(b"\r\n");
+        }
+        write!(body, "--{}--\r\n", Self::BOUNDARY)?;
+        Ok(body)
+    }
+}
+
+fn multipart_name(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 #[derive(Deserialize)]
@@ -143,6 +199,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/compute-activation.json"),
         include_str!("../scenarios/compute-mutations.json"),
         include_str!("../scenarios/deployment-mutations.json"),
+        include_str!("../scenarios/deployment-uploads.json"),
         include_str!("../scenarios/passkeys.json"),
         include_str!("../scenarios/session-jwt.json"),
         include_str!("../scenarios/teams.json"),
@@ -221,7 +278,11 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                 .chain(scenario.expect_duration.iter().flat_map(|check| [&check.start, &check.end]))
                 .any(|pointer| !pointer.starts_with('/'))
             || scenario.expect_json.keys().any(|pointer| !pointer.is_empty() && !pointer.starts_with('/'))
-            || scenario.json_body.is_some() && scenario.text_body.is_some()
+            || [scenario.json_body.is_some(), scenario.text_body.is_some(), scenario.multipart.is_some()]
+                .into_iter()
+                .filter(|present| *present)
+                .count()
+                > 1
             || scenario.expected_body_sha256.as_ref().is_some_and(|digest| {
                 digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             })
@@ -392,6 +453,13 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
         Err("body capture requires a JSON request body".into())
     } else if let Some(data) = &scenario.text_body {
         Ok(builder.body(data.as_bytes().to_vec())?)
+    } else if let Some(multipart) = &scenario.multipart {
+        if header_names.contains("content-type") {
+            return Err("multipart Content-Type is generated from the fixture".into());
+        }
+        Ok(builder
+            .header("content-type", format!("multipart/form-data; boundary={}", Multipart::BOUNDARY))
+            .body(multipart.encode()?)?)
     } else {
         Ok(builder.body(Vec::new())?)
     }

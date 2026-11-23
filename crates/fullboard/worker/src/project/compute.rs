@@ -23,6 +23,7 @@ pub(crate) enum Route<'a> {
     Get(Kind, &'a str),
     Variables(Kind, &'a str, variables::Route<'a>),
     Deployments(Kind, &'a str, Option<&'a str>),
+    Upload(Kind, &'a str),
     Activate(Kind, &'a str, Option<&'a str>),
     ChangeDeployment(Kind, &'a str, &'a str, deployment_mutation::Operation),
     Create(Kind),
@@ -66,6 +67,7 @@ impl<'a> Route<'a> {
         }
         if !matches!(method, Method::Get | Method::Patch) {
             return match (method, operation) {
+                (Method::Post, "deployments") => Some(Self::Upload(kind, id)),
                 (Method::Put, "") => Some(Self::Update(kind, id)),
                 (Method::Delete, "") => Some(Self::Delete(kind, id)),
                 _ => None,
@@ -104,6 +106,7 @@ impl<'a> Route<'a> {
             | Self::Get(kind, _)
             | Self::Variables(kind, _, _)
             | Self::Deployments(kind, _, _)
+            | Self::Upload(kind, _)
             | Self::Activate(kind, _, _)
             | Self::ChangeDeployment(kind, _, _, _)
             | Self::Create(kind)
@@ -116,6 +119,7 @@ impl<'a> Route<'a> {
         match self {
             Self::Variables(kind, _, route) => route.scope(kind),
             Self::Activate(kind, _, _)
+            | Self::Upload(kind, _)
             | Self::ChangeDeployment(kind, _, _, _)
             | Self::Create(kind)
             | Self::Update(kind, _)
@@ -170,6 +174,12 @@ impl<'a> Route<'a> {
                     return invalid_parameter(parameter, "Value is not a valid identifier");
                 };
                 return mutations::delete(db, grant, kind, &id, &scopes).await;
+            }
+            Self::Upload(_, id) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                return uploads::respond(request, env, db, grant, kind, &id, &scopes).await;
             }
             Self::ChangeDeployment(_, id, deployment, action) => {
                 let Some(id) = decode_id(id) else {
@@ -312,4 +322,5 @@ pub(super) mod cron;
 mod deployment_mutation;
 pub(super) mod descriptors;
 mod mutations;
+mod uploads;
 pub(super) mod variables;

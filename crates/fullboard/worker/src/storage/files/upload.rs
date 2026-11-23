@@ -6,7 +6,7 @@ use worker::{
 };
 
 use super::super::caller;
-use super::multipart::{self, ChunkRange};
+use super::multipart;
 use super::{
     Actor, BucketSettings, bucket_missing, extension_allowed, file_extension_error, grant_error, grants,
     invalid_parameter, time, unsupported, valid_filename,
@@ -15,6 +15,7 @@ use crate::{
     access::{Denial, Scope},
     databases::valid_id,
     http, identifiers, permissions,
+    upload_range::ChunkRange,
 };
 
 pub(super) const RESERVATION_MS: u64 = 15 * 60 * 1000;
