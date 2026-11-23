@@ -204,6 +204,32 @@
       "expect_json": {
         "/type": "general_unauthorized_scope"
       }
+    },
+    {
+      "id": "console_oauth_catalog_keeps_provider_parameter_order",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/OAuth2Providers/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/console/oauth2-providers",
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 66,
+        "/oAuth2Providers/0/$id": "amazon",
+        "/oAuth2Providers/1/parameters/3/$id": "p8File",
+        "/oAuth2Providers/22/parameters/2/example": "[\"consent\"]"
+      }
+    },
+    {
+      "id": "console_oauth_catalog_keeps_sandbox_without_count",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Console/Http/OAuth2Providers/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/console/oauth2-providers?total=false",
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/oAuth2Providers/39/$id": "paypalSandbox",
+        "/oAuth2Providers/39/parameters/1/$id": "secretKey",
+        "/oAuth2Providers/56/$id": "vippsSandbox"
+      }
     }
   ]
 }

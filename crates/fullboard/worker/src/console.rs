@@ -18,12 +18,13 @@ use crate::{
 
 const PROJECT_SCOPES: &str = include_str!(concat!(env!("OUT_DIR"), "/console-project-scopes.json"));
 const ORGANIZATION_SCOPES: &str = include_str!(concat!(env!("OUT_DIR"), "/console-organization-scopes.json"));
+const OAUTH_PROVIDERS: &str = include_str!(concat!(env!("OUT_DIR"), "/console-oauth2-providers.json"));
 const VERSIONS: &str = include_str!(concat!(env!("OUT_DIR"), "/console-sdk-versions.json"));
 
 pub(crate) enum Route {
     Variables,
     Resources,
-    Scopes(&'static str),
+    Catalogue { field: &'static str, data: &'static str },
     Versions,
     Redirect(redirects::Route),
 }
@@ -36,8 +37,9 @@ impl Route {
         match path {
             "/v1/console/variables" => Some(Self::Variables),
             "/v1/console/resources" => Some(Self::Resources),
-            "/v1/console/scopes/project" => Some(Self::Scopes(PROJECT_SCOPES)),
-            "/v1/console/scopes/organization" => Some(Self::Scopes(ORGANIZATION_SCOPES)),
+            "/v1/console/scopes/project" => Some(Self::Catalogue { field: "scopes", data: PROJECT_SCOPES }),
+            "/v1/console/scopes/organization" => Some(Self::Catalogue { field: "scopes", data: ORGANIZATION_SCOPES }),
+            "/v1/console/oauth2-providers" => Some(Self::Catalogue { field: "oAuth2Providers", data: OAUTH_PROVIDERS }),
             "/versions" => Some(Self::Versions),
             _ => redirects::Route::lookup(path).map(Self::Redirect),
         }
@@ -51,16 +53,16 @@ impl Route {
                 data.insert("server".to_owned(), http::API_VERSION.into());
                 http::json_response(&data)
             }
-            Self::Scopes(raw) => {
+            Self::Catalogue { field, data } => {
                 if let Access::Denied(denial) = access::require(request, env, Scope::Public).await? {
                     return denial.response();
                 }
                 let Some(total) = include_total(request)? else {
                     return invalid_parameter("total", "Value must be a valid boolean");
                 };
-                let scopes: Vec<Value> = serde_json::from_str(raw)?;
-                let count = if total { scopes.len() } else { 0 };
-                http::json_response(&json!({"total":count,"scopes":scopes}))
+                let entries: Vec<Value> = serde_json::from_str(data)?;
+                let count = if total { entries.len() } else { 0 };
+                http::json_response(&json!({"total":count,(field):entries}))
             }
             route => {
                 if access::request_project(request)? != "console" {

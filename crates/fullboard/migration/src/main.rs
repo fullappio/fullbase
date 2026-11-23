@@ -251,8 +251,10 @@ fn identity_target(source: &str) -> Option<&'static str> {
 
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
+        "app/config/oAuthProviders.php" => Some("crates/fullboard/worker/build/console/oauth.rs"),
         "src/Appwrite/Platform/Modules/Console/Http/Scopes/Project/XList.php"
         | "src/Appwrite/Platform/Modules/Console/Http/Scopes/Organization/XList.php"
+        | "src/Appwrite/Platform/Modules/Console/Http/OAuth2Providers/XList.php"
         | "src/Appwrite/Platform/Modules/Console/Http/Versions/Get.php"
         | "src/Appwrite/Platform/Modules/Console/Http/Variables/Get.php"
         | "src/Appwrite/Platform/Modules/Console/Http/Resources/Get.php" => {

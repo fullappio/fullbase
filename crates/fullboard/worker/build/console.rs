@@ -3,6 +3,9 @@ use std::{collections::BTreeMap, error::Error, fs, io, path::Path};
 use serde_json::json;
 use tree_sitter::{Node, Parser};
 
+#[path = "console/oauth.rs"]
+mod oauth;
+
 type BuildResult<T> = Result<T, Box<dyn Error>>;
 
 pub fn generate(root: &Path, output: &Path) -> BuildResult<()> {
@@ -63,7 +66,8 @@ pub fn generate(root: &Path, output: &Path) -> BuildResult<()> {
             versions.insert(format!("{family}-{key}"), version);
         }
     }
-    write(output, "console-sdk-versions.json", &versions)
+    write(output, "console-sdk-versions.json", &versions)?;
+    oauth::generate(&mut parser, root, output)
 }
 
 fn properties<'tree>(array: Node<'tree>, source: &str) -> BuildResult<BTreeMap<String, Node<'tree>>> {
