@@ -1,0 +1,95 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_record_upsert",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=documentsdb.bulk-documents.collections.bulk-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "documentsdb.bulk-documents.collections.bulk-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-live",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "data": {
+              "stage": "before"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.upsert-live.upsert",
+            "/data/payload/$id": "upsert-live",
+            "/data/payload/stage": "before"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-live",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "data": {
+              "stage": "after"
+            }
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.bulk-documents.collections.bulk-items.documents.upsert-live.upsert",
+            "/data/payload/$id": "upsert-live",
+            "/data/payload/stage": "after"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        }
+      ]
+    }
+  ]
+}

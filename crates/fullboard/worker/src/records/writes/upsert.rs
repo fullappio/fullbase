@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use worker::{Date, Response, Result, js_sys::Date as JsDate};
 
@@ -11,10 +10,9 @@ impl Target<'_> {
         id: &str,
         data: &Map<String, Value>,
         permissions: Option<Vec<String>>,
-        request_time: Option<DateTime<Utc>>,
         schema: &Schema,
     ) -> Result<Response> {
-        if data.iter().any(|(key, value)| user_attribute(key) && schema::is_operator(value)) {
+        if data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
             return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
                 .response(self.item());
         }
@@ -69,11 +67,6 @@ impl Target<'_> {
             } else {
                 if snapshot.granted == 0 {
                     return Denial::Unauthorized.response();
-                }
-                let old_updated_at =
-                    current.get("$updatedAt").and_then(Value::as_str).and_then(schema::parse_timestamp);
-                if old_updated_at.zip(request_time).is_some_and(|(old, requested)| old > requested) {
-                    return self.update_conflict();
                 }
                 if let Err(problem) = schema::complete_upsert(&schema.attributes, &mut next, &current) {
                     return problem.response(self.item());

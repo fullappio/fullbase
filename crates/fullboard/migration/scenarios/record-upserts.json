@@ -1,0 +1,583 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "record_upsert_legacy_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Upsert.php:57:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/upsert-legacy",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "before"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "upsert-legacy",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "capture_json": {
+        "legacy_upsert_created": "/$createdAt",
+        "legacy_upsert_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "record_upsert_legacy_replace",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Upsert.php:57:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/upsert-legacy",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "after"
+        }
+      },
+      "expect_json": {
+        "/$id": "upsert-legacy",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/tag": "after"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$createdAt": "legacy_upsert_created",
+        "/$sequence": "legacy_upsert_sequence"
+      }
+    },
+    {
+      "id": "record_upsert_table_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/upsert-table",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "before"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "upsert-table",
+        "/$tableId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "capture_json": {
+        "table_upsert_created": "/$createdAt",
+        "table_upsert_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "record_upsert_table_replace",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/upsert-table",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "after"
+        }
+      },
+      "expect_json": {
+        "/$id": "upsert-table",
+        "/$tableId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/tag": "after"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$createdAt": "table_upsert_created",
+        "/$sequence": "table_upsert_sequence"
+      }
+    },
+    {
+      "id": "record_upsert_document_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "title": "before",
+          "retired": "remove"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "upsert-document",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "capture_json": {
+        "document_upsert_created": "/$createdAt",
+        "document_upsert_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "record_upsert_document_replace",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "title": "after"
+        }
+      },
+      "expect_json": {
+        "/$id": "upsert-document",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/title": "after"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$createdAt": "document_upsert_created",
+        "/$sequence": "document_upsert_sequence"
+      }
+    },
+    {
+      "id": "record_upsert_vector_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/upsert-vector",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "embeddings": [
+            1,
+            0,
+            0
+          ],
+          "metadata": {
+            "kind": "retained"
+          }
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "upsert-vector",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "capture_json": {
+        "vector_upsert_created": "/$createdAt",
+        "vector_upsert_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "record_upsert_vector_replace",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/upsert-vector",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "embeddings": [
+            0,
+            1,
+            0
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "upsert-vector",
+        "/$collectionId": "bulk-items",
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/embeddings": [
+          0,
+          1,
+          0
+        ],
+        "/metadata/kind": "retained"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$createdAt": "vector_upsert_created",
+        "/$sequence": "vector_upsert_sequence"
+      }
+    },
+    {
+      "id": "record_upsert_document_persisted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_stored_permissions_inherited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-shared",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-session": "eyJpZCI6InVwc2VydC1lZGl0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtdXBzZXJ0LXNlc3Npb24tZWRpdG9yIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "title": "editor update"
+        }
+      },
+      "expect_json": {
+        "/title": "editor update",
+        "/$permissions": [
+          "read(\"user:upsert-other\")",
+          "update(\"user:upsert-editor\")",
+          "delete(\"user:upsert-other\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_editor_cannot_read_inherited_record",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-shared",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-session": "eyJpZCI6InVwc2VydC1lZGl0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtdXBzZXJ0LXNlc3Npb24tZWRpdG9yIn0="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "record_upsert_editor_cannot_grant_another_role",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-shared",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-session": "eyJpZCI6InVwc2VydC1lZGl0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtdXBzZXJ0LXNlc3Npb24tZWRpdG9yIn0="
+      },
+      "expected_status": 401,
+      "json_body": {
+        "data": {
+          "title": "no"
+        },
+        "permissions": [
+          "read(\"user:upsert-other\")",
+          "update(\"user:upsert-editor\")",
+          "delete(\"user:upsert-other\")"
+        ]
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "record_upsert_guest_cannot_modify",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "data": {
+          "title": "unauthorized"
+        }
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "record_upsert_guest_unchanged_response",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "title": "after"
+        }
+      },
+      "expect_json": {
+        "/title": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_guest_cannot_insert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-denied",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "data": {
+          "title": "unauthorized"
+        }
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "record_upsert_row_accepts_older_request_header",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/upsert-timestamp",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red",
+        "x-appwrite-timestamp": "2026-01-01T00:00:00.000+00:00"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "stale"
+        }
+      },
+      "expect_json": {
+        "/tag": "stale"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_row_older_header_write_persists",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/upsert-timestamp",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "stale"
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_row_missing_required_column",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/upsert-table",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "permissions": []
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure"
+      }
+    },
+    {
+      "id": "record_upsert_vector_invalid_dimensions_on_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/upsert-vector",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "embeddings": [
+            1,
+            0
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "record_upsert_document_missing_payload",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {},
+      "expect_json": {
+        "/type": "document_missing_payload"
+      }
+    },
+    {
+      "id": "record_upsert_documents_permissions_only_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Upsert.php:34:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-empty",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "permissions": []
+      },
+      "expect_json": {
+        "/$id": "upsert-empty",
+        "/$permissions": []
+      },
+      "normalize_json_pointers": [
+        "/$sequence",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "record_upsert_same_id_in_second_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/upsert-document",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "blue",
+        "/$id": "upsert-document"
+      },
+      "normalize_json_pointers": [
+        "/$sequence"
+      ]
+    }
+  ]
+}

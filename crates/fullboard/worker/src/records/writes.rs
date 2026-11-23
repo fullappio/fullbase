@@ -243,7 +243,7 @@ impl Target<'_> {
             None => None,
         };
         if request.method() == Method::Put {
-            return self.upsert(id, &data, permissions, request_time, &schema).await;
+            return self.upsert(id, &data, permissions, &schema).await;
         }
         let read_grants = self.roles.iter().map(|role| permission("read", role)).collect::<Vec<_>>();
         let read_grants = serde_json::to_string(&read_grants)?;

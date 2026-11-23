@@ -237,7 +237,16 @@ fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
 }
 
-pub(super) fn is_operator(value: &Value) -> bool {
+pub(super) fn has_mutation(value: &Value) -> bool {
+    is_operator(value)
+        || match value {
+            Value::Object(fields) => fields.iter().any(|(key, value)| !key.starts_with('$') && has_mutation(value)),
+            Value::Array(items) => items.iter().any(has_mutation),
+            _ => false,
+        }
+}
+
+fn is_operator(value: &Value) -> bool {
     fn method(value: &Value) -> bool {
         value.get("method").and_then(Value::as_str).is_some_and(|method| {
             matches!(

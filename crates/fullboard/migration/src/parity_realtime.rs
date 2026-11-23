@@ -37,6 +37,7 @@ pub fn scenario_ids() -> Result<BTreeMap<String, Vec<String>>> {
         include_str!("../scenarios/realtime-project-platforms.json"),
         include_str!("../scenarios/realtime-proxy-rules.json"),
         include_str!("../scenarios/realtime-typed-records.json"),
+        include_str!("../scenarios/realtime-record-upserts.json"),
     ] {
         let manifest: Manifest = serde_json::from_str(source)?;
         for scenario in manifest.scenarios {
