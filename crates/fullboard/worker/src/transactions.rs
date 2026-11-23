@@ -17,7 +17,7 @@ use crate::{
 };
 
 mod effects;
-pub(crate) use effects::{StagedWrite, snapshot, stage_write};
+pub(crate) use effects::{NumericStage, StagedWrite, snapshot, stage_write};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -326,9 +326,11 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
     let families = family.allowed_types();
     format!(
         r#"
-        WITH staged AS MATERIALIZED (
+        WITH committed AS MATERIALIZED ({committed}),
+        staged AS MATERIALIZED (
             SELECT o.record_id AS cursor_key,o.action,
-                json_insert(o.payload,'$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
+                json_insert(json_patch(o.payload,coalesce(o.preview_patch,'{{}}')),
+                    '$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
                 coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+o.position) AS sequence, 1 AS eligible
             FROM platform_transaction_operations o
             JOIN platform_transactions t ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
@@ -339,13 +341,23 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
                 AND t.status='pending' AND {owner}
                 AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
                 AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
+                AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
                 AND NOT EXISTS (SELECT 1 FROM platform_transaction_operations successor
                     WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
-                      (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position)
+                      (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position
+                      AND json_type(successor.numeric_error,'$.MissingRecord') IS NULL)
+                AND (o.action='delete' OR EXISTS(SELECT 1 FROM committed WHERE committed.cursor_key=o.record_id)
+                  OR EXISTS(SELECT 1 FROM platform_transaction_operations origin
+                    WHERE (origin.project_id,origin.transaction_id,origin.database_id,origin.collection_id,origin.record_id)=
+                      (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND origin.action='create'
+                      AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations deleted
+                        WHERE (deleted.project_id,deleted.transaction_id,deleted.database_id,deleted.collection_id,deleted.record_id)=
+                          (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id)
+                          AND deleted.action='delete' AND deleted.position>origin.position AND deleted.position<o.position)))
         )
         SELECT cursor_key,response,sequence,eligible FROM staged WHERE action IN ('create','update')
         UNION ALL
-        SELECT cursor_key,response,sequence,eligible FROM ({committed}) committed
+        SELECT cursor_key,response,sequence,eligible FROM committed
         WHERE NOT EXISTS (SELECT 1 FROM staged WHERE staged.cursor_key=committed.cursor_key)
     "#
     )

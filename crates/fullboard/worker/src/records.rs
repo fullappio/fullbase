@@ -17,6 +17,7 @@ use crate::{
     project, transactions,
 };
 
+pub(crate) mod numbers;
 pub(crate) mod schema;
 mod writes;
 pub(crate) use writes::{create_target, same_schema, same_unique_values};
@@ -25,6 +26,7 @@ pub struct Route<'a> {
     database: &'a str,
     collection: &'a str,
     record: Option<&'a str>,
+    number: Option<(&'a str, numbers::Direction)>,
     family: Family,
 }
 
@@ -116,13 +118,32 @@ impl<'a> Route<'a> {
             return None;
         }
         let record = segments.next();
-        if record == Some("") || segments.next().is_some() {
+        if record == Some("") {
             return None;
         }
-        Some(Self { database, collection, record, family })
+        let number = if let Some(field) = segments.next() {
+            if field.is_empty() || family == Family::Vectors {
+                return None;
+            }
+            let direction = match segments.next()? {
+                "increment" => numbers::Direction::Increment,
+                "decrement" => numbers::Direction::Decrement,
+                _ => return None,
+            };
+            if segments.next().is_some() {
+                return None;
+            }
+            Some((field, direction))
+        } else {
+            None
+        };
+        Some(Self { database, collection, record, number, family })
     }
 
     pub fn supports(&self, method: Method) -> bool {
+        if self.number.is_some() {
+            return method == Method::Patch;
+        }
         match method {
             Method::Get => true,
             Method::Patch | Method::Delete | Method::Put => true,
@@ -214,6 +235,14 @@ impl<'a> Route<'a> {
                 privileged,
                 collection_granted: parent.collection_granted != 0,
             };
+            if let Some((field, direction)) = self.number
+                && let Some(id) = &id
+            {
+                let Some(field) = decode_id(field) else {
+                    return invalid_id(if self.tables() { "column" } else { "attribute" });
+                };
+                return target.change_number(request, id, &field, direction).await;
+            }
             if bulk && request.method() != Method::Put {
                 return target.bulk_mutate(request, env, action).await;
             }

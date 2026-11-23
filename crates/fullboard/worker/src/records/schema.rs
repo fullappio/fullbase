@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{Response, Result};
 
-use super::store_relation_ids;
+use super::{numbers, store_relation_ids};
 use crate::{databases::Family, http};
 
 #[derive(Deserialize)]
@@ -145,6 +145,51 @@ pub(super) fn complete_upsert(
 }
 
 impl Attribute {
+    pub(super) fn number_domain(&self) -> Option<numbers::Domain> {
+        if self.array || self.encrypt {
+            return None;
+        }
+        let signed = self.signed != Some(false);
+        match self.kind.as_str() {
+            "int" | "integer" | "bigint" => {
+                let min = self.min.as_ref().and_then(integer_bound);
+                let max = self.max.as_ref().and_then(integer_bound);
+                let wide = self.kind == "bigint" || self.wide_integer();
+                let lower = if !signed {
+                    0
+                } else if wide {
+                    i64::MIN
+                } else {
+                    i64::from(i32::MIN)
+                };
+                let upper = if wide { i64::MAX } else { i64::from(i32::MAX) };
+                Some(numbers::Domain::Integer {
+                    min: min.map_or(lower, |min| min.max(lower)),
+                    max: max.map_or(upper, |max| max.min(upper)),
+                })
+            }
+            "float" | "double" => {
+                let lower = if signed { -f64::MAX } else { 0.0 };
+                let min = self.min.as_ref().and_then(Value::as_f64).map_or(lower, |min| min.max(lower));
+                let max = self.max.as_ref().and_then(Value::as_f64).unwrap_or(f64::MAX);
+                Some(numbers::Domain::Float { min, max })
+            }
+            _ => None,
+        }
+    }
+
+    fn wide_integer(&self) -> bool {
+        self.size.map_or_else(
+            || {
+                let fits = |value: Option<&Value>| {
+                    value.and_then(integer_bound).is_some_and(|value| i32::try_from(value).is_ok())
+                };
+                !(fits(self.min.as_ref()) && fits(self.max.as_ref()))
+            },
+            |size| size >= 8,
+        )
+    }
+
     fn validate(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
         if value.is_null() && self.required && !stored_as_null {
             return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", self.key)));
@@ -189,16 +234,7 @@ impl Attribute {
                 value.as_str().is_some_and(|text| self.size.is_none_or(|size| text.len() <= size))
             }
             "int" | "integer" => value.as_i64().is_some_and(|number| {
-                let wide = self.size.map_or_else(
-                    || {
-                        let fits = |value: Option<&Value>| {
-                            value.and_then(integer_bound).is_some_and(|value| i32::try_from(value).is_ok())
-                        };
-                        !(fits(self.min.as_ref()) && fits(self.max.as_ref()))
-                    },
-                    |size| size >= 8,
-                );
-                let limit = if wide { i64::MAX } else { i64::from(i32::MAX) };
+                let limit = if self.wide_integer() { i64::MAX } else { i64::from(i32::MAX) };
                 (if self.signed == Some(false) { 0 } else { -limit }..=limit).contains(&number)
                     && self.in_integer_range(number)
             }),

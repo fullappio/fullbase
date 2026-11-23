@@ -30,7 +30,8 @@ impl Target<'_> {
                 if let Err(problem) = self.prepare_create(&mut next, id, grants, &now, schema) {
                     return problem.response(self.item());
                 }
-                let change = Change { previous: None, allowed_actions: &create_grants, check_unique: true };
+                let change =
+                    Change { previous: None, allowed_actions: &create_grants, check_unique: true, write_record: true };
                 if let Some(response) = self.store(id, "upsert", next, change, &now, schema).await? {
                     return Ok(response);
                 }
@@ -60,7 +61,8 @@ impl Target<'_> {
                 }
                 (next, self.args[3])
             };
-            let change = Change { previous: Some(&snapshot), allowed_actions, check_unique: !unchanged };
+            let change =
+                Change { previous: Some(&snapshot), allowed_actions, check_unique: !unchanged, write_record: true };
             if let Some(response) = self.store(id, "upsert", value, change, &now, schema).await? {
                 return Ok(response);
             }

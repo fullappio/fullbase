@@ -11,6 +11,7 @@ use worker::{
 
 mod bulk;
 mod mutations;
+mod numeric;
 mod staged;
 mod upsert;
 
@@ -48,6 +49,7 @@ struct Change<'a> {
     previous: Option<&'a Snapshot>,
     allowed_actions: &'a str,
     check_unique: bool,
+    write_record: bool,
 }
 
 #[derive(Deserialize)]
@@ -262,6 +264,8 @@ impl Target<'_> {
                         validation_error: validation_error.as_deref(),
                         action: "create",
                         previous: None,
+                        preview_patch: None,
+                        numeric: None,
                     },
                 )
                 .await?;
@@ -278,7 +282,8 @@ impl Target<'_> {
             if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
                 return problem.response(item);
             }
-            let change = Change { previous: None, allowed_actions: self.args[3], check_unique: true };
+            let change =
+                Change { previous: None, allowed_actions: self.args[3], check_unique: true, write_record: true };
             return self
                 .store(id, operation, data, change, &now, &schema)
                 .await?
@@ -347,7 +352,7 @@ impl Target<'_> {
             }
             current.extend(patch);
             schema::normalize_relationships(attributes, &mut current);
-            let change = Change { previous: Some(&snapshot), allowed_actions, check_unique: true };
+            let change = Change { previous: Some(&snapshot), allowed_actions, check_unique: true, write_record: true };
             if let Some(response) = self.store(id, operation, current, change, &now, &schema).await? {
                 return Ok(response);
             }
@@ -492,8 +497,14 @@ impl Target<'_> {
                               EXISTS (SELECT 1 FROM platform_data_records WHERE {RECORD_KEY}) AS record_exists"
             ))
             .bind_refs(args.iter())?;
-        args.push(D1Type::Text(&token));
-        let write = if !creating {
+        if change.write_record {
+            args.push(D1Type::Text(&token));
+        }
+        let write = if !change.write_record {
+            format!(
+                "SELECT response FROM platform_data_records WHERE {RECORD_KEY} AND EXISTS ({eligible}) AND EXISTS ({same_schema})"
+            )
+        } else if !creating {
             format!(
                 "UPDATE platform_data_records SET response = ?7, mutation_token = ?11
                      WHERE {RECORD_KEY} AND EXISTS ({eligible}) AND EXISTS ({same_schema}) AND NOT EXISTS ({unique_collision})
@@ -509,15 +520,22 @@ impl Target<'_> {
             )
         };
         let write = self.db.prepare(write).bind_refs(args.iter())?;
+        let published = if !change.write_record {
+            format!("EXISTS ({eligible}) AND EXISTS ({same_schema})")
+        } else if creating {
+            "mutation_token=?9".to_owned()
+        } else {
+            "mutation_token=?11".to_owned()
+        };
+        args.resize_with(11, || D1Type::Null);
+        args.extend([self.actor.unwrap_or(""), &event, &audit, &resource, item, now].map(D1Type::Text));
         let outbox = self.db
-            .prepare(r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-                        SELECT ?1, ?6, ?7, ?8, ?9,
-                               CASE WHEN ?10 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
-                                    ELSE response END, ?11
-                        FROM platform_data_records
-                        WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?4 AND mutation_token = ?5"#)
-            .bind_refs([project, database, collection, id, &token, self.actor.unwrap_or(""), &event, &audit, &resource, item, now]
-                .map(D1Type::Text).iter())?;
+            .prepare(format!(r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+                        SELECT ?1, ?12, ?13, ?14, ?15,
+                               CASE WHEN ?16 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
+                                    ELSE response END, ?17
+                        FROM platform_data_records WHERE {RECORD_KEY} AND ({published})"#))
+            .bind_refs(args.iter())?;
         let results = self.db.batch(vec![check, write, outbox]).await?;
         let [check, write, _] = results.as_slice() else {
             return Err(worker::Error::RustError("unexpected record write result count".to_owned()));

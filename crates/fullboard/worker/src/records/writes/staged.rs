@@ -24,7 +24,8 @@ impl Target<'_> {
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
-        let Some(previous) = transactions::snapshot(self.db, args, self.family, transaction, id, self.roles).await?
+        let Some(previous) =
+            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, false).await?
         else {
             return self.missing_staged_record(id);
         };
@@ -49,6 +50,9 @@ impl Target<'_> {
         if let Some(permissions) = permissions {
             changes.insert("$permissions".to_owned(), Value::from(permissions));
         }
+        let mut preview: Map<String, Value> =
+            previous.preview_patch.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
+        preview.retain(|field, _| !changes.contains_key(field));
         current.extend(changes);
         if let Some(rejected) = transactions::stage_write(
             self.db,
@@ -62,6 +66,8 @@ impl Target<'_> {
                 validation_error: validation_error.as_deref(),
                 action: "update",
                 previous: Some(&previous),
+                preview_patch: Some(&preview),
+                numeric: None,
             },
         )
         .await?
@@ -80,7 +86,8 @@ impl Target<'_> {
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
-        let Some(previous) = transactions::snapshot(self.db, args, self.family, transaction, id, self.roles).await?
+        let Some(previous) =
+            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, false).await?
         else {
             return self.missing_staged_record(id);
         };
@@ -107,6 +114,8 @@ impl Target<'_> {
                 validation_error: None,
                 action: "delete",
                 previous: Some(&previous),
+                preview_patch: None,
+                numeric: None,
             },
         )
         .await?
