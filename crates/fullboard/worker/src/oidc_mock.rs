@@ -30,33 +30,18 @@ impl Route {
     }
 
     pub(crate) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
-        let url = request.url()?;
-        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        let development = env.var("_APP_ENV").is_ok_and(|value| value.to_string() == "development");
-        if !local || !development {
-            return http::route_not_found();
-        }
-        let Ok(secret) = env.secret("_APP_MOCK_OIDC_PRIVATE_JWK") else {
+        let Some(private) = private_key(request, env)? else {
             return http::route_not_found();
         };
         if matches!(self, Self::Native) {
             return crate::project::configure_mock_native(request, env).await;
         }
-        let private = secret.to_string();
-        let key: Value = serde_json::from_str(&private).map_err(|_| invalid_key())?;
-        let n = key["n"].as_str().ok_or_else(invalid_key)?;
-        let e = key["e"].as_str().ok_or_else(invalid_key)?;
-        let n_bytes = URL_SAFE_NO_PAD.decode(n).map_err(|_| invalid_key())?;
-        let e_bytes = URL_SAFE_NO_PAD.decode(e).map_err(|_| invalid_key())?;
-        if key["kty"] != "RSA" || !key["d"].is_string() || PublicKey::rs256(&n_bytes, &e_bytes).is_none() {
-            return Err(invalid_key());
-        }
-        let fingerprint = format!("{:x}", Sha1::digest(n_bytes));
-        let kid = &fingerprint[..16];
+        let key = public_key(&private)?;
         let payload = match self {
             Self::Native => unreachable!("mock configuration is handled before signing"),
-            Self::Jwks => json!({"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":kid,"n":n,"e":e}]}),
+            Self::Jwks => json!({"keys":[key]}),
             Self::IdToken => {
+                let url = request.url()?;
                 let get =
                     |name| url.query_pairs().filter(|(key, _)| key == name).last().map(|(_, value)| value.into_owned());
                 let Some(claims) = get("claims") else {
@@ -79,7 +64,7 @@ impl Route {
                 };
                 let mut header = Map::from_iter([
                     ("alg".to_owned(), json!("RS256")),
-                    ("kid".to_owned(), json!(kid)),
+                    ("kid".to_owned(), key["kid"].clone()),
                     ("typ".to_owned(), json!("JWT")),
                 ]);
                 header.extend(extras);
@@ -96,6 +81,34 @@ impl Route {
         response.headers_mut().set("Cache-Control", "private, no-store")?;
         Ok(response)
     }
+}
+
+fn private_key(request: &Request, env: &Env) -> Result<Option<String>> {
+    let url = request.url()?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let development = env.var("_APP_ENV").is_ok_and(|value| value.to_string() == "development");
+    Ok(if local && development {
+        env.secret("_APP_MOCK_OIDC_PRIVATE_JWK").ok().map(|key| key.to_string())
+    } else {
+        None
+    })
+}
+
+pub(crate) fn verification_key(request: &Request, env: &Env) -> Result<Option<Value>> {
+    private_key(request, env)?.as_deref().map(public_key).transpose()
+}
+
+fn public_key(private: &str) -> Result<Value> {
+    let key: Value = serde_json::from_str(private).map_err(|_| invalid_key())?;
+    let n = key["n"].as_str().ok_or_else(invalid_key)?;
+    let e = key["e"].as_str().ok_or_else(invalid_key)?;
+    let n_bytes = URL_SAFE_NO_PAD.decode(n).map_err(|_| invalid_key())?;
+    let e_bytes = URL_SAFE_NO_PAD.decode(e).map_err(|_| invalid_key())?;
+    if key["kty"] != "RSA" || !key["d"].is_string() || PublicKey::rs256(&n_bytes, &e_bytes).is_none() {
+        return Err(invalid_key());
+    }
+    let fingerprint = format!("{:x}", Sha1::digest(n_bytes));
+    Ok(json!({"kty":"RSA","use":"sig","alg":"RS256","kid":&fingerprint[..16],"n":n,"e":e}))
 }
 
 async fn sign(private: &str, message: &[u8]) -> Option<Vec<u8>> {

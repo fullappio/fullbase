@@ -25,6 +25,7 @@ pub(crate) enum Kind<'a> {
     AccountDevice(&'static str, u32),
     Passkey(&'static str, &'a str),
     PasskeyLogin(&'static str),
+    NativeOidc,
 }
 
 pub(crate) struct Reservation {
@@ -110,6 +111,7 @@ impl Reservation {
             Kind::AccountDevice(route, maximum) => vec![(subject(route, ip), maximum * multiplier)],
             Kind::Passkey(route, actor) => vec![(subject(route, actor), 10 * multiplier)],
             Kind::PasskeyLogin(route) => vec![(subject(route, ip), 10 * multiplier)],
+            Kind::NativeOidc => vec![(subject("id-token-session", ip), 10 * multiplier)],
         };
         if matches!(kind, Kind::Registration | Kind::Anonymous | Kind::PasskeyLogin(_)) {
             reservation.project = "console".to_owned();

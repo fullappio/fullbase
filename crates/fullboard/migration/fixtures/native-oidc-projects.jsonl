@@ -1,0 +1,2 @@
+{"$id":"parity-native-oidc-a","$sequence":"9501","name":"parity-native-oidc-a","oAuthProviders":{"mockNativeEnabled":true,"mockClientIds":["aud-native-a"],"mock-unverifiedNativeEnabled":true,"mock-unverifiedClientIds":["aud-native-a"]}}
+{"$id":"parity-native-oidc-b","$sequence":"9502","name":"parity-native-oidc-b","oAuthProviders":{"mockNativeEnabled":true,"mockClientIds":["aud-native-b"]}}

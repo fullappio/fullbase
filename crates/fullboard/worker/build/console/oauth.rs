@@ -19,11 +19,27 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
     let mut project_providers = Vec::new();
     let mut known_ids = Vec::new();
     let mut native_mock_ids = Vec::new();
+    let mut native_profiles = BTreeMap::new();
     for provider in elements(array)? {
         let id = literal(required(provider, 0)?, &config.source)?;
         known_ids.push(id.clone());
         let settings = properties(required(provider, 1)?, &config.source)?;
         let mock = boolean(&settings, "mock", &config.source)? == Some(true);
+        if let Some(profile) = settings.get("idToken") {
+            let profile = properties(*profile, &config.source)?;
+            let issuers = elements(*profile.get("issuers").ok_or("missing ID token issuers")?)?
+                .map(|entry| literal(required(entry, 0)?, &config.source))
+                .collect::<BuildResult<Vec<_>>>()?;
+            native_profiles.insert(
+                id.clone(),
+                json!({
+                    "issuers": issuers,
+                    "jwks_url": literal(*profile.get("jwksUrl").ok_or("missing ID token JWKS URL")?, &config.source)?,
+                    "nonce_required": boolean(&profile, "nonceRequired", &config.source)?.unwrap_or_default(),
+                    "mock": mock,
+                }),
+            );
+        }
         if mock && settings.contains_key("idToken") {
             native_mock_ids.push(id.clone());
         }
@@ -62,6 +78,7 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
         result.push(json!({"$id":id,"parameters":params}));
     }
     write(output, "console-oauth2-providers.json", &result)?;
+    write(output, "native-oidc-providers.json", &native_profiles)?;
     write(
         output,
         "project-oauth2-providers.json",

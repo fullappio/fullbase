@@ -253,6 +253,14 @@ fn identity_target(source: &str) -> Option<&'static str> {
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
         "app/config/oAuthProviders.php" => Some("crates/fullboard/worker/build/console/oauth.rs"),
+        "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php" => {
+            Some("crates/fullboard/worker/src/account/authenticate/native_oidc.rs")
+        }
+        "src/Appwrite/Auth/OIDC/IdTokenVerifier.php"
+        | "src/Appwrite/Auth/OIDC/Jwks.php"
+        | "src/Appwrite/Auth/OIDC/JWT.php" => {
+            Some("crates/fullboard/worker/src/account/authenticate/native_oidc/token.rs")
+        }
         "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php"
         | "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/JWKS/Get.php" => {
             Some("crates/fullboard/worker/src/oidc_mock.rs")

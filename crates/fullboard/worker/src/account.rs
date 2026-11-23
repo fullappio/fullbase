@@ -57,6 +57,7 @@ pub fn matches_route(method: Method, path: &str) -> bool {
         || devices::Route::lookup(&method, path).is_some()
         || passkeys::Route::lookup(&method, path).is_some()
         || authenticate::login_tokens::Route::lookup(&method, path).is_some()
+        || authenticate::native_oidc::matches(&method, path)
         || jwts::account_route(&method, path)
         || mfa::Route::lookup(&method, path).is_some()
         || sessions::matches(&method, path)
@@ -77,6 +78,9 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
     }
     if let Some(operation) = authenticate::login_tokens::Route::lookup(&request.method(), path) {
         return operation.respond(request, env).await;
+    }
+    if authenticate::native_oidc::matches(&request.method(), path) {
+        return authenticate::native_oidc::respond(request, env).await;
     }
     let mfa = mfa::Route::lookup(&request.method(), path);
     let scope = mfa.as_ref().map_or(Scope::Account, mfa::Route::scope);

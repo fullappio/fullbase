@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, Request, Response, Uri, header::HeaderName};
@@ -66,6 +66,8 @@ struct Scenario {
     #[serde(default)]
     body_from_capture: BTreeMap<String, String>,
     webauthn_fixture: Option<crate::webauthn_fixture::Fixture>,
+    #[serde(default)]
+    oidc_corrupt_signature: bool,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +177,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/project-policies.json"),
         include_str!("../scenarios/project-oauth2.json"),
         include_str!("../scenarios/oidc-mock.json"),
+        include_str!("../scenarios/native-oidc.json"),
         include_str!("../scenarios/session-provider.json"),
         include_str!("../scenarios/project-controls.json"),
         include_str!("../scenarios/project-keys.json"),
@@ -252,7 +255,12 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
     }
 
     let mut ids = BTreeSet::new();
-    let mut names = Captures::new();
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let campaign_clock = Captures::from([
+        ("clock_unix".to_owned(), clock.to_string()),
+        ("clock_plus_hour".to_owned(), (clock + 3600).to_string()),
+    ]);
+    let mut names = campaign_clock.clone();
     if manifest.scenarios.is_empty() {
         return Err("HTTP manifest contains no scenarios".into());
     }
@@ -343,8 +351,8 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
     let agent_a = Agent::new_with_config(config.clone());
     let agent_b = Agent::new_with_config(config);
     let mut passed = true;
-    let mut captures_a = Captures::new();
-    let mut captures_b = Captures::new();
+    let mut captures_a = campaign_clock.clone();
+    let mut captures_b = campaign_clock;
     for scenario in &manifest.scenarios {
         let report = match (request(&reference, scenario, &captures_a), request(&candidate, scenario, &captures_b)) {
             (Ok(a), Ok(b)) => compare(&agent_a, &agent_b, a, b, scenario, &mut captures_a, &mut captures_b)?,
@@ -449,6 +457,21 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
             }
             *destination = Value::String(source.clone());
         }
+        if scenario.oidc_corrupt_signature {
+            if path != "/v1/account/sessions/id-token"
+                || scenario.method != "POST"
+                || !scenario.body_from_capture.contains_key("/idToken")
+            {
+                return Err("OIDC negative control requires a captured ID token on the native sign-in route".into());
+            }
+            let token =
+                data["idToken"].as_str().filter(|token| !token.is_empty()).ok_or("missing captured ID token")?;
+            let start = token.rfind('.').map_or(0, |index| index + 1);
+            let mut corrupted = token.as_bytes().to_vec();
+            let first = corrupted.get_mut(start).ok_or("empty captured signature")?;
+            *first = if *first == b'A' { b'B' } else { b'A' };
+            data["idToken"] = Value::String(String::from_utf8(corrupted)?);
+        }
         if let Some(fixture) = &scenario.webauthn_fixture {
             let destination = data
                 .pointer_mut("/credential")
@@ -460,7 +483,10 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
             builder = builder.header("content-type", "application/json");
         }
         Ok(builder.body(serde_json::to_vec(&data)?)?)
-    } else if !scenario.body_from_capture.is_empty() || scenario.webauthn_fixture.is_some() {
+    } else if !scenario.body_from_capture.is_empty()
+        || scenario.webauthn_fixture.is_some()
+        || scenario.oidc_corrupt_signature
+    {
         Err("body capture requires a JSON request body".into())
     } else if let Some(data) = &scenario.text_body {
         Ok(builder.body(data.as_bytes().to_vec())?)

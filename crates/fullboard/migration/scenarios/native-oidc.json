@@ -1,0 +1,783 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "native_oidc_malformed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": "not-a-compact-token"
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Malformed token"
+      }
+    },
+    {
+      "id": "native_oidc_disabled_apple",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 412,
+      "json_body": {
+        "provider": "apple",
+        "idToken": "not-a-compact-token"
+      },
+      "expect_json": {
+        "/type": "project_provider_disabled"
+      }
+    },
+    {
+      "id": "native_oidc_mint_expired",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-primary%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A1%2C%22exp%22%3A2%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "expired_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_expired",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Invalid token: Expired"
+      },
+      "body_from_capture": {
+        "/idToken": "expired_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_future_issuer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Fdifferent-issuer.example.test%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-primary%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "future_issuer_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_wrong_issuer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Invalid issuer"
+      },
+      "body_from_capture": {
+        "/idToken": "future_issuer_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_wrong_kid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-primary%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D&header=%7B%22kid%22%3A%22rotated-away%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "wrong_kid_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_unknown_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Unknown signing key"
+      },
+      "body_from_capture": {
+        "/idToken": "wrong_kid_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_unsigned_header",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-primary%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D&header=%7B%22alg%22%3A%22none%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "unsigned_header_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_unknown_header_algorithm",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Invalid token: Unsupported header algo"
+      },
+      "body_from_capture": {
+        "/idToken": "unsigned_header_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_primary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-primary%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "primary_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_rejects_corrupted_signature",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Invalid token: Signature failed"
+      },
+      "body_from_capture": {
+        "/idToken": "primary_token"
+      },
+      "oidc_corrupt_signature": true
+    },
+    {
+      "id": "native_oidc_wrong_tenant_audience",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-b",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Audience mismatch. Add the token's client ID to the provider configuration."
+      },
+      "body_from_capture": {
+        "/idToken": "primary_token"
+      }
+    },
+    {
+      "id": "native_oidc_missing_mandatory_nonce",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock-unverified",
+        "idToken": null
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Nonce required"
+      },
+      "body_from_capture": {
+        "/idToken": "primary_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_nonce_subject",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-nonce%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-nonce%40example.test%22%2C%22email_verified%22%3Atrue%2C%22nonce%22%3A%22f115f47ac21a40bc26408e73468e6c73f2c71d9eed35e8be35c1857143317b1c%22%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "nonce_subject_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_wrong_nonce",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "provider": "mock-unverified",
+        "idToken": null,
+        "nonce": "wrong"
+      },
+      "expect_json": {
+        "/type": "user_oauth2_token_invalid",
+        "/message": "Nonce mismatch"
+      },
+      "body_from_capture": {
+        "/idToken": "nonce_subject_token"
+      }
+    },
+    {
+      "id": "native_oidc_nonce_matches_hash",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "provider": "mock-unverified",
+        "idToken": null,
+        "nonce": "local-native-parity-nonce"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/userId",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "nonce_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-native-oidc-a"
+        }
+      },
+      "capture_json": {},
+      "expect_json": {
+        "/current": true,
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/secret": "",
+        "/providerRefreshToken": "",
+        "/provider": "mock-unverified",
+        "/providerUid": "native-oidc-nonce"
+      },
+      "body_from_capture": {
+        "/idToken": "nonce_subject_token"
+      }
+    },
+    {
+      "id": "native_oidc_creates_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null,
+        "name": "Native OIDC Account",
+        "accessToken": "synthetic-native-provider-access",
+        "accessTokenExpiry": 300
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/userId",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName",
+        "/providerAccessTokenExpiry"
+      ],
+      "capture_header_json": {
+        "main_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-native-oidc-a"
+        }
+      },
+      "capture_json": {
+        "main_user": "/userId"
+      },
+      "expect_json": {
+        "/current": true,
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/secret": "",
+        "/providerRefreshToken": "",
+        "/provider": "mock",
+        "/providerUid": "native-oidc-primary",
+        "/providerAccessToken": "synthetic-native-provider-access"
+      },
+      "expect_duration": [
+        {
+          "start": "/$createdAt",
+          "end": "/providerAccessTokenExpiry",
+          "seconds": 300,
+          "tolerance_ms": 3000
+        }
+      ],
+      "body_from_capture": {
+        "/idToken": "primary_token"
+      }
+    },
+    {
+      "id": "native_oidc_new_account_profile",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "main_session"
+      },
+      "expect_json": {
+        "/email": "native-oidc-primary@example.test",
+        "/name": "Native OIDC Account",
+        "/emailVerification": true
+      },
+      "expect_json_from_capture": {
+        "/$id": "main_user"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt"
+      ]
+    },
+    {
+      "id": "native_oidc_identity_restores_credentials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "main_session"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/identities/0/providerAccessToken": "synthetic-native-provider-access"
+      },
+      "expect_json_from_capture": {
+        "/identities/0/providerIdToken": "primary_token"
+      },
+      "normalize_json_pointers": [
+        "/identities/0/$id",
+        "/identities/0/$createdAt",
+        "/identities/0/$updatedAt",
+        "/identities/0/userId",
+        "/identities/0/providerIdToken",
+        "/identities/0/providerAccessTokenExpiry"
+      ]
+    },
+    {
+      "id": "native_oidc_mint_returning",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-primary%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22deliberately-changed%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "returning_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_returning_subject_keeps_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/userId",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "return_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-native-oidc-a"
+        }
+      },
+      "capture_json": {},
+      "expect_json": {
+        "/current": true,
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/secret": "",
+        "/providerRefreshToken": "",
+        "/providerUid": "native-oidc-primary",
+        "/providerAccessToken": "",
+        "/providerAccessTokenExpiry": ""
+      },
+      "expect_json_from_capture": {
+        "/userId": "main_user"
+      },
+      "body_from_capture": {
+        "/idToken": "returning_token"
+      }
+    },
+    {
+      "id": "native_oidc_identity_retains_earlier_access",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Identities/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/account/identities",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "return_session"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/identities/0/providerEmail": "native-oidc-primary@example.test",
+        "/identities/0/providerAccessToken": "synthetic-native-provider-access"
+      },
+      "expect_json_from_capture": {
+        "/identities/0/providerIdToken": "returning_token"
+      },
+      "normalize_json_pointers": [
+        "/identities/0/$id",
+        "/identities/0/$createdAt",
+        "/identities/0/$updatedAt",
+        "/identities/0/userId",
+        "/identities/0/providerIdToken",
+        "/identities/0/providerAccessTokenExpiry"
+      ]
+    },
+    {
+      "id": "native_oidc_active_account_replaces_its_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/userId",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "upgraded_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-native-oidc-a"
+        }
+      },
+      "capture_json": {},
+      "expect_json": {
+        "/current": true,
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/secret": "",
+        "/providerRefreshToken": "",
+        "/providerUid": "native-oidc-primary",
+        "/providerAccessToken": "",
+        "/providerAccessTokenExpiry": ""
+      },
+      "expect_json_from_capture": {
+        "/userId": "main_user"
+      },
+      "body_from_capture": {
+        "/idToken": "returning_token"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "return_session"
+      }
+    },
+    {
+      "id": "native_oidc_replaced_session_cannot_sign_in",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "await_status_ms": 2000,
+      "headers_from_capture": {
+        "x-appwrite-session": "return_session"
+      }
+    },
+    {
+      "id": "native_oidc_active_other_account_cannot_take_subject",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "nonce_session"
+      },
+      "expect_json": {
+        "/type": "user_already_exists"
+      },
+      "body_from_capture": {
+        "/idToken": "primary_token"
+      }
+    },
+    {
+      "id": "native_oidc_mint_claim",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22sub%22%3A%22native-oidc-claimed%22%2C%22aud%22%3A%22aud-native-a%22%2C%22email%22%3A%22native-oidc-claim%40example.test%22%2C%22email_verified%22%3Atrue%2C%22iat%22%3A{{clock_unix}}%2C%22exp%22%3A{{clock_plus_hour}}%7D",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "capture_json": {
+        "claim_token": "/token"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "native_oidc_verified_email_claims_account",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php:69:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/id-token",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "provider": "mock",
+        "idToken": null
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/userId",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/ip",
+        "/countryCode",
+        "/countryName"
+      ],
+      "capture_header_json": {
+        "claim_session": {
+          "header": "x-fallback-cookies",
+          "pointer": "/a_session_parity-native-oidc-a"
+        }
+      },
+      "capture_json": {},
+      "expect_json": {
+        "/current": true,
+        "/factors": [
+          "email",
+          "oauth2"
+        ],
+        "/secret": "",
+        "/providerRefreshToken": "",
+        "/userId": "native-claim-account",
+        "/providerUid": "native-oidc-claimed"
+      },
+      "body_from_capture": {
+        "/idToken": "claim_token"
+      }
+    },
+    {
+      "id": "native_oidc_pre_claim_session_is_revoked",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN",
+        "x-appwrite-session": "eyJpZCI6Im5hdGl2ZS1jbGFpbS1hY2NvdW50Iiwic2VjcmV0Ijoic3ludGhldGljLW5hdGl2ZS1iZWZvcmUtY2xhaW0ifQ=="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "native_oidc_claimed_account_clears_other_address",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/account",
+      "headers": {
+        "x-appwrite-project": "parity-native-oidc-a",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "headers_from_capture": {
+        "x-appwrite-session": "claim_session"
+      },
+      "expect_json": {
+        "/$id": "native-claim-account",
+        "/email": "native-oidc-claim@example.test",
+        "/emailVerification": true,
+        "/phone": "",
+        "/phoneVerification": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/accessedAt"
+      ]
+    }
+  ]
+}

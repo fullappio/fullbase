@@ -15,7 +15,8 @@ use crate::{
 
 use super::{GRANTED, Grant, model::Format, private_json};
 
-const PURPOSE: &str = "project-oauth2";
+pub(crate) const SETTINGS_PURPOSE: &str = "project-oauth2";
+use SETTINGS_PURPOSE as PURPOSE;
 
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/project-oauth2-providers.json")))
