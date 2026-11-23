@@ -1,0 +1,2 @@
+{"$id":"parity-compute-a","$sequence":"1901","name":"Compute catalogue A","keys":[{"secret":"standard_synthetic_compute_editor","scopes":["functions.read","sites.read","functions.write","sites.write","users.read","rules.read"]},{"secret":"standard_synthetic_compute_limited","scopes":["functions.write","sites.write"]},{"secret":"standard_synthetic_compute_reader","scopes":["functions.read","sites.read"]}]}
+{"$id":"parity-compute-b","$sequence":"1902","name":"Compute catalogue B","keys":[{"secret":"standard_synthetic_compute_other","scopes":["functions.read","sites.read"]}]}

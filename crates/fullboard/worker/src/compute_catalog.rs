@@ -4,7 +4,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
     Function,

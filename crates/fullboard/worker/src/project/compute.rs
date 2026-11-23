@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use worker::{
-    Method, Request, Response, Result,
+    Env, Method, Request, Response, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -22,13 +22,13 @@ pub(crate) enum Route<'a> {
     Get(Kind, &'a str),
     Deployments(Kind, &'a str, Option<&'a str>),
     Activate(Kind, &'a str, Option<&'a str>),
+    Create(Kind),
+    Update(Kind, &'a str),
+    Delete(Kind, &'a str),
 }
 
 impl<'a> Route<'a> {
     pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
-        if !matches!(method, Method::Get | Method::Patch) {
-            return None;
-        }
         let tail = path.strip_prefix("/v1/")?;
         let (collection, suffix) = tail.split_once('/').unwrap_or((tail, ""));
         let kind = match collection {
@@ -37,11 +37,22 @@ impl<'a> Route<'a> {
             _ => return None,
         };
         if suffix.is_empty() {
-            return (*method == Method::Get).then_some(Self::List(kind));
+            return match method {
+                Method::Get => Some(Self::List(kind)),
+                Method::Post => Some(Self::Create(kind)),
+                _ => None,
+            };
         }
         let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
         if id.is_empty() {
             return None;
+        }
+        if !matches!(method, Method::Get | Method::Patch) {
+            return match (method, operation) {
+                (Method::Put, "") => Some(Self::Update(kind, id)),
+                (Method::Delete, "") => Some(Self::Delete(kind, id)),
+                _ => None,
+            };
         }
         if *method == Method::Patch {
             if operation == "deployment" {
@@ -68,14 +79,24 @@ impl<'a> Route<'a> {
 
     fn kind(self) -> Kind {
         match self {
-            Self::List(kind) | Self::Get(kind, _) | Self::Deployments(kind, _, _) | Self::Activate(kind, _, _) => kind,
+            Self::List(kind)
+            | Self::Get(kind, _)
+            | Self::Deployments(kind, _, _)
+            | Self::Activate(kind, _, _)
+            | Self::Create(kind)
+            | Self::Update(kind, _)
+            | Self::Delete(kind, _) => kind,
         }
     }
 
     pub fn scope(self) -> Scope {
         match self {
-            Self::Activate(Kind::Function, _, _) => Scope::FunctionsWrite,
-            Self::Activate(Kind::Site, _, _) => Scope::SitesWrite,
+            Self::Activate(kind, _, _) | Self::Create(kind) | Self::Update(kind, _) | Self::Delete(kind, _) => {
+                match kind {
+                    Kind::Function => Scope::FunctionsWrite,
+                    Kind::Site => Scope::SitesWrite,
+                }
+            }
             other => match other.kind() {
                 Kind::Function => Scope::FunctionsRead,
                 Kind::Site => Scope::SitesRead,
@@ -83,7 +104,13 @@ impl<'a> Route<'a> {
         }
     }
 
-    pub(super) async fn respond(self, request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+    pub(super) async fn respond(
+        self,
+        request: &mut Request,
+        env: &Env,
+        db: &D1Database,
+        grant: &Grant<'_>,
+    ) -> Result<Response> {
         let Some(project) = grant.read(db).await? else {
             return grant.denied(db).await;
         };
@@ -100,6 +127,19 @@ impl<'a> Route<'a> {
         let kind = self.kind();
         let scopes = grant.scopes()?;
         let base = [grant.project, grant.proof, &scopes, kind.name()];
+        match self {
+            Self::Create(_) => return mutations::write(request, env, db, grant, kind, parameter, None, &scopes).await,
+            Self::Update(_, id) => {
+                return mutations::write(request, env, db, grant, kind, parameter, Some(id), &scopes).await;
+            }
+            Self::Delete(_, id) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                return mutations::delete(db, grant, kind, &id, &scopes).await;
+            }
+            _ => {}
+        }
         if let Self::Activate(_, resource, alias) = self {
             let Some(resource) = decode_id(resource) else {
                 return invalid_parameter(parameter, "Value is not a valid identifier");
@@ -226,3 +266,4 @@ fn resource_missing(kind: Kind) -> Result<Response> {
     }
 }
 mod activation;
+mod mutations;

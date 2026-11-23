@@ -24,6 +24,10 @@ static CATALOG: LazyLock<Vec<Runtime>> = LazyLock::new(|| {
     DESCRIPTORS.lines().map(|line| serde_json::from_str(line).expect("valid pinned runtime descriptor")).collect()
 });
 
+pub(crate) fn contains(id: &str) -> bool {
+    CATALOG.iter().any(|runtime| runtime.id == id)
+}
+
 pub(crate) fn list(request: &Request, env: &Env) -> Result<Response> {
     let total =
         request.url()?.query_pairs().filter(|(key, _)| key == "total").last().map(|(_, value)| value.into_owned());

@@ -1,6 +1,10 @@
 mod ephemeral;
 mod scopes;
 
+pub(super) fn is_project_scope(name: &str) -> bool {
+    scopes::PROJECT_SCOPES.contains(&name)
+}
+
 use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

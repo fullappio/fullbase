@@ -1,0 +1,595 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_mutation_function_requires_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_reader"
+      },
+      "json_body": {
+        "functionId": "custom-job",
+        "name": "Tâche native",
+        "runtime": "node-22",
+        "scopes": [
+          "users.read"
+        ],
+        "execute": [
+          "any"
+        ],
+        "interval": 7,
+        "events": [
+          "users.*.create"
+        ]
+      }
+    },
+    {
+      "id": "compute_mutation_function_rejects_escalation_at_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "json_body": {
+        "functionId": "custom-job",
+        "name": "Tâche native",
+        "runtime": "node-22",
+        "scopes": [
+          "users.read"
+        ],
+        "execute": [
+          "any"
+        ],
+        "interval": 7,
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "compute_mutation_function_rejects_mixed_schedule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "functionId": "custom-job",
+        "name": "Tâche native",
+        "runtime": "node-22",
+        "scopes": [
+          "users.read"
+        ],
+        "execute": [
+          "any"
+        ],
+        "interval": 7,
+        "events": [
+          "users.*.create"
+        ],
+        "schedule": "*/5 * * * *"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "compute_mutation_function_creates_with_interval",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "functionId": "custom-job",
+        "name": "Tâche native",
+        "runtime": "node-22",
+        "scopes": [
+          "users.read"
+        ],
+        "execute": [
+          "any"
+        ],
+        "interval": 7,
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expect_json": {
+        "/$id": "custom-job",
+        "/interval": 7,
+        "/execute": [
+          "any"
+        ],
+        "/enabled": true,
+        "/logging": false,
+        "/scopes": [
+          "users.read"
+        ],
+        "/timeout": 15,
+        "/deploymentId": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_function_conflict_same_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "functionId": "custom-job",
+        "name": "Tâche native",
+        "runtime": "node-22",
+        "scopes": [
+          "users.read"
+        ],
+        "execute": [
+          "any"
+        ],
+        "interval": 7,
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expect_json": {
+        "/type": "function_already_exists"
+      }
+    },
+    {
+      "id": "compute_mutation_function_rejects_escalation_at_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Update.php:56:PUT",
+      "method": "PUT",
+      "path": "/v1/functions/custom-job",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "json_body": {
+        "name": "Tâche native",
+        "scopes": [
+          "users.read",
+          "users.write"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "compute_mutation_function_keeps_previously_granted_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Update.php:56:PUT",
+      "method": "PUT",
+      "path": "/v1/functions/custom-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "json_body": {
+        "name": "Tâche native",
+        "scopes": [
+          "users.read"
+        ],
+        "schedule": "*/5 * * * *",
+        "enabled": false
+      },
+      "expect_json": {
+        "/scopes": [
+          "users.read"
+        ],
+        "/interval": 0,
+        "/schedule": "*/5 * * * *",
+        "/enabled": false,
+        "/live": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_function_switches_back_to_interval",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Update.php:56:PUT",
+      "method": "PUT",
+      "path": "/v1/functions/custom-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "name": "Tâche locale",
+        "interval": 9,
+        "entrypoint": "src/main.js",
+        "timeout": 20
+      },
+      "expect_json": {
+        "/interval": 9,
+        "/schedule": "",
+        "/live": false,
+        "/timeout": 20,
+        "/runtime": "node-22"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_function_get_preserves_updated_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/custom-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/interval": 9,
+        "/name": "Tâche locale",
+        "/enabled": false,
+        "/scopes": [
+          "users.read"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_function_delete_existing_releases_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      }
+    },
+    {
+      "id": "compute_mutation_function_deployment_is_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/shared-build",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "function_not_found"
+      }
+    },
+    {
+      "id": "compute_mutation_function_domain_is_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-default",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "rule_not_found"
+      },
+      "await_status_ms": 15000
+    },
+    {
+      "id": "compute_mutation_function_cannot_delete_twice",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Delete.php:36:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "function_not_found"
+      }
+    },
+    {
+      "id": "compute_mutation_function_same_id_isolated_in_second_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_compute_other"
+      },
+      "expect_json": {
+        "/name": "Tâche B",
+        "/deploymentId": "shared-build"
+      }
+    },
+    {
+      "id": "compute_mutation_function_reuses_logical_id_with_empty_active_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Functions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "functionId": "shared-job",
+        "name": "Nouvelle tâche",
+        "runtime": "node-22"
+      },
+      "expect_json": {
+        "/deploymentId": "",
+        "/live": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_function_recreated_id_cannot_access_old_deployment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/shared-build",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "deployment_not_found"
+      }
+    },
+    {
+      "id": "compute_mutation_site_rejects_escalation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/sites",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "json_body": {
+        "siteId": "custom-site",
+        "name": "Catalogue statique",
+        "framework": "react",
+        "buildRuntime": "node-22",
+        "adapter": "static",
+        "fallbackFile": "index.html",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "compute_mutation_site_rejects_incompatible_adapter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/sites",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "siteId": "custom-site",
+        "name": "Catalogue statique",
+        "framework": "react",
+        "buildRuntime": "node-22",
+        "adapter": "ssr",
+        "fallbackFile": "index.html",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "compute_mutation_site_creates_configured_adapter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/sites",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "siteId": "custom-site",
+        "name": "Catalogue statique",
+        "framework": "react",
+        "buildRuntime": "node-22",
+        "adapter": "static",
+        "fallbackFile": "index.html",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/$id": "custom-site",
+        "/adapter": "static",
+        "/timeout": 30,
+        "/fallbackFile": "index.html",
+        "/deploymentId": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_site_conflict_same_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Create.php:46:POST",
+      "method": "POST",
+      "path": "/v1/sites",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "siteId": "custom-site",
+        "name": "Catalogue statique",
+        "framework": "react",
+        "buildRuntime": "node-22",
+        "adapter": "static",
+        "fallbackFile": "index.html",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/type": "site_already_exists"
+      }
+    },
+    {
+      "id": "compute_mutation_site_keeps_previously_granted_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/sites/custom-site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_limited"
+      },
+      "json_body": {
+        "name": "Catalogue statique",
+        "framework": "react",
+        "enabled": false,
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/scopes": [
+          "users.read"
+        ],
+        "/enabled": false,
+        "/live": true,
+        "/adapter": "static",
+        "/buildRuntime": "node-22"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_site_marks_changed_build_as_pending",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/sites/custom-site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "json_body": {
+        "name": "Catalogue statique",
+        "framework": "react",
+        "buildCommand": "npm run generate",
+        "timeout": 15
+      },
+      "expect_json": {
+        "/buildCommand": "npm run generate",
+        "/live": false,
+        "/timeout": 15
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "compute_mutation_site_delete_existing_releases_domain",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/shared-site",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      }
+    },
+    {
+      "id": "compute_mutation_site_domain_is_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/proxy/rules/activate-site",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "rule_not_found"
+      },
+      "await_status_ms": 15000
+    },
+    {
+      "id": "compute_mutation_site_cannot_delete_twice",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/shared-site",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expect_json": {
+        "/type": "site_not_found"
+      }
+    },
+    {
+      "id": "compute_mutation_site_same_id_isolated_in_second_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Sites/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_compute_other"
+      },
+      "expect_json": {
+        "/name": "Blog B",
+        "/deploymentId": "site-build"
+      }
+    }
+  ]
+}
