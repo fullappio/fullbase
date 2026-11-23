@@ -12,6 +12,7 @@ use crate::Result;
 
 use super::{CODE, PREFIX, PROJECT, SECRET, VK_DEVICE, parse_params};
 
+pub(super) mod oidc;
 mod pkce;
 mod special;
 
@@ -121,6 +122,8 @@ pub(super) const CASES: &[Case] = &[
         wire: Wire::QueryPost,
         pkce: false,
     },
+    Case { name: "oidc", token: oidc::EXPLICIT_TOKEN, wire: Wire::Form, pkce: false },
+    Case { name: oidc::DISCOVERY, token: oidc::DISCOVERED_TOKEN, wire: Wire::Form, pkce: false },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -220,6 +223,8 @@ impl Case {
             self.name,
             "auth0"
                 | "bitly"
+                | "oidc"
+                | oidc::DISCOVERY
                 | "instagram"
                 | "line"
                 | "podio"
@@ -233,11 +238,19 @@ impl Case {
     }
 
     pub(super) fn project(&self) -> &'static str {
-        if self.name == "gitlab_custom" { "parity-oauth-custom" } else { PROJECT }
+        match self.name {
+            "gitlab_custom" => "parity-oauth-custom",
+            oidc::DISCOVERY => "parity-oauth-oidc-discovery",
+            _ => PROJECT,
+        }
     }
 
     pub(super) fn provider(&self) -> &'static str {
-        if self.name == "gitlab_custom" { "gitlab" } else { self.name }
+        match self.name {
+            "gitlab_custom" => "gitlab",
+            oidc::DISCOVERY => "oidc",
+            _ => self.name,
+        }
     }
 
     fn client(&self) -> String {
@@ -311,6 +324,8 @@ impl Case {
                 | "huggingface"
                 | "kakao"
                 | "keycloak"
+                | "oidc"
+                | oidc::DISCOVERY
                 | "okta"
                 | "patreon"
                 | "paypal"
@@ -362,7 +377,7 @@ impl Case {
             params.insert("client_secret".into(), SECRET.into());
         }
         let scope = match self.name {
-            "appwrite" => Some("openid profile email"),
+            "appwrite" | "oidc" | oidc::DISCOVERY => Some("openid profile email"),
             "auth0" | "authentik" | "fusionauth" | "keycloak" | "okta" => Some("openid profile email offline_access"),
             "dailymotion" => Some("userinfo email"),
             "disqus" => Some("read email"),
@@ -420,6 +435,7 @@ impl Case {
             step.headers.push(("content-type", media.into()));
             step.form = params;
         }
+        oidc::token_query(self, &mut step);
         let mut steps = vec![step];
         let id = self.subject();
         let email = self.email();
@@ -622,6 +638,7 @@ impl Case {
                 user.query.extend([("format".into(),"json".into()), ("oauth_token".into(), access)]);
                 steps.push(user);
             }
+            "oidc" | oidc::DISCOVERY => steps.push(oidc::profile(self, &access)),
             _ => steps.extend(
                 special::profile_steps(self, &access)
                     .unwrap_or_else(|| pkce::profiles(self, &client, &access, &id, &name, &email)),
@@ -645,6 +662,9 @@ impl Case {
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        if self.provider() == "oidc" {
+            return oidc::renewal(self, exchange);
+        }
         if matches!(self.name, "vipps" | "vippsSandbox") {
             exchange.headers.push(("authorization", self.basic_authorization()));
             return vec![exchange];

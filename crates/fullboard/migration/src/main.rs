@@ -324,6 +324,7 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Auth/OAuth2/Authentik.php"
         | "src/Appwrite/Auth/OAuth2/FusionAuth.php"
         | "src/Appwrite/Auth/OAuth2/Keycloak.php"
+        | "src/Appwrite/Auth/OAuth2/Oidc.php"
         | "src/Appwrite/Auth/OAuth2/Okta.php"
         | "src/Appwrite/Auth/OAuth2/Patreon.php"
         | "src/Appwrite/Auth/OAuth2/Bitbucket.php"

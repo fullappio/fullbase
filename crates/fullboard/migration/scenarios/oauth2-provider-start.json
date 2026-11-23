@@ -918,6 +918,26 @@
           "pattern": "^https://gitlab\\.issuer\\.example\\.test/code/oauth/authorize\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_oidc",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/oidc?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-oidc-client",
+        "scope": "openid profile email",
+        "prompt": "login",
+        "max_age": "0"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://explicit\\.issuer\\.example\\.test/authorize\\?"
+        }
+      ]
     }
   ]
 }

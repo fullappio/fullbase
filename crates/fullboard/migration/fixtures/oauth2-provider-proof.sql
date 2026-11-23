@@ -12,3 +12,18 @@ SELECT json_extract(payload,'$.provider') AS provider,
 FROM platform_outbox
 WHERE project_id='parity-oauth-wire' AND audit_event='session.update'
 GROUP BY json_extract(payload,'$.provider') ORDER BY provider;
+
+SELECT project_id, count(*) AS pending_oidc_flows,
+       sum(json_type(sealed_oidc_endpoints, '$.data')='text'
+           AND instr(sealed_oidc_endpoints, 'discovery.issuer.example.test')=0) AS sealed_bindings
+FROM platform_oauth2_flows
+WHERE project_id='parity-oauth-oidc-discovery' AND provider='oidc'
+GROUP BY project_id;
+
+SELECT project_id, count(*) AS oidc_sessions,
+       sum(json_type(provider_credentials, '$.data')='text'
+           AND instr(provider_credentials, 'issuer.example.test')=0
+           AND json_type(response, '$.oidcBinding') IS NULL) AS sealed_bindings
+FROM platform_sessions
+WHERE project_id IN ('parity-oauth-wire','parity-oauth-oidc-discovery') AND json_extract(response, '$.provider')='oidc'
+GROUP BY project_id ORDER BY project_id;

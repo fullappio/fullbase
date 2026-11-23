@@ -30,6 +30,9 @@ const FAILURE: &str = "http://localhost/oauth-fixture-failed";
 const VK_DEVICE: &str = "fixture-vk-device";
 const BIRD_OWNER: &str = "parity-bird-owner";
 const BIRD_SESSION: &str = "synthetic-bird-owner-session";
+const OIDC_IMPORTED_USER: &str = "parity-oidc-imported";
+const OIDC_IMPORTED_SECRET: &str = "synthetic-oidc-legacy-session";
+const OIDC_IMPORTED: &str = "oauth2_wire_oidc_imported_rotation";
 type Queue = Mutex<VecDeque<fixtures::Step>>;
 const PREFIX: &str = "/v1/account/sessions/oauth2";
 
@@ -44,10 +47,13 @@ pub(super) fn append_test_ids(tests: &mut BTreeMap<String, Vec<String>>) {
         .or_default()
         .extend(fixtures::CASES.iter().map(|case| format!("oauth2_wire_{}", case.name)));
     let renewal = "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH";
-    tests
-        .entry(renewal.to_owned())
-        .or_default()
-        .extend(fixtures::CASES.iter().filter(|case| case.renews()).map(|case| format!("oauth2_wire_{}", case.name)));
+    tests.entry(renewal.to_owned()).or_default().extend(
+        fixtures::CASES
+            .iter()
+            .filter(|case| case.renews())
+            .map(|case| format!("oauth2_wire_{}", case.name))
+            .chain(std::iter::once(OIDC_IMPORTED.to_owned())),
+    );
 }
 
 pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
@@ -128,6 +134,13 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                 &json!({"id":"oauth2_wire_reject_private_endpoint","state":"passed",
                "target":"candidate_local_provider_fixture","upstream_requests":0}),
             )?;
+            prove_imported_oidc(&agent, &candidate, &expected)?;
+            write_record(
+                &mut output,
+                &json!({
+                    "id":OIDC_IMPORTED,"state":"passed","target":"candidate_local_provider_fixture","upstream_requests":2,
+                }),
+            )?;
             fixtures::CASES.iter().try_for_each(|case| {
                 let request_count = case.run(&agent, &candidate, &expected)?;
                 write_record(
@@ -166,10 +179,28 @@ impl fixtures::Case {
             .append_pair("failure", FAILURE)
             .append_pair("state", "fixture-state")
             .finish();
-        let start = request(agent, base, &format!("{PREFIX}/{provider}?{query}"), &session_headers, 301)?;
+        let path = format!("{PREFIX}/{provider}?{query}");
+        let discovery = self.name == fixtures::oidc::DISCOVERY;
+        if discovery {
+            queue_steps(expected, vec![fixtures::oidc::metadata(false)])?;
+        }
+        let start = request(agent, base, &path, &session_headers, 301)?;
+        if discovery {
+            queue_steps(expected, vec![fixtures::oidc::metadata(true)])?;
+            let newer = request(agent, base, &path, &session_headers, 301)?;
+            let newer = location(newer.headers())?;
+            if newer.host() != Some(fixtures::oidc::DISCOVERY_AUTHORITY) || newer.path() != "/v2/authorize" {
+                return Err("new login did not observe the updated OpenID configuration".into());
+            }
+        }
         let consent = location(start.headers())?;
         if consent.scheme_str() != Some("https") {
             return Err("provider authorization must use its HTTPS endpoint".into());
+        }
+        if discovery
+            && (consent.host() != Some(fixtures::oidc::DISCOVERY_AUTHORITY) || consent.path() != "/v1/authorize")
+        {
+            return Err("original login did not retain its OpenID authorization URL".into());
         }
         let encoded_state = field(consent.query().unwrap_or_default(), "state").ok_or("missing OAuth2 state")?;
         let state = form_urlencoded::parse(format!("state={encoded_state}").as_bytes())
@@ -245,14 +276,8 @@ impl fixtures::Case {
             request(agent, base, &format!("{head}?{tampered}"), &callback_headers, 401)?;
         }
         let steps = self.steps(base, &state, challenge);
-        let count = steps.len();
-        {
-            let mut queued = expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")?;
-            if !queued.is_empty() {
-                return Err("previous fixture did not make all expected provider requests".into());
-            }
-            *queued = steps.into();
-        }
+        let count = steps.len() + if discovery { 2 } else { 0 };
+        queue_steps(expected, steps)?;
         let signed_in = request(agent, base, path, &callback_headers, 301)?;
         if self.pkce {
             request(agent, base, path, &callback_headers, 401)?;
@@ -306,6 +331,7 @@ impl fixtures::Case {
             || session["providerAccessToken"] != self.access()
             || session["providerRefreshToken"] != self.refresh()
             || session["factors"] != json!(["email", "oauth2"])
+            || session.get("oidcBinding").is_some()
         {
             return Err(format!("{} session did not preserve the provider credentials", self.name).into());
         }
@@ -346,6 +372,39 @@ impl fixtures::Case {
         }
         Ok(calls)
     }
+}
+
+fn prove_imported_oidc(agent: &Agent, base: &str, expected: &Queue) -> Result<()> {
+    let proof = STANDARD.encode(json!({"id":OIDC_IMPORTED_USER,"secret":OIDC_IMPORTED_SECRET}).to_string());
+    let path = "/v1/account/sessions/current";
+    let headers = [("x-appwrite-project", PROJECT), ("x-appwrite-session", proof.as_str())];
+    for (previous, access, refresh) in [
+        ("oidc-legacy-refresh", "oidc-legacy-access-one", "oidc-legacy-refresh-one"),
+        ("oidc-legacy-refresh-one", "oidc-legacy-access-two", "oidc-legacy-refresh-two"),
+    ] {
+        queue_steps(expected, vec![fixtures::oidc::imported_renewal(previous, access, refresh)])?;
+        send(agent, base, "PATCH", path, &headers, 200)?;
+        let mut response = request(agent, base, path, &headers, 200)?;
+        let session: Value = serde_json::from_slice(&response.body_mut().read_to_vec()?)?;
+        if session["provider"] != "oidc"
+            || session["providerUid"] != "imported-oidc-subject"
+            || session["providerAccessToken"] != access
+            || session["providerRefreshToken"] != refresh
+            || session.get("oidcBinding").is_some()
+        {
+            return Err("imported OpenID session renewal did not preserve the session contract".into());
+        }
+    }
+    queue_steps(expected, Vec::new())
+}
+
+fn queue_steps(expected: &Queue, steps: Vec<fixtures::Step>) -> Result<()> {
+    let mut pending = expected.lock().map_err(|_| "OAuth2 fixture state lock unavailable")?;
+    if !pending.is_empty() {
+        return Err("previous fixture did not make all expected provider requests".into());
+    }
+    *pending = steps.into();
+    Ok(())
 }
 
 fn location(headers: &HeaderMap) -> Result<Uri> {
