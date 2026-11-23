@@ -1,0 +1,109 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_return_prepare_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock?project=parity-oauth-refresh-a&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&state=fixture-session",
+      "expected_status": 301,
+      "capture_header_json": {
+        "session_state": {
+          "header": "Location",
+          "query": "state"
+        },
+        "browser_cookie": {
+          "header": "Set-Cookie",
+          "cookie": "a_oauth2_parity-oauth-refresh-a"
+        }
+      }
+    },
+    {
+      "id": "oauth2_return_prepare_token",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/tokens/oauth2/mock?project=parity-oauth-refresh-a&success=http%3A%2F%2Flocalhost%2Fdone&failure=http%3A%2F%2Flocalhost%2Ffailed&state=fixture-token",
+      "expected_status": 301,
+      "capture_header_json": {
+        "token_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      }
+    },
+    {
+      "id": "oauth2_return_requires_cookie_for_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-refresh-a&state={{session_state}}&error=access_denied",
+      "expected_status": 301,
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/failed\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=fixture-session(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]error=[^&]*%22type%22%3A%22user_oauth2_state_invalid%22"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_return_relays_provider_error_from_bound_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-refresh-a&state={{session_state}}&error=access_denied&error_description=Cancelled",
+      "expected_status": 301,
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/failed\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=fixture-session(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]error=[^&]*%22type%22%3A%22user_oauth2_provider_error%22"
+        },
+        {
+          "header": "location",
+          "pattern": "access_denied%3A\\+Cancelled"
+        }
+      ],
+      "headers_from_capture": {
+        "cookie": "browser_cookie"
+      }
+    },
+    {
+      "id": "oauth2_return_unbound_token_receives_missing_code",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-refresh-a&state={{token_state}}",
+      "expected_status": 301,
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://localhost/failed\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]state=fixture-token(?:&|$)"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]error=[^&]*%22type%22%3A%22user_oauth2_provider_error%22"
+        },
+        {
+          "header": "location",
+          "pattern": "Missing\\+OAuth2\\+code"
+        }
+      ]
+    }
+  ]
+}

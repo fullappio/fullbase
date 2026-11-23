@@ -264,6 +264,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Account/Http/Account/Tokens/OAuth2/Get.php" => {
             Some("crates/fullboard/worker/src/account/oauth2/start.rs")
         }
+        "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php" => {
+            Some("crates/fullboard/worker/src/account/oauth2/complete.rs")
+        }
         "src/Appwrite/Auth/OIDC/IdTokenVerifier.php"
         | "src/Appwrite/Auth/OIDC/Jwks.php"
         | "src/Appwrite/Auth/OIDC/JWT.php" => {

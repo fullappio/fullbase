@@ -31,13 +31,13 @@ pub(in crate::account) struct Start<'a> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct State {
-    success: String,
-    failure: String,
-    token: bool,
-    nonce: String,
+pub(super) struct State {
+    pub(super) success: String,
+    pub(super) failure: String,
+    pub(super) token: bool,
+    pub(super) nonce: String,
     binding: String,
-    state: String,
+    pub(super) state: String,
 }
 
 impl<'a> Start<'a> {
@@ -226,15 +226,7 @@ fn write_nonce_cookie(
     expiry: u64,
 ) -> Result<()> {
     let name = format!("a_oauth2_{project}");
-    let previous = request.headers().get("cookie")?.unwrap_or_default();
-    let previous = previous
-        .split(';')
-        .find_map(|cookie| {
-            let (key, value) = cookie.trim().split_once('=')?;
-            (key == name).then_some(value)
-        })
-        .unwrap_or_default();
-    let previous = percent_encoding::percent_decode_str(previous).decode_utf8_lossy();
+    let previous = nonces(request, project)?;
     let held: Vec<&str> = std::iter::once(nonce)
         .chain(
             previous.split(',').filter(|value| value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())),
@@ -249,7 +241,20 @@ fn write_nonce_cookie(
         .append("Set-Cookie", &format!("{name}={value}; Expires={expiry}; Path=/; HttpOnly; SameSite=Lax{secure}"))
 }
 
-struct Targets<'a> {
+pub(super) fn nonces(request: &Request, project: &str) -> Result<String> {
+    let name = format!("a_oauth2_{project}");
+    let cookie = request.headers().get("cookie")?.unwrap_or_default();
+    let value = cookie
+        .split(';')
+        .find_map(|pair| {
+            let (key, value) = pair.trim().split_once('=')?;
+            (key == name).then_some(value)
+        })
+        .unwrap_or_default();
+    Ok(percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned())
+}
+
+pub(super) struct Targets<'a> {
     env: &'a Env,
     db: &'a D1Database,
     project: &'a str,
@@ -258,7 +263,7 @@ struct Targets<'a> {
 }
 
 impl<'a> Targets<'a> {
-    async fn read(env: &'a Env, db: &'a D1Database, project: &'a str, request_url: &Url) -> Result<Self> {
+    pub(super) async fn read(env: &'a Env, db: &'a D1Database, project: &'a str, request_url: &Url) -> Result<Self> {
         let configured: Option<String> = db
             .prepare("SELECT platform_hosts FROM platform_projects WHERE id=?1")
             .bind_refs([&D1Type::Text(project)])?
@@ -271,7 +276,7 @@ impl<'a> Targets<'a> {
         Ok(Self { env, db, project, hosts, request_port: request_url.port() })
     }
 
-    async fn allows(&mut self, raw: &str) -> Result<bool> {
+    pub(super) async fn allows(&mut self, raw: &str) -> Result<bool> {
         let Ok(url) = Url::parse(raw) else { return Ok(false) };
         if raw.len() > 2048 || !url.username().is_empty() || url.password().is_some() {
             return Ok(false);
@@ -293,7 +298,7 @@ impl<'a> Targets<'a> {
         Ok(http::registered_redirect(raw, &self.hosts).is_some())
     }
 
-    fn console(&self, suffix: &str) -> Result<String> {
+    pub(super) fn console(&self, suffix: &str) -> Result<String> {
         let explicit = origin::variable(self.env, "_APP_CONSOLE_URL");
         let base = explicit.clone().unwrap_or_else(|| origin::default_console_url(self.env));
         let mut url = Url::parse(&format!("{}{suffix}", base.trim_end_matches('/')))?;

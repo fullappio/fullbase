@@ -6,6 +6,7 @@ use crate::{origin, project::oauth_provider_ids};
 
 use super::{body_bytes, input_named_fields, invalid_parameter};
 
+pub(super) mod complete;
 pub(super) mod start;
 pub(crate) use start::prune;
 
@@ -46,14 +47,8 @@ impl<'a> Callback<'a> {
             Ok(params) => params,
             Err(response) => return Ok(response),
         };
-        for (field, limit) in CALLBACK_FIELDS {
-            if params.get(field).is_some_and(|value| !value.as_str().is_some_and(|text| text.chars().count() <= limit))
-            {
-                return invalid_parameter(
-                    field,
-                    &format!("Value must be a valid string and no longer than {limit} chars"),
-                );
-            }
+        if let Some(response) = validate_fields(&params)? {
+            return Ok(response);
         }
         params.shift_remove("projectId");
         params.insert("project".into(), Value::String(project.into_owned()));
@@ -67,6 +62,16 @@ impl<'a> Callback<'a> {
         }
         redirect(destination.as_str())
     }
+}
+
+fn validate_fields(params: &Map<String, Value>) -> Result<Option<Response>> {
+    for (field, limit) in CALLBACK_FIELDS {
+        if params.get(field).is_some_and(|value| !value.as_str().is_some_and(|text| text.chars().count() <= limit)) {
+            return invalid_parameter(field, &format!("Value must be a valid string and no longer than {limit} chars"))
+                .map(Some);
+        }
+    }
+    Ok(None)
 }
 
 async fn callback_params(request: &mut Request) -> Result<std::result::Result<Map<String, Value>, Response>> {

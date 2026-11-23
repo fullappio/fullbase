@@ -130,6 +130,7 @@ struct HeaderCapture {
     header: String,
     pointer: Option<String>,
     cookie: Option<String>,
+    query: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -182,6 +183,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/session-refresh.json"),
         include_str!("../scenarios/oauth2-callback.json"),
         include_str!("../scenarios/oauth2-start.json"),
+        include_str!("../scenarios/oauth2-return.json"),
         include_str!("../scenarios/project-controls.json"),
         include_str!("../scenarios/project-keys.json"),
         include_str!("../scenarios/catalog-projects.json"),
@@ -324,9 +326,17 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
         for capture in scenario.capture_header_json.values() {
             HeaderName::from_bytes(capture.header.as_bytes())?;
             if capture.cookie.as_ref().is_some_and(|name| {
-                !capture.header.eq_ignore_ascii_case("Set-Cookie") || !capture_name(name) || capture.pointer.is_some()
+                !capture.header.eq_ignore_ascii_case("Set-Cookie")
+                    || !capture_name(name)
+                    || capture.pointer.is_some()
+                    || capture.query.is_some()
             }) {
                 return Err(format!("scenario {}: invalid Set-Cookie capture", scenario.id).into());
+            }
+            if capture.query.as_ref().is_some_and(|name| {
+                !capture.header.eq_ignore_ascii_case("Location") || !capture_name(name) || capture.pointer.is_some()
+            }) {
+                return Err(format!("scenario {}: invalid Location query capture", scenario.id).into());
             }
         }
         for (name, pointer) in scenario
@@ -742,6 +752,13 @@ fn header_capture(headers: &HeaderMap, capture: &HeaderCapture) -> Option<String
         });
     }
     let value = headers.get(capture.header.as_str())?.to_str().ok()?;
+    if let Some(name) = &capture.query {
+        let query = value.split_once('?')?.1.split('#').next()?;
+        return query.split('&').find_map(|parameter| {
+            let (key, value) = parameter.split_once('=')?;
+            (key == name && !value.is_empty()).then(|| value.to_owned())
+        });
+    }
     let Some(pointer) = &capture.pointer else {
         return (!value.is_empty()).then(|| value.to_owned());
     };
