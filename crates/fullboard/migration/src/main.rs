@@ -278,6 +278,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         }
         "bin/mqtt" => return Some("crates/fullboard/worker/src/mqtt/tcp.rs"),
         "app/mqtt.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
+        "packages/mqtt/src/Adapter/Swoole/WebSocket.php" => {
+            return Some("crates/fullboard/worker/src/mqtt/tcp/websocket.rs");
+        }
         "app/init/mqtt/connection.php" => return Some("crates/fullboard/worker/src/mqtt/auth.rs"),
         "src/Appwrite/Mqtt/Handler.php" => return Some("crates/fullboard/worker/src/mqtt.rs"),
         "src/Appwrite/Mqtt/Event/Handler.php" => {
@@ -1102,7 +1105,7 @@ fn mqtt_contracts(path: &str) -> impl Iterator<Item = Contract<'_>> {
     let entries: &[(&str, &str, Option<&str>)] = match path {
         "app/mqtt.php" => &[
             ("tcp", "mqtts://<host>:8883", Some("spectrum_tls_edge_unverified")),
-            ("websocket", "wss://<host>:8084", Some("legacy_websocket_port_not_ported")),
+            ("websocket", "wss://<host>:8084", Some("spectrum_tls_edge_unverified")),
         ],
         "src/Appwrite/Mqtt/Handler.php" => &[
             ("session", "MQTT session authentication and authorizations", None),
@@ -1231,6 +1234,7 @@ fn main() -> Result<()> {
     for (contract, scenario) in [
         ("mqtt:app/mqtt.php:tcp", "tcp_stream"),
         ("mqtt:app/mqtt.php:websocket", "websocket_subprotocol"),
+        ("mqtt:app/mqtt.php:websocket", "legacy_websocket_port"),
         ("mqtt:src/Appwrite/Mqtt/Handler.php:session", "session_isolation_and_revocation"),
         ("mqtt:src/Appwrite/Mqtt/Handler.php:controls", "wire_responses_and_quotas"),
         ("mqtt:src/Appwrite/Mqtt/Event/Handler.php:replay", "qos1_cross_transport_replay"),

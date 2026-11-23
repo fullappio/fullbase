@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -15,6 +16,7 @@ const tenant = "parity-dispatch-a";
 const other = "parity-dispatch-b";
 const key = "standard_synthetic_parity_dispatch";
 const stamp = "2026-01-01T00:00:00.000+00:00";
+const legacyWebSocketPort = 8084;
 const scenarioResults = [];
 const passed = (scenario) => scenarioResults.push({ id: "messaging-dispatch-proof:" + scenario, status: "passed" });
 let outboundRequests = 0;
@@ -28,7 +30,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   compatibilityFlags: ["enable_ctx_exports"],
   d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
   resourcePersistencePath: resolve(dataDirectory),
-  connectHandlers: [{ protocol: "tcp", address: "127.0.0.1", port: 0 }],
+  connectHandlers: [
+    { protocol: "tcp", address: "127.0.0.1", port: 0 },
+    { protocol: "tcp", address: "127.0.0.1", port: legacyWebSocketPort },
+  ],
   queueProducers: { EVENTS: "parity-dispatch-events" },
   queueConsumers: { "parity-dispatch-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
   durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
@@ -413,7 +418,7 @@ try {
   }
 
   async function tcpSocket(project, client, clean, options) {
-    const stream = await runtime.dispatchConnect({ protocol: "tcp" });
+    const stream = await runtime.dispatchConnect({ protocol: "tcp", port: 0 });
     stream.setNoDelay(true);
     const inbox = [];
     let pending = Buffer.alloc(0);
@@ -453,6 +458,24 @@ try {
       },
     };
     return handshake(peer, project, client, clean, true, options);
+  }
+
+  async function legacySocket(project, client) {
+    const ws = new WebSocket("ws://127.0.0.1:" + legacyWebSocketPort + "/", ["unrelated", "mqtt"]);
+    ws.binaryType = "arraybuffer";
+    const inbox = [];
+    let closed = false;
+    ws.addEventListener("message", (event) => inbox.push(Buffer.from(event.data)));
+    ws.addEventListener("close", () => { closed = true; });
+    await once(ws, "open", { signal: AbortSignal.timeout(10_000) });
+    assert.equal(ws.protocol, "mqtt");
+    return handshake({
+      send: (bytes) => ws.send(bytes),
+      receive: receiver(inbox, () => closed),
+      async waitClosed() {
+        if (!closed) await once(ws, "close", { signal: AbortSignal.timeout(5_000) });
+      },
+    }, project, client, true, true);
   }
 
   function sendSubscribe(peer, filters) {
@@ -545,9 +568,32 @@ try {
   assert.deepEqual(await second.receive(13), Buffer.from([0xd0, 0]));
   assert.equal((await cursor()).delivery_sequence, before + 3);
   passed("qos1_cross_transport_replay");
+
+  const openLeases = async () => (await get(
+    "SELECT count(*) AS total FROM platform_mqtt_connections WHERE (project_id,user_id)=(?,?)",
+    tenant, "owner",
+  )).total;
+  const leaseDeadline = Date.now() + 5_000;
+  while (await openLeases() !== 1 && Date.now() < leaseDeadline) await wait(50);
+  assert.equal(await openLeases(), 1, "the closed transports did not release their connection slots");
+  const legacy = await legacySocket(tenant, "mqtt-proof-legacy-port");
+  await sendSubscribe(legacy, [wire]);
+  assert.deepEqual(await subscribeReply(legacy), [1]);
+  await api(tenant, "POST", "/push", { messageId: "mqtt-legacy-port", title: "Legacy MQTT", users: ["owner"] }, 201);
+  const [legacyPush, tcpPush] = await Promise.all([legacy.receive(3), second.receive(3)]);
+  const legacyDelivery = decodePublish(legacyPush);
+  const tcpDelivery = decodePublish(tcpPush);
+  assert.equal(legacyDelivery.value.messageId, "mqtt-legacy-port");
+  assert.deepEqual(legacyDelivery.value, tcpDelivery.value);
+  assert.equal(legacyDelivery.dup, false);
+  await Promise.all([ack(legacy, legacyDelivery.id), ack(second, tcpDelivery.id)]);
+
   await stmt("DELETE FROM platform_sessions WHERE (project_id,id)=(?,?)", tenant, "mqtt-proof-session").run();
   assert.deepEqual(await second.receive(14), disconnect(0x87, unauthorized), "revoked TCP session was disconnected");
   await second.waitClosed();
+  assert.deepEqual(await legacy.receive(14), disconnect(0x87, unauthorized), "revoked port 8084 session was disconnected");
+  await legacy.waitClosed();
+  passed("legacy_websocket_port");
   passed("tcp_stream");
   passed("session_isolation_and_revocation");
 
