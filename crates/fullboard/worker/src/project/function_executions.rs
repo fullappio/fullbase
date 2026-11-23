@@ -329,5 +329,6 @@ pub(crate) async fn prune(env: &Env) -> Result<()> {
     Ok(())
 }
 mod create;
+pub(crate) mod event_dispatch;
 pub(crate) mod jobs;
 pub(crate) mod recurring;

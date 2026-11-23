@@ -38,6 +38,38 @@ pub async fn pending(db: &D1Database, project: &str, after: &str) -> Result<Vec<
     .results()
 }
 
+pub(crate) struct FunctionEvent {
+    pub project: String,
+    pub names: Vec<String>,
+    pub body: Value,
+}
+
+pub(crate) async fn function_event(db: &D1Database, id: &str) -> Result<Option<FunctionEvent>> {
+    let row = db
+        .prepare(
+            "SELECT CAST(e.id AS TEXT) AS id,e.project_id,e.event,e.audit_event,e.audit_resource,e.payload,e.created_at,
+                   a.parent_acl,a.child_security,a.resource_version,a.hidden_fields
+             FROM platform_outbox e JOIN platform_function_event_origins origin
+               ON (origin.outbox_id,origin.project_id)=(e.id,e.project_id)
+             LEFT JOIN platform_realtime_acl a ON a.outbox_id=e.id
+             WHERE e.id=CAST(?1 AS INTEGER) AND e.dispatched_at IS NULL
+               AND e.project_id<>'console' AND e.event<>'' AND e.event NOT LIKE 'functions.%'",
+        )
+        .bind_refs([&D1Type::Text(id)])?
+        .first::<FunctionSource>(None)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let projection = row.entry.function_payload(db, &row.project_id).await?;
+    Ok(projection.map(|(names, body)| FunctionEvent { project: row.project_id, names, body }))
+}
+
+#[derive(Deserialize)]
+struct FunctionSource {
+    project_id: String,
+    #[serde(flatten)]
+    entry: Outbox,
+}
+
 struct ReadAcl {
     grants: [Vec<String>; 2],
 }
@@ -110,26 +142,7 @@ impl Outbox {
             return Ok(None);
         };
         if self.event.starts_with("users.") || self.event.starts_with("teams.") {
-            for key in [
-                "password",
-                "passwordHash",
-                "hash",
-                "hashOptions",
-                "passwordHistory",
-                "secret",
-                "providerAccessToken",
-                "providerRefreshToken",
-                "providerIdToken",
-                "mfaRecoveryCodes",
-                "totpSecret",
-                "authenticators",
-                "identities",
-                "sessions",
-                "tokens",
-                "challenges",
-            ] {
-                fields.remove(key);
-            }
+            remove_identity_credentials(fields);
             return Ok(self.identity_event(payload, services));
         }
         let Some((family, action)) = self.audit_event.split_once('.') else {
@@ -202,6 +215,134 @@ impl Outbox {
             }
         }
         Ok(Some(Event { channels, events, payload, audience: Audience::Data(ReadAcl { grants: [snapshot, live] }) }))
+    }
+
+    async fn function_payload(&self, db: &D1Database, project: &str) -> Result<Option<(Vec<String>, Value)>> {
+        let mut payload: Value = serde_json::from_str(&self.payload)?;
+        let Some(fields) = payload.as_object_mut() else { return Ok(None) };
+        fields.remove("$sequence");
+        if self.event.starts_with("users.") || self.event.starts_with("teams.") {
+            remove_identity_credentials(fields);
+            return Ok(self.identity_event(payload, &Value::Null).map(|event| (event.events, event.payload)));
+        }
+
+        let names = if let Some((family, action)) = self.audit_event.split_once('.')
+            && matches!(family, "file" | "row" | "document")
+            && ACTIONS.contains(&action)
+        {
+            let ids = match family {
+                "file" => resource_parts(&payload, "bucketId", None),
+                "row" => resource_parts(&payload, "$databaseId", Some("$tableId")),
+                _ => resource_parts(&payload, "$databaseId", Some("$collectionId")),
+            };
+            let Some((parent, collection, item)) = ids else { return Ok(None) };
+            if let Some(collection) = collection {
+                let Some(hidden) = self.hidden_fields.as_deref() else { return Ok(None) };
+                let live_hidden = db
+                    .prepare(
+                        "SELECT json_group_array(key) AS fields FROM platform_collection_schema
+                     WHERE (project_id,database_id,collection_id)=(?1,?2,?3) AND kind='attribute' AND (
+                         coalesce(json_extract(definition,'$.status'),'available')<>'available'
+                         OR json_extract(definition,'$.type')='relationship'
+                         OR json_extract(definition,'$.encrypt')=1 OR json_extract(definition,'$.encrypted')=1)",
+                    )
+                    .bind_refs([project, parent, collection].map(D1Type::Text).iter())?
+                    .first::<String>(Some("fields"))
+                    .await?
+                    .unwrap_or_else(|| "[]".to_owned());
+                let kind = database_kind(db, project, parent).await?;
+                let events = record_names(parent, collection, item, action, &kind, family == "row").1;
+                let fields = payload.as_object_mut().expect("validated outbox object");
+                for set in [hidden, &live_hidden] {
+                    for key in serde_json::from_str::<Vec<String>>(set)? {
+                        fields.remove(&key);
+                    }
+                }
+                events
+            } else {
+                file_names(parent, item, action).1
+            }
+        } else {
+            let Some(events) = self.catalog_function_events(db, project, &payload).await? else { return Ok(None) };
+            events
+        };
+        Ok(Some((names, payload)))
+    }
+
+    async fn catalog_function_events(
+        &self,
+        db: &D1Database,
+        project: &str,
+        body: &Value,
+    ) -> Result<Option<Vec<String>>> {
+        let resource: Vec<_> = self.audit_resource.split('/').collect();
+        if resource.len() % 2 != 0 || resource.is_empty() || resource.chunks_exact(2).any(|pair| !valid_id(pair[1])) {
+            return Ok(None);
+        }
+        if let ["bucket", bucket] = resource.as_slice()
+            && let Some(tail) = self.event.strip_prefix(&format!("buckets.{bucket}."))
+        {
+            return Ok(catalog_names(vec![vec![("buckets", bucket)]], tail));
+        }
+        if let ["site", site] = resource.as_slice()
+            && let Some(tail) = self.event.strip_prefix(&format!("sites.{site}."))
+        {
+            let mut levels = vec![("sites", *site)];
+            let tail = if let Some(rest) = tail.strip_prefix("deployments.") {
+                let Some(id) = body["$id"].as_str().filter(|id| valid_id(id)) else { return Ok(None) };
+                let Some(action) = rest.strip_prefix(&format!("{id}.")) else { return Ok(None) };
+                levels.push(("deployments", id));
+                action
+            } else {
+                tail
+            };
+            return Ok(catalog_names(vec![levels], tail));
+        }
+
+        let ["database", database, ..] = resource.as_slice() else { return Ok(None) };
+        let mut legacy = vec![("databases", *database)];
+        let mut tables = vec![("databases", *database)];
+        let mut direct = format!("databases.{database}");
+        match resource.as_slice() {
+            ["database", _] => (),
+            ["database", _, parent @ ("collection" | "table"), id, rest @ ..] => {
+                let modern = *parent == "table";
+                legacy.push(("collections", id));
+                tables.push(("tables", id));
+                direct.push_str(&format!(".{}.{id}", if modern { "tables" } else { "collections" }));
+                match rest {
+                    [] => (),
+                    [field @ ("attribute" | "column" | "index"), key] => {
+                        let (old, new) =
+                            if *field == "index" { ("indexes", "indexes") } else { ("attributes", "columns") };
+                        legacy.push((old, key));
+                        tables.push((new, key));
+                        direct.push_str(&format!(".{}.{key}", if modern { new } else { old }));
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        }
+        let Some(action) = self.event.strip_prefix(&direct).and_then(|tail| tail.strip_prefix('.')) else {
+            return Ok(None);
+        };
+        let kind = match body["type"].as_str().filter(|kind| matches!(*kind, "legacy" | "tablesdb")) {
+            Some(kind) => kind.to_owned(),
+            None => database_kind(db, project, database).await?,
+        };
+        let variants = if kind == "tablesdb" {
+            let mut native = tables.clone();
+            native[0] = ("tablesdb", database);
+            vec![native, legacy, tables]
+        } else if legacy.len() == 1 {
+            vec![legacy]
+        } else if resource.get(2) == Some(&"table") {
+            vec![tables, legacy]
+        } else {
+            vec![legacy, tables]
+        };
+        Ok(catalog_names(variants, action))
     }
 
     async fn presence(
@@ -306,6 +447,43 @@ impl Outbox {
         with_action(&mut channels, action);
         let events = names(&[levels], action, attr);
         Some(Event { channels, events, payload, audience })
+    }
+}
+
+fn catalog_names(levels: Vec<Vec<(&str, &str)>>, tail: &str) -> Option<Vec<String>> {
+    let (action, attribute) = tail.split_once('.').map_or((tail, None), |(act, attr)| (act, Some(attr)));
+    ACTIONS.contains(&action).then(|| names(&levels, action, attribute))
+}
+
+async fn database_kind(db: &D1Database, project: &str, database: &str) -> Result<String> {
+    Ok(db
+        .prepare("SELECT type FROM platform_database_catalog WHERE project_id=?1 AND id=?2")
+        .bind_refs([project, database].map(D1Type::Text).iter())?
+        .first::<String>(Some("type"))
+        .await?
+        .unwrap_or_default())
+}
+
+fn remove_identity_credentials(fields: &mut serde_json::Map<String, Value>) {
+    for key in [
+        "password",
+        "passwordHash",
+        "hash",
+        "hashOptions",
+        "passwordHistory",
+        "secret",
+        "providerAccessToken",
+        "providerRefreshToken",
+        "providerIdToken",
+        "mfaRecoveryCodes",
+        "totpSecret",
+        "authenticators",
+        "identities",
+        "sessions",
+        "tokens",
+        "challenges",
+    ] {
+        fields.remove(key);
     }
 }
 

@@ -254,6 +254,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Schedule/Source/Functions.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/recurring.rs")
         }
+        "src/Appwrite/Platform/Workers/Functions.php" => {
+            Some("crates/fullboard/worker/src/project/function_executions/event_dispatch.rs")
+        }
         "src/Appwrite/Platform/Modules/Proxy/Http/Rules/API/Create.php"
         | "src/Appwrite/Platform/Modules/Proxy/Action.php"
         | "src/Appwrite/Platform/Modules/Proxy/Http/Rules/Get.php"

@@ -136,6 +136,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/function-sync.json"),
         include_str!("../scenarios/function-async.json"),
         include_str!("../scenarios/function-recurring.json"),
+        include_str!("../scenarios/function-events.json"),
         include_str!("../scenarios/compute-catalog.json"),
         include_str!("../scenarios/compute-activation.json"),
         include_str!("../scenarios/compute-mutations.json"),

@@ -190,7 +190,7 @@ pub(super) async fn respond(
         ]))?;
     let audit = db.prepare(
         "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-         SELECT ?1, '', '', 'user.create', 'user/' || ?2, ?3, ?4 WHERE changes() = 1",
+         SELECT ?1, '', 'users.' || ?2 || '.create', 'user.create', 'user/' || ?2, ?3, ?4 WHERE changes() = 1",
     ).bind_refs([
         &D1Type::Text(&grant.project), &user_key, &D1Type::Text(&account), &D1Type::Text(&stamp),
     ])?;

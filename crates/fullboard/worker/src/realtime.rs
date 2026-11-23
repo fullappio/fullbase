@@ -1,4 +1,5 @@
 mod delivery;
+pub(crate) use delivery::function_event;
 mod protocol;
 
 use std::{collections::BTreeMap, time::Duration};

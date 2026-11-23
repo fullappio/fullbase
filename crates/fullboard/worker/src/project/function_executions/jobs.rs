@@ -9,7 +9,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{Grant, create, public_headers};
+use super::{Grant, create, event_dispatch, public_headers};
 use crate::{
     compute_runtime::{self, Deployment},
     events,
@@ -30,7 +30,7 @@ struct JobKey {
     project_id: String,
     execution_id: String,
     #[serde(default)]
-    recurring: u8,
+    external_input: u8,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +38,13 @@ struct ClaimedJob {
     input_digest: String,
     started_at_ms: u64,
     recurring: u8,
+    event_outbox: Option<String>,
+}
+
+impl ClaimedJob {
+    fn uses_r2(&self) -> bool {
+        self.recurring == 0 && self.event_outbox.is_none()
+    }
 }
 
 #[derive(Deserialize)]
@@ -125,7 +132,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
     }
     let expired = db
         .prepare(
-            "SELECT j.project_id,j.execution_id,j.recurring FROM platform_function_jobs j
+            "SELECT j.project_id,j.execution_id,(j.recurring=0 AND j.event_outbox_id IS NULL) AS external_input FROM platform_function_jobs j
          JOIN platform_function_executions e ON (e.project_id,e.id)=(j.project_id,j.execution_id)
          JOIN platform_compute_resources r
           ON (r.project_id,r.kind,r.id,r.source_sequence)=(e.project_id,'function',e.function_id,e.function_sequence)
@@ -145,7 +152,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
             "Execution interrupted before its result was recorded.",
         )
         .await?
-            && job.recurring == 0
+            && job.external_input == 1
         {
             cleanup_input(env, &job.project_id, &job.execution_id).await;
         }
@@ -172,7 +179,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         .prepare(
             "UPDATE platform_function_jobs SET started_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
          WHERE project_id=?1 AND execution_id=?2 AND started_at_ms IS NULL
-           AND due_at_ms<=unixepoch('subsec')*1000 RETURNING input_digest,started_at_ms,recurring",
+           AND due_at_ms<=unixepoch('subsec')*1000 RETURNING input_digest,started_at_ms,recurring,CAST(event_outbox_id AS TEXT) AS event_outbox",
         )
         .bind_refs(args.iter())?;
     let start = db
@@ -200,7 +207,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         .first::<Context>(None)
         .await?;
     let Some(context) = context else {
-        if claimed.recurring == 0 {
+        if claimed.uses_r2() {
             cleanup_input(env, project, id).await;
         }
         return Ok(());
@@ -216,7 +223,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         }
         Either::Right(_) => (None, "Asynchronous function execution timed out."),
     };
-    if finish(db, project, id, result.as_ref(), error).await? && claimed.recurring == 0 {
+    if finish(db, project, id, result.as_ref(), error).await? && claimed.uses_r2() {
         cleanup_input(env, project, id).await;
     }
     Ok(())
@@ -240,17 +247,23 @@ async fn invoke(
     let (Some(deployment), Some(sequence)) = (&context.deployment, &context.deployment_sequence) else {
         return Err("no ready function deployment".into());
     };
-    let input = if job.recurring == 1 {
-        JobInput {
-            method: "POST".to_owned(),
-            path: "/".to_owned(),
-            body: String::new(),
-            headers: Vec::new(),
-            user: String::new(),
-            trigger: "schedule".to_owned(),
-        }
+    let (input, event_name) = if let Some(event) = &job.event_outbox {
+        let (input, name) = event_dispatch::input(db, project, event).await?;
+        (input, Some(name))
+    } else if job.recurring == 1 {
+        (
+            JobInput {
+                method: "POST".to_owned(),
+                path: "/".to_owned(),
+                body: String::new(),
+                headers: Vec::new(),
+                user: String::new(),
+                trigger: "schedule".to_owned(),
+            },
+            None,
+        )
     } else {
-        load_input(env, project, id, &job.input_digest).await?
+        (load_input(env, project, id, &job.input_digest).await?, None)
     };
     let method = create::parse_method(&input.method).ok_or("invalid saved execution method")?;
     let headers = Headers::new();
@@ -261,7 +274,10 @@ async fn invoke(
     if trigger != input.trigger {
         return Err("function job trigger does not match".into());
     }
-    let request = create::runtime_request(method, &input.path, &input.body, headers, id, trigger, &input.user)?;
+    let mut request = create::runtime_request(method, &input.path, &input.body, headers, id, trigger, &input.user)?;
+    if let Some(event) = event_name {
+        request.headers_mut()?.set("x-appwrite-event", &event)?;
+    }
     let target = Deployment {
         project,
         kind: "function",

@@ -3,7 +3,10 @@ use worker::{
     Context, Env, MessageBatch, MessageBuilder, MessageExt, Result, ScheduleContext, ScheduledEvent, d1::D1Type, event,
 };
 
-use crate::project::function_executions::recurring::{self, ScheduleWake};
+use crate::project::function_executions::{
+    event_dispatch,
+    recurring::{self, ScheduleWake},
+};
 
 #[derive(Deserialize, Serialize)]
 pub struct Delivery {
@@ -67,6 +70,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::project::function_executions::prune(&env).await {
         worker::console_error!("Failed to remove expired function execution logs: {error}");
     }
+    if let Err(error) = event_dispatch::prune(&env).await {
+        worker::console_error!("Failed to prune processed function events: {error}");
+    }
     if let Err(error) = recurring::scheduled(&env).await {
         worker::console_error!("Failed to discover recurring function executions: {error}");
     }
@@ -110,6 +116,23 @@ pub(crate) async fn send_function_execution(env: &Env, project: &str, id: &str) 
             function_schedule: None,
         })
         .await
+}
+
+pub(crate) async fn send_function_executions<'a>(
+    env: &Env,
+    project: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let deliveries = ids
+        .into_iter()
+        .map(|id| Delivery {
+            id: id.to_owned(),
+            schema: false,
+            function_project: Some(project.to_owned()),
+            function_schedule: None,
+        })
+        .collect();
+    publish_deliveries(env, deliveries).await
 }
 
 pub(crate) async fn defer_function_schedule(env: &Env, schedule: ScheduleWake, delay: u32) -> Result<()> {
@@ -191,6 +214,11 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                     message.retry();
                 }
             }
+            continue;
+        }
+        if let Err(error) = event_dispatch::schedule(&env, &db, id).await {
+            worker::console_error!("Failed to schedule function event deliveries: {error}");
+            message.retry();
             continue;
         }
         let id = D1Type::Text(id);

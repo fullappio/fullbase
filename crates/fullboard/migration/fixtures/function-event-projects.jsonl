@@ -1,0 +1,2 @@
+{"$id":"parity-event-a","$sequence":"151","name":"Event dispatch A","keys":[{"secret":"standard_synthetic_event_a","scopes":["users.write","rows.write","executions.read"]}]}
+{"$id":"parity-event-b","$sequence":"152","name":"Event dispatch B","keys":[{"secret":"standard_synthetic_event_b","scopes":["executions.read"]}]}

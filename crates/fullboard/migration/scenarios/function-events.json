@@ -1,0 +1,205 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_event_no_initial_deliveries",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/user-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions": []
+      }
+    },
+    {
+      "id": "function_event_create_user_with_dotted_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/users",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "json_body": {
+        "userId": "event.subject",
+        "name": "Synthetic event subject"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/registration",
+        "/accessedAt"
+      ]
+    },
+    {
+      "id": "function_event_matching_user_subscription",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/user-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/trigger": "event",
+        "/executions/0/status": "completed",
+        "/executions/0/responseStatusCode": 200,
+        "/executions/0/requestPath": "/",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/deploymentId": "user-subscriber-build"
+      },
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    },
+    {
+      "id": "function_event_two_matching_patterns_start_one_execution",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/second-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/trigger": "event",
+        "/executions/0/status": "completed",
+        "/executions/0/responseStatusCode": 200,
+        "/executions/0/requestPath": "/",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/deploymentId": "second-subscriber-build"
+      },
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    },
+    {
+      "id": "function_event_does_not_call_unmatched_subscription",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/unmatched-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions": []
+      }
+    },
+    {
+      "id": "function_event_does_not_call_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/user-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-b",
+        "x-appwrite-key": "standard_synthetic_event_b"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions": []
+      }
+    },
+    {
+      "id": "function_event_create_row",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/event-db/tables/event-items/rows",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "json_body": {
+        "rowId": "event-row",
+        "data": {
+          "tag": "event-payload"
+        }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "function_event_legacy_row_subscription_receives_canonical_event",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/row-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/trigger": "event",
+        "/executions/0/status": "completed",
+        "/executions/0/responseStatusCode": 200,
+        "/executions/0/requestPath": "/",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/deploymentId": "row-subscriber-build"
+      },
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    },
+    {
+      "id": "function_event_second_event_does_not_repeat_user_subscription",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/user-subscriber/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-event-a",
+        "x-appwrite-key": "standard_synthetic_event_a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/trigger": "event",
+        "/executions/0/status": "completed",
+        "/executions/0/responseStatusCode": 200,
+        "/executions/0/requestPath": "/",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/deploymentId": "user-subscriber-build"
+      },
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    }
+  ]
+}
