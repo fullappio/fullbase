@@ -6,6 +6,8 @@ pub struct Delivery {
     id: String,
     #[serde(default)]
     schema: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    function_project: Option<String>,
 }
 
 #[event(scheduled)]
@@ -59,6 +61,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::project::function_executions::prune(&env).await {
         worker::console_error!("Failed to remove expired function execution logs: {error}");
     }
+    if let Err(error) = crate::project::function_executions::jobs::scheduled(&env).await {
+        worker::console_error!("Failed to dispatch or recover function executions: {error}");
+    }
 }
 
 async fn publish_schema_pending(env: &Env) -> Result<()> {
@@ -84,7 +89,13 @@ pub async fn announce_schema(env: &Env, id: String) {
 }
 
 async fn send_schema(env: &Env, id: String) -> Result<()> {
-    env.queue("EVENTS")?.send(Delivery { id, schema: true }).await
+    env.queue("EVENTS")?.send(Delivery { id, schema: true, function_project: None }).await
+}
+
+pub(crate) async fn send_function_execution(env: &Env, project: &str, id: &str) -> Result<()> {
+    env.queue("EVENTS")?
+        .send(Delivery { id: id.to_owned(), schema: false, function_project: Some(project.to_owned()) })
+        .await
 }
 
 async fn publish_pending(env: &Env) -> Result<()> {
@@ -128,6 +139,16 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             continue;
         };
         let id = &message.body().id;
+        if let Some(project) = &message.body().function_project {
+            match crate::project::function_executions::jobs::consume(&env, &db, project, id).await {
+                Ok(()) => message.ack(),
+                Err(error) => {
+                    worker::console_error!("Failed to process a function execution: {error}");
+                    message.retry();
+                }
+            }
+            continue;
+        }
         if message.body().schema {
             match crate::schema_writes::apply(&db, id).await {
                 Ok(pending) => {

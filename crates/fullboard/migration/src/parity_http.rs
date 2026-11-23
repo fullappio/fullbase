@@ -36,6 +36,8 @@ struct Scenario {
     concurrent_status: Option<u16>,
     await_status_ms: Option<u64>,
     #[serde(default)]
+    await_expected_json: bool,
+    #[serde(default)]
     compare_headers: Vec<String>,
     #[serde(default)]
     require_headers: Vec<String>,
@@ -127,6 +129,8 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/worker-runtime.json"),
         include_str!("../scenarios/runtimes.json"),
         include_str!("../scenarios/function-executions.json"),
+        include_str!("../scenarios/function-sync.json"),
+        include_str!("../scenarios/function-async.json"),
         include_str!("../scenarios/passkeys.json"),
         include_str!("../scenarios/session-jwt.json"),
         include_str!("../scenarios/teams.json"),
@@ -196,6 +200,7 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
             || scenario.await_status_ms.is_some_and(|time| {
                 scenario.method != "GET" || scenario.concurrent_status.is_some() || !(1..=30_000).contains(&time)
             })
+            || scenario.await_expected_json && (scenario.await_status_ms.is_none() || scenario.expect_json.is_empty())
             || scenario
                 .normalize_json_pointers
                 .iter()
@@ -568,8 +573,19 @@ fn exchange(
     if let Some(milliseconds) = scenario.await_status_ms {
         let until = Instant::now() + Duration::from_millis(milliseconds);
         loop {
-            let response = agent.run(request.clone())?;
-            if response.status().as_u16() == scenario.expected_status || Instant::now() >= until {
+            let mut response = agent.run(request.clone())?;
+            let mut ready = response.status().as_u16() == scenario.expected_status;
+            if ready && scenario.await_expected_json {
+                ready = is_json(&response);
+                if ready {
+                    let bytes = response.body_mut().read_to_vec()?;
+                    ready = serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| {
+                        scenario.expect_json.iter().all(|(pointer, value)| body.pointer(pointer) == Some(value))
+                    });
+                    *response.body_mut() = Body::builder().data(bytes);
+                }
+            }
+            if ready || Instant::now() >= until {
                 return Ok((response, None));
             }
             std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));

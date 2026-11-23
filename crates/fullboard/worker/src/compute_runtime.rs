@@ -169,6 +169,26 @@ struct PublishedBundle {
 
 impl Deployment<'_> {
     pub async fn fetch(&self, request: &Request, env: &Env, db: &D1Database) -> Result<Response> {
+        let bundle = match self.prepare(env, db).await? {
+            Ok(bundle) => bundle,
+            Err(response) => return Ok(response),
+        };
+        let id = identifiers::unique()?;
+        let forwarded = forwarded_request(request, &id, "http", "")?;
+        let started = Date::now().as_millis();
+        let mut response = run(env, bundle, &forwarded).await?;
+        if self.kind == "function" {
+            match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
+                Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
+                Ok(false) => (),
+                Err(error) => worker::console_error!("Unable to store the function execution: {error}"),
+            }
+        }
+        response.headers_mut().set("CDN-Cache-Control", "no-store")?;
+        Ok(response)
+    }
+
+    pub async fn prepare(&self, env: &Env, db: &D1Database) -> Result<std::result::Result<Bundle, Response>> {
         let selected = db
             .prepare(
                 "SELECT digest,byte_length FROM platform_compute_worker_bundles
@@ -183,41 +203,30 @@ impl Deployment<'_> {
             .first::<PublishedBundle>(None)
             .await?;
         let Some(selected) = selected else {
-            return http::error(
+            return Ok(Err(http::error(
                 501,
                 "general_service_unavailable",
                 "The deployment does not have a compatible Worker bundle.",
-            );
+            )?));
         };
         let key = worker_bundle::object_key(self.project, self.kind, self.resource, self.id, &selected.digest);
         let object = env.bucket("BUILDS")?.get(key).execute().await?;
         let Some(object) = object.filter(|object| object.size() == u64::from(selected.byte_length)) else {
-            return unavailable();
+            return Ok(Err(unavailable()?));
         };
-        let Some(body) = object.body() else { return unavailable() };
+        let Some(body) = object.body() else { return Ok(Err(unavailable()?)) };
         let bytes = body.bytes().await?;
         if format!("{:x}", Sha256::digest(&bytes)) != selected.digest {
-            return unavailable();
+            return Ok(Err(unavailable()?));
         }
-        let bundle = Bundle::parse(&bytes).map_err(worker::Error::RustError)?;
-        let id = identifiers::unique()?;
-        let forwarded = forwarded_request(request, &id)?;
-        let started = Date::now().as_millis();
-        let mut response = match invoke(env, bundle, &forwarded).await {
-            Ok(response) => response,
-            Err(_) => {
-                http::error(502, "general_service_unavailable", "The deployment Worker did not return a response.")?
-            }
-        };
-        if self.kind == "function" {
-            match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
-                Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
-                Ok(false) => (),
-                Err(error) => worker::console_error!("Unable to store the function execution: {error}"),
-            }
-        }
-        response.headers_mut().set("CDN-Cache-Control", "no-store")?;
-        Ok(response)
+        Ok(Ok(Bundle::parse(&bytes).map_err(worker::Error::RustError)?))
+    }
+}
+
+pub(crate) async fn run(env: &Env, bundle: Bundle, request: &Request) -> Result<Response> {
+    match invoke(env, bundle, request).await {
+        Ok(response) => Ok(response),
+        Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
     }
 }
 
@@ -225,7 +234,7 @@ fn unavailable() -> Result<Response> {
     http::error(503, "general_service_unavailable", "The deployment Worker bundle is unavailable.")
 }
 
-fn forwarded_request(request: &Request, execution: &str) -> Result<Request> {
+pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &str, user: &str) -> Result<Request> {
     let mut forwarded = request.clone_mut()?;
     let headers = forwarded.headers_mut()?;
     let reserved = headers.keys().filter(|key| key.starts_with("x-appwrite-")).collect::<Vec<_>>();
@@ -250,7 +259,8 @@ fn forwarded_request(request: &Request, execution: &str) -> Result<Request> {
         }
     }
     headers.set("X-Appwrite-Execution-Id", execution)?;
-    headers.set("X-Appwrite-Trigger", "http")?;
+    headers.set("X-Appwrite-Trigger", trigger)?;
+    headers.set("X-Appwrite-User-Id", user)?;
     Ok(forwarded)
 }
 

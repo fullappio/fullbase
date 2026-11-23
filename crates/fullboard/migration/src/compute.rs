@@ -81,7 +81,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let resource_sequence = literal(&generation);
         let active = literal(active);
         let enabled = u8::from(resource.enabled.unwrap_or(true));
-        let timeout = resource.timeout.unwrap_or(30);
+        let timeout = resource.timeout.unwrap_or(if kind == "function" { 900 } else { 30 });
         if timeout == 0 {
             return Err(invalid("invalid resource timeout").into());
         }

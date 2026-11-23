@@ -1,0 +1,127 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_async_accepts_job",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/executions",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_writer_a"
+      },
+      "json_body": {
+        "path": "/async",
+        "method": "POST",
+        "body": "payload durable",
+        "async": true,
+        "headers": {
+          "content-type": "text/plain"
+        }
+      },
+      "expect_json": {
+        "/status": "waiting",
+        "/trigger": "http",
+        "/requestPath": "/async"
+      },
+      "capture_json": {
+        "async_exec": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/duration",
+        "/requestHeaders",
+        "/responseHeaders"
+      ]
+    },
+    {
+      "id": "function_async_persists_one_terminal_result",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/{{async_exec}}",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/status": "completed",
+        "/responseStatusCode": 201,
+        "/responseBody": ""
+      },
+      "expect_json_from_capture": {
+        "/$id": "async_exec"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/duration",
+        "/requestHeaders",
+        "/responseHeaders"
+      ]
+    },
+    {
+      "id": "function_async_accepts_future_schedule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php:67:POST",
+      "method": "POST",
+      "path": "/v1/functions/worker-function/executions",
+      "expected_status": 202,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_writer_a"
+      },
+      "json_body": {
+        "async": true,
+        "scheduledAt": "2099-01-01T00:00:00.000+00:00"
+      },
+      "expect_json": {
+        "/status": "scheduled",
+        "/trigger": "schedule",
+        "/scheduledAt": "2099-01-01T00:00:00.000+00:00"
+      },
+      "capture_json": {
+        "scheduled_exec": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/duration",
+        "/requestHeaders",
+        "/responseHeaders"
+      ]
+    },
+    {
+      "id": "function_async_cancels_pending_schedule",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/worker-function/executions/{{scheduled_exec}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_writer_a"
+      }
+    },
+    {
+      "id": "function_async_cancelled_schedule_is_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/{{scheduled_exec}}",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "await_status_ms": 10000,
+      "expect_json": {
+        "/type": "execution_not_found"
+      }
+    }
+  ]
+}

@@ -317,6 +317,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Functions/Http/Executions/Delete.php" => {
             Some("crates/fullboard/worker/src/project/function_executions.rs")
         }
+        "src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php" => {
+            Some("crates/fullboard/worker/src/project/function_executions/create.rs")
+        }
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
         {

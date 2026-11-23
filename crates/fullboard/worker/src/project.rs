@@ -253,7 +253,7 @@ impl<'a> Route<'a> {
             Self::Platform(action, _) => action.respond(request, &db, &grant, format).await,
             Self::Proxy(action) => action.respond(request, env, &db, &grant).await,
             Self::SiteLogs(action) => action.respond(request, &db, &grant).await,
-            Self::FunctionExecutions(action) => action.respond_admin(request, &db, &grant).await,
+            Self::FunctionExecutions(action) => action.respond_admin(request, env, &db, &grant).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;

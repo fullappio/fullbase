@@ -18,6 +18,7 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(crate) enum Route<'a> {
+    Create(&'a str),
     List(&'a str),
     Get(&'a str, &'a str),
     Delete(&'a str, &'a str),
@@ -29,8 +30,12 @@ impl<'a> Route<'a> {
         if function.is_empty() {
             return None;
         }
-        if *method == Method::Get && tail == "executions" {
-            return Some(Self::List(function));
+        if tail == "executions" {
+            return match method {
+                Method::Post => Some(Self::Create(function)),
+                Method::Get => Some(Self::List(function)),
+                _ => None,
+            };
         }
         let id = tail.strip_prefix("executions/").filter(|id| !id.is_empty() && !id.contains('/'))?;
         match method {
@@ -43,13 +48,13 @@ impl<'a> Route<'a> {
     pub fn scope(self) -> Scope {
         match self {
             Self::List(_) | Self::Get(_, _) => Scope::ExecutionsRead,
-            Self::Delete(_, _) => Scope::ExecutionsWrite,
+            Self::Create(_) | Self::Delete(_, _) => Scope::ExecutionsWrite,
         }
     }
 
     pub(super) async fn respond_project(
         self,
-        request: &Request,
+        request: &mut Request,
         env: &Env,
         db: &D1Database,
         target: &str,
@@ -61,28 +66,35 @@ impl<'a> Route<'a> {
                     (self.scope(), String::new(), json!({"key":key}).to_string(), true)
                 }
                 Access::Granted { session: Some(user), .. } => {
-                    let reads = permissions::caller_roles(Some(&user))?
-                        .iter()
-                        .map(|role| permissions::format("read", role))
-                        .collect::<Vec<_>>();
+                    let roles = permissions::caller_roles(Some(&user))?;
+                    let reads = roles.iter().map(|role| permissions::format("read", role)).collect::<Vec<_>>();
                     (
                         self.scope(),
                         user.user_id.clone(),
                         json!({
                             "member":user.user_id,"session":user.session_id,"digest":user.digest,
-                            "jwtExpires":user.jwt_expires_at_ms,"reads":reads
+                        "jwtExpires":user.jwt_expires_at_ms,"reads":reads,"roles":roles
                         })
                         .to_string(),
                         false,
                     )
                 }
+                Access::Granted { .. } if matches!(self, Self::Create(_)) => {
+                    (self.scope(), String::new(), json!({"guest":true,"roles":["any","guests"]}).to_string(), false)
+                }
                 Access::Granted { .. } => return missing(),
             };
         let grant = Grant { project: target, actor: &actor, proof: &proof, scope, has_jwt: false };
-        self.respond(request, db, &grant, privileged).await
+        self.respond(request, env, db, &grant, privileged).await
     }
 
-    pub(super) async fn respond_admin(self, request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+    pub(super) async fn respond_admin(
+        self,
+        request: &mut Request,
+        env: &Env,
+        db: &D1Database,
+        grant: &Grant<'_>,
+    ) -> Result<Response> {
         let Some(project) = grant.read(db).await? else {
             return grant.denied(db).await;
         };
@@ -92,17 +104,22 @@ impl<'a> Route<'a> {
         if serde_json::from_str::<Value>(&project.services)?["functions"] == false {
             return Denial::ServiceDisabled.response();
         }
-        self.respond(request, db, grant, true).await
+        self.respond(request, env, db, grant, true).await
     }
 
     async fn respond(
         self,
-        request: &Request,
+        request: &mut Request,
+        env: &Env,
         db: &D1Database,
         grant: &Grant<'_>,
         privileged: bool,
     ) -> Result<Response> {
+        if let Self::Create(function) = self {
+            return create::respond(request, env, db, grant, function, privileged).await;
+        }
         let (raw_function, raw_id) = match self {
+            Self::Create(_) => unreachable!(),
             Self::List(function) => (function, None),
             Self::Get(function, id) | Self::Delete(function, id) => (function, Some(id)),
         };
@@ -125,11 +142,11 @@ impl<'a> Route<'a> {
         let scopes = grant.scopes()?;
         let scope = [grant.project, grant.proof, &scopes, function.as_ref(), &parent.source_sequence];
         let enabled = if deleting { "" } else { "p.enabled=1 AND " };
-        let audience = format!("({GRANTED} OR ({enabled}{OWNED}))");
+        let audience = format!("({GRANTED} OR ({enabled}{OWNED} AND {MEMBER_ACTIVE}))");
         match (self, id) {
             (Self::List(_), None) => list(request, db, &scope, &audience).await,
             (Self::Get(_, _), Some(id)) => get(db, &scope, &audience, &id).await,
-            (Self::Delete(_, _), Some(id)) => remove(db, grant, &scope, &audience, &id).await,
+            (Self::Delete(_, _), Some(id)) => remove(env, db, grant, &scope, &audience, &id).await,
             _ => unreachable!("execution route and ID are matched together"),
         }
     }
@@ -143,11 +160,7 @@ struct Function {
 
 const PARENT: &str = "platform_compute_resources p ON (p.project_id,p.kind,p.id,p.source_sequence)=
     (l.project_id,'function',l.function_id,l.function_sequence)";
-const OWNED: &str = "EXISTS (
-      SELECT 1 FROM json_each(l.response,'$.\"$permissions\"') permission
-      JOIN json_each(?2,'$.reads') role ON role.value=permission.value
-    )
-    AND EXISTS (
+const MEMBER_ACTIVE: &str = "EXISTS (
       SELECT 1 FROM platform_users u JOIN platform_projects p2 ON p2.id=u.project_id
       WHERE u.project_id=?1 AND u.id=json_extract(?2,'$.member')
         AND u.enabled=1 AND u.password_reset_required=0 AND p2.rest_enabled=1
@@ -161,10 +174,17 @@ const OWNED: &str = "EXISTS (
             AND (p2.sessions_invalidated_at_ms IS NULL OR s.created_at_ms>p2.sessions_invalidated_at_ms)
         ))
     )";
+const OWNED: &str = "EXISTS (
+      SELECT 1 FROM json_each(l.response,'$.\"$permissions\"') permission
+      JOIN json_each(?2,'$.reads') role ON role.value=permission.value
+    )";
 const MASKED: &str = "CASE WHEN json_extract(?2,'$.member') IS NULL THEN l.response
     ELSE json_set(l.response,'$.logs','','$.errors','') END";
 const TIMED_OUT: &str = "json_extract(l.response,'$.status') IN ('waiting','processing')
-    AND unixepoch('subsec')*1000-l.created_at_ms>=p.request_timeout_seconds*1000";
+    AND unixepoch('subsec')*1000-coalesce(
+        (SELECT j.started_at_ms FROM platform_function_jobs j
+         WHERE (j.project_id,j.execution_id)=(l.project_id,l.id)),l.created_at_ms
+    )>=p.request_timeout_seconds*1000";
 const EXACT: &str = "l.project_id=?1 AND l.function_id=?4 AND l.function_sequence=?5";
 
 async fn list(request: &Request, db: &D1Database, scope: &[&str], audience: &str) -> Result<Response> {
@@ -195,7 +215,14 @@ async fn get(db: &D1Database, scope: &[&str], audience: &str, id: &str) -> Resul
     }
 }
 
-async fn remove(db: &D1Database, grant: &Grant<'_>, scope: &[&str], audience: &str, id: &str) -> Result<Response> {
+async fn remove(
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    scope: &[&str],
+    audience: &str,
+    id: &str,
+) -> Result<Response> {
     let event = format!("functions.{}.executions.{id}.delete", scope[3]);
     let stamp = iso(Date::now().as_millis() as i64)?;
     let stage = db
@@ -204,7 +231,13 @@ async fn remove(db: &D1Database, grant: &Grant<'_>, scope: &[&str], audience: &s
          SELECT ?1,?7,?8,'','',l.response,?9
          FROM platform_function_executions l JOIN {PARENT}
          WHERE {EXACT} AND l.id=?6 AND {audience}
-           AND (json_extract(l.response,'$.status') IN ('completed','failed') OR {TIMED_OUT})"
+           AND (json_extract(l.response,'$.status') IN ('completed','failed') OR
+                (json_extract(l.response,'$.status')='scheduled' AND EXISTS(
+                    SELECT 1 FROM platform_function_jobs j WHERE (j.project_id,j.execution_id)=(l.project_id,l.id)
+                      AND j.started_at_ms IS NULL
+                )) OR ({TIMED_OUT} AND NOT EXISTS (
+                    SELECT 1 FROM platform_function_jobs j WHERE (j.project_id,j.execution_id)=(l.project_id,l.id)
+                )))"
         ))
         .bind_refs(
             scope.iter().copied().chain([id, grant.actor, &event, &stamp]).map(D1Type::Text).collect::<Vec<_>>().iter(),
@@ -235,6 +268,7 @@ async fn remove(db: &D1Database, grant: &Grant<'_>, scope: &[&str], audience: &s
         }
         return missing();
     }
+    jobs::cleanup_input(env, grant.project, id).await;
     Ok(Response::empty()?.with_status(204))
 }
 
@@ -285,10 +319,14 @@ pub(crate) async fn prune(env: &Env) -> Result<()> {
     let cutoff = (Date::now().as_millis() as i64).saturating_sub(i64::from(seconds) * 1000);
     env.d1("PLATFORM")?
         .prepare("DELETE FROM platform_function_executions WHERE sequence IN (
-          SELECT sequence FROM platform_function_executions WHERE created_at_ms<=?1 ORDER BY created_at_ms,sequence LIMIT 1000
+          SELECT e.sequence FROM platform_function_executions e WHERE e.created_at_ms<=?1
+            AND NOT EXISTS (SELECT 1 FROM platform_function_jobs j WHERE (j.project_id,j.execution_id)=(e.project_id,e.id))
+          ORDER BY e.created_at_ms,e.sequence LIMIT 1000
         )")
         .bind_refs([&D1Type::Real(cutoff as f64)])?
         .run()
         .await?;
     Ok(())
 }
+mod create;
+pub(crate) mod jobs;
