@@ -11,7 +11,12 @@ use crate::{account::invalid_parameter, compute_catalog::Kind, compute_runtime::
 const MAX_OPEN_RANGE: u64 = 10 * 1024 * 1024;
 
 #[derive(Deserialize)]
-struct Artifact {
+pub(super) struct Artifact {
+    pub resource_generation: String,
+    pub resource_revision: String,
+    pub resource_document: String,
+    pub deployment_generation: Option<String>,
+    pub deployment_document: Option<String>,
     size: Option<u64>,
     filename: Option<String>,
     part_count: Option<u16>,
@@ -19,9 +24,10 @@ struct Artifact {
 }
 
 #[derive(Deserialize)]
-struct Part {
-    size: u64,
-    object_key: String,
+pub(super) struct Part {
+    pub size: u64,
+    pub object_key: String,
+    pub sha256: String,
 }
 
 struct Slice {
@@ -46,39 +52,11 @@ pub(super) async fn respond(
     if !matches!(artifact_type.as_ref(), "source" | "output") {
         return invalid_parameter("type", "Value must be one of (source, output)");
     }
-    let source = db
-        .prepare(format!(
-            "SELECT coalesce(a.size,CASE WHEN ?7='source' AND u.received=u.parts THEN u.source_size END) AS size,
-                 a.filename,coalesce(a.part_count,u.parts) AS part_count,
-                 CASE WHEN a.kind IS NOT NULL THEN (
-                   SELECT json_group_array(json_object('object_key',object_key,'size',size)) FROM (
-                       SELECT object_key,size FROM platform_compute_archive_parts
-                       WHERE (project_id,deployment_id,kind)=(a.project_id,a.deployment_id,a.kind) ORDER BY number
-                   )
-                 ) ELSE (
-                   SELECT json_group_array(json_object('object_key',object_key,'size',size)) FROM (
-                       SELECT object_key,size FROM platform_compute_upload_parts
-                       WHERE (project_id,deployment_id)=(d.project_id,d.id) ORDER BY number
-                   )
-                 ) END AS parts
-         FROM platform_compute_resources r
-         LEFT JOIN platform_compute_deployments d ON
-            (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence,d.id)
-                =(r.project_id,r.kind,r.id,r.source_sequence,?6)
-         LEFT JOIN platform_compute_uploads u ON (u.project_id,u.deployment_id)=(d.project_id,d.id)
-         LEFT JOIN platform_compute_archives a
-           ON (a.project_id,a.deployment_id,a.deployment_sequence,a.kind)=(d.project_id,d.id,d.source_sequence,?7)
-         WHERE (r.project_id,r.kind,r.id)=(?1,?4,?5) AND {GRANTED}"
-        ))
-        .bind_refs(
-            [grant.project, grant.proof, scopes, kind.name(), id, deployment, &artifact_type].map(D1Type::Text).iter(),
-        )?
-        .first::<Artifact>(None)
-        .await?;
+    let source = lookup(db, grant, kind, id, deployment, scopes, &artifact_type).await?;
     let Some(source) = source else {
         return if grant.read(db).await?.is_some() { resource_missing(kind) } else { grant.denied(db).await };
     };
-    let Some(size) = source.size.filter(|size| *size > 0) else {
+    let Some((size, parts)) = source.parts()? else {
         return deployment_missing();
     };
     let (content_type, filename) = if artifact_type == "source" {
@@ -101,10 +79,6 @@ pub(super) async fn respond(
         },
     };
     let (start, end) = range.unwrap_or((0, size - 1));
-    let parts = serde_json::from_str::<Vec<Part>>(&source.parts)?;
-    if source.part_count.map(usize::from) != Some(parts.len()) {
-        return deployment_missing();
-    }
     let Some(slices) = plan(parts, size, start, end) else {
         return deployment_missing();
     };
@@ -128,6 +102,58 @@ pub(super) async fn respond(
     headers.set("Content-Length", &(end - start + 1).to_string())?;
     headers.set("Content-Disposition", &format!("attachment; filename=\"{filename}\""))?;
     Ok(response)
+}
+
+impl Artifact {
+    pub fn parts(&self) -> Result<Option<(u64, Vec<Part>)>> {
+        let Some(size) = self.size.filter(|size| *size > 0) else { return Ok(None) };
+        let parts = serde_json::from_str::<Vec<Part>>(&self.parts)?;
+        let complete = self.part_count.map(usize::from) == Some(parts.len())
+            && parts.iter().try_fold(0_u64, |total, part| total.checked_add(part.size)) == Some(size);
+        Ok(complete.then_some((size, parts)))
+    }
+}
+
+pub(super) async fn lookup(
+    db: &D1Database,
+    grant: &Grant<'_>,
+    kind: Kind,
+    id: &str,
+    deployment: &str,
+    scopes: &str,
+    artifact_type: &str,
+) -> Result<Option<Artifact>> {
+    db
+        .prepare(format!(
+            "SELECT r.source_sequence AS resource_generation,r.revision AS resource_revision,
+                 r.document AS resource_document,d.source_sequence AS deployment_generation,d.document AS deployment_document,
+                 coalesce(a.size,CASE WHEN ?7='source' AND u.received=u.parts THEN u.source_size END) AS size,
+                 a.filename,coalesce(a.part_count,u.parts) AS part_count,
+                 CASE WHEN a.kind IS NOT NULL THEN (
+                   SELECT json_group_array(json_object('object_key',object_key,'size',size,'sha256',sha256)) FROM (
+                       SELECT object_key,size,sha256 FROM platform_compute_archive_parts
+                       WHERE (project_id,deployment_id,kind)=(a.project_id,a.deployment_id,a.kind) ORDER BY number
+                   )
+                 ) ELSE (
+                   SELECT json_group_array(json_object('object_key',object_key,'size',size,'sha256',sha256)) FROM (
+                       SELECT object_key,size,sha256 FROM platform_compute_upload_parts
+                       WHERE (project_id,deployment_id)=(d.project_id,d.id) ORDER BY number
+                   )
+                 ) END AS parts
+         FROM platform_compute_resources r
+         LEFT JOIN platform_compute_deployments d ON
+            (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence,d.id)
+                =(r.project_id,r.kind,r.id,r.source_sequence,?6)
+         LEFT JOIN platform_compute_uploads u ON (u.project_id,u.deployment_id)=(d.project_id,d.id)
+         LEFT JOIN platform_compute_archives a
+           ON (a.project_id,a.deployment_id,a.deployment_sequence,a.kind)=(d.project_id,d.id,d.source_sequence,?7)
+         WHERE (r.project_id,r.kind,r.id)=(?1,?4,?5) AND {GRANTED}"
+        ))
+        .bind_refs(
+            [grant.project, grant.proof, scopes, kind.name(), id, deployment, &artifact_type].map(D1Type::Text).iter(),
+        )?
+        .first::<Artifact>(None)
+        .await
 }
 
 fn parse_range(header: &str, size: u64) -> Option<(u64, u64)> {

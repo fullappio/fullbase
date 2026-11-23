@@ -24,6 +24,7 @@ pub(crate) enum Route<'a> {
     Variables(Kind, &'a str, variables::Route<'a>),
     Deployments(Kind, &'a str, Option<&'a str>),
     Download(Kind, &'a str, &'a str),
+    Duplicate(Kind, &'a str, Option<&'a str>, Option<&'a str>),
     Upload(Kind, &'a str),
     Activate(Kind, &'a str, Option<&'a str>),
     ChangeDeployment(Kind, &'a str, &'a str, deployment_mutation::Operation),
@@ -55,9 +56,21 @@ impl<'a> Route<'a> {
         if let Some(route) = variables::Route::lookup(method, operation) {
             return Some(Self::Variables(kind, id, route));
         }
+        if *method == Method::Post && operation == "deployments/duplicate" {
+            return Some(Self::Duplicate(kind, id, None, None));
+        }
         if let Some(deployment_path) = operation.strip_prefix("deployments/") {
             let (deployment, action) = deployment_path.split_once('/').unwrap_or((deployment_path, ""));
             if !deployment.is_empty() {
+                if *method == Method::Post && kind == Kind::Function {
+                    if action == "build" {
+                        return Some(Self::Duplicate(kind, id, Some(deployment), None));
+                    }
+                    if let Some(build) = action.strip_prefix("builds/").filter(|id| !id.is_empty() && !id.contains('/'))
+                    {
+                        return Some(Self::Duplicate(kind, id, Some(deployment), Some(build)));
+                    }
+                }
                 if *method == Method::Get
                     && (action == "download" || kind == Kind::Function && action == "build/download")
                 {
@@ -113,6 +126,7 @@ impl<'a> Route<'a> {
             | Self::Variables(kind, _, _)
             | Self::Deployments(kind, _, _)
             | Self::Download(kind, _, _)
+            | Self::Duplicate(kind, _, _, _)
             | Self::Upload(kind, _)
             | Self::Activate(kind, _, _)
             | Self::ChangeDeployment(kind, _, _, _)
@@ -126,6 +140,7 @@ impl<'a> Route<'a> {
         match self {
             Self::Variables(kind, _, route) => route.scope(kind),
             Self::Activate(kind, _, _)
+            | Self::Duplicate(kind, _, _, _)
             | Self::Upload(kind, _)
             | Self::ChangeDeployment(kind, _, _, _)
             | Self::Create(kind)
@@ -196,6 +211,12 @@ impl<'a> Route<'a> {
                     return invalid_parameter("deploymentId", "Value is not a valid identifier");
                 };
                 return downloads::respond(request, env, db, grant, kind, &id, &deployment, &scopes).await;
+            }
+            Self::Duplicate(_, id, deployment, build) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                return duplicates::respond(request, env, db, grant, kind, &id, deployment, build, &scopes).await;
             }
             Self::ChangeDeployment(_, id, deployment, action) => {
                 let Some(id) = decode_id(id) else {
@@ -338,6 +359,7 @@ pub(super) mod cron;
 mod deployment_mutation;
 pub(super) mod descriptors;
 mod downloads;
+mod duplicates;
 mod mutations;
 mod uploads;
 pub(super) mod variables;

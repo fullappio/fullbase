@@ -308,7 +308,11 @@ fn belongs(stored: &Stored, kind: Kind, id: &str, sequence: &str) -> bool {
     stored.resource_kind == kind.name() && stored.resource_id == id && stored.resource_sequence == sequence
 }
 
-fn options(form: Option<&FormData>, resource: &Value, kind: Kind) -> std::result::Result<Value, Result<Response>> {
+pub(super) fn options(
+    form: Option<&FormData>,
+    resource: &Value,
+    kind: Kind,
+) -> std::result::Result<Value, Result<Response>> {
     let activate = match form.and_then(|form| form.get_field("activate")).as_deref() {
         Some("true" | "1") => true,
         Some("false" | "0") | None => false,
