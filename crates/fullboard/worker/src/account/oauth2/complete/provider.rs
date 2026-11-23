@@ -8,7 +8,7 @@ use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Data
 use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
 use super::super::{
-    apple, hosted_gitlab, microsoft_endpoint, pkce,
+    apple, configured, microsoft_endpoint, pkce,
     transport::{self, Transport},
     vipps_credentials,
 };
@@ -60,9 +60,19 @@ impl Code<'_> {
         if self.provider == "vk" && (self.device.is_empty() || self.device.contains(':')) {
             return Ok(Err(Failure::Rejected("Missing or invalid device_id")));
         }
-        let endpoint = match pkce_provider.as_ref() {
-            Some(provider) => provider.token,
-            None => match self.provider {
+        let settings = serde_json::from_str::<Value>(self.secret).unwrap_or_default();
+        let configured = if configured::handles(self.provider) {
+            let Some(endpoints) = configured::Endpoints::resolve(self.provider, &settings) else {
+                return Ok(Err(Failure::Rejected("Invalid OAuth2 provider endpoint")));
+            };
+            Some(endpoints)
+        } else {
+            None
+        };
+        let endpoint = match (pkce_provider.as_ref(), configured.as_ref()) {
+            (Some(provider), _) => provider.token,
+            (_, Some(endpoints)) => endpoints.token.as_str(),
+            _ => match self.provider {
                 "amazon" => "https://api.amazon.com/auth/o2/token",
                 "apple" => "https://appleid.apple.com/auth/token",
                 "atlassian" => "https://auth.atlassian.com/oauth/token",
@@ -74,7 +84,6 @@ impl Code<'_> {
                 "box" => "https://account.box.com/api/oauth2/token",
                 "discord" => "https://discordapp.com/api/oauth2/token",
                 "github" => "https://github.com/login/oauth/access_token",
-                "gitlab" => "https://gitlab.com/oauth/token",
                 "facebook" => "https://graph.facebook.com/v2.8/oauth/access_token",
                 "huggingface" => "https://huggingface.co/oauth/token",
                 "naver" => "https://nid.naver.com/oauth2.0/token",
@@ -114,10 +123,6 @@ impl Code<'_> {
                 _ => return Ok(Err(Failure::Unsupported)),
             },
         };
-        let settings = serde_json::from_str::<Value>(self.secret).unwrap_or_default();
-        if self.provider == "gitlab" && !hosted_gitlab(&settings) {
-            return Ok(Err(Failure::Unsupported));
-        }
         let microsoft = if self.provider == "microsoft" {
             let Some(url) = microsoft_endpoint(&settings, "token") else {
                 return Ok(Err(Failure::Rejected("Microsoft tenant is required")));
@@ -142,35 +147,39 @@ impl Code<'_> {
         if access.is_empty() {
             return Ok(Err(Failure::Rejected("Missing provider access token")));
         }
-        let claims = match self.provider {
-            _ if pkce_provider.is_some() => pkce_profile::read(self, &token, &access).await,
-            "apple" => {
-                let id_token = token["id_token"].as_str().unwrap_or_default();
-                if id_token.len() > 8192 {
-                    return Ok(Err(Failure::Rejected("Invalid provider identity token")));
+        let claims = if let Some(endpoints) = &configured {
+            fixed::configured_profile(self.transport, self.provider, endpoints, &access).await
+        } else {
+            match self.provider {
+                _ if pkce_provider.is_some() => pkce_profile::read(self, &token, &access).await,
+                "apple" => {
+                    let id_token = token["id_token"].as_str().unwrap_or_default();
+                    if id_token.len() > 8192 {
+                        return Ok(Err(Failure::Rejected("Invalid provider identity token")));
+                    }
+                    let Some(mut claims) = apple_code_claims(request, env, db, id_token, self.app_id).await? else {
+                        return Ok(Err(Failure::Rejected("Invalid provider identity token")));
+                    };
+                    if claims["name"].as_str().is_none_or(str::is_empty)
+                        && let Ok(form) = serde_json::from_str::<Value>(self.user)
+                        && let (Some(first), Some(last)) =
+                            (form["name"]["firstName"].as_str(), form["name"]["lastName"].as_str())
+                    {
+                        claims["name"] = json!(format!("{first} {last}"));
+                    }
+                    Ok(claims)
                 }
-                let Some(mut claims) = apple_code_claims(request, env, db, id_token, self.app_id).await? else {
-                    return Ok(Err(Failure::Rejected("Invalid provider identity token")));
-                };
-                if claims["name"].as_str().is_none_or(str::is_empty)
-                    && let Ok(form) = serde_json::from_str::<Value>(self.user)
-                    && let (Some(first), Some(last)) =
-                        (form["name"]["firstName"].as_str(), form["name"]["lastName"].as_str())
-                {
-                    claims["name"] = json!(format!("{first} {last}"));
+                "google" => {
+                    user_info(self.transport, "https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", &access).await
                 }
-                Ok(claims)
+                "github" => github(self.transport, &access).await,
+                "discord" => discord(self.transport, &access).await,
+                "linkedin" => linkedin(self.transport, &access).await,
+                "microsoft" => microsoft_claims(self.transport, &access).await,
+                "stripe" => fixed::stripe_profile(self.transport, &token["stripe_user_id"], &access).await,
+                "workos" | "zoho" => fixed::inline_claims(self.provider, &token).ok_or(Failure::MissingSubject),
+                _ => fixed::profile(self.transport, self.provider, self.app_id, &secret, &access).await,
             }
-            "google" => {
-                user_info(self.transport, "https://www.googleapis.com/oauth2/v3/userinfo", "Bearer", &access).await
-            }
-            "github" => github(self.transport, &access).await,
-            "discord" => discord(self.transport, &access).await,
-            "linkedin" => linkedin(self.transport, &access).await,
-            "microsoft" => microsoft_claims(self.transport, &access).await,
-            "stripe" => fixed::stripe_profile(self.transport, &token["stripe_user_id"], &access).await,
-            "workos" | "zoho" => fixed::inline_claims(self.provider, &token).ok_or(Failure::MissingSubject),
-            _ => fixed::profile(self.transport, self.provider, self.app_id, &secret, &access).await,
         };
         let claims = match claims {
             Ok(value) => value,
@@ -216,7 +225,9 @@ impl Code<'_> {
         if !matches!(self.provider, "bitly" | "facebook" | "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
-        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft" | "zoho") {
+        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft" | "zoho")
+            || configured::handles(self.provider) && self.provider != "gitlab"
+        {
             fields.push(("scope", self.scopes));
         }
         if matches!(
@@ -437,15 +448,21 @@ pub(in crate::account) async fn profile_photo(
             "picture",
         ),
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
+        "authentik" | "fusionauth" | "keycloak" | "okta" => return Some(String::new()),
+        "auth0" | "gitlab" => {
+            let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
+            let endpoints = configured::Endpoints::resolve(provider, &settings)?;
+            (fixed::configured_profile(transport, provider, &endpoints, access).await.ok()?, "picture")
+        }
         "disqus" => {
             let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
             let secret = settings["clientSecret"].as_str().unwrap_or(secret);
             (fixed::profile(transport, provider, client, secret, access).await.ok()?, "picture")
         }
-        "atlassian" | "autodesk" | "box" | "dailymotion" | "dropbox" | "facebook" | "figma" | "gitlab"
-        | "huggingface" | "instagram" | "kakao" | "naver" | "netlify" | "notion" | "patreon" | "paypal"
-        | "paypalSandbox" | "reddit" | "salesforce" | "slack" | "spotify" | "strava" | "tiktok" | "twitch"
-        | "wordpress" | "yahoo" | "yammer" | "yandex" | "zoom" => {
+        "atlassian" | "autodesk" | "box" | "dailymotion" | "dropbox" | "facebook" | "figma" | "huggingface"
+        | "instagram" | "kakao" | "naver" | "netlify" | "notion" | "patreon" | "paypal" | "paypalSandbox"
+        | "reddit" | "salesforce" | "slack" | "spotify" | "strava" | "tiktok" | "twitch" | "wordpress" | "yahoo"
+        | "yammer" | "yandex" | "zoom" => {
             (fixed::profile(transport, provider, client, "", access).await.ok()?, "picture")
         }
         _ if pkce::Provider::get(provider).is_some() => {

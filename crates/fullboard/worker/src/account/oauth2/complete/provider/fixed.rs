@@ -5,7 +5,7 @@ use base64::{
 use serde_json::{Value, json};
 use worker::{Method, RequestInit, Url};
 
-use crate::account::oauth2::{form_component, html_entities};
+use crate::account::oauth2::{configured::Endpoints, form_component, html_entities};
 
 use super::{Failure, Transport, identifier, provider_headers, provider_json, unavailable, user_info, user_info_with};
 
@@ -306,7 +306,6 @@ pub(super) async fn profile(
             let user = user_info(transport, endpoint, "Bearer", &form_component(access)).await?;
             Ok(attested(&user["sub"], &user["name"], &user["email"], &Value::Null, &user["email_verified"]))
         }
-        "gitlab" => gitlab(transport, access).await,
         "reddit" => {
             let agent = reddit_agent(client);
             let profile = user_info_with(
@@ -434,21 +433,27 @@ async fn bitbucket(transport: &Transport, access: &str) -> Result<Value, Failure
     Ok(profile)
 }
 
-async fn gitlab(transport: &Transport, access: &str) -> Result<Value, Failure> {
-    if let Ok(mut profile) = user_info(transport, "https://gitlab.com/oauth/userinfo", "Bearer", access).await {
-        let subject = identifier(&profile["sub"]);
-        if let Some(profile) = profile.as_object_mut() {
-            profile.insert("sub".to_owned(), json!(subject));
-            let verified = profile.get("email_verified").is_some_and(|field| field == true);
-            profile.insert("email_verified".to_owned(), json!(verified));
+pub(super) async fn configured_profile(
+    transport: &Transport,
+    provider: &str,
+    endpoints: &Endpoints,
+    access: &str,
+) -> Result<Value, Failure> {
+    let token = if provider == "gitlab" { access.to_owned() } else { form_component(access) };
+    let response = user_info(transport, endpoints.userinfo.as_str(), "Bearer", &token).await;
+    match response {
+        Ok(user) if user["sub"].is_string() || user["sub"].is_number() => {
+            let photo = if matches!(provider, "auth0" | "gitlab") { &user["picture"] } else { &Value::Null };
+            Ok(attested(&user["sub"], &user["name"], &user["email"], photo, &user["email_verified"]))
         }
-        return Ok(profile);
+        _ if endpoints.fallback_userinfo.is_some() => {
+            let endpoint = endpoints.fallback_userinfo.as_ref().expect("GitLab user API");
+            let user = user_info(transport, endpoint.as_str(), "Bearer", &token).await?;
+            Ok(claims(&user["id"], &user["name"], &user["email"], &user["avatar_url"]))
+        }
+        Ok(_) => Err(Failure::MissingSubject),
+        Err(error) => Err(error),
     }
-    let user = user_info(transport, "https://gitlab.com/api/v4/user", "Bearer", access).await?;
-    if !user.is_object() {
-        return Err(unavailable());
-    }
-    Ok(claims(&user["id"], &user["name"], &user["email"], &user["avatar_url"]))
 }
 
 pub(super) fn reddit_agent(client: &str) -> String {

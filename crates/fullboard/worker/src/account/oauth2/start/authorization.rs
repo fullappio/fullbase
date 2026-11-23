@@ -1,7 +1,7 @@
 use serde_json::Value;
 use worker::{Env, Result, Url};
 
-use super::super::{form_component, microsoft_endpoint, pkce};
+use super::super::{configured, form_component, microsoft_endpoint, pkce};
 use crate::oauth2_mock;
 
 const MOCK: &[&str] = &["mock", "mock-unverified", "mock-no-email", "mock-link-only"];
@@ -29,7 +29,7 @@ impl Profile {
             "box" => ("box", "https://account.box.com/api/oauth2/authorize", &[]),
             "discord" => ("discord", "https://discordapp.com/api/oauth2/authorize", &["identify", "email"]),
             "github" => ("github", "https://github.com/login/oauth/authorize", &["user:email"]),
-            "gitlab" => ("gitlab", "https://gitlab.com/oauth/authorize", &["read_user", "openid", "email"]),
+            "gitlab" => ("gitlab", "", &["read_user", "openid", "email"]),
             "linkedin" => {
                 ("linkedin", "https://www.linkedin.com/oauth/v2/authorization", &["openid", "profile", "email"])
             }
@@ -81,6 +81,11 @@ impl Profile {
                 "https://apitest.vipps.no/access-management-1.0/access/oauth2/auth",
                 &["openid", "name", "email"],
             ),
+            "auth0" => ("auth0", "", configured::OPENID_OFFLINE),
+            "authentik" => ("authentik", "", configured::OPENID_OFFLINE),
+            "fusionauth" => ("fusionauth", "", configured::OPENID_OFFLINE),
+            "keycloak" => ("keycloak", "", configured::OPENID_OFFLINE),
+            "okta" => ("okta", "", configured::OPENID_OFFLINE),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -121,6 +126,9 @@ impl Profile {
         let mut url = if self.name == "microsoft" {
             let Some(url) = microsoft_endpoint(&settings, "authorize") else { return Ok(None) };
             url
+        } else if configured::handles(self.name) {
+            let Some(endpoints) = configured::Endpoints::resolve(self.name, &settings) else { return Ok(None) };
+            endpoints.authorization
         } else {
             Url::parse(self.endpoint)?
         };
@@ -196,7 +204,10 @@ impl Profile {
             if self.name == "twitch" {
                 query.append_pair("force_verify", "1");
             }
-            if matches!(self.name, "google" | "github" | "discord" | "kakao" | "microsoft" | "salesforce" | "zoho") {
+            if matches!(
+                self.name,
+                "auth0" | "discord" | "github" | "google" | "kakao" | "microsoft" | "okta" | "salesforce" | "zoho"
+            ) {
                 let prompt = settings["prompt"]
                     .as_array()
                     .into_iter()

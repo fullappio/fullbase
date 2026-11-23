@@ -76,6 +76,15 @@ impl Adapter {
         secret: &str,
     ) -> Result<std::result::Result<Self, Rejection>> {
         use Wire::*;
+        let endpoint = if crate::account::oauth2::configured::handles(provider) {
+            let settings = serde_json::from_str::<Value>(secret).unwrap_or_default();
+            let Some(endpoints) = crate::account::oauth2::configured::Endpoints::resolve(provider, &settings) else {
+                return Ok(Err(Rejection::Invalid("Invalid OAuth2 provider endpoint.")));
+            };
+            Some(endpoints.token)
+        } else {
+            None
+        };
         let (url, wire) = match provider {
             "amazon" => ("https://api.amazon.com/auth/o2/token", Form),
             "apple" => ("https://appleid.apple.com/auth/token", Form),
@@ -95,14 +104,8 @@ impl Adapter {
             "facebook" => ("https://graph.facebook.com/v2.8/oauth/access_token", QueryGet),
             "figma" => ("https://api.figma.com/v1/oauth/refresh", BasicRefreshOnly),
             "github" => ("https://github.com/login/oauth/access_token", Form),
-            "gitlab" => {
-                let config: Value = serde_json::from_str(secret).unwrap_or(Value::Null);
-                let endpoint = config["endpoint"].as_str().unwrap_or_default().trim_end_matches('/');
-                if !matches!(endpoint, "" | "https://gitlab.com") {
-                    return Ok(Err(Rejection::Unsupported));
-                }
-                ("https://gitlab.com/oauth/token", QueryPost)
-            }
+            "gitlab" => ("", QueryPost),
+            "auth0" | "authentik" | "fusionauth" | "keycloak" | "okta" => ("", Form),
             "google" => ("https://oauth2.googleapis.com/token", QueryPost),
             "huggingface" => ("https://huggingface.co/oauth/token", BasicId),
             "instagram" => ("https://graph.instagram.com/refresh_access_token", Instagram),
@@ -154,7 +157,7 @@ impl Adapter {
             _ => return Ok(Err(Rejection::Unsupported)),
         };
         Ok(Ok(Self {
-            endpoint: url.to_owned(),
+            endpoint: endpoint.map_or_else(|| url.to_owned(), |endpoint| endpoint.to_string()),
             wire,
             provider: provider.to_owned(),
             id: id.to_owned(),
@@ -181,7 +184,8 @@ impl Adapter {
         let decoded = serde_json::from_str::<Value>(&self.stored_secret).unwrap_or(Value::Null);
         let client_secret = match self.provider.as_str() {
             "apple" => apple::client_secret(&self.id, &decoded).await.ok_or(Rejection::Provider)?,
-            "github" | "gitlab" | "google" | "discord" | "kakao" | "microsoft" | "salesforce" | "zoho" => {
+            "auth0" | "authentik" | "discord" | "fusionauth" | "github" | "gitlab" | "google" | "kakao"
+            | "keycloak" | "microsoft" | "okta" | "salesforce" | "zoho" => {
                 decoded["clientSecret"].as_str().unwrap_or(&self.stored_secret).to_owned()
             }
             _ => self.stored_secret.clone(),

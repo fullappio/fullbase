@@ -339,6 +339,11 @@ fn name(provider: &str) -> &str {
     match provider {
         "amazon" => "Amazon",
         "apple" => "Apple",
+        "auth0" => "Auth0",
+        "authentik" => "Authentik",
+        "fusionauth" => "FusionAuth",
+        "keycloak" => "Keycloak",
+        "okta" => "Okta",
         "instagram" => "Instagram",
         "kakao" => "Kakao",
         "paypal" => "PayPal",

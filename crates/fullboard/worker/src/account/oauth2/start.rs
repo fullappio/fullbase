@@ -127,9 +127,6 @@ impl<'a> Start<'a> {
         let Some(profile) = authorization::Profile::get(env, &request_url, &provider) else {
             return http::error(400, "project_provider_unsupported", "The chosen OAuth provider is unsupported.");
         };
-        if provider == "gitlab" && !super::hosted_gitlab(&serde_json::from_str(secret).unwrap_or_default()) {
-            return http::error(400, "project_provider_unsupported", "The configured GitLab endpoint is unsupported.");
-        }
         let actor = user.as_ref().map(|user| user.user_id.as_str());
         let nonce = identifiers::mutation_token()?;
         let pkce = pkce::Provider::get(&provider)
@@ -157,7 +154,12 @@ impl<'a> Start<'a> {
             pkce.as_ref().map(|proof| proof.challenge.as_str()),
         )?
         else {
-            return http::error(400, "user_oauth2_bad_request", "Microsoft tenant is required.");
+            let message = if provider == "microsoft" {
+                "Microsoft tenant is required."
+            } else {
+                "Invalid OAuth2 provider endpoint."
+            };
+            return http::error(400, "user_oauth2_bad_request", message);
         };
         if location.query_pairs().any(|(key, value)| key == "state" && value.chars().count() > 2560) {
             return invalid_parameter("state", "Login state params exceed 2560 chars");

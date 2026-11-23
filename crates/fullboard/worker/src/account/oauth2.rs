@@ -9,6 +9,7 @@ use super::{body_bytes, input_named_fields, invalid_parameter};
 
 pub(super) mod apple;
 pub(super) mod complete;
+pub(super) mod configured;
 pub(super) use complete::provider::{inline_token_photo, profile_photo};
 mod pkce;
 pub(super) mod start;
@@ -81,12 +82,6 @@ fn html_entities(value: &str) -> String {
     }
     decoded.push_str(rest);
     decoded
-}
-
-pub(super) fn hosted_gitlab(settings: &Value) -> bool {
-    settings["endpoint"]
-        .as_str()
-        .is_none_or(|endpoint| endpoint.is_empty() || endpoint.trim_end_matches('/') == "https://gitlab.com")
 }
 
 pub(super) fn microsoft_endpoint(settings: &Value, operation: &str) -> Option<Url> {
