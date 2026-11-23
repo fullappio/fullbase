@@ -16,8 +16,11 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
         .and_then(|node| node.named_child(0))
         .ok_or("OAuth2 provider configuration is missing")?;
     let mut result = Vec::new();
+    let mut project_providers = Vec::new();
+    let mut known_ids = Vec::new();
     for provider in elements(array)? {
         let id = literal(required(provider, 0)?, &config.source)?;
+        known_ids.push(id.clone());
         let Some(action) = provider_classes.get(&id) else { continue };
         let settings = properties(required(provider, 1)?, &config.source)?;
         if boolean(&settings, "enabled", &config.source)? != Some(true)
@@ -38,10 +41,22 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
             }
         };
         let methods = std::iter::once(&action).chain(parent.iter()).chain([&base]).collect::<Vec<_>>();
+        let prompt_values = method_list(&methods, "getPromptValues")?;
+        project_providers.push(json!({
+            "id": id,
+            "client_id": method_string(&methods, "getClientIdParamName")?,
+            "secret": if id == "apple" { "p8File".to_owned() } else {
+                method_string(&methods, "getClientSecretParamName")?
+            },
+            "prompt": if prompt_values.is_empty() { None } else {
+                Some(method_list(&methods, "getPromptDefault")?)
+            },
+        }));
         let params = provider_parameters(&methods, &base)?;
         result.push(json!({"$id":id,"parameters":params}));
     }
-    write(output, "console-oauth2-providers.json", &result)
+    write(output, "console-oauth2-providers.json", &result)?;
+    write(output, "project-oauth2-providers.json", &json!({"known_ids":known_ids,"providers":project_providers}))
 }
 
 fn provider_parameters(chain: &[&Php], base: &Php) -> BuildResult<Vec<Value>> {

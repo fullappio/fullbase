@@ -173,6 +173,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/email-tokens.json"),
         include_str!("../scenarios/presences.json"),
         include_str!("../scenarios/project-policies.json"),
+        include_str!("../scenarios/project-oauth2.json"),
         include_str!("../scenarios/project-controls.json"),
         include_str!("../scenarios/project-keys.json"),
         include_str!("../scenarios/catalog-projects.json"),

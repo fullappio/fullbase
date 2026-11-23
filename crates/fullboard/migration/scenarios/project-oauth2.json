@@ -1,0 +1,287 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "project_oauth2_list_default_order",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 66,
+        "/providers/0/$id": "amazon",
+        "/providers/1/$id": "apple",
+        "/providers/1/p8File": "",
+        "/providers/20/clientSecret": "",
+        "/providers/39/$id": "paypalSandbox",
+        "/providers/56/$id": "vippsSandbox"
+      }
+    },
+    {
+      "id": "project_oauth2_list_page_no_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2?queries%5B%5D=%7B%22method%22%3A%22offset%22%2C%22values%22%3A%5B20%5D%7D&queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D&total=false",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/providers": [
+          {
+            "$id": "github",
+            "enabled": true,
+            "clientId": "synthetic-github-a",
+            "clientSecret": "",
+            "prompt": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_get_github_legacy_plain_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/github?provider=github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "github",
+        "/enabled": true,
+        "/clientId": "synthetic-github-a",
+        "/clientSecret": "",
+        "/prompt": []
+      }
+    },
+    {
+      "id": "project_oauth2_get_google_native",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/enabled": false,
+        "/nativeEnabled": true,
+        "/nativeClientIds": [
+          "synthetic-native-a",
+          "synthetic-native-secondary-a"
+        ],
+        "/clientSecret": "",
+        "/prompt": [
+          "select_account"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_get_google_defaults",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/google",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/enabled": false,
+        "/nativeEnabled": false,
+        "/nativeClientIds": [],
+        "/clientSecret": "",
+        "/prompt": [
+          "consent"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_get_apple_masks_private_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/apple",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/serviceId": "com.example.parity.web",
+        "/keyId": "SYNTHKEY01",
+        "/teamId": "SYNTHTEAM1",
+        "/p8File": "",
+        "/nativeClientIds": [
+          "com.example.parity.app"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_get_gitlab_uses_provider_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/gitlab",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/applicationId": "synthetic-gitlab-a",
+        "/secret": "",
+        "/endpoint": "https://login.example.test"
+      }
+    },
+    {
+      "id": "project_oauth2_get_oidc_visible_discovery",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientSecret": "",
+        "/wellKnownURL": "https://issuer.example.test/.well-known/openid-configuration",
+        "/authorizationURL": "https://issuer.example.test/authorize",
+        "/tokenURL": "https://issuer.example.test/token",
+        "/userInfoURL": "https://issuer.example.test/userinfo",
+        "/prompt": [
+          "login"
+        ],
+        "/maxAge": 1800
+      }
+    },
+    {
+      "id": "project_oauth2_get_oidc_nullable_defaults",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/oidc",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/maxAge": null,
+        "/wellKnownURL": "",
+        "/prompt": []
+      }
+    },
+    {
+      "id": "project_oauth2_get_separate_encrypted_archive",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_b_read"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/enabled": false,
+        "/clientId": "synthetic-github-b",
+        "/clientSecret": "",
+        "/prompt": [
+          "select_account"
+        ]
+      }
+    },
+    {
+      "id": "project_oauth2_get_console_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/github",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/clientId": "synthetic-github-a"
+      }
+    },
+    {
+      "id": "project_oauth2_console_cannot_cross_org",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-b",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "project_oauth2_list_requires_oauth_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_other"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "project_oauth2_list_requires_authentication",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "project_oauth2_get_unknown_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/unknown-provider",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "project_oauth2_get_unmanaged_provider",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/project/oauth2/mock",
+      "headers": {
+        "x-appwrite-project": "parity-oauth2-a",
+        "x-appwrite-key": "standard_synthetic_parity_oauth2_a_read"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "project_provider_unsupported"
+      }
+    }
+  ]
+}

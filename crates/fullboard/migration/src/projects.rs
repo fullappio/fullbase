@@ -68,6 +68,7 @@ struct ProjectRows {
     sessions_invalidated_at: Option<i64>,
     auth_policy: String,
     metadata: String,
+    oauth2: Option<(String, String)>,
     keys: Vec<KeyRow>,
     platforms: Vec<PlatformRow>,
     variable_statements: Vec<String>,
@@ -133,6 +134,17 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             "DELETE FROM platform_project_keys WHERE project_id = {id} AND ephemeral=0 AND secret_digest NOT IN (SELECT value FROM json_each({retained}));"
         )?;
         writeln!(output, "DELETE FROM platform_client_registrations WHERE project_id={id};")?;
+        if let Some((sequence, sealed)) = &project.oauth2 {
+            let sequence = literal(sequence);
+            let sealed = literal(sealed);
+            writeln!(
+                output,
+                "INSERT INTO platform_project_oauth2(project_id,project_sequence,sealed_settings) VALUES ({id},{sequence},{sealed})
+                 ON CONFLICT(project_id) DO UPDATE SET project_sequence=excluded.project_sequence, sealed_settings=excluded.sealed_settings;"
+            )?;
+        } else {
+            writeln!(output, "DELETE FROM platform_project_oauth2 WHERE project_id={id};")?;
+        }
     }
     for project in projects.values() {
         let project_id = literal(&project.id);
@@ -168,7 +180,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
 }
 
 fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
-    let Project { id, name, apis, services, auths, keys, platforms, variables, metadata } = project;
+    let Project { id, name, apis, services, auths, keys, platforms, variables, mut metadata } = project;
     if id.is_empty() || id.contains('\0') {
         return Err(format!("project record {number}: invalid project ID").into());
     }
@@ -222,6 +234,17 @@ fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
     let platforms = platforms.into_iter().map(platform_row).collect();
     let variable_statements = compute::variable_sql(&id, "project", "", "", &variables, &mut BTreeSet::new())
         .map_err(|error| format!("project record {number}: {error}"))?;
+    let oauth_settings = decode_oauth_settings(metadata.remove("oAuthProviders"))
+        .map_err(|error| format!("project record {number}: {error}"))?;
+    let metadata = project_metadata(metadata, &apis, &oauth_settings)?;
+    let oauth2 = if oauth_settings.is_empty() {
+        None
+    } else {
+        let sequence = metadata["sourceSequence"].as_str().unwrap_or_default();
+        let sealed = seal(&id, "", "project-oauth2", sequence, &serde_json::to_string(&oauth_settings)?)
+            .map_err(|error| format!("project record {number}, OAuth2: {error}"))?;
+        Some((sequence.to_owned(), sealed))
+    };
     Ok(ProjectRows {
         id,
         name,
@@ -231,7 +254,8 @@ fn prepare(project: Project, number: usize) -> Result<ProjectRows> {
         account_enabled: services.get("account").copied().unwrap_or(true),
         services: serde_json::to_string(&services)?,
         auth_policy,
-        metadata: project_metadata(metadata, &apis)?,
+        metadata: serde_json::to_string(&metadata)?,
+        oauth2,
         sessions_invalidated_at: auths
             .sessions_invalidated_at
             .as_deref()
@@ -324,7 +348,11 @@ pub fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-fn project_metadata(mut raw: Map<String, Value>, apis: &BTreeMap<String, bool>) -> Result<String> {
+fn project_metadata(
+    mut raw: Map<String, Value>,
+    apis: &BTreeMap<String, bool>,
+    oauth_settings: &Map<String, Value>,
+) -> Result<Map<String, Value>> {
     const SMTP: &[&str] = &[
         "enabled",
         "senderEmail",
@@ -417,26 +445,11 @@ fn project_metadata(mut raw: Map<String, Value>, apis: &BTreeMap<String, bool>) 
         }
     }
     let mut oauth = Map::new();
-    if let Some(config) =
-        raw.remove("oAuthProviders").filter(|value| !value.is_null() && !value.as_array().is_some_and(Vec::is_empty))
-    {
-        let config = if config.is_object() && config.get("method").is_none() {
-            config
-        } else {
-            let opened = decoded_text(&config).map_err(|_| "could not open historical OAuth provider settings")?;
-            serde_json::from_str(&opened).map_err(|_| "invalid historical OAuth provider settings")?
-        };
-        let config = match config {
-            Value::Object(config) => config,
-            Value::Array(values) if values.is_empty() => Map::new(),
-            _ => return Err("OAuth provider settings must be a document".into()),
-        };
-        for (key, value) in config {
-            if let Some(id) = key.strip_suffix("Appid").filter(|_| value.is_string()) {
-                oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["appId"] = value;
-            } else if let Some(id) = key.strip_suffix("Enabled").filter(|_| value.is_boolean()) {
-                oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["enabled"] = value;
-            }
+    for (key, value) in oauth_settings {
+        if let Some(id) = key.strip_suffix("Appid").filter(|_| value.is_string()) {
+            oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["appId"] = value.clone();
+        } else if let Some(id) = key.strip_suffix("Enabled").filter(|_| value.is_boolean()) {
+            oauth.entry(id.to_owned()).or_insert_with(|| serde_json::json!({}))["enabled"] = value.clone();
         }
     }
     let webhooks: Vec<_> = raw
@@ -467,7 +480,28 @@ fn project_metadata(mut raw: Map<String, Value>, apis: &BTreeMap<String, bool>) 
     properties.insert("websocketEnabled".to_owned(), Value::Bool(websocket));
     properties.insert("webhooks".to_owned(), Value::Array(webhooks));
     properties.insert("oAuthProviders".to_owned(), Value::Object(oauth));
-    Ok(serde_json::to_string(&properties)?)
+    Ok(properties)
+}
+
+fn decode_oauth_settings(value: Option<Value>) -> Result<Map<String, Value>> {
+    let value = match value {
+        None | Some(Value::Null) => return Ok(Map::new()),
+        Some(Value::String(text)) => {
+            serde_json::from_str(&text).map_err(|_| "invalid historical OAuth provider settings")?
+        }
+        Some(value) => value,
+    };
+    let value = if value.get("method").is_some() {
+        let opened = decoded_text(&value).map_err(|_| "could not open historical OAuth provider settings")?;
+        serde_json::from_str(&opened).map_err(|_| "invalid historical OAuth provider settings")?
+    } else {
+        value
+    };
+    match value {
+        Value::Object(settings) => Ok(settings),
+        Value::Array(values) if values.is_empty() => Ok(Map::new()),
+        _ => Err("OAuth provider settings must be a document".into()),
+    }
 }
 
 fn platform_row(platform: Platform) -> PlatformRow {
