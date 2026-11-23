@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use worker::{
-    Env, Headers, Method, Request, Response, Result, Url,
+    Date, Env, Headers, Method, Request, Response, Result, Url,
     d1::{D1Database, D1Type},
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
     wasm_bindgen::{JsCast, JsValue},
@@ -12,6 +12,7 @@ use worker::{
 use crate::{
     compute_catalog::Kind,
     http, identifiers, origin,
+    project::function_executions,
     worker_bundle::{self, Bundle, Module},
 };
 
@@ -201,11 +202,19 @@ impl Deployment<'_> {
         let bundle = Bundle::parse(&bytes).map_err(worker::Error::RustError)?;
         let id = identifiers::unique()?;
         let forwarded = forwarded_request(request, &id)?;
-        let Ok(mut response) = invoke(env, bundle, &forwarded).await else {
-            return http::error(502, "general_service_unavailable", "The deployment Worker did not return a response.");
+        let started = Date::now().as_millis();
+        let mut response = match invoke(env, bundle, &forwarded).await {
+            Ok(response) => response,
+            Err(_) => {
+                http::error(502, "general_service_unavailable", "The deployment Worker did not return a response.")?
+            }
         };
         if self.kind == "function" {
-            response.headers_mut().set("X-Appwrite-Execution-Id", &id)?;
+            match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
+                Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
+                Ok(false) => (),
+                Err(error) => worker::console_error!("Unable to store the function execution: {error}"),
+            }
         }
         response.headers_mut().set("CDN-Cache-Control", "no-store")?;
         Ok(response)

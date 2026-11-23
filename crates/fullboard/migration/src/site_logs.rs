@@ -79,7 +79,21 @@ fn headers(values: &[Header], allowed: &[&str]) -> Vec<Value> {
         .collect()
 }
 
-pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
+pub fn write_sql(input: impl BufRead, output: impl Write) -> Result<()> {
+    write_compute_logs(input, output, "sites", "platform_site_logs", "site")
+}
+
+pub fn write_functions_sql(input: impl BufRead, output: impl Write) -> Result<()> {
+    write_compute_logs(input, output, "functions", "platform_function_executions", "function")
+}
+
+fn write_compute_logs(
+    input: impl BufRead,
+    mut output: impl Write,
+    kind: &str,
+    table: &str,
+    resource: &str,
+) -> Result<()> {
     let mut identities = BTreeSet::new();
     let mut statements = Vec::new();
     for (index, line) in input.lines().enumerate() {
@@ -87,11 +101,11 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let invalid = || format!("site log record {}: invalid export", index + 1);
+        let invalid = || format!("{kind} log record {}: invalid export", index + 1);
         let Record { project_id, log } = serde_json::from_str::<Record>(&line).map_err(|_| invalid())?;
         if ![&project_id, &log.id, &log.resource_id].into_iter().all(|value| compute::id(value))
             || (!log.deployment_id.is_empty() && !compute::id(&log.deployment_id))
-            || log.resource_type != "sites"
+            || log.resource_type != kind
             || !matches!(log.status.as_str(), "waiting" | "processing" | "completed" | "failed" | "scheduled")
             || log.duration < 0.0
             || log.response_status_code > 599
@@ -99,7 +113,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         {
             return Err(invalid().into());
         }
-        let site_sequence = compute::sequence(&log.resource_internal_id).ok_or_else(invalid)?;
+        let resource_sequence = compute::sequence(&log.resource_internal_id).ok_or_else(invalid)?;
         let created_at = parse_date(&log.created_at).map_err(|_| invalid())?;
         let updated_at = parse_date(log.updated_at.as_deref().unwrap_or(&log.created_at)).map_err(|_| invalid())?;
         let scheduled_at = log
@@ -118,7 +132,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let document = json!({
             "$id":log.id,"$createdAt":stamp(created_at),"$updatedAt":stamp(updated_at),
             "$permissions":log.permissions,
-            "resourceId":log.resource_id,"resourceType":"sites","deploymentId":log.deployment_id,"trigger":log.trigger,
+            "resourceId":log.resource_id,"resourceType":kind,"deploymentId":log.deployment_id,"trigger":log.trigger,
             "status":log.status,"requestMethod":log.request_method,"requestPath":log.request_path,
             "requestHeaders":headers(&log.request_headers,&["content-type","agent","content-length","host","x-appwrite-client-ip"]),
             "responseStatusCode":log.response_status_code,"responseBody":"",
@@ -126,17 +140,18 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             "logs":log.logs,"errors":log.errors,"duration":log.duration,"scheduledAt":scheduled_at.map(stamp)
         });
         let project = literal(&project_id);
-        let site = literal(&log.resource_id);
-        let site_sequence = literal(&site_sequence);
+        let resource_id = literal(&log.resource_id);
+        let resource_sequence = literal(&resource_sequence);
         let id = literal(&log.id);
         let created = created_at.timestamp_millis();
         let document = literal(&document.to_string());
         statements.push(format!(
-            r#"INSERT INTO platform_site_logs(project_id,site_id,site_sequence,id,created_at_ms,source_order,response)
-               VALUES ({project},{site},{site_sequence},{id},{created},{sequence},{document})
+            r#"INSERT INTO {table}(project_id,{resource}_id,{resource}_sequence,id,created_at_ms,source_order,response)
+               VALUES ({project},{resource_id},{resource_sequence},{id},{created},{sequence},{document})
                ON CONFLICT(project_id,id) DO UPDATE SET
-                 site_sequence=CASE WHEN site_sequence=excluded.site_sequence AND site_id=excluded.site_id
-                                      THEN site_sequence ELSE NULL END,
+                 {resource}_sequence=CASE WHEN {resource}_sequence=excluded.{resource}_sequence
+                                             AND {resource}_id=excluded.{resource}_id
+                                          THEN {resource}_sequence ELSE NULL END,
                  response=CASE WHEN json_extract(excluded.response,'$."$updatedAt"')>=json_extract(response,'$."$updatedAt"')
                                  THEN excluded.response ELSE response END;"#
         ));

@@ -23,6 +23,7 @@ pub enum Catalog<'a> {
     ProjectPlatforms,
     ProxyRules,
     SiteLogs,
+    FunctionExecutions,
     Teams,
     Memberships,
     Presences,
@@ -108,14 +109,16 @@ impl Field {
                 ("json_extract(response, '$.key')", Text)
             }
             (ProxyRules, "domain") => ("domain", Text),
-            (SiteLogs, "status") => ("json_extract(response, '$.status')", Text),
-            (SiteLogs, "responseStatusCode") => ("json_extract(response, '$.responseStatusCode')", Integer),
-            (SiteLogs, "duration") => ("json_extract(response, '$.duration')", Real),
-            (SiteLogs, "requestMethod") => ("json_extract(response, '$.requestMethod')", Text),
-            (SiteLogs, "requestPath") => ("json_extract(response, '$.requestPath')", Text),
-            (SiteLogs, "deploymentId") => ("json_extract(response, '$.deploymentId')", Text),
+            (SiteLogs | FunctionExecutions, "status") => ("json_extract(response, '$.status')", Text),
+            (SiteLogs | FunctionExecutions, "responseStatusCode") => {
+                ("json_extract(response, '$.responseStatusCode')", Integer)
+            }
+            (SiteLogs | FunctionExecutions, "duration") => ("json_extract(response, '$.duration')", Real),
+            (SiteLogs | FunctionExecutions, "requestMethod") => ("json_extract(response, '$.requestMethod')", Text),
+            (SiteLogs | FunctionExecutions, "requestPath") => ("json_extract(response, '$.requestPath')", Text),
+            (SiteLogs | FunctionExecutions, "deploymentId") => ("json_extract(response, '$.deploymentId')", Text),
             (ProxyRules, "type") => ("json_extract(response, '$.type')", Text),
-            (ProxyRules, "trigger") => ("json_extract(response, '$.trigger')", Text),
+            (ProxyRules | FunctionExecutions, "trigger") => ("json_extract(response, '$.trigger')", Text),
             (ProxyRules, "deploymentResourceType") => ("json_extract(response, '$.deploymentResourceType')", Text),
             (ProxyRules, "deploymentResourceId") => ("json_extract(response, '$.deploymentResourceId')", Text),
             (ProxyRules, "deploymentId") => ("json_extract(response, '$.deploymentId')", Text),
@@ -224,7 +227,7 @@ pub struct QueryPlan<'a> {
     pub offset: i32,
     pub include_total: bool,
     pub selections: Vec<String>,
-    expire_site_logs: bool,
+    expire_compute_logs: bool,
 }
 
 #[derive(Debug)]
@@ -291,7 +294,7 @@ impl<'a> QueryPlan<'a> {
             offset: 0,
             include_total: true,
             selections: Vec::new(),
-            expire_site_logs: matches!(catalog, Catalog::SiteLogs),
+            expire_compute_logs: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
         };
         let mut count = 0;
         let mut limit_set = false;
@@ -390,19 +393,20 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::ProjectKeys
                             | Catalog::ProjectPlatforms
                             | Catalog::ProxyRules
-                            | Catalog::SiteLogs => {
+                            | Catalog::SiteLogs
+                            | Catalog::FunctionExecutions => {
                                 return Err(QueryError::Invalid);
                             }
                             _ => return Err(QueryError::Unsupported),
                         },
                         _ => {
                             let mut include_expired = false;
-                            if matches!(catalog, Catalog::SiteLogs)
+                            if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
                                 && wire.method == "equal"
                                 && wire.attribute == "status"
                             {
                                 if wire.values.iter().any(|value| value != "failed") {
-                                    query.expire_site_logs = false;
+                                    query.expire_compute_logs = false;
                                 }
                                 if !expands_failed_logs && wire.values.iter().any(|value| value == "failed") {
                                     include_expired = true;
@@ -425,11 +429,12 @@ impl<'a> QueryPlan<'a> {
             return Err(QueryError::Unsupported);
         }
         if query.order.is_empty() {
-            query
-                .order
-                .push(Order { field: Field::DEFAULT_SEQUENCE, descending: matches!(catalog, Catalog::SiteLogs) });
+            query.order.push(Order {
+                field: Field::DEFAULT_SEQUENCE,
+                descending: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
+            });
         }
-        if matches!(catalog, Catalog::SiteLogs)
+        if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
             && !query.order.iter().any(|order| matches!(order.field.sql(), "cursor_key" | "sequence"))
         {
             let first = &query.order[0];
@@ -440,8 +445,10 @@ impl<'a> QueryPlan<'a> {
                 );
             query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending });
         }
-        if !matches!(catalog, Catalog::SiteLogs) || !query.order.iter().any(|order| order.field.sql() == "cursor_key") {
-            let descending = if matches!(catalog, Catalog::SiteLogs) {
+        if !matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
+            || !query.order.iter().any(|order| order.field.sql() == "cursor_key")
+        {
+            let descending = if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions) {
                 query.order.last().is_some_and(|order| order.descending)
             } else {
                 query.order[0].descending
@@ -452,9 +459,9 @@ impl<'a> QueryPlan<'a> {
     }
 
     pub fn project(&self, record: &mut serde_json::Map<String, Value>) {
-        if matches!(self.catalog, Catalog::SiteLogs)
+        if matches!(self.catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
             && record.remove("_fullboardTimedOut").and_then(|value| value.as_u64()) == Some(1)
-            && self.expire_site_logs
+            && self.expire_compute_logs
         {
             record.insert("status".to_owned(), "failed".into());
         }

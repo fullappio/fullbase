@@ -56,6 +56,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::project::site_logs::prune(&env).await {
         worker::console_error!("Failed to remove expired site request logs: {error}");
     }
+    if let Err(error) = crate::project::function_executions::prune(&env).await {
+        worker::console_error!("Failed to remove expired function execution logs: {error}");
+    }
 }
 
 async fn publish_schema_pending(env: &Env) -> Result<()> {

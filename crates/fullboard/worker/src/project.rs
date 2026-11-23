@@ -1,4 +1,5 @@
 mod controls;
+pub(crate) mod function_executions;
 pub(crate) mod keys;
 mod metadata;
 mod model;
@@ -69,6 +70,7 @@ pub enum Route<'a> {
     Platform(platforms::Route<'a>, Option<&'a str>),
     Proxy(proxy::Route<'a>),
     SiteLogs(site_logs::Route<'a>),
+    FunctionExecutions(function_executions::Route<'a>),
     RuntimeList,
     Revoke(Credentials),
 }
@@ -111,6 +113,9 @@ impl<'a> Route<'a> {
         }
         if let Some(route) = site_logs::Route::lookup(method, path) {
             return Some(Self::SiteLogs(route));
+        }
+        if let Some(route) = function_executions::Route::lookup(method, path) {
+            return Some(Self::FunctionExecutions(route));
         }
         if let Some(tail) =
             path.strip_prefix("/v1/project/policies/").filter(|tail| !tail.is_empty() && !tail.contains('/'))
@@ -175,6 +180,7 @@ impl<'a> Route<'a> {
             Self::Platform(action, target) => (action.scope(), target),
             Self::Proxy(action) => (action.scope(), None),
             Self::SiteLogs(ref action) => (action.scope(), None),
+            Self::FunctionExecutions(ref action) => (action.scope(), None),
             Self::RuntimeList => (Scope::Public, None),
             Self::Revoke(_) => (Scope::UsersWrite, None),
         };
@@ -190,6 +196,11 @@ impl<'a> Route<'a> {
         let db = env.d1("PLATFORM")?;
         let headers = request.headers();
         let admin = access::admin_mode(request, &target)?;
+        if let Self::FunctionExecutions(action) = self
+            && !admin
+        {
+            return action.respond_project(request, env, &db, &target).await;
+        }
         if matches!(self, Self::RuntimeList) && !admin {
             return match access::require_project(request, env, Scope::Public, &target).await? {
                 Access::Denied(denial) => denial.response(),
@@ -242,6 +253,7 @@ impl<'a> Route<'a> {
             Self::Platform(action, _) => action.respond(request, &db, &grant, format).await,
             Self::Proxy(action) => action.respond(request, env, &db, &grant).await,
             Self::SiteLogs(action) => action.respond(request, &db, &grant).await,
+            Self::FunctionExecutions(action) => action.respond_admin(request, &db, &grant).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;

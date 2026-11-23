@@ -312,6 +312,11 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "app/config/runtimes-v2.php"
         | "src/Appwrite/Platform/Modules/Functions/Http/Runtimes/XList.php"
         | "src/Appwrite/Utopia/Response/Model/Runtime.php" => Some("crates/fullboard/worker/src/runtimes.rs"),
+        "src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Executions/Delete.php" => {
+            Some("crates/fullboard/worker/src/project/function_executions.rs")
+        }
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
         {
@@ -737,7 +742,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "worker-bundle-local") {
         return compute_bundles::load_local(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|worker-bundle|worker-bundle-local>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -745,6 +750,7 @@ fn main() -> Result<()> {
         "projects-sql" => Some(projects::write_sql as fn(_, _) -> _),
         "compute-sql" => Some(compute::write_sql as fn(_, _) -> _),
         "site-logs-sql" => Some(site_logs::write_sql as fn(_, _) -> _),
+        "function-executions-sql" => Some(site_logs::write_functions_sql as fn(_, _) -> _),
         "rules-sql" => Some(rules::write_sql as fn(_, _) -> _),
         "teams-sql" => Some(teams::write_sql as fn(_, _) -> _),
         "users-sql" => Some(users::write_sql as fn(_, _) -> _),

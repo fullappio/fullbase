@@ -30,6 +30,8 @@ pub enum Scope {
     RulesWrite,
     SiteLogsRead,
     SiteLogsWrite,
+    ExecutionsRead,
+    ExecutionsWrite,
     PoliciesRead,
     PoliciesWrite,
     UsersRead,
@@ -82,6 +84,8 @@ impl Scope {
             Self::RulesWrite => &["rules.write"],
             Self::SiteLogsRead => &["log.read"],
             Self::SiteLogsWrite => &["log.write"],
+            Self::ExecutionsRead => &["executions.read", "execution.read"],
+            Self::ExecutionsWrite => &["executions.write", "execution.write"],
             Self::PoliciesRead => &["policies.read", "project.policies.read"],
             Self::PoliciesWrite => &["policies.write", "project.policies.write"],
             Self::UsersRead | Self::UserDiscovery => &["users.read"],
@@ -337,6 +341,7 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::RowsRead
         | Scope::DocumentsWrite
         | Scope::RowsWrite
+        | Scope::ExecutionsWrite
         | Scope::FilesRead
         | Scope::FilesWrite => true,
         Scope::Account
@@ -344,7 +349,8 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::TeamsRead
         | Scope::TeamsWrite
         | Scope::PresencesRead
-        | Scope::PresencesWrite => session.is_some(),
+        | Scope::PresencesWrite
+        | Scope::ExecutionsRead => session.is_some(),
         Scope::UserDiscovery => session.as_ref().is_some_and(|user| {
             serde_json::from_str::<serde_json::Value>(&user.account_profile)
                 .is_ok_and(|profile| profile["impersonator"] == true)

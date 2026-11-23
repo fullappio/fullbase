@@ -1,0 +1,136 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_executions_imported_direct",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/historical-function-execution",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/status": "completed",
+        "/trigger": "http",
+        "/requestPath": "/previous",
+        "/logs": "synthetic record"
+      }
+    },
+    {
+      "id": "function_executions_list_with_filter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22requestPath%22%2C%22values%22%3A%5B%22%2Fprevious%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/executions/0/$id": "historical-function-execution"
+      }
+    },
+    {
+      "id": "function_executions_domain_response_carries_execution_id",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/company?note=local",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-a.proxy-sites.example.com"
+      },
+      "expect_json": {
+        "/label": "a"
+      },
+      "capture_header_json": {
+        "function_domain_execution": {
+          "header": "x-appwrite-execution-id"
+        }
+      }
+    },
+    {
+      "id": "function_executions_fetch_domain_execution",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/{{function_domain_execution}}",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "await_status_ms": 10000,
+      "expect_json": {
+        "/resourceId": "worker-function",
+        "/deploymentId": "worker-active",
+        "/requestPath": "/company?note=local",
+        "/status": "completed",
+        "/trigger": "http",
+        "/responseStatusCode": 200
+      },
+      "expect_json_from_capture": {
+        "/$id": "function_domain_execution"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/duration",
+        "/requestHeaders",
+        "/responseHeaders"
+      ]
+    },
+    {
+      "id": "function_executions_foreign_project_cannot_read_execution",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/{{function_domain_execution}}",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_execution_reader_b"
+      },
+      "expect_json": {
+        "/type": "execution_not_found"
+      }
+    },
+    {
+      "id": "function_executions_reader_cannot_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/worker-function/executions/{{function_domain_execution}}",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      }
+    },
+    {
+      "id": "function_executions_delete_domain_execution",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/worker-function/executions/{{function_domain_execution}}",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_writer_a"
+      }
+    },
+    {
+      "id": "function_executions_missing_after_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/functions/worker-function/executions/{{function_domain_execution}}",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/type": "execution_not_found"
+      }
+    }
+  ]
+}

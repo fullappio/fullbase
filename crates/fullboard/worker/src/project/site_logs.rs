@@ -234,7 +234,7 @@ impl Target<'_> {
     }
 }
 
-fn public_headers(headers: &Headers, allowed: &[&str]) -> Vec<Value> {
+pub(super) fn public_headers(headers: &Headers, allowed: &[&str]) -> Vec<Value> {
     headers
         .entries()
         .filter(|(name, _)| allowed.iter().any(|header| name.eq_ignore_ascii_case(header)))
