@@ -66,7 +66,7 @@ fn record_event_namespace(family: Family) -> &'static str {
     }
 }
 
-fn records(family: Family) -> String {
+pub(crate) fn records(family: Family) -> String {
     let types = family.allowed_types();
     let authorized = privileged_gate();
     format!(
@@ -93,7 +93,7 @@ fn privileged_gate() -> String {
     project::GRANTED.replace("?3", "json_extract(?5, '$.scopes')").replace("?2", "?5")
 }
 
-const RELATIONSHIPS: &str = "SELECT 1 FROM platform_collection_schema
+pub(crate) const RELATIONSHIPS: &str = "SELECT 1 FROM platform_collection_schema
     WHERE project_id = ?1 AND database_id = ?2 AND kind = 'attribute'
       AND json_extract(definition, '$.type') = 'relationship'
       AND (collection_id = ?3 OR json_extract(definition, '$.relatedCollection') = ?3)";
@@ -203,15 +203,7 @@ impl<'a> Route<'a> {
         let missing_record = |id: &str| {
             http::error(404, not_found, &format!("{entity} with the requested ID '{id}' could not be found."))
         };
-        if action == "delete"
-            && let Some(id) = &id
-        {
-            return match self.delete(request, &db, fixed, id, actor.unwrap_or("")).await? {
-                Some(response) => Ok(response),
-                None => missing_record(id),
-            };
-        }
-        if bulk || matches!(action, "create" | "update") {
+        if action != "read" {
             let target = writes::Target {
                 db: &db,
                 args: fixed,
@@ -224,6 +216,21 @@ impl<'a> Route<'a> {
             };
             if bulk && request.method() != Method::Put {
                 return target.bulk_mutate(request, env, action).await;
+            }
+            if action == "delete"
+                && let Some(id) = &id
+            {
+                let transaction = match delete_transaction(request).await? {
+                    Ok(transaction) => transaction,
+                    Err(response) => return Ok(response),
+                };
+                if let Some(transaction) = transaction {
+                    return target.staged_delete(&transaction, id).await;
+                }
+                return match self.delete(&db, fixed, id, actor.unwrap_or("")).await? {
+                    Some(response) => Ok(response),
+                    None => missing_record(id),
+                };
             }
             return target.respond(request, env, id.as_deref()).await;
         }
@@ -328,15 +335,11 @@ impl<'a> Route<'a> {
 
     async fn delete(
         &self,
-        request: &mut Request,
         db: &D1Database,
         [project, database, collection, permissions, proof]: [&str; 5],
         id: &str,
         actor: &str,
     ) -> Result<Option<Response>> {
-        if let Some(response) = unsupported_transaction(request).await? {
-            return Ok(Some(response));
-        }
         let source = records(self.family);
         let (parents, records, parent, record) = if self.tables() {
             ("tables", "rows", "table", "row")
@@ -404,26 +407,26 @@ impl<'a> Route<'a> {
     }
 }
 
-async fn unsupported_transaction(request: &mut Request) -> Result<Option<Response>> {
-    let in_query = request.url()?.query_pairs().any(|(name, _)| name == "transactionId");
-    let in_body = if request.inner().body().is_some() {
+async fn delete_transaction(request: &mut Request) -> Result<std::result::Result<Option<String>, Response>> {
+    let mut transaction =
+        request.url()?.query_pairs().find(|(name, _)| name == "transactionId").map(|(_, value)| value.into_owned());
+    if request.inner().body().is_some() {
         let body = request.text().await?;
         let body = body.trim();
-        if body.is_empty() {
-            false
-        } else {
-            match serde_json::from_str::<Map<String, Value>>(body) {
-                Ok(body) => body.get("transactionId").is_some_and(|value| !value.is_null()),
-                Err(_) => return Ok(Some(http::error(400, "general_argument_invalid", "Invalid JSON object")?)),
+        if !body.is_empty() {
+            let Ok(body) = serde_json::from_str::<Map<String, Value>>(body) else {
+                return Ok(Err(http::error(400, "general_argument_invalid", "Invalid JSON object")?));
+            };
+            if let Some(value) = body.get("transactionId").filter(|value| !value.is_null()) {
+                let Some(value) = value.as_str() else { return Ok(Err(invalid_id("transactionId")?)) };
+                transaction = Some(value.to_owned());
             }
         }
-    } else {
-        false
-    };
-    if in_query || in_body {
-        return Ok(Some(http::error(501, "general_query_unsupported", "Transactional deletion has not been ported.")?));
     }
-    Ok(None)
+    if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
+        return Ok(Err(invalid_id("transactionId")?));
+    }
+    Ok(Ok(transaction))
 }
 
 async fn parent(db: &D1Database, args: &[&str], family: Family) -> Result<Option<Parent>> {

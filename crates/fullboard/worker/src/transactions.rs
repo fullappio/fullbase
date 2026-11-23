@@ -17,7 +17,7 @@ use crate::{
 };
 
 mod effects;
-pub(crate) use effects::{StagedCreate, stage_create};
+pub(crate) use effects::{StagedWrite, snapshot, stage_write};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -184,7 +184,7 @@ impl<'a> Route<'a> {
                         http::error(400, "general_bad_request", "Cannot commit and rollback at the same time")
                     }
                     (false, false) => http::error(400, "general_bad_request", "Either commit or rollback must be true"),
-                    (true, false) => effects::commit(&db, args, &selection, &actor, &roles).await,
+                    (true, false) => effects::commit(&db, args, &selection, &actor, &roles, self.family).await,
                     (false, true) => rollback_transaction(&db, args, &selection).await,
                 }
             }
@@ -327,22 +327,23 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
     format!(
         r#"
         WITH staged AS MATERIALIZED (
-            SELECT o.record_id AS cursor_key,
+            SELECT o.record_id AS cursor_key,o.action,
                 json_insert(o.payload,'$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
-                coalesce(s.last_sequence,0)+o.position AS sequence, 1 AS eligible
+                coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+o.position) AS sequence, 1 AS eligible
             FROM platform_transaction_operations o
             JOIN platform_transactions t ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
             JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
             LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
+            LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
             WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?6)
                 AND t.status='pending' AND {owner}
                 AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
-                AND o.action='create' AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
+                AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
                 AND NOT EXISTS (SELECT 1 FROM platform_transaction_operations successor
                     WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
                       (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position)
         )
-        SELECT cursor_key,response,sequence,eligible FROM staged
+        SELECT cursor_key,response,sequence,eligible FROM staged WHERE action IN ('create','update')
         UNION ALL
         SELECT cursor_key,response,sequence,eligible FROM ({committed}) committed
         WHERE NOT EXISTS (SELECT 1 FROM staged WHERE staged.cursor_key=committed.cursor_key)

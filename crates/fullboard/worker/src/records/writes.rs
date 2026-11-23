@@ -11,6 +11,7 @@ use worker::{
 
 mod bulk;
 mod mutations;
+mod staged;
 mod upsert;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
@@ -21,7 +22,7 @@ use crate::{
     http, identifiers,
     permissions::{self, format as permission},
     session::SessionUser,
-    transactions::{self, StagedCreate},
+    transactions::{self, StagedWrite},
 };
 
 pub(super) struct Target<'a> {
@@ -150,7 +151,7 @@ impl Target<'_> {
             if !valid_id(id) {
                 return invalid_id("transactionId");
             }
-            if request.method() != Method::Post || !creating {
+            if !matches!(request.method(), Method::Post | Method::Patch) {
                 return unsupported("This operation cannot yet be staged in a transaction.");
             }
         }
@@ -249,9 +250,9 @@ impl Target<'_> {
                 self.stamp_create(&mut data, id, permissions.unwrap_or_default());
                 let mut args = self.args;
                 args[4] = &proof;
-                let result = transactions::stage_create(
+                let result = transactions::stage_write(
                     self.db,
-                    StagedCreate {
+                    StagedWrite {
                         args,
                         family: self.family,
                         transaction: &transaction,
@@ -259,6 +260,8 @@ impl Target<'_> {
                         revision: &schema.revision,
                         data: &data,
                         validation_error: validation_error.as_deref(),
+                        action: "create",
+                        previous: None,
                     },
                 )
                 .await?;
@@ -280,6 +283,10 @@ impl Target<'_> {
                 .store(id, operation, data, change, &now, &schema)
                 .await?
                 .ok_or_else(|| worker::Error::RustError("record creation completed without a response".to_owned()));
+        }
+
+        if let Some(transaction) = transaction {
+            return self.staged_update(&transaction, id, data, permissions, &schema).await;
         }
 
         let request_time = match request.headers().get("x-appwrite-timestamp")?.filter(|value| !value.is_empty()) {
