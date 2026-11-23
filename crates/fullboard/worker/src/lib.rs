@@ -119,6 +119,9 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     if let Some(route) = messaging::targets::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }
+    if let Some(route) = messaging::providers::Route::lookup(&request.method(), &path) {
+        return route.respond(request, env).await;
+    }
     if let Some(route) = messaging::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }

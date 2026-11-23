@@ -1,3 +1,4 @@
+pub(crate) mod providers;
 mod subscribers;
 pub(crate) mod targets;
 mod topics;

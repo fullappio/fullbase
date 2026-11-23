@@ -31,6 +31,7 @@ pub enum Catalog<'a> {
     Teams,
     Memberships,
     Presences,
+    Providers,
     Topics,
     Subscribers,
     Targets,
@@ -86,7 +87,10 @@ impl Field {
             (Files, "folder") => ("json_extract(response, '$.folder')", Text),
             (Files, "key") => ("json_extract(response, '$.key')", Text),
             (FileTokens, "expire") => ("json_extract(response, '$.expire')", Text),
-            (Topics, "name") => ("json_extract(response,'$.name')", Text),
+            (Providers | Topics, "name") => ("json_extract(response,'$.name')", Text),
+            (Providers, "provider") => ("json_extract(response,'$.provider')", Text),
+            (Providers, "type") => ("json_extract(response,'$.type')", Text),
+            (Providers, "enabled") => ("json_extract(response,'$.enabled')", Boolean),
             (Topics, "description") => ("json_extract(response,'$.description')", Text),
             (Topics, "emailTotal") => ("json_extract(response,'$.emailTotal')", Integer),
             (Topics, "smsTotal") => ("json_extract(response,'$.smsTotal')", Integer),
@@ -371,6 +375,7 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::Projects
                             | Catalog::Teams
                             | Catalog::Memberships
+                            | Catalog::Providers
                             | Catalog::Topics
                             | Catalog::Subscribers
                             | Catalog::ProxyRules
@@ -609,6 +614,7 @@ impl<'a> QueryPlan<'a> {
                     | Catalog::Teams
                     | Catalog::Memberships
                     | Catalog::Projects
+                    | Catalog::Providers
                     | Catalog::Topics
                     | Catalog::Subscribers
             ) && matches!(query.method.as_str(), "search" | "notSearch")
@@ -706,6 +712,7 @@ impl<'a> QueryPlan<'a> {
             Catalog::Teams => ("team_rowid", "platform_teams_search"),
             Catalog::Projects => ("project_rowid", "platform_projects_search"),
             Catalog::Memberships => ("membership_rowid", "platform_memberships_search"),
+            Catalog::Providers => ("provider_rowid", "platform_messaging_provider_search"),
             Catalog::Topics => ("topic_rowid", "platform_messaging_topic_search"),
             Catalog::Subscribers => ("subscriber_rowid", "platform_messaging_subscriber_search"),
             Catalog::ProxyRules => ("sequence", "platform_proxy_rules_search"),
