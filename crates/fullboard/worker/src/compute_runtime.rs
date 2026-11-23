@@ -16,7 +16,10 @@ use crate::{
     worker_bundle::{self, Bundle, Module},
 };
 
+mod gateway;
 mod metadata;
+
+pub use gateway::runtime_gateway_request;
 
 pub(crate) struct Deployment<'a> {
     pub project: &'a str,
@@ -233,11 +236,14 @@ pub(crate) async fn run(
     request: &Request,
 ) -> Result<Response> {
     let mut variables = compute_variables(env, db, deployment).await?;
-    metadata::extend_environment(env, db, deployment, &mut variables).await?;
+    let origin = metadata::api_origin(env)?;
+    metadata::extend_environment(db, deployment, &origin, &mut variables).await?;
     let key = keys::issue_runtime(env, db, deployment).await?;
     let mut authorized = request.clone_mut()?;
     authorized.headers_mut()?.set("x-appwrite-key", &key)?;
-    match invoke(env, variables, bundle, &authorized).await {
+    let gateway = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))?.dyn_into::<Function>()?;
+    let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
+    match invoke(env, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
         Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
     }
@@ -282,6 +288,7 @@ async fn invoke(
     variables: serde_json::Map<String, serde_json::Value>,
     bundle: Bundle,
     request: &Request,
+    outbound: JsValue,
 ) -> Result<Response> {
     let python = bundle.is_python();
     let modules = Object::new();
@@ -312,7 +319,7 @@ async fn invoke(
     set(&code, "compatibilityFlags", &flags)?;
     set(&code, "mainModule", &JsValue::from(bundle.main_module))?;
     set(&code, "modules", &modules)?;
-    set(&code, "globalOutbound", &JsValue::NULL)?;
+    set(&code, "globalOutbound", &outbound)?;
     if !variables.is_empty() {
         let bindings = worker::js_sys::JSON::parse(&serde_json::to_string(&variables)?)?;
         set(&code, "env", &bindings)?;

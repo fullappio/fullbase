@@ -39,6 +39,7 @@ mod worker_bundle;
 use worker::{Context, Env, Method, Request, Response, Result, event};
 
 use access::{Access, Scope};
+pub use compute_runtime::runtime_gateway_request;
 use http::error;
 pub use realtime::Realtime;
 

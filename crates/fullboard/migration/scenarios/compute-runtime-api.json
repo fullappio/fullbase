@@ -1,0 +1,23 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "runtime_a_reads_users_and_cannot_create_one",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/internal-api",
+      "headers": { "Host": "worker-a.proxy-sites.example.com" },
+      "expected_status": 200,
+      "expect_json": { "/project": "parity-proxy-a", "/read": 200, "/write": 401, "/total": 0 }
+    },
+    {
+      "id": "runtime_b_reads_users_and_cannot_create_one",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/internal-api",
+      "headers": { "Host": "worker-b.proxy-sites.example.com" },
+      "expected_status": 200,
+      "expect_json": { "/project": "parity-proxy-b", "/read": 200, "/write": 401, "/total": 0 }
+    }
+  ]
+}

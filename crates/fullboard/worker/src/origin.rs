@@ -160,9 +160,12 @@ pub(crate) fn deployment_hosts(env: &Env, url: &Url) -> Vec<String> {
             hosts.push("localhost".to_owned());
         }
     }
-    hosts.extend(domain);
-    hosts.extend(console);
-    hosts.extend(variable(env, "_APP_MIGRATION_HOST"));
+    hosts.extend(
+        [domain, console, variable(env, "_APP_MIGRATION_HOST")]
+            .into_iter()
+            .flatten()
+            .filter_map(|authority| authority_host(&authority).map(str::to_owned)),
+    );
     if let Some(host) = variable(env, "_APP_CONSOLE_URL").and_then(|value| Origin::parse(&value).host) {
         hosts.push(host);
     }

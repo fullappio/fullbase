@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
-    Env, Result,
+    Env, Result, Url,
     d1::{D1Database, D1Type},
 };
 
@@ -18,9 +18,9 @@ struct Row {
 }
 
 pub(super) async fn extend_environment(
-    env: &Env,
     db: &D1Database,
     deployment: &Deployment<'_>,
+    api_origin: &str,
     bindings: &mut Map<String, Value>,
 ) -> Result<()> {
     let row = db
@@ -63,10 +63,7 @@ pub(super) async fn extend_environment(
     let runtime_id = if kind == "SITE" { text(&resource, "buildRuntime") } else { text(&resource, "runtime") };
     let profile = runtimes::describe(runtime_id).unwrap_or_default();
     let (cpus, memory) = compute_runtime_size(resource["runtimeSpecification"].as_str());
-    let protocol =
-        if origin::variable(env, "_APP_OPTIONS_FORCE_HTTPS").as_deref() == Some("disabled") { "http" } else { "https" };
-    let host = origin::variable(env, "_APP_DOMAIN").unwrap_or_else(|| "localhost".to_owned());
-    let endpoint = format!("{protocol}://{host}/v1");
+    let endpoint = format!("{api_origin}/v1");
     let cpus = cpus.to_string();
     let memory = memory.to_string();
     for (suffix, value) in [
@@ -106,4 +103,21 @@ pub(super) async fn extend_environment(
 
 fn text<'a>(document: &'a Value, field: &str) -> &'a str {
     document.get(field).and_then(Value::as_str).unwrap_or_default()
+}
+
+pub(super) fn api_origin(env: &Env) -> Result<String> {
+    let protocol =
+        if origin::variable(env, "_APP_OPTIONS_FORCE_HTTPS").as_deref() == Some("disabled") { "http" } else { "https" };
+    let host = origin::variable(env, "_APP_DOMAIN").unwrap_or_else(|| "localhost".to_owned());
+    let url = Url::parse(&format!("{protocol}://{host}"))?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.host_str().is_none()
+    {
+        return Err("Invalid Appwrite runtime API domain.".into());
+    }
+    Ok(url.origin().ascii_serialization())
 }

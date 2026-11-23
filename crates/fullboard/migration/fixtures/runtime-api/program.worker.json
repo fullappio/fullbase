@@ -1,0 +1,8 @@
+{
+  "mainModule": "worker.js",
+  "modules": {
+    "worker.js": {
+      "js": "export default { async fetch(request, env) {\n  const project = env.APPWRITE_FUNCTION_PROJECT_ID;\n  const endpoint = env.APPWRITE_FUNCTION_API_ENDPOINT;\n  const headers = { 'x-appwrite-project': project, 'x-appwrite-key': request.headers.get('x-appwrite-key') };\n  if (new URL(request.url).pathname === '/gateway-guards') {\n    const rejected = [];\n    const other = project === 'parity-proxy-a' ? 'parity-proxy-b' : 'parity-proxy-a';\n    for (const [url, supplied] of [[`${endpoint}/users`, { ...headers, 'x-appwrite-project': other }], [`${endpoint}/users?project=${other}&project=${project}`, headers], [`${endpoint}/users?mode=admin`, headers], [`${endpoint}/projects`, headers], [`${new URL(endpoint).origin}/outside-v1`, headers], ['http://127.0.0.1:1/v1/users', headers]]) {\n      const result = await fetch(url, { headers: supplied });\n      rejected.push(result.status);\n    }\n    return Response.json({ rejected });\n  }\n  const read = await fetch(`${endpoint}/users`, { headers });\n  const write = await fetch(`${endpoint}/users`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ userId: 'unexpected-runtime-write', email: 'unexpected@example.test' }) });\n  const body = await read.json();\n  return Response.json({ project, read: read.status, write: write.status, total: body.total });\n} };\n"
+    }
+  }
+}
