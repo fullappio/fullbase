@@ -212,7 +212,7 @@ impl<'a> Route<'a> {
                 privileged,
                 collection_granted: parent.collection_granted != 0,
             };
-            return target.respond(request, id.as_deref()).await;
+            return target.respond(request, env, id.as_deref()).await;
         }
         if id.is_none() && !privileged && parent.record_security != Some(1) && parent.collection_granted == 0 {
             return Denial::Unauthorized.response();

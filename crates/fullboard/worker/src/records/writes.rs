@@ -4,10 +4,12 @@ use chrono::{SecondsFormat, TimeDelta};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
-    Date, Request, Response, Result,
+    Date, Env, Request, Response, Result,
     d1::{D1Database, D1Type},
     js_sys::Date as JsDate,
 };
+
+mod bulk;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{
@@ -53,18 +55,24 @@ struct SchemaRow {
     revision: String,
     definition: Option<String>,
     hidden_key: Option<String>,
+    relationship: u8,
 }
 
 struct Schema {
     revision: String,
     attributes: Vec<schema::Attribute>,
     hidden: Vec<String>,
+    has_relationships: bool,
 }
 
 const RECORD_KEY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
-const SAME_SCHEMA: &str = "SELECT 1 FROM platform_collection_catalog
-    WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
-      AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = ?8";
+fn same_schema(revision: &str) -> String {
+    format!(
+        "SELECT 1 FROM platform_collection_catalog
+         WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
+           AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = {revision}"
+    )
+}
 
 fn create_target(family: Family) -> String {
     let types = family.allowed_types();
@@ -86,37 +94,39 @@ fn create_target(family: Family) -> String {
 
 // The target's unique index can contain several attributes. A different
 // value in any component, including NULL, makes the other row distinct.
-const UNIQUE_COLLISION: &str = "
-    SELECT 1 FROM platform_collection_schema s
-    JOIN platform_data_records other ON other.project_id = s.project_id AND other.database_id = s.database_id
-                                    AND other.collection_id = s.collection_id
-    WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?3 AND s.kind = 'index'
+const UNIQUE_INDEXES: &str = "
+    SELECT s.definition FROM platform_collection_schema s
+    WHERE (s.project_id,s.database_id,s.collection_id) = (?1,?2,?3) AND s.kind = 'index'
       AND json_extract(s.definition, '$.type') = 'unique'
       AND coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
-      AND other.id <> ?6
-      AND EXISTS (SELECT 1 FROM json_each(s.definition, '$.attributes'))
-      AND NOT EXISTS (
+      AND EXISTS (SELECT 1 FROM json_each(s.definition, '$.attributes'))";
+
+fn same_unique_values(candidate: &str, existing: &str) -> String {
+    format!(
+        "NOT EXISTS (
         SELECT 1 FROM (
-          SELECT json_extract(?7, '$.' || json_quote(a.value)) AS candidate,
-                 json_extract(other.response, '$.' || json_quote(a.value)) AS existing,
-                 json_extract(s.definition, '$.lengths[' || a.key || ']') AS prefix
-          FROM json_each(s.definition, '$.attributes') a
+          SELECT json_extract({candidate}, '$.' || json_quote(a.value)) AS candidate,
+                 json_extract({existing}, '$.' || json_quote(a.value)) AS existing,
+                 json_extract(idx.definition, '$.lengths[' || a.key || ']') AS prefix
+          FROM json_each(idx.definition, '$.attributes') a
         ) AS parts
         WHERE candidate IS NULL
            OR CASE WHEN prefix > 0 AND typeof(candidate) = 'text' THEN substr(candidate, 1, prefix) ELSE candidate END
               IS NOT
               CASE WHEN prefix > 0 AND typeof(existing) = 'text' THEN substr(existing, 1, prefix) ELSE existing END
-      )";
+      )"
+    )
+}
 
 impl Target<'_> {
     fn tables(&self) -> bool {
         self.family == Family::Tables
     }
 
-    pub async fn respond(&self, request: &mut Request, id: Option<&str>) -> Result<Response> {
+    pub async fn respond(&self, request: &mut Request, env: &Env, id: Option<&str>) -> Result<Response> {
         let creating = id.is_none();
         let item = self.item();
-        let [_, database, collection, _, _] = self.args;
+        let collection = self.args[2];
         let body = match request.json::<Map<String, Value>>().await {
             Ok(body) => body,
             Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
@@ -156,14 +166,7 @@ impl Target<'_> {
                         &format!("You can only send one of the following parameters: data, {group}"),
                     );
                 }
-                Some(_) if !self.privileged => {
-                    return http::error(
-                        401,
-                        "general_unauthorized_scope",
-                        "The current user is not authorized to perform the requested action.",
-                    );
-                }
-                Some(_) => return unsupported("Bulk creation has not been ported."),
+                Some(items) => return self.bulk_create(env, &body, items).await,
                 None => {
                     return http::error(
                         400,
@@ -217,15 +220,9 @@ impl Target<'_> {
 
         if creating {
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
-            if let Err(problem) = schema::validate(self.family, attributes, &mut data, None, self.privileged) {
+            if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
                 return problem.response(item);
             }
-            data.insert("$id".to_owned(), Value::from(id));
-            data.insert("$databaseId".to_owned(), Value::from(database));
-            data.insert("$collectionId".to_owned(), Value::from(collection));
-            data.insert("$permissions".to_owned(), Value::from(permissions.unwrap_or_default()));
-            data.entry("$createdAt").or_insert_with(|| Value::from(now.as_str()));
-            data.entry("$updatedAt").or_insert_with(|| Value::from(now.as_str()));
             return self
                 .store(id, operation, data, None, &now, &schema)
                 .await?
@@ -295,6 +292,25 @@ impl Target<'_> {
         self.update_conflict()
     }
 
+    fn prepare_create(
+        &self,
+        document: &mut Map<String, Value>,
+        id: &str,
+        permissions: Vec<String>,
+        now: &str,
+        schema: &Schema,
+    ) -> std::result::Result<(), schema::Problem> {
+        let [_, database, collection, _, _] = self.args;
+        schema::validate(self.family, &schema.attributes, document, None, self.privileged)?;
+        document.insert("$id".to_owned(), Value::from(id));
+        document.insert("$databaseId".to_owned(), Value::from(database));
+        document.insert("$collectionId".to_owned(), Value::from(collection));
+        document.insert("$permissions".to_owned(), Value::from(permissions));
+        document.entry("$createdAt").or_insert_with(|| Value::from(now));
+        document.entry("$updatedAt").or_insert_with(|| Value::from(now));
+        Ok(())
+    }
+
     async fn schema(&self) -> Result<Option<Schema>> {
         let rows = self
             .db
@@ -302,7 +318,8 @@ impl Target<'_> {
                 "SELECT (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision,
                         CASE WHEN coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
                              THEN coalesce(s.validation, s.definition) END AS definition,
-                        CASE WHEN json_extract(s.definition, '$.status') <> 'available' THEN s.key END AS hidden_key
+                        CASE WHEN json_extract(s.definition, '$.status') <> 'available' THEN s.key END AS hidden_key,
+                        coalesce(json_extract(s.definition, '$.type') = 'relationship', 0) AS relationship
                  FROM platform_collection_catalog c
                  LEFT JOIN platform_collection_schema s
                    ON s.project_id = c.project_id AND s.database_id = c.database_id AND s.collection_id = c.id
@@ -318,6 +335,7 @@ impl Target<'_> {
         };
         let mut attributes = Vec::new();
         let mut hidden = Vec::new();
+        let has_relationships = rows.iter().any(|row| row.relationship != 0);
         for row in rows {
             if let Some(definition) = row.definition {
                 attributes.push(serde_json::from_str(&definition)?);
@@ -326,7 +344,7 @@ impl Target<'_> {
                 hidden.push(key);
             }
         }
-        Ok(Some(Schema { revision, attributes, hidden }))
+        Ok(Some(Schema { revision, attributes, hidden, has_relationships }))
     }
 
     async fn snapshot(&self, id: &str, read_grants: &str) -> Result<Option<Snapshot>> {
@@ -348,7 +366,7 @@ impl Target<'_> {
         &self,
         id: &str,
         operation: &str,
-        mut data: Map<String, Value>,
+        data: Map<String, Value>,
         change: Option<Change<'_>>,
         now: &str,
         schema: &Schema,
@@ -390,25 +408,32 @@ impl Target<'_> {
         } else {
             create_target(self.family)
         };
+        let same_schema = same_schema("?8");
+        let same_values = same_unique_values("?7", "other.response");
+        let unique_collision = format!(
+            "SELECT 1 FROM ({UNIQUE_INDEXES}) idx CROSS JOIN platform_data_records other
+             WHERE (other.project_id,other.database_id,other.collection_id)=(?1,?2,?3)
+               AND other.id<>?6 AND {same_values}"
+        );
         let check = self
             .db
             .prepare(format!(
-                "SELECT EXISTS ({eligible}) AS eligible, EXISTS ({UNIQUE_COLLISION}) AS duplicate_value,
-                              EXISTS ({SAME_SCHEMA}) AS schema_current"
+                "SELECT EXISTS ({eligible}) AS eligible, EXISTS ({unique_collision}) AS duplicate_value,
+                              EXISTS ({same_schema}) AS schema_current"
             ))
             .bind_refs(args.iter())?;
         args.push(D1Type::Text(&token));
         let write = if !creating {
             format!(
                 "UPDATE platform_data_records SET response = ?7, mutation_token = ?11
-                     WHERE {RECORD_KEY} AND EXISTS ({eligible}) AND EXISTS ({SAME_SCHEMA}) AND NOT EXISTS ({UNIQUE_COLLISION})
+                     WHERE {RECORD_KEY} AND EXISTS ({eligible}) AND EXISTS ({same_schema}) AND NOT EXISTS ({unique_collision})
                      RETURNING response"
             )
         } else {
             format!(
                 r#"INSERT INTO platform_data_records (project_id, database_id, collection_id, id, source_sequence, response, mutation_token)
                        SELECT ?1, ?2, ?3, ?6, sequence, json_set(?7, '$."$sequence"', CAST(sequence AS TEXT)), ?9
-                       FROM ({eligible}) WHERE EXISTS ({SAME_SCHEMA}) AND NOT EXISTS ({UNIQUE_COLLISION})
+                       FROM ({eligible}) WHERE EXISTS ({same_schema}) AND NOT EXISTS ({unique_collision})
                        ON CONFLICT (project_id, database_id, collection_id, id) DO NOTHING
                        RETURNING response"#
             )
@@ -428,14 +453,7 @@ impl Target<'_> {
             return Err(worker::Error::RustError("unexpected record write result count".to_owned()));
         };
         let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
-            data = serde_json::from_str(&row.response)?;
-            for key in &schema.hidden {
-                data.remove(key);
-            }
-            if self.tables() {
-                data.remove("$collectionId");
-                data.insert("$tableId".to_owned(), Value::from(collection));
-            }
+            let data = self.public_record(&row.response, schema)?;
             http::json_response(&data)?.with_status(if creating { 201 } else { 200 })
         } else {
             let check = check
@@ -449,26 +467,46 @@ impl Target<'_> {
                 return Ok(Some(self.update_conflict()?));
             }
             if check.duplicate_value != 0 {
-                let (entity, column) = if self.tables() { ("Row", "column") } else { ("Document", "attribute") };
-                http::error(
-                    409,
-                    &format!("{item}_unique_constraint_violation"),
-                    &format!("{entity} violates a unique {column} constraint. Try again with different value(s)."),
-                )?
+                self.unique_conflict()?
             } else if creating {
-                let entity = if self.tables() { "Row" } else { "Document" };
-                http::error(
-                    409,
-                    &format!("{item}_already_exists"),
-                    &format!(
-                        "{entity} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
-                    ),
-                )?
+                self.duplicate_record(id)?
             } else {
                 return Ok(None);
             }
         };
         Ok(Some(response))
+    }
+
+    fn public_record(&self, response: &str, schema: &Schema) -> Result<Map<String, Value>> {
+        let mut data: Map<String, Value> = serde_json::from_str(response)?;
+        for key in &schema.hidden {
+            data.remove(key);
+        }
+        if self.tables() {
+            data.remove("$collectionId");
+            data.insert("$tableId".to_owned(), Value::from(self.args[2]));
+        }
+        Ok(data)
+    }
+
+    fn unique_conflict(&self) -> Result<Response> {
+        let (entity, column) = if self.tables() { ("Row", "column") } else { ("Document", "attribute") };
+        http::error(
+            409,
+            &format!("{}_unique_constraint_violation", self.item()),
+            &format!("{entity} violates a unique {column} constraint. Try again with different value(s)."),
+        )
+    }
+
+    fn duplicate_record(&self, id: &str) -> Result<Response> {
+        let entity = if self.tables() { "Row" } else { "Document" };
+        http::error(
+            409,
+            &format!("{}_already_exists", self.item()),
+            &format!(
+                "{entity} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+            ),
+        )
     }
 
     fn item(&self) -> &'static str {
