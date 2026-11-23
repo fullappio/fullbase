@@ -14,6 +14,7 @@ async-graphql = { version = "=7.2.1", default-features = false, features = ["dyn
 base64 = "0.23"
 bcrypt = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+crc32fast = "1.5"
 futures-util = { version = "0.3", default-features = false }
 getrandom = { workspace = true, features = ["wasm_js"] }
 hmac = "0.13"

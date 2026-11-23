@@ -7,7 +7,7 @@ use crate::{account::invalid_parameter, compute_catalog::Kind, compute_models, h
 
 use super::super::super::keys::is_project_scope;
 
-mod cron;
+use crate::project::compute::cron;
 
 type Document = Map<String, Value>;
 
@@ -160,7 +160,11 @@ fn function_fields(fields: &mut Fields<'_>, env: &Env, creating: bool) -> std::r
     })?;
     fields.array("events", 100, valid_event)?;
     fields.put("schedule", "String must be a valid cron expression", |value| {
-        value.as_str().is_some_and(|schedule| schedule.is_empty() || cron::valid(schedule))
+        value.as_str().is_some_and(|schedule| {
+            schedule.is_empty()
+                || cron::Cron::parse(schedule)
+                    .is_some_and(|cron| cron.next_at_or_after(worker::Date::now().as_millis() as i64).is_some())
+        })
     })?;
     fields.range("interval", 0, i64::from(i32::MAX))?;
     let schedule = fields.input.get("schedule").and_then(Value::as_str);

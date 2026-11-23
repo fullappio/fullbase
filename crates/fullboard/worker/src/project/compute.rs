@@ -266,4 +266,5 @@ fn resource_missing(kind: Kind) -> Result<Response> {
     }
 }
 mod activation;
+pub(super) mod cron;
 mod mutations;

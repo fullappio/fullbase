@@ -1,4 +1,4 @@
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Weekday};
 
 const MONTHS: &[&str] = &["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const WEEKDAYS: &[&str] = &["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -11,38 +11,68 @@ enum DayRule {
     NthWeekday(u32, u32),
 }
 
-pub(super) fn valid(expression: &str) -> bool {
-    let expression = expression.trim().to_ascii_lowercase();
-    let expression = match expression.as_str() {
-        "@yearly" | "@annually" => "0 0 1 1 *",
-        "@monthly" => "0 0 1 * *",
-        "@weekly" => "0 0 * * 0",
-        "@daily" | "@midnight" => "0 0 * * *",
-        "@hourly" => "0 * * * *",
-        expression => expression,
-    };
-    let fields: Vec<_> = expression.split_whitespace().collect();
-    let [minute, hour, dom, month, dow] = fields.as_slice() else { return false };
-    if parse_field(minute, 0, 59, &[]).is_none() || parse_field(hour, 0, 23, &[]).is_none() {
-        return false;
-    }
-    let Some(months) = parse_field(month, 1, 12, MONTHS) else { return false };
-    let Some(dom) = day_field(dom, false) else { return false };
-    let Some(dow) = day_field(dow, true) else { return false };
+pub(in crate::project) struct Cron {
+    minutes: u64,
+    hours: u64,
+    months: u64,
+    dom: DayField,
+    dow: DayField,
+}
 
-    // The Gregorian calendar repeats over this 28-year span, including leap days.
-    (2000..2028).any(|year| {
-        (1..=12).filter(|month| has(months, *month)).any(|month| {
-            let last = days_in_month(year, month);
-            (1..=last).any(|day| {
-                let date = NaiveDate::from_ymd_opt(year, month, day).expect("day in month");
-                let weekday = date.weekday().num_days_from_sunday();
-                let a = has(dom.values, day) || dom.rules.iter().any(|rule| rule.matches(date, last));
-                let b = has(dow.values, weekday) || dow.rules.iter().any(|rule| rule.matches(date, last));
-                if dom.restricted && dow.restricted { a || b } else { a && b }
-            })
+impl Cron {
+    pub(in crate::project) fn parse(expression: &str) -> Option<Self> {
+        let expression = expression.trim().to_ascii_lowercase();
+        let expression = match expression.as_str() {
+            "@yearly" | "@annually" => "0 0 1 1 *",
+            "@monthly" => "0 0 1 * *",
+            "@weekly" => "0 0 * * 0",
+            "@daily" | "@midnight" => "0 0 * * *",
+            "@hourly" => "0 * * * *",
+            expression => expression,
+        };
+        let fields: Vec<_> = expression.split_whitespace().collect();
+        let [minute, hour, dom, month, dow] = fields.as_slice() else { return None };
+        Some(Self {
+            minutes: parse_field(minute, 0, 59, &[])?,
+            hours: parse_field(hour, 0, 23, &[])?,
+            months: parse_field(month, 1, 12, MONTHS)?,
+            dom: day_field(dom, false)?,
+            dow: day_field(dow, true)?,
         })
-    })
+    }
+
+    pub(in crate::project) fn next_at_or_after(&self, time_ms: i64) -> Option<i64> {
+        let start = DateTime::from_timestamp_millis(time_ms.checked_add(59_999)?.div_euclid(60_000) * 60_000)?;
+        let mut date = start.date_naive();
+        while date.year() <= start.year() + 9 {
+            if has(self.months, date.month()) && self.matches_day(date) {
+                let first = if date == start.date_naive() { start.hour() * 60 + start.minute() } else { 0 };
+                for hour in first / 60..24 {
+                    if !has(self.hours, hour) {
+                        continue;
+                    }
+                    let minute_start = if hour == first / 60 { first % 60 } else { 0 };
+                    let candidates = self.minutes & (u64::MAX << minute_start);
+                    if candidates != 0 {
+                        return Some(
+                            date.and_hms_opt(hour, candidates.trailing_zeros(), 0)?.and_utc().timestamp_millis(),
+                        );
+                    }
+                }
+            }
+            date = date.succ_opt()?;
+        }
+        None
+    }
+
+    fn matches_day(&self, date: NaiveDate) -> bool {
+        let day = date.day();
+        let last = days_in_month(date.year(), date.month());
+        let weekday = date.weekday().num_days_from_sunday();
+        let a = has(self.dom.values, day) || self.dom.rules.iter().any(|rule| rule.matches(date, last));
+        let b = has(self.dow.values, weekday) || self.dow.rules.iter().any(|rule| rule.matches(date, last));
+        if self.dom.restricted && self.dow.restricted { a || b } else { a && b }
+    }
 }
 
 fn days_in_month(year: i32, month: u32) -> u32 {

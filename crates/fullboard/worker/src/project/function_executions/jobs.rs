@@ -29,12 +29,15 @@ pub(super) struct JobInput {
 struct JobKey {
     project_id: String,
     execution_id: String,
+    #[serde(default)]
+    recurring: u8,
 }
 
 #[derive(Deserialize)]
 struct ClaimedJob {
     input_digest: String,
     started_at_ms: u64,
+    recurring: u8,
 }
 
 #[derive(Deserialize)]
@@ -122,7 +125,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
     }
     let expired = db
         .prepare(
-            "SELECT j.project_id,j.execution_id FROM platform_function_jobs j
+            "SELECT j.project_id,j.execution_id,j.recurring FROM platform_function_jobs j
          JOIN platform_function_executions e ON (e.project_id,e.id)=(j.project_id,j.execution_id)
          JOIN platform_compute_resources r
           ON (r.project_id,r.kind,r.id,r.source_sequence)=(e.project_id,'function',e.function_id,e.function_sequence)
@@ -142,6 +145,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
             "Execution interrupted before its result was recorded.",
         )
         .await?
+            && job.recurring == 0
         {
             cleanup_input(env, &job.project_id, &job.execution_id).await;
         }
@@ -168,7 +172,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         .prepare(
             "UPDATE platform_function_jobs SET started_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
          WHERE project_id=?1 AND execution_id=?2 AND started_at_ms IS NULL
-           AND due_at_ms<=unixepoch('subsec')*1000 RETURNING input_digest,started_at_ms",
+           AND due_at_ms<=unixepoch('subsec')*1000 RETURNING input_digest,started_at_ms,recurring",
         )
         .bind_refs(args.iter())?;
     let start = db
@@ -196,12 +200,14 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         .first::<Context>(None)
         .await?;
     let Some(context) = context else {
-        cleanup_input(env, project, id).await;
+        if claimed.recurring == 0 {
+            cleanup_input(env, project, id).await;
+        }
         return Ok(());
     };
     let timeout_ms = u64::from(context.timeout_seconds.min(900)) * 1000;
     let remaining = timeout_ms.saturating_sub(Date::now().as_millis().saturating_sub(claimed.started_at_ms));
-    let task = invoke(env, db, &context, project, id, &claimed.input_digest);
+    let task = invoke(env, db, &context, project, id, &claimed);
     let (result, error) = match select(Box::pin(task), Box::pin(Delay::from(Duration::from_millis(remaining)))).await {
         Either::Left((Ok(outcome), _)) => (Some(outcome), ""),
         Either::Left((Err(error), _)) => {
@@ -210,7 +216,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, project: &str, id: &str)
         }
         Either::Right(_) => (None, "Asynchronous function execution timed out."),
     };
-    if finish(db, project, id, result.as_ref(), error).await? {
+    if finish(db, project, id, result.as_ref(), error).await? && claimed.recurring == 0 {
         cleanup_input(env, project, id).await;
     }
     Ok(())
@@ -228,24 +234,24 @@ async fn invoke(
     context: &Context,
     project: &str,
     id: &str,
-    digest: &str,
+    job: &ClaimedJob,
 ) -> Result<Outcome> {
     let response: Value = serde_json::from_str(&context.response)?;
     let (Some(deployment), Some(sequence)) = (&context.deployment, &context.deployment_sequence) else {
         return Err("no ready function deployment".into());
     };
-    let object = env
-        .bucket("FUNCTIONS")?
-        .get(input_key(project, id))
-        .execute()
-        .await?
-        .filter(|object| object.size() <= 6 * create::LIMIT as u64 + 65_536)
-        .ok_or("function job input is unavailable")?;
-    let bytes = object.body().ok_or("function job input body is unavailable")?.bytes().await?;
-    if format!("{:x}", Sha256::digest(&bytes)) != digest {
-        return Err("function job input digest does not match".into());
-    }
-    let input: JobInput = serde_json::from_slice(&bytes)?;
+    let input = if job.recurring == 1 {
+        JobInput {
+            method: "POST".to_owned(),
+            path: "/".to_owned(),
+            body: String::new(),
+            headers: Vec::new(),
+            user: String::new(),
+            trigger: "schedule".to_owned(),
+        }
+    } else {
+        load_input(env, project, id, &job.input_digest).await?
+    };
     let method = create::parse_method(&input.method).ok_or("invalid saved execution method")?;
     let headers = Headers::new();
     for (name, value) in &input.headers {
@@ -269,6 +275,21 @@ async fn invoke(
     let headers = public_headers(response.headers(), create::RESPONSE_HEADERS);
     let _ = create::response_text(&mut response).await?;
     Ok(Outcome { status: response.status_code(), headers, deployment: deployment.clone() })
+}
+
+async fn load_input(env: &Env, project: &str, id: &str, digest: &str) -> Result<JobInput> {
+    let object = env
+        .bucket("FUNCTIONS")?
+        .get(input_key(project, id))
+        .execute()
+        .await?
+        .filter(|object| object.size() <= 6 * create::LIMIT as u64 + 65_536)
+        .ok_or("function job input is unavailable")?;
+    let bytes = object.body().ok_or("function job input body is unavailable")?.bytes().await?;
+    if format!("{:x}", Sha256::digest(&bytes)) != digest {
+        return Err("function job input digest does not match".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outcome>, error: &str) -> Result<bool> {

@@ -1,0 +1,91 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "function_schedule_cron_dispatches",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/recurring-cron/executions?queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/executions/0/status": "completed",
+        "/executions/0/trigger": "schedule",
+        "/executions/0/deploymentId": "recurring-cron-build",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/requestPath": "/",
+        "/executions/0/responseStatusCode": 201,
+        "/executions/0/scheduledAt": null
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    },
+    {
+      "id": "function_schedule_interval_dispatches",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/recurring-interval/executions?queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B1%5D%7D&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/executions/0/status": "completed",
+        "/executions/0/trigger": "schedule",
+        "/executions/0/deploymentId": "recurring-interval-build",
+        "/executions/0/requestMethod": "POST",
+        "/executions/0/requestPath": "/",
+        "/executions/0/responseStatusCode": 201,
+        "/executions/0/scheduledAt": null
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "normalize_json_pointers": [
+        "/executions/0/$id",
+        "/executions/0/$createdAt",
+        "/executions/0/$updatedAt",
+        "/executions/0/duration"
+      ]
+    },
+    {
+      "id": "function_schedule_no_active_deployment_stays_idle",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/recurring-unpublished/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-a",
+        "x-appwrite-key": "standard_synthetic_execution_reader_a"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions": []
+      }
+    },
+    {
+      "id": "function_schedule_same_id_in_another_project_stays_idle",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Executions/XList.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/recurring-cron/executions",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-proxy-b",
+        "x-appwrite-key": "standard_synthetic_execution_reader_b"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/executions": []
+      }
+    }
+  ]
+}
