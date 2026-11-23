@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
 pub(super) const PACKET_MAX: usize = 268_435_455;
+pub(super) const UNAUTHORIZED: &str = "The current user is not authorized to perform the requested action.";
+pub(super) const RATE_LIMITED: &str =
+    "Rate limit for the current endpoint has been exceeded. Please try again after some time.";
 
 #[derive(Debug)]
 pub(super) struct Invalid;
@@ -204,7 +207,7 @@ pub(super) struct Filter<'a> {
     pub(super) qos: u8,
 }
 
-pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Vec<Filter<'_>>)> {
+pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Option<Vec<Filter<'_>>>)> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
     let mut properties = input.properties()?;
@@ -224,26 +227,29 @@ pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Vec<Filter<'_>>
             _ => return Err(Invalid),
         }
     }
-    let mut filters = Vec::new();
+    if input.0.is_empty() {
+        return Err(Invalid);
+    }
+    let mut filters = Some(Vec::new());
     while !input.0.is_empty() {
-        if filters.len() >= limit {
-            return Err(Invalid);
-        }
         let topic = input.text()?;
         let options = input.byte()?;
         let qos = options & 3;
         if topic.is_empty() || qos > 2 || options & 0xc0 != 0 || (options >> 4) & 3 == 3 {
             return Err(Invalid);
         }
-        filters.push(Filter { topic, qos });
-    }
-    if filters.is_empty() {
-        return Err(Invalid);
+        if let Some(accepted) = &mut filters {
+            if accepted.len() == limit {
+                filters = None;
+            } else {
+                accepted.push(Filter { topic, qos });
+            }
+        }
     }
     Ok((id, filters))
 }
 
-pub(super) fn unsubscribe(body: &[u8], limit: usize) -> Read<(u16, Vec<&str>)> {
+pub(super) fn unsubscribe(body: &[u8]) -> Read<(u16, Vec<&str>)> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
     let mut properties = input.properties()?;
@@ -256,9 +262,6 @@ pub(super) fn unsubscribe(body: &[u8], limit: usize) -> Read<(u16, Vec<&str>)> {
     }
     let mut filters = Vec::new();
     while !input.0.is_empty() {
-        if filters.len() >= limit {
-            return Err(Invalid);
-        }
         let filter = input.text()?;
         if filter.is_empty() {
             return Err(Invalid);
@@ -276,7 +279,7 @@ fn packet_id(input: &mut Reader<'_>) -> Read<u16> {
     (id != 0).then_some(id).ok_or(Invalid)
 }
 
-pub(super) fn puback(body: &[u8]) -> Read<(u16, bool)> {
+pub(super) fn puback(body: &[u8]) -> Read<u16> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
     let reason = if input.0.is_empty() { 0 } else { input.byte()? };
@@ -287,19 +290,21 @@ pub(super) fn puback(body: &[u8]) -> Read<(u16, bool)> {
         input.properties()?;
     }
     input.end()?;
-    Ok((id, reason < 0x80))
+    Ok(id)
 }
 
-pub(super) fn incoming_publish(header: u8, body: &[u8]) -> Read<Option<u16>> {
+pub(super) fn incoming_publish(header: u8, body: &[u8]) -> Read<()> {
     let mut input = Reader(body);
     let topic = input.text()?;
     let qos = (header >> 1) & 3;
-    if topic.is_empty() || qos > 1 || qos == 0 && header & 8 != 0 {
+    if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 {
         return Err(Invalid);
     }
-    let id = if qos == 1 { Some(packet_id(&mut input)?) } else { None };
+    if qos > 0 {
+        packet_id(&mut input)?;
+    }
     input.properties()?;
-    Ok(id)
+    Ok(())
 }
 
 fn push_length(out: &mut Vec<u8>, mut value: usize) {
@@ -327,7 +332,13 @@ fn packet(header: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(super) fn connack(version: u8, reason: u8, method: &str, keep_alive: Option<u16>, maximum: u32) -> Vec<u8> {
+pub(super) fn connack(
+    version: u8,
+    reason: u8,
+    method: &str,
+    keep_alive: Option<u16>,
+    diagnostic: Option<&str>,
+) -> Vec<u8> {
     if version == 4 {
         return packet(0x20, &[0, if reason == 0 { 0 } else { 5 }]);
     }
@@ -336,22 +347,39 @@ pub(super) fn connack(version: u8, reason: u8, method: &str, keep_alive: Option<
         properties.push(0x15);
         push_text(&mut properties, method);
     }
-    if reason == 0 {
-        properties.extend([0x24, 1, 0x28, 0, 0x29, 0, 0x2a, 0]);
-        properties.push(0x27);
-        properties.extend(maximum.to_be_bytes());
-        if let Some(value) = keep_alive {
-            properties.push(0x13);
-            properties.extend(value.to_be_bytes());
-        }
-    } else if reason == 0x87 {
+    if let Some(value) = keep_alive {
+        properties.push(0x13);
+        properties.extend(value.to_be_bytes());
+    }
+    if let Some(diagnostic) = diagnostic {
         properties.push(0x1f);
-        push_text(&mut properties, "The current user is not authorized to perform the requested action.");
+        push_text(&mut properties, diagnostic);
     }
     let mut body = vec![0, reason];
     push_length(&mut body, properties.len());
     body.extend(properties);
     packet(0x20, &body)
+}
+
+pub(super) fn disconnect(reason: u8, diagnostic: Option<&str>) -> Vec<u8> {
+    let mut properties = Vec::new();
+    if let Some(diagnostic) = diagnostic {
+        properties.push(0x1f);
+        push_text(&mut properties, diagnostic);
+    }
+    let mut body = vec![reason];
+    push_length(&mut body, properties.len());
+    body.extend(properties);
+    packet(0xe0, &body)
+}
+
+pub(super) fn close_packet(reason: u8) -> Vec<u8> {
+    let diagnostic = match reason {
+        0x87 => Some(UNAUTHORIZED),
+        0x96 => Some(RATE_LIMITED),
+        _ => None,
+    };
+    disconnect(reason, diagnostic)
 }
 
 pub(super) fn acknowledgment(header: u8, id: u16, reasons: &[u8]) -> Vec<u8> {

@@ -17,7 +17,7 @@ pub(crate) async fn accept(mut wire: worker::Socket, env: &Env) -> Result<()> {
     if let Ok(Some(reason)) = result
         && reason != 0
     {
-        let _ = write(&mut wire, &[0xe0, 1, reason]).await;
+        let _ = write(&mut wire, &packet::close_packet(reason)).await;
     }
     let _ = wire.close().await;
     let released = auth::release(&db, &id).await;

@@ -22,6 +22,7 @@ use self::{auth::Identity, subscriptions::Subscription};
 const URL: &str = "/v1/mqtt";
 const SHARDS: u8 = 16;
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
+const CONNECT_GRACE_MS: u64 = 45_000;
 const KEEP_ALIVE: u16 = 1200;
 
 #[durable_object]
@@ -209,7 +210,7 @@ impl DurableObject for MqttBroker {
 impl MqttBroker {
     async fn disconnect(&self, ws: &WebSocket, id: &str, reason: u8) -> Result<()> {
         if reason != 0 {
-            let _ = ws.send_with_bytes([0xe0, 1, reason]);
+            let _ = ws.send_with_bytes(packet::close_packet(reason));
         }
         let closed = ws.close::<&str>(Some(1000), None);
         self.cleanup(id).await?;
@@ -230,9 +231,9 @@ fn maximum_packet(env: &Env) -> usize {
 }
 
 async fn maintain(db: &D1Database, id: &str, socket: &mut Socket, now: u64) -> Result<Option<u8>> {
-    let limit = if socket.identity.is_some() { u64::from(socket.keep_alive) * 1500 } else { 15_000 };
+    let limit = if socket.identity.is_some() { u64::from(socket.keep_alive) * 1500 } else { CONNECT_GRACE_MS };
     if now.saturating_sub(socket.last_active) > limit {
-        return Ok(Some(0x8d));
+        return Ok(Some(0));
     }
     if let Some(identity) = &socket.identity
         && now.saturating_sub(socket.last_lease) >= 30_000
@@ -287,6 +288,11 @@ async fn handle_packet(
             if !identity.limit(env, db, "subscribe", 32).await? {
                 return Ok(Some(0x96));
             }
+            let Some(requested) = requested else {
+                let diagnostic = format!("SUBSCRIBE must contain at most {filters} topic filters.");
+                send(&packet::disconnect(0x97, Some(&diagnostic))).await?;
+                return Ok(Some(0));
+            };
             if !identity.active(db).await? {
                 return Ok(Some(0x87));
             }
@@ -305,21 +311,20 @@ async fn handle_packet(
             send(&packet::acknowledgment(0x90, packet, &reasons)).await?;
         }
         0xa2 => {
-            let Ok((packet, requested)) = packet::unsubscribe(body, filters) else { return Ok(Some(0x82)) };
-            let reasons: Vec<_> = requested
-                .into_iter()
-                .map(|wire| if socket.filters.remove(wire).is_some() { 0 } else { 0x11 })
-                .collect();
+            let Ok((packet, requested)) = packet::unsubscribe(body) else { return Ok(Some(0x82)) };
+            let reasons = vec![0; requested.len()];
+            for wire in requested {
+                socket.filters.remove(wire);
+            }
             send(&packet::acknowledgment(0xb0, packet, &reasons)).await?;
         }
         0x40 => {
-            let Ok((packet_id, _)) = packet::puback(body) else { return Ok(Some(0x81)) };
+            let Ok(packet_id) = packet::puback(body) else { return Ok(Some(0x81)) };
             subscriptions::ack(db, socket, packet_id).await?;
         }
         header if header >> 4 == 3 => {
-            let Ok(packet) = packet::incoming_publish(header, body) else { return Ok(Some(0x82)) };
-            if let Some(packet) = packet {
-                send(&packet::acknowledgment(0x40, packet, &[])).await?;
+            if packet::incoming_publish(header, body).is_err() {
+                return Ok(Some(0x82));
             }
         }
         _ => return Ok(Some(0x82)),
@@ -336,26 +341,30 @@ async fn on_connect(
     body: &[u8],
 ) -> Result<Option<u8>> {
     let Ok(incoming) = packet::connect(body) else { return Ok(Some(0x81)) };
-    let maximum = maximum_packet(env) as u32;
     let keep = if incoming.keep_alive == 0 { KEEP_ALIVE } else { incoming.keep_alive.min(KEEP_ALIVE) };
-    let mut refuse = async |reason| {
-        send(&packet::connack(incoming.version, reason, incoming.auth.method, None, maximum)).await?;
+    let mut refuse = async |reason, diagnostic| {
+        send(&packet::connack(incoming.version, reason, incoming.auth.method, None, Some(diagnostic))).await?;
         Ok(Some(0))
     };
-    let Some(identity) = Identity::authenticate(env, db, &incoming.auth).await? else { return refuse(0x87).await };
+    let Some(identity) = Identity::authenticate(env, db, &incoming.auth).await? else {
+        return refuse(0x87, packet::UNAUTHORIZED).await;
+    };
     if !identity.active(db).await? {
-        return refuse(0x87).await;
+        return refuse(0x87, packet::UNAUTHORIZED).await;
     }
     let client = if incoming.client.is_empty() {
         format!("custom_{}_{}", identity.project, identity.user)
     } else {
         incoming.client.to_owned()
     };
-    if !identity.limit(env, db, "connect", 128).await? || !identity.admit(env, db, id, &client, incoming.clean).await? {
-        return refuse(0x97).await;
+    if !identity.limit(env, db, "connect", 128).await? {
+        return refuse(0x97, packet::RATE_LIMITED).await;
+    }
+    if !identity.admit(env, db, id, &client, incoming.clean).await? {
+        return refuse(0x97, "Too many open connections. Close an existing connection and try again.").await;
     }
     if !identity.active(db).await? {
-        return refuse(0x87).await;
+        return refuse(0x87, packet::UNAUTHORIZED).await;
     }
     socket.identity = Some(identity);
     socket.client = client;
@@ -368,7 +377,7 @@ async fn on_connect(
         0,
         incoming.auth.method,
         (keep != incoming.keep_alive).then_some(keep),
-        maximum,
+        None,
     ))
     .await?;
     Ok(None)

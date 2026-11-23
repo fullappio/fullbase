@@ -73,7 +73,7 @@ impl Identity {
     }
 
     pub(super) async fn limit(&self, env: &Env, db: &D1Database, action: &str, maximum: i32) -> Result<bool> {
-        if variable(env, "_APP_OPTIONS_ABUSE").as_deref() == Some("disabled") {
+        if variable(env, "_APP_OPTIONS_ABUSE").is_some_and(|value| value != "enabled") {
             return Ok(true);
         }
         Ok(db
