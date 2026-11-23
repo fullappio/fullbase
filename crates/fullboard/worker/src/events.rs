@@ -34,6 +34,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::storage::collect_garbage(&env).await {
         worker::console_error!("Failed to collect deleted file objects: {error}");
     }
+    if let Err(error) = crate::compute_builds::objects::collect_garbage(&env).await {
+        worker::console_error!("Failed to collect abandoned deployment build objects: {error}");
+    }
     if let Err(error) = crate::account::prune_attempts(&env).await {
         worker::console_error!("Failed to prune authentication counters: {error}");
     }

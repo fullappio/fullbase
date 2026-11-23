@@ -43,6 +43,7 @@ pub(crate) struct DomainDeployment {
     pub adapter: String,
     pub fallback_file: String,
     pub asset_set: Option<String>,
+    pub object_namespace: Option<String>,
     execute_roles: String,
 }
 
@@ -64,7 +65,7 @@ pub(crate) async fn resolve_domain(db: &D1Database, host: &str, kind: Kind) -> R
         "SELECT rule.project_id,r.id AS resource_id,r.source_sequence AS resource_sequence,
                 d.id AS deployment_id,d.source_sequence AS deployment_sequence,
                 coalesce(json_extract(rule.document,'$.trigger'),'') AS trigger,r.enabled,
-                r.execute_roles,d.status,d.adapter,d.fallback_file,published.asset_set
+                r.execute_roles,d.status,d.adapter,d.fallback_file,published.asset_set,assets.object_namespace
          FROM platform_proxy_rules rule
          JOIN platform_projects project ON project.id=rule.project_id
          JOIN platform_compute_deployments pinned
@@ -82,6 +83,8 @@ pub(crate) async fn resolve_domain(db: &D1Database, host: &str, kind: Kind) -> R
             WHEN json_extract(rule.document,'$.trigger')='manual' AND pinned.status<>'ready'
                  AND active.status='ready' THEN active.id ELSE pinned.id END
          LEFT JOIN platform_site_publications published ON published.project_id=d.project_id AND published.deployment_id=d.id
+         LEFT JOIN platform_site_asset_sets assets
+           ON (assets.project_id,assets.deployment_id,assets.digest)=(published.project_id,published.deployment_id,published.asset_set)
          WHERE rule.domain=?1 AND json_extract(rule.document,'$.type')='deployment'
            AND json_extract(rule.document,'$.deploymentResourceType')=?2
            AND (nullif(json_extract(rule.metadata,'$.deploymentResourceInternalId'),'') IS NULL
@@ -170,6 +173,7 @@ pub(crate) fn unavailable_status(status: &str) -> Result<Option<Response>> {
 struct PublishedBundle {
     digest: String,
     byte_length: u32,
+    r2_key: Option<String>,
 }
 
 impl Deployment<'_> {
@@ -196,7 +200,7 @@ impl Deployment<'_> {
     pub async fn prepare(&self, env: &Env, db: &D1Database) -> Result<std::result::Result<Bundle, Response>> {
         let selected = db
             .prepare(
-                "SELECT digest,byte_length FROM platform_compute_worker_bundles
+                "SELECT digest,byte_length,r2_key FROM platform_compute_worker_bundles
              WHERE (project_id,resource_kind,resource_id,resource_sequence,deployment_id,deployment_sequence)
                 =(?1,?2,?3,?4,?5,?6)",
             )
@@ -214,7 +218,9 @@ impl Deployment<'_> {
                 "The deployment does not have a compatible Worker bundle.",
             )?));
         };
-        let key = worker_bundle::object_key(self.project, self.kind, self.resource, self.id, &selected.digest);
+        let key = selected.r2_key.unwrap_or_else(|| {
+            worker_bundle::object_key(self.project, self.kind, self.resource, self.id, &selected.digest)
+        });
         let object = env.bucket("BUILDS")?.get(key).execute().await?;
         let Some(object) = object.filter(|object| object.size() == u64::from(selected.byte_length)) else {
             return Ok(Err(unavailable()?));

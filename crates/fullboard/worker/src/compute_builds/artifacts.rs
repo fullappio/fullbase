@@ -7,7 +7,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{CLAIMED, Deployment, Job, Options, archive, node, source};
+use super::{CLAIMED, Deployment, Job, Options, archive, node, objects::Owner, source};
 use crate::{site_paths, worker_bundle};
 
 #[derive(Serialize)]
@@ -20,8 +20,8 @@ pub(super) struct Asset {
 }
 
 pub(super) enum Artifact {
-    Site { digest: String, assets: String, entries: usize, size: u64 },
-    Worker { digest: String, size: u64 },
+    Site { digest: String, namespace: String, assets: String, entries: usize, size: u64 },
+    Worker { digest: String, key: String, size: u64 },
 }
 
 impl Artifact {
@@ -52,18 +52,19 @@ impl Artifact {
         );
         let sequence = D1Type::Text(&deployment.source_sequence);
         let common = base.iter().chain([&sequence]);
-        match self {
-            Self::Site { digest, assets, entries, .. } => {
-                let digest = D1Type::Text(digest);
+        let published = match self {
+            Self::Site { digest, namespace, assets, entries, .. } => {
+                let digest_value = D1Type::Text(digest);
                 statements.push(
                     db.prepare(format!(
-                        "INSERT INTO platform_site_asset_sets(project_id,deployment_id,site_id,digest,entries)
-                     SELECT ?1,?2,?5,?6,?7 WHERE {guard}"
+                        "INSERT INTO platform_site_asset_sets(project_id,deployment_id,site_id,digest,entries,object_namespace)
+                     SELECT ?1,?2,?5,?6,?7,?8 WHERE {guard}"
                     ))
                     .bind_refs(common.clone().chain([
                         &D1Type::Text(&deployment.resource_id),
-                        &digest,
+                        &digest_value,
                         &D1Type::Integer(*entries as i32),
+                        &D1Type::Text(namespace),
                     ]))?,
                 );
                 statements.push(db.prepare(format!(
@@ -71,26 +72,35 @@ impl Artifact {
                      SELECT ?1,?2,?5,key,json_extract(value,'$.directory'),json_extract(value,'$.sha256'),
                          json_extract(value,'$.size'),json_extract(value,'$.modified_at'),json_extract(value,'$.content_type')
                      FROM json_each(?6) WHERE {guard}"
-                )).bind_refs(common.clone().chain([&digest,&D1Type::Text(assets)]))?);
+                )).bind_refs(common.clone().chain([&digest_value,&D1Type::Text(assets)]))?);
                 statements.push(
                     db.prepare(format!(
                         "INSERT INTO platform_site_publications(project_id,deployment_id,asset_set)
                      SELECT ?1,?2,?5 WHERE {guard}"
                     ))
-                    .bind_refs(common.chain([&digest]))?,
+                    .bind_refs(common.clone().chain([&digest_value]))?,
                 );
+                digest
             }
-            Self::Worker { digest, size } => {
+            Self::Worker { digest, key, size } => {
                 statements.push(db.prepare(format!(
                     "INSERT INTO platform_compute_worker_bundles(
-                         project_id,deployment_id,deployment_sequence,resource_kind,resource_id,resource_sequence,digest,byte_length
-                     ) SELECT ?1,?2,?4,?5,?6,?7,?8,?9 WHERE {guard}"
-                )).bind_refs(common.chain([
+                         project_id,deployment_id,deployment_sequence,resource_kind,resource_id,resource_sequence,digest,byte_length,r2_key
+                     ) SELECT ?1,?2,?4,?5,?6,?7,?8,?9,?10 WHERE {guard}"
+                )).bind_refs(common.clone().chain([
                     &D1Type::Text(&deployment.resource_kind),&D1Type::Text(&deployment.resource_id),
-                    &D1Type::Text(&deployment.resource_sequence),&D1Type::Text(digest),&D1Type::Real(*size as f64),
+                    &D1Type::Text(&deployment.resource_sequence),&D1Type::Text(digest),&D1Type::Real(*size as f64),&D1Type::Text(key),
                 ]))?);
+                digest
             }
-        }
+        };
+        statements.push(
+            db.prepare(format!(
+                "UPDATE platform_compute_build_objects SET published=1
+             WHERE (project_id,deployment_id,deployment_sequence,digest)=(?1,?2,?4,?5) AND {guard}"
+            ))
+            .bind_refs(common.chain([&D1Type::Text(published)]))?,
+        );
         Ok(())
     }
 }
@@ -100,6 +110,7 @@ pub(super) async fn prepare(
     db: &D1Database,
     job: &Job,
     deployment: &Deployment,
+    lease: &str,
 ) -> Result<std::result::Result<Artifact, String>> {
     let options: Options = serde_json::from_str(&deployment.options)?;
     if !options.commands.trim().is_empty() {
@@ -109,10 +120,11 @@ pub(super) async fn prepare(
         Ok(archive) => archive,
         Err(error) => return Ok(Err(error)),
     };
+    let owner = Owner { job, deployment, lease };
     match deployment.resource_kind.as_str() {
-        "site" if options.adapter == "static" => static_site(env, job, deployment, archive, &options.output).await,
+        "site" if options.adapter == "static" => static_site(env, db, &owner, archive, &options.output).await,
         "site" | "function" => match compute_bundle(archive, &options, deployment) {
-            Ok(bytes) => publish_bundle(env, job, deployment, bytes).await.map(Ok),
+            Ok(bytes) => publish_bundle(env, db, &owner, bytes).await.map(Ok),
             Err(error) => Ok(Err(error)),
         },
         _ => Err("Unknown native build resource type.".into()),
@@ -121,8 +133,8 @@ pub(super) async fn prepare(
 
 async fn static_site(
     env: &Env,
-    job: &Job,
-    deployment: &Deployment,
+    db: &D1Database,
+    owner: &Owner<'_>,
     source: archive::Source,
     output: &str,
 ) -> Result<std::result::Result<Artifact, String>> {
@@ -154,12 +166,25 @@ async fn static_site(
     }
     let manifest = serde_json::to_string(&assets)?;
     let digest = format!("{:x}", Sha256::digest(manifest.as_bytes()));
+    let namespace = owner.namespace(&digest);
+    let keys = files
+        .keys()
+        .map(|path| {
+            site_paths::object_key(
+                &owner.job.project_id,
+                &owner.deployment.resource_id,
+                &owner.job.deployment_id,
+                &namespace,
+                path,
+            )
+        })
+        .collect::<Vec<_>>();
+    if keys.iter().any(|key| key.len() > 1024) {
+        return Ok(Err("Deployment asset path exceeds the R2 object key size limit.".into()));
+    }
+    owner.record(db, "SITES", &digest, &keys).await?;
     let bucket = env.bucket("SITES")?;
-    for (path, file) in files {
-        let key = site_paths::object_key(&job.project_id, &deployment.resource_id, &job.deployment_id, &digest, &path);
-        if key.len() > 1024 {
-            return Ok(Err("Deployment asset path exceeds the R2 object key size limit.".into()));
-        }
+    for ((path, file), key) in files.into_iter().zip(keys) {
         bucket
             .put(key, file.bytes)
             .http_metadata(HttpMetadata {
@@ -169,7 +194,7 @@ async fn static_site(
             .execute()
             .await?;
     }
-    Ok(Ok(Artifact::Site { digest, assets: manifest, entries: assets.len(), size }))
+    Ok(Ok(Artifact::Site { digest, namespace, assets: manifest, entries: assets.len(), size }))
 }
 
 fn compute_bundle(
@@ -189,16 +214,17 @@ fn compute_bundle(
     Ok(file.bytes)
 }
 
-async fn publish_bundle(env: &Env, job: &Job, deployment: &Deployment, bytes: Vec<u8>) -> Result<Artifact> {
+async fn publish_bundle(env: &Env, db: &D1Database, owner: &Owner<'_>, bytes: Vec<u8>) -> Result<Artifact> {
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let size = bytes.len() as u64;
     let key = worker_bundle::object_key(
-        &job.project_id,
-        &deployment.resource_kind,
-        &deployment.resource_id,
-        &job.deployment_id,
-        &digest,
+        &owner.job.project_id,
+        &owner.deployment.resource_kind,
+        &owner.deployment.resource_id,
+        &owner.job.deployment_id,
+        &owner.namespace(&digest),
     );
-    env.bucket("BUILDS")?.put(key, bytes).execute().await?;
-    Ok(Artifact::Worker { digest, size })
+    owner.record(db, "BUILDS", &digest, std::slice::from_ref(&key)).await?;
+    env.bucket("BUILDS")?.put(&key, bytes).execute().await?;
+    Ok(Artifact::Worker { digest, key, size })
 }

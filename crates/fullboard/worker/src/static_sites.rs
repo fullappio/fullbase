@@ -119,7 +119,10 @@ async fn read_asset(
     let mount = Mount { db, site, asset_set };
     match mount.lookup(&path, url).await? {
         Lookup::Directory(location) => redirect(&location, 308),
-        Lookup::File(Some(asset)) => delivery::send(request, env, &asset, site, asset_set, branded).await,
+        Lookup::File(Some(asset)) => {
+            let namespace = site.object_namespace.as_deref().unwrap_or(asset_set);
+            delivery::send(request, env, &asset, site, namespace, branded).await
+        }
         Lookup::File(None) => not_found(method),
     }
 }

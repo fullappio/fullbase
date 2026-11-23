@@ -1,0 +1,39 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "native_archive_function_delete_removes_publication",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Delete.php:40:DELETE",
+      "method": "DELETE",
+      "path": "/v1/functions/shared-job/deployments/native-function-a",
+      "expected_status": 204,
+      "headers": {"x-appwrite-project": "parity-compute-a", "x-appwrite-key": "standard_synthetic_compute_editor"}
+    },
+    {
+      "id": "native_archive_site_delete_removes_publication",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Delete.php:40:DELETE",
+      "method": "DELETE",
+      "path": "/v1/sites/shared-site/deployments/native-site-a",
+      "expected_status": 204,
+      "headers": {"x-appwrite-project": "parity-compute-a", "x-appwrite-key": "standard_synthetic_compute_editor"}
+    },
+    {
+      "id": "native_deleted_function_archive_is_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/native-function-a",
+      "expected_status": 404,
+      "headers": {"x-appwrite-project": "parity-compute-a", "x-appwrite-key": "standard_synthetic_compute_editor"},
+      "expect_json": {"/type": "deployment_not_found"}
+    },
+    {
+      "id": "native_deleted_site_archive_is_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/native-site-a",
+      "expected_status": 404,
+      "headers": {"x-appwrite-project": "parity-compute-a", "x-appwrite-key": "standard_synthetic_compute_editor"},
+      "expect_json": {"/type": "deployment_not_found"}
+    }
+  ]
+}

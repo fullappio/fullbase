@@ -1,6 +1,7 @@
 mod archive;
 mod artifacts;
 mod node;
+pub(crate) mod objects;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -103,7 +104,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
         let outcome = if job.attempts > 5 {
             Err("Build could not be recovered after repeated storage interruptions.".to_owned())
         } else {
-            artifacts::prepare(env, &db, &job, &deployment).await?
+            artifacts::prepare(env, &db, &job, &deployment, &lease).await?
         };
         finish(&db, &job, &deployment, &lease, outcome).await?;
     }
