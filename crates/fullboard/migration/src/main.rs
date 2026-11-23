@@ -29,6 +29,7 @@ mod webauthn_fixture;
 #[path = "../../worker_bundle.rs"]
 mod worker_bundle;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -533,7 +534,7 @@ struct FileRecord<'a> {
     owner: Option<&'static str>,
     role: &'static str,
     decision: Option<&'static str>,
-    target: Option<&'static str>,
+    target: Option<&'a str>,
     contract_ids: Vec<String>,
     test_ids: Vec<String>,
     evidence: Option<String>,
@@ -553,8 +554,8 @@ struct Contract<'a> {
     state: &'static str,
 }
 
-fn git_tree() -> Result<String> {
-    let result = Command::new("git").args(["ls-tree", "-rz", "--full-tree", REFERENCE]).output()?;
+fn git_tree(revision: &str) -> Result<String> {
+    let result = Command::new("git").args(["ls-tree", "-rz", "--full-tree", revision]).output()?;
     if !result.status.success() {
         return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned().into());
     }
@@ -704,6 +705,7 @@ fn parse_tree_entry(entry: &str) -> Result<Source<'_>> {
 fn role(source: &Source<'_>) -> &'static str {
     match source.path {
         path if path.starts_with("tests/") || path.contains("/tests/") => "test",
+        path if reusable_media(path) => "asset",
         path if path.starts_with("app/config/") => "configuration",
         path if path.starts_with("bin/") || path.starts_with(".github/") => "operations",
         path if path.starts_with("public/sdk-") => "generated_sdk",
@@ -711,6 +713,28 @@ fn role(source: &Source<'_>) -> &'static str {
         path if path.starts_with("docs/") || path.ends_with(".md") => "documentation",
         _ => "source_or_support",
     }
+}
+
+fn reusable_media(path: &str) -> bool {
+    ["apps/console/public/", "public/images/", "app/config/avatars/"].into_iter().any(|prefix| path.starts_with(prefix))
+        && path.rsplit_once('.').is_some_and(|(_, extension)| {
+            matches!(
+                extension,
+                "avif"
+                    | "gif"
+                    | "ico"
+                    | "jpeg"
+                    | "jpg"
+                    | "mov"
+                    | "mp4"
+                    | "png"
+                    | "svg"
+                    | "ttf"
+                    | "webp"
+                    | "woff"
+                    | "woff2"
+            )
+        })
 }
 
 fn named_candidate(path: &str) -> Option<(&'static str, &str)> {
@@ -847,7 +871,12 @@ fn main() -> Result<()> {
         return importer(io::stdin().lock(), BufWriter::new(io::stdout().lock()));
     }
 
-    let tree = git_tree()?;
+    let tree = git_tree(REFERENCE)?;
+    let candidate_tree = if mode == "files" { git_tree("HEAD")? } else { String::new() };
+    let candidate = candidate_tree
+        .split_terminator('\0')
+        .map(|entry| parse_tree_entry(entry).map(|source| (source.path, source)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
     let mut git = GitBlobs::start()?;
     let patterns = RoutePatterns::new()?;
     let mut prepared_tests = parity_realtime::scenario_ids()?;
@@ -906,7 +935,15 @@ fn main() -> Result<()> {
                 write_record(&mut output, contract)?;
             }
         } else {
-            let target = port_target(path);
+            let port = port_target(path);
+            let reused = port.is_none()
+                && source.kind == "blob"
+                && source.mode == "100644"
+                && reusable_media(path)
+                && candidate.get(path).is_some_and(|target| {
+                    target.kind == source.kind && target.mode == source.mode && target.id == source.id
+                });
+            let target = port.or(reused.then_some(path));
             write_record(
                 &mut output,
                 &FileRecord {
@@ -915,7 +952,7 @@ fn main() -> Result<()> {
                     component: path.split_once('/').map_or("root", |(component, _)| component),
                     owner: None,
                     role: role(&source),
-                    decision: target.map(|_| "port"),
+                    decision: if reused { Some("reuse") } else { port.map(|_| "port") },
                     target,
                     test_ids: contracts
                         .iter()
@@ -925,7 +962,7 @@ fn main() -> Result<()> {
                         .collect(),
                     contract_ids: contracts.into_iter().map(|contract| contract.id).collect(),
                     evidence: None,
-                    state: port_state(path),
+                    state: if reused { "retained_unverified" } else { port_state(path) },
                 },
             )?;
         }
