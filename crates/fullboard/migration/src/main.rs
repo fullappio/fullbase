@@ -273,6 +273,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Push/Get.php" => {
             return Some("crates/fullboard/worker/src/storage/push.rs");
         }
+        "src/Appwrite/Messaging/Adapter/Push/Appwrite.php" => {
+            return Some("crates/fullboard/worker/src/messaging/dispatch/mqtt.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }

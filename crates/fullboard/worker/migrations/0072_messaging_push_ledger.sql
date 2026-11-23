@@ -1,9 +1,7 @@
-CREATE UNIQUE INDEX platform_messaging_topic_instances
-    ON platform_messaging_topics (project_id,id,sequence);
-
 CREATE TABLE platform_messaging_push_ledger (
     project_id TEXT NOT NULL REFERENCES platform_projects (id) ON DELETE CASCADE,
     id TEXT NOT NULL,
+    source_sequence INTEGER CHECK (source_sequence IS NULL OR source_sequence > 0),
     topic_id TEXT NOT NULL,
     topic_sequence INTEGER,
     delivery_sequence INTEGER NOT NULL CHECK (delivery_sequence > 0),
@@ -11,10 +9,9 @@ CREATE TABLE platform_messaging_push_ledger (
     message_sequence INTEGER,
     payload TEXT NOT NULL CHECK (json_valid(payload)),
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     PRIMARY KEY (project_id,id),
-    FOREIGN KEY (project_id,topic_id,topic_sequence)
-        REFERENCES platform_messaging_topics (project_id,id,sequence) ON DELETE CASCADE,
     UNIQUE (project_id,topic_sequence,delivery_sequence),
     UNIQUE (project_id,topic_sequence,message_id)
 ) STRICT;
@@ -28,6 +25,21 @@ BEGIN
     UPDATE platform_messaging_topics
     SET delivery_sequence=max(delivery_sequence,NEW.delivery_sequence)
     WHERE (project_id,id,sequence)=(NEW.project_id,NEW.topic_id,NEW.topic_sequence);
+END;
+
+CREATE TRIGGER platform_messaging_push_tail_import AFTER UPDATE OF topic_id, topic_sequence, delivery_sequence
+ON platform_messaging_push_ledger
+WHEN NEW.topic_sequence IS NOT NULL
+BEGIN
+    UPDATE platform_messaging_topics
+    SET delivery_sequence=max(delivery_sequence,NEW.delivery_sequence)
+    WHERE (project_id,id,sequence)=(NEW.project_id,NEW.topic_id,NEW.topic_sequence);
+END;
+
+CREATE TRIGGER platform_messaging_push_topic_deleted AFTER DELETE ON platform_messaging_topics
+BEGIN
+    DELETE FROM platform_messaging_push_ledger
+    WHERE (project_id,topic_id,topic_sequence)=(OLD.project_id,OLD.id,OLD.sequence);
 END;
 
 ALTER TABLE platform_messaging_delivery_recipients

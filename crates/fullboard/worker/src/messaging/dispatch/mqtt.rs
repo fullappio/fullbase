@@ -15,6 +15,8 @@ const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 const RECIPIENT: &str = "SELECT r.destination,r.kind,r.user_id,p.options FROM platform_messaging_delivery_recipients r
     JOIN platform_messaging_delivery_plans job USING (project_id,message_id,message_sequence)
+    JOIN platform_messaging_messages m
+      ON (m.project_id,m.id,m.sequence)=(r.project_id,r.message_id,r.message_sequence) AND m.status='processing'
     JOIN platform_messaging_provider_catalog p
       ON (p.project_id,p.id,p.sequence)=(r.project_id,r.provider_id,r.provider_sequence)
     WHERE (r.project_id,r.message_id,r.message_sequence,r.delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4)
@@ -98,21 +100,24 @@ async fn append(db: &D1Database, wake: &Wake, destination: &Destination, payload
         ))
         .bind_refs(fixed.iter().chain(&route))?;
 
-    let ledger = db.prepare(format!(
-        "INSERT INTO platform_messaging_push_ledger
-            (project_id,id,topic_id,topic_sequence,delivery_sequence,message_id,message_sequence,payload,created_at,created_at_ms)
-         SELECT ?1,?9,t.id,t.sequence,t.delivery_sequence+1,?2,CAST(?3 AS INTEGER),?10,{STAMP},{NOW_MS}
+    let ledger = db
+        .prepare(format!(
+            "INSERT INTO platform_messaging_push_ledger
+            (project_id,id,topic_id,topic_sequence,delivery_sequence,message_id,message_sequence,payload,
+             created_at,updated_at,created_at_ms)
+         SELECT ?1,?9,t.id,t.sequence,t.delivery_sequence+1,?2,CAST(?3 AS INTEGER),?10,{STAMP},{STAMP},{NOW_MS}
          FROM platform_messaging_topics t
          WHERE ({TOPIC}) AND EXISTS ({RECIPIENT})
          ON CONFLICT(project_id,topic_sequence,message_id) DO NOTHING"
-    )).bind_refs(fixed.iter().chain(&route).chain([&D1Type::Text(&ledger_id), &D1Type::Text(payload)]))?;
+        ))
+        .bind_refs(fixed.iter().chain(&route).chain([&D1Type::Text(&ledger_id), &D1Type::Text(payload)]))?;
 
     let publication = db
         .prepare(format!(
             "INSERT INTO platform_messaging_mqtt_publications
             (project_id,message_id,message_sequence,delivery_key,ledger_id,wire_topic,qos,payload,published_at_ms)
          SELECT ?1,?2,CAST(?3 AS INTEGER),?4,l.id,?5,
-                CASE WHEN json_extract(p.options,'$.qos')=0 THEN 0 ELSE 1 END,?9,{NOW_MS}
+                CASE WHEN json_extract(p.options,'$.qos') IN (0,'0') THEN 0 ELSE 1 END,?9,{NOW_MS}
          FROM platform_messaging_topics t JOIN platform_messaging_push_ledger l
           ON (l.project_id,l.topic_id,l.topic_sequence,l.message_id)=(t.project_id,t.id,t.sequence,?2)
          CROSS JOIN ({RECIPIENT}) p

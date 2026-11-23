@@ -65,6 +65,8 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
                 "SELECT DISTINCT r.project_id,r.message_id,CAST(r.message_sequence AS TEXT) AS message_sequence
                  FROM platform_messaging_delivery_recipients r
                  JOIN platform_messaging_delivery_plans p USING(project_id,message_id,message_sequence)
+                 JOIN platform_messaging_messages m
+                   ON (m.project_id,m.id,m.sequence)=(r.project_id,r.message_id,r.message_sequence) AND m.status='processing'
                  WHERE r.mqtt_state='pending' AND r.kind IN ('mqtt-topic','mqtt-user') AND p.phase='ready'
                  ORDER BY r.project_id,r.message_id LIMIT 32",
             )

@@ -50,9 +50,9 @@ try {
     "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) VALUES(?,?,1,0,1,'{}',?)",
     project, id, JSON.stringify({ name: id, targets }),
   );
-  const provider = (id, name, sequence, channel, enabled) => stmt(
-    "INSERT INTO platform_messaging_provider_catalog(project_id,id,sequence,provider,name,channel,enabled,options,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'{}',?,?)",
-    tenant, id, sequence, name, name, channel, enabled, stamp, stamp,
+  const provider = (id, name, sequence, channel, enabled, options = {}) => stmt(
+    "INSERT INTO platform_messaging_provider_catalog(project_id,id,sequence,provider,name,channel,enabled,options,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+    tenant, id, sequence, name, name, channel, enabled, JSON.stringify(options), stamp, stamp,
   );
 
   await db.batch([
@@ -60,16 +60,45 @@ try {
     stmt("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?),(?,?,?)",
       tenant, digest, '["messages.read","messages.write"]', other, digest, '["messages.read","messages.write"]'),
     provider("apple", "apns", 1, "push", 1),
-    provider("native", "appwrite", 2, "push", 1),
+    provider("native", "appwrite", 2, "push", 1, { qos: 0 }),
     provider("disabled", "fcm", 3, "push", 0),
     provider("email", "resend", 4, "email", 1),
     user("owner", [target("owner-mqtt", "native"), target("owner-apns", "apple"), target("owner-fallback", "disabled")]),
     user("neighbor", [target("neighbor-mqtt", "native"), target("neighbor-apns", "apple")]),
     user("no-device", []),
+    user("collision", []),
     user("neighbor", [target("neighbor-mqtt", "native")], other),
     stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
       tenant, "broadcast", "Broadcast", stamp, stamp),
   ]);
+
+  const topic = (id) => get(
+    "SELECT CAST(sequence AS TEXT) AS sequence,delivery_sequence,name FROM platform_messaging_topics WHERE project_id=? AND id=?",
+    tenant, id,
+  );
+  const broadcast = await topic("broadcast");
+  const collisionId = createHash("md5").update("users/collision").digest("hex");
+  await db.batch([
+    stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
+      tenant, collisionId, "Existing developer topic", stamp, stamp),
+    stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
+      tenant, "expired-topic", "Retention fixture", stamp, stamp),
+    stmt(
+      "INSERT INTO platform_messaging_push_ledger(project_id,id,topic_id,topic_sequence,delivery_sequence,message_id,payload,created_at,updated_at,created_at_ms) VALUES(?,?,?,CAST(? AS INTEGER),5,?,?,?,?,?)",
+      tenant, "historic-broadcast", "broadcast", broadcast.sequence, "historic-campaign",
+      '{"messageId":"historic-campaign","notification":{"title":"Past"}}', new Date().toISOString(),
+      new Date().toISOString(), Date.now(),
+    ),
+  ]);
+  assert.equal((await topic("broadcast")).delivery_sequence, 5);
+  const expired = await topic("expired-topic");
+  const expiredAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
+  await stmt(
+    "INSERT INTO platform_messaging_push_ledger(project_id,id,topic_id,topic_sequence,delivery_sequence,message_id,payload,created_at,updated_at,created_at_ms) VALUES(?,?,?,CAST(? AS INTEGER),2,?,?,?,?,?)",
+    tenant, "expired", "expired-topic", expired.sequence, "expired-campaign", '{"messageId":"expired-campaign"}',
+    new Date(expiredAt).toISOString(), new Date(expiredAt).toISOString(), expiredAt,
+  ).run();
+
 
   const subscribe = (userId, id) => stmt(
     "INSERT INTO platform_messaging_subscribers(project_id,id,topic_id,target_id,user_id,provider_type,created_at,updated_at) VALUES(?,?,?,?,?,'push',?,?)",
@@ -113,10 +142,28 @@ try {
     throw new Error("Delivery plan did not reach a terminal planning phase for " + id);
   }
 
+  const mqttPublications = (project, id) => stmt(
+    "SELECT o.wire_topic,o.qos,o.payload,l.delivery_sequence,o.published_at_ms FROM platform_messaging_mqtt_publications o JOIN platform_messaging_push_ledger l ON (l.project_id,l.id)=(o.project_id,o.ledger_id) WHERE o.project_id=? AND o.message_id=? ORDER BY o.wire_topic",
+    project, id,
+  ).all();
+  async function mqttSettled(id) {
+    const deadline = Date.now() + 30_000;
+    do {
+      const state = await get(
+        "SELECT count(*) AS pending FROM platform_messaging_delivery_recipients WHERE project_id=? AND message_id=? AND kind IN ('mqtt-topic','mqtt-user') AND mqtt_state='pending'",
+        tenant, id,
+      );
+      if (state.pending === 0) return;
+      await wait(100);
+    } while (Date.now() < deadline);
+    throw new Error("MQTT ledger was not settled for " + id);
+  }
+
   const due = new Date(Date.now() + 8_000).toISOString();
   const push = await api(tenant, "POST", "/push", {
     messageId: "push-plan", title: "Delivery proof", scheduledAt: due, topics: ["broadcast", "broadcast"],
-    users: ["owner", "no-device", "unknown"], targets: ["owner-fallback"],
+    users: ["owner", "no-device", "unknown"], targets: ["owner-fallback"], body: "Contenu de la notification",
+    data: { meta: { nested: {} } }, mutableContent: true, badge: 0,
   }, 201);
   assert.equal(push.status, "scheduled");
   const job = wake(tenant, "push-plan", (await row(tenant, "push-plan")).sequence);
@@ -145,6 +192,34 @@ try {
     "SELECT count(*) AS total FROM platform_messaging_delivery_recipients WHERE project_id=? AND message_id=? AND destination IN ('users/unknown','synthetic-subscriber-069')",
     tenant, "push-plan",
   )).total, 0);
+
+  await mqttSettled("push-plan");
+  const published = (await mqttPublications(tenant, "push-plan")).results;
+  assert.deepEqual(published.map((row) => [row.wire_topic, row.qos, row.delivery_sequence]), [
+    ["broadcast", 0, 6], ["users/no-device", 0, 1], ["users/owner", 0, 1],
+  ]);
+  assert.equal((await topic("broadcast")).delivery_sequence, 6);
+  assert.ok(published.every((row) => row.published_at_ms >= Date.parse(due)));
+  for (const row of published) {
+    assert.deepEqual(JSON.parse(row.payload), {
+      messageId: "push-plan",
+      notification: { title: "Delivery proof", body: "Contenu de la notification", badge: 0 },
+      data: { meta: { nested: {} } },
+      priority: "high",
+    });
+  }
+
+  await api(tenant, "POST", "/push", { messageId: "topic-collision", title: "Collision", users: ["collision"] }, 201);
+  await terminal(tenant, "topic-collision");
+  await mqttSettled("topic-collision");
+  const collision = await get(
+    "SELECT mqtt_state,mqtt_error FROM platform_messaging_delivery_recipients WHERE project_id=? AND message_id=?",
+    tenant, "topic-collision",
+  );
+  assert.equal(collision.mqtt_state, "failed");
+  assert.match(collision.mqtt_error, /collides with an existing topic$/);
+  assert.equal((await topic(collisionId)).delivery_sequence, 0);
+  assert.equal((await mqttPublications(tenant, "topic-collision")).results.length, 0);
 
   await api(other, "POST", "/push", { messageId: "push-plan", title: "Other project", users: ["neighbor"] }, 201);
   const noProvider = await terminal(other, "push-plan");
@@ -177,11 +252,32 @@ try {
   await wait(2_000);
   assert.equal((await row(tenant, "reused")).phase, null);
   assert.equal((await row(tenant, "push-plan")).revision, planned.revision);
+  assert.deepEqual((await mqttPublications(tenant, "push-plan")).results, published);
+  assert.equal((await topic("broadcast")).delivery_sequence, 6);
   const cron = await runtime.dispatchFetch("http://127.0.0.1/cdn-cgi/local/scheduled?format=json");
   assert.equal(cron.status, 200);
   assert.equal((await cron.json()).outcome, "ok");
   assert.equal((await terminal(tenant, "reused")).phase, "ready");
   assert.equal((await row(tenant, "reused")).sequence, replacement.sequence);
+  await mqttSettled("reused");
+  assert.equal((await get(
+    "SELECT count(*) AS total FROM platform_messaging_push_ledger WHERE (project_id,id)=(?,?)", tenant, "expired",
+  )).total, 0);
+  assert.equal((await topic("expired-topic")).delivery_sequence, 2);
+
+
+  await stmt("DELETE FROM platform_messaging_topics WHERE (project_id,id)=(?,?)", tenant, "broadcast").run();
+  await stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
+    tenant, "broadcast", "Recreated", stamp, stamp).run();
+  const fresh = await topic("broadcast");
+  assert.notEqual(fresh.sequence, broadcast.sequence);
+  assert.equal(fresh.delivery_sequence, 0);
+  assert.equal((await get(
+    "SELECT count(*) AS total FROM platform_messaging_push_ledger WHERE project_id=? AND topic_id=?",
+    tenant, "broadcast",
+  )).total, 0);
+  assert.deepEqual((await mqttPublications(tenant, "push-plan")).results.map((row) => row.wire_topic),
+    ["users/no-device", "users/owner"]);
   assert.equal(outboundRequests, 0);
   process.stdout.write("Messaging dispatch proof passed\n");
 } finally {
