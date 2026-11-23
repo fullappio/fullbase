@@ -7,7 +7,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{CLAIMED, Deployment, Job, Options, archive, node, objects::Owner, source};
+use super::{CLAIMED, Deployment, Job, Options, archive, node, objects::Owner, output, source};
 use crate::{site_paths, worker_bundle};
 
 #[derive(Serialize)]
@@ -20,8 +20,8 @@ pub(super) struct Asset {
 }
 
 pub(super) enum Artifact {
-    Site { digest: String, namespace: String, assets: String, entries: usize, size: u64 },
-    Worker { digest: String, key: String, size: u64 },
+    Site { digest: String, namespace: String, assets: String, entries: usize, archive: output::Archive },
+    Worker { digest: String, key: String, size: u64, archive: output::Archive },
 }
 
 impl Artifact {
@@ -34,7 +34,7 @@ impl Artifact {
 
     pub fn size(&self) -> u64 {
         match self {
-            Self::Site { size, .. } | Self::Worker { size, .. } => *size,
+            Self::Site { archive, .. } | Self::Worker { archive, .. } => archive.size,
         }
     }
 
@@ -52,8 +52,8 @@ impl Artifact {
         );
         let sequence = D1Type::Text(&deployment.source_sequence);
         let common = base.iter().chain([&sequence]);
-        let published = match self {
-            Self::Site { digest, namespace, assets, entries, .. } => {
+        let (published, archive) = match self {
+            Self::Site { digest, namespace, assets, entries, archive } => {
                 let digest_value = D1Type::Text(digest);
                 statements.push(
                     db.prepare(format!(
@@ -80,9 +80,9 @@ impl Artifact {
                     ))
                     .bind_refs(common.clone().chain([&digest_value]))?,
                 );
-                digest
+                (digest, archive)
             }
-            Self::Worker { digest, key, size } => {
+            Self::Worker { digest, key, size, archive } => {
                 statements.push(db.prepare(format!(
                     "INSERT INTO platform_compute_worker_bundles(
                          project_id,deployment_id,deployment_sequence,resource_kind,resource_id,resource_sequence,digest,byte_length,r2_key
@@ -91,7 +91,7 @@ impl Artifact {
                     &D1Type::Text(&deployment.resource_kind),&D1Type::Text(&deployment.resource_id),
                     &D1Type::Text(&deployment.resource_sequence),&D1Type::Text(digest),&D1Type::Real(*size as f64),&D1Type::Text(key),
                 ]))?);
-                digest
+                (digest, archive)
             }
         };
         statements.push(
@@ -101,7 +101,7 @@ impl Artifact {
             ))
             .bind_refs(common.chain([&D1Type::Text(published)]))?,
         );
-        Ok(())
+        archive.append_publication(db, base, &sequence, statements, &guard)
     }
 }
 
@@ -142,6 +142,7 @@ async fn static_site(
         Ok(output) => output,
         Err(error) => return Ok(Err(error)),
     };
+    let packed = output::site(&files, &directories)?;
     let mut assets = BTreeMap::new();
     for directory in directories {
         assets.insert(
@@ -149,10 +150,8 @@ async fn static_site(
             Asset { directory: true, sha256: String::new(), size: 0, modified_at: 0, content_type: String::new() },
         );
     }
-    let mut size = 0;
     for (path, file) in &files {
         let length = file.bytes.len() as u64;
-        size += length;
         assets.insert(
             path.clone(),
             Asset {
@@ -194,7 +193,8 @@ async fn static_site(
             .execute()
             .await?;
     }
-    Ok(Ok(Artifact::Site { digest, namespace, assets: manifest, entries: assets.len(), size }))
+    let archive = output::Archive::stage(db, env, owner, packed).await?;
+    Ok(Ok(Artifact::Site { digest, namespace, assets: manifest, entries: assets.len(), archive }))
 }
 
 fn compute_bundle(
@@ -225,6 +225,8 @@ async fn publish_bundle(env: &Env, db: &D1Database, owner: &Owner<'_>, bytes: Ve
         &owner.namespace(&digest),
     );
     owner.record(db, "BUILDS", &digest, std::slice::from_ref(&key)).await?;
+    let packed = output::worker(&bytes)?;
     env.bucket("BUILDS")?.put(&key, bytes).execute().await?;
-    Ok(Artifact::Worker { digest, key, size })
+    let archive = output::Archive::stage(db, env, owner, packed).await?;
+    Ok(Artifact::Worker { digest, key, size, archive })
 }

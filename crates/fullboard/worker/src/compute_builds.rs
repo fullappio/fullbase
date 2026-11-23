@@ -2,6 +2,7 @@ mod archive;
 mod artifacts;
 mod node;
 pub(crate) mod objects;
+mod output;
 
 use serde::Deserialize;
 use serde_json::Value;

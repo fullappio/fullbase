@@ -24,3 +24,13 @@ WHERE project_id='parity-compute-a' AND event IN (
 )
 GROUP BY event
 ORDER BY event;
+
+SELECT a.deployment_id,a.filename,a.size,a.part_count,a.sha256,
+       count(p.number) AS stored_parts,coalesce(sum(p.size),0) AS stored_bytes
+FROM platform_compute_archives a
+LEFT JOIN platform_compute_archive_parts p
+  ON (p.project_id,p.deployment_id,p.kind)=(a.project_id,a.deployment_id,a.kind)
+WHERE a.project_id='parity-compute-a' AND a.kind='output'
+  AND a.deployment_id IN ('native-function-a','native-site-a')
+GROUP BY a.deployment_id
+ORDER BY a.deployment_id;
