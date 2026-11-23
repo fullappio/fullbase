@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use worker::{Env, Headers, Method, Request, RequestInit, Result, Url, d1::D1Database, url::form_urlencoded};
 
-use crate::{account::authenticate::native_oidc::apple_code_claims, origin};
+use crate::{account::authenticate::native_oidc::apple_code_claims, oauth2_mock};
 
 use super::super::{apple, transport};
 
@@ -36,9 +36,7 @@ impl Code<'_> {
         db: &D1Database,
     ) -> Result<std::result::Result<Identity, Failure>> {
         if matches!(self.provider, "mock" | "mock-unverified" | "mock-no-email" | "mock-link-only") {
-            if origin::variable(env, "_APP_ENV").as_deref() != Some("development")
-                || !matches!(request.url()?.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-            {
+            if !oauth2_mock::allowed(&request.url()?, env) {
                 return Ok(Err(Failure::Unsupported));
             }
             return Ok(self.mock());
@@ -132,34 +130,26 @@ impl Code<'_> {
     }
 
     fn mock(&self) -> std::result::Result<Identity, Failure> {
-        let canonical = self.app_id.strip_prefix("canonical-");
-        if self.app_id != "1" && canonical.is_none() {
-            return Err(Failure::Rejected("Invalid client ID"));
-        }
-        if self.secret != "123456" {
-            return Err(Failure::Rejected("Invalid client secret"));
-        }
-        if self.code != "abcdef" {
-            return Err(Failure::Rejected("Invalid token"));
-        }
-        let photo = "http://localhost/v1/mock/tests/general/oauth2/photo";
-        let claims = match (self.provider, canonical) {
-            ("mock", Some(id)) if !id.is_empty() => {
-                let email = if id.contains('@') { id.to_owned() } else { format!("oauth.{id}@gmail.com") };
-                json!({"sub":id,"name":"Canonical Email User","email":email,"email_verified":true,"picture":photo})
-            }
-            ("mock", Some(_)) => return Err(Failure::MissingSubject),
-            (_, Some(_)) => return Err(Failure::Rejected("Invalid token")),
-            ("mock", _) => {
-                json!({"sub":"1","name":"User Name","email":"useroauth@localhost.test","email_verified":true,"picture":photo})
-            }
-            ("mock-unverified", _) => {
-                json!({"sub":"2","name":"User Name Unverified","email":"useroauthunverified@localhost.test","email_verified":false})
-            }
-            _ => json!({"sub":"3","name":"User Name NoEmail"}),
+        let tokens = oauth2_mock::grant_token(self.app_id, self.secret, oauth2_mock::Grant::Code(self.code))
+            .map_err(Failure::Rejected)?;
+        let kind = match self.provider {
+            "mock" => oauth2_mock::Profile::Verified,
+            "mock-unverified" => oauth2_mock::Profile::Unverified,
+            _ => oauth2_mock::Profile::NoEmail,
         };
-        let access = if canonical.is_some() { self.app_id.to_owned() } else { "123456".to_owned() };
-        Ok(Identity { claims, access, refresh: "tuvwxyz".to_owned(), expires_in: 14_400 })
+        let user = oauth2_mock::profile(kind, &tokens.access).map_err(Failure::Rejected)?;
+        let subject = identifier(&user["id"]);
+        if subject.is_empty() {
+            return Err(Failure::MissingSubject);
+        }
+        let claims = json!({"sub":subject,"name":user["name"],"email":user["email"],
+                           "email_verified":user["verified"],"picture":user["photo"]});
+        Ok(Identity {
+            claims,
+            access: tokens.access,
+            refresh: tokens.refresh.to_owned(),
+            expires_in: tokens.expires_in,
+        })
     }
 }
 

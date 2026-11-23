@@ -1,0 +1,109 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_mock_token_for_code",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Token/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/token?client_id=1&client_secret=123456&code=abcdef",
+      "expected_status": 200,
+      "expect_json": {
+        "": {
+          "access_token": "123456",
+          "refresh_token": "tuvwxyz",
+          "expires_in": 14400
+        }
+      }
+    },
+    {
+      "id": "oauth2_mock_token_renewal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Token/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/token?client_id=1&client_secret=123456&grant_type=refresh_token&refresh_token=tuvwxyz",
+      "expected_status": 200,
+      "expect_json": {
+        "/access_token": "refreshed-123456",
+        "/refresh_token": "tuvwxyz"
+      }
+    },
+    {
+      "id": "oauth2_mock_profile",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/User/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/user?token=123456",
+      "expected_status": 200,
+      "expect_json": {
+        "/id": 1,
+        "/email": "useroauth@localhost.test",
+        "/verified": true
+      }
+    },
+    {
+      "id": "oauth2_mock_unverified",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/User/Unverified/Get.php:24:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/user-unverified?token=123456",
+      "expected_status": 200,
+      "expect_json": {
+        "/id": 2,
+        "/email": "useroauthunverified@localhost.test",
+        "/verified": false
+      }
+    },
+    {
+      "id": "oauth2_mock_no_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/User/NoEmail/Get.php:24:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/user-no-email?token=123456",
+      "expected_status": 200,
+      "expect_json": {
+        "": {
+          "id": 3,
+          "name": "User Name NoEmail"
+        }
+      }
+    },
+    {
+      "id": "oauth2_mock_success",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Success/Get.php:22:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/success",
+      "expected_status": 200,
+      "expect_json": {
+        "/result": "success"
+      }
+    },
+    {
+      "id": "oauth2_mock_failure",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Failure/Get.php:22:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/failure",
+      "expected_status": 400,
+      "expect_json": {
+        "/result": "failure"
+      }
+    },
+    {
+      "id": "oauth2_mock_photo",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Photo/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/photo",
+      "expected_status": 200,
+      "expect_headers": {
+        "content-type": "image/png"
+      },
+      "expected_body_sha256": "968310654bb61d065346016aac2dd459ff3d8cdeafa79f8b93b148a8d7d78340"
+    },
+    {
+      "id": "oauth2_mock_photo_refreshed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Photo/Refreshed/Get.php:22:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/photo-refreshed",
+      "expected_status": 200,
+      "expect_headers": {
+        "content-type": "image/png"
+      },
+      "expected_body_sha256": "d38e9a5bdfeaed3f9f67683b2ccf8bb6ef41a7dd8ad80456b71d9e2290223a38"
+    }
+  ]
+}

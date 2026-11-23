@@ -1,7 +1,7 @@
 use serde_json::Value;
 use worker::{Env, Result, Url};
 
-use crate::origin;
+use crate::oauth2_mock;
 
 const MOCK: &[&str] = &["mock", "mock-unverified", "mock-no-email", "mock-link-only"];
 
@@ -26,10 +26,7 @@ impl Profile {
                     "openid",
                 ],
             ),
-            name if MOCK.contains(&name)
-                && matches!(request.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-                && origin::variable(env, "_APP_ENV").as_deref() == Some("development") =>
-            {
+            name if MOCK.contains(&name) && oauth2_mock::allowed(request, env) => {
                 ("mock", "http://localhost/v1/mock/tests/general/oauth2", &["email"])
             }
             _ => return None,

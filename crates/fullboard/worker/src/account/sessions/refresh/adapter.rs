@@ -4,7 +4,7 @@ use worker::{Env, Headers, Method, Request, RequestInit, RequestRedirect, Respon
 
 use crate::{
     account::oauth2::{apple, transport},
-    http, identifiers,
+    http, identifiers, oauth2_mock,
 };
 
 #[derive(Clone, Copy)]
@@ -144,8 +144,7 @@ impl Adapter {
             "zoho" => ("https://accounts.zoho.com/oauth/v2/token", Form),
             "zoom" => ("https://zoom.us/oauth/token", Basic),
             "mock" | "mock-unverified" | "mock-no-email" | "mock-link-only" => {
-                let local = matches!(request.url()?.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-                if !local || !env.var("_APP_ENV").is_ok_and(|env| env.to_string() == "development") {
+                if !oauth2_mock::allowed(&request.url()?, env) {
                     return Ok(Err(Rejection::Unsupported));
                 }
                 ("", Mock)
@@ -308,22 +307,25 @@ impl Adapter {
     }
 
     fn mock(&self, previous: &str) -> std::result::Result<Tokens, Rejection> {
-        let canonical = self.id.starts_with("canonical-");
-        if self.id != "1" && !canonical {
-            return Err(Rejection::Invalid("Invalid client ID: No description"));
-        }
-        if self.stored_secret != "123456" {
-            return Err(Rejection::Invalid("Invalid client secret: No description"));
-        }
-        if previous != "tuvwxyz" {
-            return Err(Rejection::Invalid("Invalid refresh token: No description"));
-        }
-        let (access, photo) = if canonical {
-            (self.id.clone(), "http://localhost/v1/mock/tests/general/oauth2/photo")
-        } else {
-            ("refreshed-123456".to_owned(), "http://localhost/v1/mock/tests/general/oauth2/photo-refreshed")
+        let tokens = oauth2_mock::grant_token(&self.id, &self.stored_secret, oauth2_mock::Grant::Refresh(previous))
+            .map_err(|message| {
+                Rejection::Invalid(match message {
+                    "Invalid client ID" => "Invalid client ID: No description",
+                    "Invalid client secret" => "Invalid client secret: No description",
+                    _ => "Invalid refresh token: No description",
+                })
+            })?;
+        let photo = match self.provider.as_str() {
+            "mock" if tokens.access == "refreshed-123456" => Some(oauth2_mock::REFRESHED_PHOTO),
+            "mock" => Some(oauth2_mock::PHOTO),
+            _ => None,
         };
-        Ok(Tokens { access, refresh: previous.to_owned(), expires_in: 14_400, photo: Some(photo) })
+        Ok(Tokens {
+            access: tokens.access,
+            refresh: tokens.refresh.to_owned(),
+            expires_in: i64::from(tokens.expires_in),
+            photo,
+        })
     }
 }
 

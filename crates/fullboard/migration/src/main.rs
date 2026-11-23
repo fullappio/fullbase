@@ -286,6 +286,11 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/JWKS/Get.php" => {
             Some("crates/fullboard/worker/src/oidc_mock.rs")
         }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/")
+            && path.ends_with("/Get.php") =>
+        {
+            Some("crates/fullboard/worker/src/oauth2_mock.rs")
+        }
         "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Base.php"
         | "src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php"
         | "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Native/Update.php" => {

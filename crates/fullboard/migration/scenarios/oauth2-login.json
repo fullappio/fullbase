@@ -15,14 +15,68 @@
         "oauth_nonce_cookie": {
           "header": "Set-Cookie",
           "cookie": "a_oauth2_parity-oauth-login-a"
+        },
+        "session_callback_uri": {
+          "header": "Location",
+          "query": "redirect_uri"
         }
       }
+    },
+    {
+      "id": "oauth2_login_session_provider_authorizes",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Get.php:23:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2?client_id=1&scope=email&redirect_uri={{session_callback_uri}}&state={{session_state}}",
+      "expected_status": 301,
+      "capture_header_json": {
+        "session_provider_code": {
+          "header": "Location",
+          "query": "code"
+        },
+        "session_provider_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]+)?/v1/account/sessions/oauth2/callback/mock/parity-oauth-login-a\\?.*code=abcdef"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_login_session_callback_relay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/callback/mock/parity-oauth-login-a?code={{session_provider_code}}&state={{session_provider_state}}",
+      "expected_status": 301,
+      "capture_header_json": {
+        "session_final_code": {
+          "header": "Location",
+          "query": "code"
+        },
+        "session_final_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]+)?/v1/account/sessions/oauth2/mock/redirect\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]project=parity-oauth-login-a(?:&|$)"
+        }
+      ]
     },
     {
       "id": "oauth2_login_session_returns",
       "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
       "method": "GET",
-      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-a&code=abcdef&state={{session_state}}",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-a&code={{session_final_code}}&state={{session_final_state}}",
       "expected_status": 301,
       "headers": {
         "user-agent": "UNKNOWN"
@@ -99,14 +153,68 @@
         "token_state": {
           "header": "Location",
           "query": "state"
+        },
+        "token_callback_uri": {
+          "header": "Location",
+          "query": "redirect_uri"
         }
       }
+    },
+    {
+      "id": "oauth2_login_token_provider_authorizes",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Get.php:23:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2?client_id=1&scope=email&redirect_uri={{token_callback_uri}}&state={{token_state}}",
+      "expected_status": 301,
+      "capture_header_json": {
+        "token_provider_code": {
+          "header": "Location",
+          "query": "code"
+        },
+        "token_provider_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]+)?/v1/account/sessions/oauth2/callback/mock/parity-oauth-login-b\\?.*code=abcdef"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_login_token_callback_relay",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/callback/mock/parity-oauth-login-b?code={{token_provider_code}}&state={{token_provider_state}}",
+      "expected_status": 301,
+      "capture_header_json": {
+        "token_final_code": {
+          "header": "Location",
+          "query": "code"
+        },
+        "token_final_state": {
+          "header": "Location",
+          "query": "state"
+        }
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^http://(?:localhost|127\\.0\\.0\\.1)(?::[0-9]+)?/v1/account/sessions/oauth2/mock/redirect\\?"
+        },
+        {
+          "header": "location",
+          "pattern": "[?&]project=parity-oauth-login-b(?:&|$)"
+        }
+      ]
     },
     {
       "id": "oauth2_login_token_returns",
       "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Redirect/Get.php:66:GET",
       "method": "GET",
-      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-b&code=abcdef&state={{token_state}}",
+      "path": "/v1/account/sessions/oauth2/mock/redirect?project=parity-oauth-login-b&code={{token_final_code}}&state={{token_final_state}}",
       "expected_status": 301,
       "headers": {
         "user-agent": "UNKNOWN"

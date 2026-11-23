@@ -21,6 +21,7 @@ mod http;
 mod identifiers;
 mod jwt;
 mod locale;
+mod oauth2_mock;
 mod oidc_mock;
 mod origin;
 mod permissions;
@@ -104,6 +105,9 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     }
     if let Some(route) = oidc_mock::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
+    }
+    if let Some(route) = oauth2_mock::Route::lookup(&request.method(), &path) {
+        return route.respond(request, env);
     }
     if let Some(route) = project::directory::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
