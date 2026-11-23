@@ -164,6 +164,9 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
         return route.respond(request, env).await;
     }
 
+    if let Some(route) = storage::push::Route::lookup(&path, request.method()) {
+        return route.respond(request, env).await;
+    }
     if let Some(route) = storage::Route::lookup(&path, request.method()) {
         return route.respond(request, env).await;
     }

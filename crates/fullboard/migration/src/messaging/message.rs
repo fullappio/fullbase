@@ -74,6 +74,7 @@ impl Message {
             literal(&recipients[2]),
             nullable(scheduled_at),
             integer(scheduled_at_ms),
+            integer((self.status == "scheduled").then_some(scheduled_at_ms).flatten()),
             nullable(self.schedule_id.as_deref()),
             nullable(self.schedule_internal_id.as_deref()),
             nullable(delivered_at),
@@ -85,12 +86,13 @@ impl Message {
         Ok(format!(
             "INSERT INTO platform_messaging_messages
              (project_id,id,sequence,created_at,updated_at,provider_type,status,data,topics,users,targets,
-              scheduled_at,scheduled_at_ms,schedule_id,schedule_internal_id,delivered_at,delivered_total,delivery_errors,description)
+              scheduled_at,scheduled_at_ms,dispatch_due_at_ms,schedule_id,schedule_internal_id,delivered_at,delivered_total,delivery_errors,description)
              VALUES ({fields})
              ON CONFLICT(project_id,id) DO UPDATE SET sequence=coalesce(excluded.sequence,sequence),
                created_at=excluded.created_at,updated_at=excluded.updated_at,provider_type=excluded.provider_type,
                status=excluded.status,data=excluded.data,topics=excluded.topics,users=excluded.users,targets=excluded.targets,
-               scheduled_at=excluded.scheduled_at,scheduled_at_ms=excluded.scheduled_at_ms,schedule_id=excluded.schedule_id,
+               scheduled_at=excluded.scheduled_at,scheduled_at_ms=excluded.scheduled_at_ms,
+               dispatch_due_at_ms=excluded.dispatch_due_at_ms,schedule_id=excluded.schedule_id,
                schedule_internal_id=excluded.schedule_internal_id,delivered_at=excluded.delivered_at,
                delivered_total=excluded.delivered_total,delivery_errors=excluded.delivery_errors,
                description=excluded.description,revision=revision+1;"

@@ -262,3 +262,35 @@ fn extension_allowed(settings: &Value, name: &str) -> bool {
 fn file_extension_error() -> Result<Response> {
     http::error(400, "storage_file_type_unsupported", "File extension not allowed")
 }
+
+pub(super) async fn push(
+    request: &Request,
+    env: &Env,
+    project: &str,
+    bucket: &str,
+    file: &str,
+    privileged: bool,
+    download: bool,
+) -> Result<Response> {
+    #[derive(Deserialize)]
+    struct PushFile {
+        response: Option<String>,
+        object_key: Option<String>,
+        enabled: Option<i32>,
+    }
+
+    let row = env.d1("PLATFORM")?.prepare(
+        "SELECT f.response,f.object_key,json_extract(b.response,'$.enabled') AS enabled
+         FROM platform_storage_buckets b LEFT JOIN platform_storage_files f
+           ON (f.project_id,f.bucket_id,f.bucket_generation)=(b.project_id,b.id,b.generation) AND f.id=?3 AND f.state='ready'
+         WHERE b.project_id=?1 AND b.id=?2"
+    ).bind_refs([project,bucket,file].map(D1Type::Text).iter())?.first::<PushFile>(None).await?;
+    let Some(row) = row.filter(|row| privileged || row.enabled == Some(1)) else { return bucket_missing() };
+    let (Some(response), Some(object_key)) = (row.response, row.object_key) else { return file_missing() };
+    let mut response =
+        delivery::send(request, env, &FileRow { response, object_key, preview_name: None }, download).await?;
+    if matches!(response.status_code(), 200 | 206) {
+        response.headers_mut().set("Cache-Control", "private, max-age=3888000")?;
+    }
+    Ok(response)
+}

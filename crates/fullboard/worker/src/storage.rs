@@ -11,6 +11,7 @@ use crate::{
 mod buckets;
 mod files;
 mod gc;
+pub(crate) mod push;
 pub(crate) mod tokens;
 
 pub use gc::collect as collect_garbage;

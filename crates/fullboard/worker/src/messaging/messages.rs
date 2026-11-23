@@ -1,3 +1,6 @@
+mod input;
+mod writes;
+
 use serde_json::Value;
 use worker::{
     Env, Method, Request, Response, Result,
@@ -14,6 +17,7 @@ use crate::{
 };
 
 use super::{Grant, json_response, page};
+use input::Channel;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Route<'a> {
@@ -21,6 +25,8 @@ pub(crate) enum Route<'a> {
     Get(&'a str),
     Targets(&'a str),
     Delete(&'a str),
+    Create(Channel),
+    Update(Channel, &'a str),
 }
 
 impl<'a> Route<'a> {
@@ -34,19 +40,34 @@ impl<'a> Route<'a> {
             (Method::Get, Some((id, "targets"))) if !id.is_empty() => Some(Self::Targets(id)),
             (Method::Get, None) if !id.is_empty() => Some(Self::Get(id)),
             (Method::Delete, None) if !id.is_empty() => Some(Self::Delete(id)),
+            (Method::Post, None) => Channel::parse(id).map(Self::Create),
+            (Method::Patch, Some((channel, id))) if !id.is_empty() && !id.contains('/') => {
+                Channel::parse(channel).map(|channel| Self::Update(channel, id))
+            }
             _ => None,
         }
     }
 
-    pub(crate) async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
+    pub(crate) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
         let db = env.d1("PLATFORM")?;
-        let scope = if matches!(self, Self::Delete(_)) { Scope::MessagesWrite } else { Scope::MessagesRead };
+        let scope = if matches!(self, Self::Delete(_) | Self::Create(_) | Self::Update(..)) {
+            Scope::MessagesWrite
+        } else {
+            Scope::MessagesRead
+        };
         let grant = match Grant::authenticate(request, env, &db, scope).await? {
             Ok(grant) => grant,
             Err(denial) => return denial.response(),
         };
 
         match self {
+            Self::Create(channel) => writes::save(request, env, &db, &grant, channel, None).await,
+            Self::Update(channel, id) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter("messageId", "Value must be a valid UID");
+                };
+                writes::save(request, env, &db, &grant, channel, Some(&id)).await
+            }
             Self::List => {
                 let gate = grant.gate();
                 let response = model();
@@ -145,4 +166,3 @@ async fn missing(db: &D1Database, grant: &Grant) -> Result<Response> {
     }
     http::error(404, "message_not_found", "Message with the requested ID could not be found.")
 }
-mod writes;
