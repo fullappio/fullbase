@@ -131,6 +131,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/compute-descriptors.json"),
         include_str!("../scenarios/compute-variables.json"),
         include_str!("../scenarios/project-variables.json"),
+        include_str!("../scenarios/compute-runtime-metadata.json"),
         include_str!("../scenarios/function-executions.json"),
         include_str!("../scenarios/function-sync.json"),
         include_str!("../scenarios/function-async.json"),

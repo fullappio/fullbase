@@ -83,6 +83,11 @@ pub(crate) fn allowed_specifications(env: &Env) -> impl Iterator<Item = &'static
         .filter(move |spec| (cpus == 0.0 || spec.cpus <= cpus) && (memory == 0 || spec.memory <= memory))
 }
 
+pub(crate) fn runtime_size(slug: Option<&str>) -> (f64, u32) {
+    let slug = slug.unwrap_or("s-1vcpu-512mb");
+    SPECIFICATIONS.iter().find(|spec| spec.slug == slug).map_or((0.5, 512), |spec| (spec.cpus, spec.memory))
+}
+
 pub(crate) fn specifications(request: &Request, env: &Env) -> Result<Response> {
     let type_name =
         request.url()?.query_pairs().filter(|(field, _)| field == "type").last().map(|(_, v)| v.into_owned());

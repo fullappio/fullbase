@@ -187,10 +187,15 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 if legacy_function { "".to_owned() } else { format!("{kind}s") }.into(),
             );
             let document = literal(&serde_json::to_string(&document)?);
+            let runtime_metadata =
+                Map::from_iter(["providerRepositoryId", "providerRootDirectory"].into_iter().filter_map(|field| {
+                    build.profile.get(field).and_then(Value::as_str).map(|value| (field.to_owned(), Value::from(value)))
+                }));
+            let runtime_metadata = literal(&serde_json::to_string(&runtime_metadata)?);
             statements.push(format!(
                 "INSERT INTO platform_compute_deployments(
-                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file,document,build_started_at_ms,build_ended_at_ms
-                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback},{document},{started},{ended})
+                     project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,provider_branch,installation_id,status,adapter,fallback_file,document,build_started_at_ms,build_ended_at_ms,runtime_metadata
+                 ) VALUES ({project},{build_id},'{kind}',{resource_id},{resource_sequence},{build_sequence},{created_at},{branch},{installation},{status},{adapter},{fallback},{document},{started},{ended},{runtime_metadata})
                  ON CONFLICT(project_id,id) DO UPDATE SET
                      resource_id=CASE WHEN resource_id=excluded.resource_id AND resource_kind=excluded.resource_kind
                          AND resource_sequence=excluded.resource_sequence AND source_sequence=excluded.source_sequence
@@ -198,7 +203,8 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                      created_at_ms=excluded.created_at_ms,provider_branch=excluded.provider_branch,
                      installation_id=excluded.installation_id,status=excluded.status,adapter=excluded.adapter,
                      fallback_file=excluded.fallback_file,document=excluded.document,
-                     build_started_at_ms=excluded.build_started_at_ms,build_ended_at_ms=excluded.build_ended_at_ms;"
+                     build_started_at_ms=excluded.build_started_at_ms,build_ended_at_ms=excluded.build_ended_at_ms,
+                     runtime_metadata=excluded.runtime_metadata;"
             ));
         }
     }

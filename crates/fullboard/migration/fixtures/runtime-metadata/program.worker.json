@@ -1,0 +1,8 @@
+{
+  "mainModule": "server.js",
+  "modules": {
+    "server.js": {
+      "js": "function report(env) {\n  const kind = env.APPWRITE_SITE_ID ? 'SITE' : 'FUNCTION';\n  const fields = {};\n  for (const suffix of ['ID', 'NAME', 'PROJECT_ID', 'DEPLOYMENT', 'RUNTIME_NAME', 'RUNTIME_VERSION', 'CPUS', 'MEMORY', 'API_ENDPOINT']) {\n    fields[suffix] = env['APPWRITE_' + kind + '_' + suffix] ?? null;\n  }\n  return {\n    kind,\n    fields,\n    region: env.APPWRITE_REGION ?? null,\n    version: env.APPWRITE_VERSION ?? null,\n    deploymentType: env.APPWRITE_DEPLOYMENT_TYPE ?? null,\n    repository: env.APPWRITE_VCS_REPOSITORY_ID ?? null,\n    branch: env.APPWRITE_VCS_REPOSITORY_BRANCH ?? null,\n    commit: env.APPWRITE_VCS_COMMIT_HASH ?? null,\n    rootDirectory: env.APPWRITE_VCS_ROOT_DIRECTORY ?? null\n  };\n}\n\nexport default { fetch(_request, env) { return Response.json(report(env)); } };\n"
+    }
+  }
+}

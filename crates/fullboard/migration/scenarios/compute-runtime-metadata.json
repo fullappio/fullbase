@@ -1,0 +1,95 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_runtime_metadata_function_overrides_project_variable",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/metadata",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-a.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/kind": "FUNCTION",
+        "/fields/ID": "worker-function",
+        "/fields/NAME": "Function A",
+        "/fields/PROJECT_ID": "parity-proxy-a",
+        "/fields/DEPLOYMENT": "worker-active",
+        "/fields/RUNTIME_NAME": "Node.js",
+        "/fields/RUNTIME_VERSION": "22",
+        "/fields/CPUS": "2",
+        "/fields/MEMORY": "2048",
+        "/fields/API_ENDPOINT": "http://localhost/v1",
+        "/region": "migration-a",
+        "/version": "2.7.2",
+        "/deploymentType": "vcs",
+        "/repository": "synthetic-a",
+        "/branch": "fixture-a",
+        "/commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "/rootDirectory": "packages/a"
+      }
+    },
+    {
+      "id": "compute_runtime_metadata_function_context_isolated_by_project",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-function-worker",
+      "method": "GET",
+      "path": "/metadata",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-b.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/kind": "FUNCTION",
+        "/fields/ID": "worker-function",
+        "/fields/NAME": "Function B",
+        "/fields/PROJECT_ID": "parity-proxy-b",
+        "/fields/DEPLOYMENT": "worker-active",
+        "/fields/RUNTIME_NAME": "Node.js",
+        "/fields/RUNTIME_VERSION": "22",
+        "/fields/CPUS": "2",
+        "/fields/MEMORY": "2048",
+        "/fields/API_ENDPOINT": "http://localhost/v1",
+        "/region": "migration-b",
+        "/version": "2.7.2",
+        "/deploymentType": "vcs",
+        "/repository": "synthetic-b",
+        "/branch": "fixture-b",
+        "/commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "/rootDirectory": "packages/b"
+      }
+    },
+    {
+      "id": "compute_runtime_metadata_site_uses_its_runtime_and_deployment",
+      "contract_id": "http_transport:app/controllers/general.php:proxy-site-ssr-worker",
+      "method": "GET",
+      "path": "/metadata",
+      "expected_status": 200,
+      "headers": {
+        "host": "worker-ssr.proxy-sites.example.com",
+        "accept": "application/json"
+      },
+      "expect_json": {
+        "/kind": "SITE",
+        "/fields/ID": "worker-ssr",
+        "/fields/NAME": "SSR Fixture",
+        "/fields/PROJECT_ID": "parity-proxy-a",
+        "/fields/DEPLOYMENT": "worker-site",
+        "/fields/RUNTIME_NAME": "Node.js",
+        "/fields/RUNTIME_VERSION": "22",
+        "/fields/CPUS": "1",
+        "/fields/MEMORY": "1024",
+        "/fields/API_ENDPOINT": "http://localhost/v1",
+        "/region": "migration-a",
+        "/version": "2.7.2",
+        "/deploymentType": "manual",
+        "/repository": "",
+        "/branch": "",
+        "/commit": "",
+        "/rootDirectory": ""
+      }
+    }
+  ]
+}

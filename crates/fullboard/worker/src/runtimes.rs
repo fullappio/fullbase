@@ -25,7 +25,11 @@ static CATALOG: LazyLock<Vec<Runtime>> = LazyLock::new(|| {
 });
 
 pub(crate) fn contains(id: &str) -> bool {
-    CATALOG.iter().any(|runtime| runtime.id == id)
+    describe(id).is_some()
+}
+
+pub(crate) fn describe(id: &str) -> Option<(&'static str, &'static str)> {
+    CATALOG.iter().find(|runtime| runtime.id == id).map(|runtime| (runtime.name.as_str(), runtime.version.as_str()))
 }
 
 pub(crate) fn include_total(request: &Request) -> Result<Option<bool>> {

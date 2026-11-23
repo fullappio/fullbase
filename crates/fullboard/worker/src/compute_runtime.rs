@@ -16,6 +16,8 @@ use crate::{
     worker_bundle::{self, Bundle, Module},
 };
 
+mod metadata;
+
 pub(crate) struct Deployment<'a> {
     pub project: &'a str,
     pub kind: &'a str,
@@ -230,7 +232,8 @@ pub(crate) async fn run(
     bundle: Bundle,
     request: &Request,
 ) -> Result<Response> {
-    let variables = compute_variables(env, db, deployment).await?;
+    let mut variables = compute_variables(env, db, deployment).await?;
+    metadata::extend_environment(env, db, deployment, &mut variables).await?;
     match invoke(env, variables, bundle, request).await {
         Ok(response) => Ok(response),
         Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
