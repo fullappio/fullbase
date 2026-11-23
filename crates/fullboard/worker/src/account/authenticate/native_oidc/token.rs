@@ -25,7 +25,7 @@ static PROFILES: LazyLock<BTreeMap<String, Profile>> = LazyLock::new(|| {
         .expect("invalid native OIDC profile catalogue")
 });
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub(super) struct Profile {
     issuers: Vec<String>,
     jwks_url: String,
@@ -87,6 +87,19 @@ pub(super) fn provider_choices(request: &Request, env: &Env) -> Result<String> {
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>()
         .join(", "))
+}
+
+pub(super) async fn verify_apple_code(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    encoded: &str,
+    client_id: &str,
+) -> Result<Option<Verified>> {
+    // The nonce for this grant was checked on the browser flow before the code exchange.
+    let mut profile = PROFILES.get("apple").expect("Apple OIDC profile").clone();
+    profile.nonce_required = false;
+    Ok(verify(request, env, db, &profile, encoded, &[client_id], "").await?.ok())
 }
 
 pub(super) async fn verify(

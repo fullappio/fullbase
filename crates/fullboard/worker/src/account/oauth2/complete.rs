@@ -1,11 +1,17 @@
+mod provider;
+
 use serde::Deserialize;
-use serde_json::json;
-use worker::{Date, Env, Method, Request, Response, Result, Url, d1::D1Type};
+use serde_json::{Value, json};
+use worker::{
+    Date, Env, Method, Request, Response, Result, Url,
+    d1::{D1Database, D1Type},
+};
 
 use crate::{
     access::{self, Access, Denial, Scope},
     account::{
         abuse::{Kind, Reservation},
+        authenticate::native_oidc::BrowserLogin,
         invalid_parameter, policy,
     },
     http,
@@ -14,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    SESSION, oauth_provider_ids, query_params, redirect,
+    CALLBACK, SESSION, oauth_provider_ids, query_params, redirect, request_origin,
     start::{State, Targets, nonces},
     validate_fields,
 };
@@ -30,6 +36,9 @@ pub(in crate::account) struct Return<'a>(&'a str);
 struct Flow {
     user_id: Option<String>,
     provider_revision: String,
+    callback_uri: String,
+    scopes: String,
+    expires_at_ms: f64,
 }
 
 impl<'a> Return<'a> {
@@ -89,7 +98,10 @@ impl<'a> Return<'a> {
         let digest = session::digest(wire);
         let values = [&project, provider.as_ref(), &state.nonce, &digest].map(D1Type::Text);
         let Some(flow) = db
-            .prepare(format!("SELECT user_id,provider_revision FROM platform_oauth2_flows WHERE {condition}"))
+            .prepare(format!(
+                "SELECT user_id,provider_revision,callback_uri,scopes,expires_at_ms
+                FROM platform_oauth2_flows WHERE {condition}"
+            ))
             .bind_refs(values.iter())?
             .first::<Flow>(None)
             .await?
@@ -120,20 +132,99 @@ impl<'a> Return<'a> {
         }
         let provider_error = text(&params, "error");
         let provider_code = text(&params, "code");
-        if provider_error.is_empty() && !provider_code.is_empty() {
-            return http::error(
-                501,
-                "general_not_implemented",
-                "OAuth2 authorization code exchange is not implemented.",
-            );
+        let has_code = provider_error.is_empty() && !provider_code.is_empty();
+        if has_code && state.token {
+            return http::error(501, "general_not_implemented", "OAuth2 login token issuance is not implemented.");
+        }
+        if has_code {
+            let mut callback = request_origin(request, env)?;
+            callback.set_path(&format!("{CALLBACK}{provider}/{project}"));
+            if callback.as_str() != flow.callback_uri {
+                return failure(&targets, &project, &state, 401, "user_oauth2_state_invalid", INVALID_STATE);
+            }
         }
         let removed = db
-            .prepare(format!("DELETE FROM platform_oauth2_flows WHERE {condition} RETURNING nonce"))
-            .bind_refs(values.iter())?
+            .prepare(format!(
+                "DELETE FROM platform_oauth2_flows WHERE {condition}
+               AND provider_revision=?5 AND EXISTS (SELECT 1 FROM platform_projects p
+                  WHERE p.id=?1 AND coalesce(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS TEXT),'')=?6
+                    AND (SELECT sealed_settings FROM platform_project_oauth2 o
+                         WHERE o.project_id=p.id AND o.project_sequence=?6) IS ?7)
+               RETURNING nonce"
+            ))
+            .bind_refs(values.iter().chain([
+                &D1Type::Text(&flow.provider_revision),
+                &D1Type::Text(&snapshot.sequence),
+                &snapshot.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text),
+            ]))?
             .first::<String>(Some("nonce"))
             .await?;
         if removed.is_none() {
             return http::error(401, "user_oauth2_state_invalid", INVALID_STATE);
+        }
+        if has_code {
+            let scopes = serde_json::from_str::<Vec<String>>(&flow.scopes)?.join(" ");
+            let code = provider::Code {
+                provider: &provider,
+                code: provider_code,
+                app_id: settings.get(&format!("{provider}Appid")).and_then(Value::as_str).unwrap_or_default(),
+                secret: settings.get(&format!("{provider}Secret")).and_then(Value::as_str).unwrap_or("{}"),
+                callback: &flow.callback_uri,
+                scopes: &scopes,
+                user: text(&params, "user"),
+            };
+            let issued = match code.exchange(request, env, &db).await? {
+                Ok(identity) => identity,
+                Err(provider::Failure::MissingSubject) => {
+                    return failure(
+                        &targets,
+                        &project,
+                        &state,
+                        400,
+                        "user_missing_id",
+                        "Missing ID from OAuth2 provider.",
+                    );
+                }
+                Err(provider::Failure::Unsupported) => {
+                    return failure(
+                        &targets,
+                        &project,
+                        &state,
+                        400,
+                        "project_provider_unsupported",
+                        "The chosen OAuth provider is unsupported.",
+                    );
+                }
+                Err(provider::Failure::Rejected(reason)) => {
+                    let message =
+                        format!("{} couldn't complete sign-in ({reason}). Please try again.", name(&provider));
+                    return failure(&targets, &project, &state, 424, "user_oauth2_provider_failure", &message);
+                }
+            };
+            if provider == "mock-link-only" && caller.is_none() {
+                return failure(
+                    &targets,
+                    &project,
+                    &state,
+                    401,
+                    "user_unauthorized",
+                    "The current user is not authorized to perform the requested action.",
+                );
+            }
+            let login = BrowserLogin {
+                project: project.clone(),
+                snapshot,
+                provider: provider.into_owned(),
+                active: caller,
+                claims: issued.claims,
+                valid_until_ms: flow.expires_at_ms,
+                access_token: issued.access,
+                refresh_token: &issued.refresh,
+                expires_in: issued.expires_in,
+            };
+            let mut response = finish_session(request, env, &db, &limiter, &targets, &state, login).await?;
+            limiter.headers(&mut response)?;
+            return Ok(response);
         }
         let message = if provider_error.is_empty() {
             "Missing OAuth2 code. Please contact the Appwrite team for additional support.".to_owned()
@@ -150,6 +241,61 @@ impl<'a> Return<'a> {
         limiter.headers(&mut response)?;
         Ok(response)
     }
+}
+
+async fn finish_session(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    limiter: &Reservation,
+    targets: &Targets<'_>,
+    state: &State,
+    login: BrowserLogin<'_>,
+) -> Result<Response> {
+    let project = login.project.clone();
+    let mut issued = login.issue(request, env, db, limiter).await?;
+    let status = issued.status_code();
+    if status != 201 {
+        let body: Value = issued.json().await?;
+        return failure(
+            targets,
+            &project,
+            state,
+            status,
+            body["type"].as_str().unwrap_or("general_server_error"),
+            body["message"].as_str().unwrap_or("An internal server error occurred."),
+        );
+    }
+    const SUCCESS: &str = "/auth/oauth2/success";
+    let mut url = Url::parse(&state.success)?;
+    let console = Url::parse(&targets.console(SUCCESS)?)?;
+    let mut params: std::collections::BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+    if url.host_str() == console.host_str() && url.path() == SUCCESS {
+        let key = session::cookie_name(&project);
+        let fallback: Value = serde_json::from_str(&issued.headers().get("X-Fallback-Cookies")?.unwrap_or_default())?;
+        let credential = fallback[&key].as_str().ok_or_else(|| {
+            worker::Error::RustError("OAuth2 session did not provide a browser credential".to_owned())
+        })?;
+        params.insert("project".to_owned(), project.clone());
+        params.insert("key".to_owned(), key);
+        params.insert("secret".to_owned(), credential.to_owned());
+        url = Url::parse(&format!("appwrite-callback-{project}://"))?;
+    }
+    if !state.state.is_empty() {
+        params.insert("state".to_owned(), state.state.clone());
+    }
+    url.set_query(None);
+    if !params.is_empty() {
+        url.query_pairs_mut().extend_pairs(params);
+    }
+    let mut response = redirect(url.as_str())?;
+    for cookie in issued.headers().get_all("Set-Cookie")? {
+        response.headers_mut().append("Set-Cookie", &cookie)?;
+    }
+    if let Some(fallback) = issued.headers().get("X-Fallback-Cookies")? {
+        response.headers_mut().set("X-Fallback-Cookies", &fallback)?;
+    }
+    Ok(response)
 }
 
 fn text<'a>(params: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> &'a str {

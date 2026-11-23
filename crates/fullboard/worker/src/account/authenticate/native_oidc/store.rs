@@ -71,12 +71,13 @@ const EMAIL_FREE: &str = r#"(json_extract(?5,'$.rawEmail') IS NULL OR NOT EXISTS
          AND a.email=json_extract(?5,'$.rawEmail')
     ))"#;
 
-pub(super) struct SignIn {
+pub(super) struct SignIn<'a> {
     pub snapshot: OAuthSnapshot,
     pub input: Input,
     pub verified: Verified,
     pub active: Option<SessionUser>,
     pub grant: Grant,
+    pub browser_refresh: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +139,7 @@ impl EmailProof {
     }
 }
 
-impl SignIn {
+impl SignIn<'_> {
     pub(super) async fn issue(
         mut self,
         request: &Request,
@@ -280,7 +281,9 @@ impl SignIn {
             session.model["factors"] = json!(["email", "oauth2"]);
             let name = profile["name"].as_str().unwrap_or_default();
             session.model["userName"] = json!(name);
-            let access_expiry = if !self.input.access_token.is_empty() && self.input.access_token_expiry > 0 {
+            let access_expiry = if self.browser_refresh.is_some()
+                || (!self.input.access_token.is_empty() && self.input.access_token_expiry > 0)
+            {
                 iso(self.grant.now + i64::from(self.input.access_token_expiry) * 1000)?
             } else {
                 String::new()
@@ -316,6 +319,7 @@ impl SignIn {
                 claim,
                 stamp: &stamp,
                 access_token: &self.input.access_token,
+                browser_refresh: self.browser_refresh,
             };
             if let Some(response) = write.persist(request, env, db, reservation).await? {
                 return Ok(response);
@@ -368,15 +372,19 @@ impl SignIn {
             }
             None => json!({}),
         };
-        if !photo.is_empty() {
+        if self.browser_refresh.is_some() || !photo.is_empty() {
             metadata["photo"] = json!(photo);
         }
         if !self.input.access_token.is_empty() {
             credentials["providerAccessToken"] = json!(self.input.access_token);
             response["providerAccessTokenExpiry"] = json!(access_expiry);
         }
+        if let Some(refresh) = self.browser_refresh {
+            credentials["providerRefreshToken"] = json!(refresh);
+        } else {
+            credentials["providerIdToken"] = json!(self.input.id_token);
+        }
         response["$updatedAt"] = json!(stamp);
-        credentials["providerIdToken"] = json!(self.input.id_token);
         let credentials =
             auth_secrets::seal(env, &self.grant.project, user, "identity", &id, &credentials.to_string())?;
         let email = response["providerEmail"].as_str().filter(|email| !email.is_empty()).map(str::to_owned);
@@ -427,6 +435,7 @@ struct Write<'a> {
     claim: bool,
     stamp: &'a str,
     access_token: &'a str,
+    browser_refresh: Option<&'a str>,
 }
 
 impl Write<'_> {
@@ -539,16 +548,20 @@ impl Write<'_> {
             &D1Type::Text(&identity.id),&D1Type::Text(self.subject),&identity.email.as_deref().map_or(D1Type::Null,D1Type::Text),
             &D1Type::Text(&identity.response),&D1Type::Text(&identity.metadata),&D1Type::Text(&identity.credentials),
         ]))?);
-        let session_secret = if self.access_token.is_empty() {
+        let session_secret = if self.access_token.is_empty() && self.browser_refresh.is_none() {
             None
         } else {
+            let mut credentials = json!({"providerAccessToken":self.access_token});
+            if let Some(refresh) = self.browser_refresh {
+                credentials["providerRefreshToken"] = json!(refresh);
+            }
             Some(auth_secrets::seal(
                 env,
                 &self.grant.project,
                 &self.session.user,
                 "session-provider",
                 &self.session.id,
-                &json!({"providerAccessToken":self.access_token}).to_string(),
+                &credentials.to_string(),
             )?)
         };
         statements.push(db.prepare(format!(
@@ -578,6 +591,9 @@ impl Write<'_> {
         if !self.access_token.is_empty() {
             // Restore the credential for the authorized caller once the redacted session and audit have committed.
             self.session.model["providerAccessToken"] = json!(self.access_token);
+        }
+        if let Some(refresh) = self.browser_refresh {
+            self.session.model["providerRefreshToken"] = json!(refresh);
         }
         Ok(Some(self.session.response(
             request,

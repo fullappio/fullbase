@@ -3,12 +3,13 @@ mod token;
 
 use serde::Deserialize;
 use serde_json::Value;
-use worker::{Date, Env, Method, Request, Response, Result};
+use worker::{Date, Env, Method, Request, Response, Result, d1::D1Database};
 
 use crate::{
     access::{self, Access, Denial, Scope},
     http,
     project::OAuthSnapshot,
+    session::SessionUser,
 };
 
 use super::{
@@ -21,6 +22,16 @@ use super::{
 
 pub(in crate::account) fn matches(method: &Method, path: &str) -> bool {
     *method == Method::Post && path == "/v1/account/sessions/id-token"
+}
+
+pub(in crate::account) async fn apple_code_claims(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    encoded: &str,
+    client_id: &str,
+) -> Result<Option<Value>> {
+    Ok(token::verify_apple_code(request, env, db, encoded, client_id).await?.map(|token| token.claims))
 }
 
 #[derive(Deserialize)]
@@ -127,8 +138,61 @@ pub(in crate::account) async fn respond(request: &mut Request, env: &Env) -> Res
         ip,
         device,
     };
-    let mut response =
-        store::SignIn { snapshot, input, verified, active, grant }.issue(request, env, &db, &reservation).await?;
+    let mut response = store::SignIn { snapshot, input, verified, active, grant, browser_refresh: None }
+        .issue(request, env, &db, &reservation)
+        .await?;
     reservation.headers(&mut response)?;
     Ok(response)
+}
+
+pub(in crate::account) struct BrowserLogin<'a> {
+    pub project: String,
+    pub snapshot: OAuthSnapshot,
+    pub provider: String,
+    pub active: Option<SessionUser>,
+    pub claims: Value,
+    pub valid_until_ms: f64,
+    pub access_token: String,
+    pub refresh_token: &'a str,
+    pub expires_in: u32,
+}
+
+impl BrowserLogin<'_> {
+    pub async fn issue(
+        self,
+        request: &Request,
+        env: &Env,
+        db: &D1Database,
+        reservation: &Reservation,
+    ) -> Result<Response> {
+        let policy: policy::Policy = serde_json::from_str(&self.snapshot.auth_policy)?;
+        let grant = Grant {
+            device: devices::resolve(request, db, &self.project).await?,
+            policy_document: self.snapshot.auth_policy.clone(),
+            project: self.project,
+            key: None,
+            limit: policy.limit.unwrap_or_default(),
+            policy,
+            now: Date::now().as_millis() as i64,
+            ip: policy::client_ip(request)?,
+        };
+        let input = Input {
+            provider: self.provider,
+            id_token: String::new(),
+            nonce: String::new(),
+            name: String::new(),
+            access_token: self.access_token,
+            access_token_expiry: self.expires_in,
+        };
+        store::SignIn {
+            snapshot: self.snapshot,
+            verified: token::Verified { claims: self.claims, valid_until_ms: self.valid_until_ms },
+            active: self.active,
+            input,
+            grant,
+            browser_refresh: Some(self.refresh_token),
+        }
+        .issue(request, env, db, reservation)
+        .await
+    }
 }

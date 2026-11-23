@@ -37,28 +37,24 @@ impl Profile {
         Some(Self { name, endpoint, scopes })
     }
 
-    pub(super) fn url(
-        &self,
-        app_id: &str,
-        secret: &str,
-        callback: &Url,
-        scopes: &[String],
-        state: &str,
-    ) -> Result<Url> {
+    pub(super) fn scopes<'a>(&self, scopes: &'a [String]) -> Vec<&'a str> {
         let mut scope = self.scopes.to_vec();
         for value in scopes {
             if !scope.contains(&value.as_str()) {
                 scope.push(value);
             }
         }
-        let scope = scope.join(" ");
+        scope
+    }
+
+    pub(super) fn url(&self, app_id: &str, secret: &str, callback: &Url, scope: &str, state: &str) -> Result<Url> {
         let mut url = Url::parse(self.endpoint)?;
         {
             let mut query = url.query_pairs_mut();
             query
                 .append_pair("client_id", app_id)
                 .append_pair("redirect_uri", callback.as_str())
-                .append_pair("scope", &scope)
+                .append_pair("scope", scope)
                 .append_pair("state", state);
             if matches!(self.name, "google" | "discord" | "apple") {
                 query.append_pair("response_type", "code");

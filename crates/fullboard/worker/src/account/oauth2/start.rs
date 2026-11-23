@@ -141,7 +141,8 @@ impl<'a> Start<'a> {
         if wire.chars().count() > 2560 {
             return invalid_parameter("state", "Login state params exceed 2560 chars");
         }
-        let location = profile.url(app_id, secret, &callback, &scopes, &wire)?;
+        let scopes = profile.scopes(&scopes);
+        let location = profile.url(app_id, secret, &callback, &scopes.join(" "), &wire)?;
         let mut response = redirect(location.as_str())?;
         write_nonce_cookie(&mut response, request, &project, &state.nonce, secure, now + TTL_MS)?;
         limiter.headers(&mut response)?;
