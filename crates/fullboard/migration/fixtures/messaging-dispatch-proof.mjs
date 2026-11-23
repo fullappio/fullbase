@@ -127,7 +127,7 @@ try {
   }
 
   const row = (project, id) => get(
-    "SELECT m.status,CAST(m.sequence AS TEXT) AS sequence,p.phase,p.revision,m.delivery_errors FROM platform_messaging_messages m LEFT JOIN platform_messaging_delivery_plans p ON (p.project_id,p.message_id,p.message_sequence)=(m.project_id,m.id,m.sequence) WHERE (m.project_id,m.id)=(?,?)",
+    "SELECT m.status,CAST(m.sequence AS TEXT) AS sequence,p.phase,p.revision,m.revision AS message_revision,m.delivery_errors FROM platform_messaging_messages m LEFT JOIN platform_messaging_delivery_plans p ON (p.project_id,p.message_id,p.message_sequence)=(m.project_id,m.id,m.sequence) WHERE (m.project_id,m.id)=(?,?)",
     project, id,
   );
   const wake = (project, id, sequence) => ({
@@ -159,6 +159,16 @@ try {
       await wait(100);
     } while (Date.now() < deadline);
     throw new Error("MQTT ledger was not settled for " + id);
+  }
+
+  async function delivery(id) {
+    const deadline = Date.now() + 30_000;
+    do {
+      const result = await api(tenant, "GET", "/" + id, undefined, 200);
+      if (["sent", "failed"].includes(result.status)) return result;
+      await wait(100);
+    } while (Date.now() < deadline);
+    throw new Error("Message did not reach a final delivery state for " + id);
   }
 
   const due = new Date(Date.now() + 8_000).toISOString();
@@ -222,6 +232,26 @@ try {
   assert.match(collision.mqtt_error, /collides with an existing topic$/);
   assert.equal((await topic(collisionId)).delivery_sequence, 0);
   assert.equal((await mqttPublications(tenant, "topic-collision")).results.length, 0);
+  const failed = await delivery("topic-collision");
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.deliveredTotal, 0);
+  assert.ok(Number.isFinite(Date.parse(failed.deliveredAt)));
+  assert.deepEqual(failed.deliveryErrors, [
+    "Failed sending to target users/collision with error: " + collision.mqtt_error,
+  ]);
+
+  await api(tenant, "POST", "/push", { messageId: "native-only", title: "MQTT", users: ["no-device"] }, 201);
+  const sent = await delivery("native-only");
+  assert.equal(sent.status, "sent");
+  assert.equal(sent.deliveredTotal, 1);
+  assert.ok(Number.isFinite(Date.parse(sent.deliveredAt)));
+  assert.deepEqual(sent.deliveryErrors, []);
+  const beforeRecovery = (await mqttPublications(tenant, "native-only")).results;
+  assert.equal(beforeRecovery.length, 1);
+  const nativeWake = wake(tenant, "native-only", (await row(tenant, "native-only")).sequence);
+  // Restore the state left by an interruption after publication, before the summary write.
+  await stmt("UPDATE platform_messaging_messages SET status='processing',delivered_at=NULL,delivered_total=0,delivery_errors=NULL WHERE (project_id,id)=(?,?)",
+    tenant, "native-only").run();
 
   await api(other, "POST", "/push", { messageId: "push-plan", title: "Other project", users: ["neighbor"] }, 201);
   const noProvider = await terminal(other, "push-plan");
@@ -259,9 +289,14 @@ try {
   const cron = await runtime.dispatchFetch("http://127.0.0.1/cdn-cgi/local/scheduled?format=json");
   assert.equal(cron.status, 200);
   assert.equal((await cron.json()).outcome, "ok");
+  assert.equal((await delivery("native-only")).deliveredTotal, 1);
+  const recoveredRevision = (await row(tenant, "native-only")).message_revision;
+  await queue.sendBatch([{ body: nativeWake }, { body: nativeWake }]);
   assert.equal((await terminal(tenant, "reused")).phase, "ready");
   assert.equal((await row(tenant, "reused")).sequence, replacement.sequence);
   await mqttSettled("reused");
+  assert.deepEqual((await mqttPublications(tenant, "native-only")).results, beforeRecovery);
+  assert.equal((await row(tenant, "native-only")).message_revision, recoveredRevision);
   assert.equal((await get(
     "SELECT count(*) AS total FROM platform_messaging_push_ledger WHERE (project_id,id)=(?,?)", tenant, "expired",
   )).total, 0);

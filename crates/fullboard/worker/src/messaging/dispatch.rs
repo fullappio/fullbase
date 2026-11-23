@@ -62,13 +62,21 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
         wakes.extend(pending.into_iter().map(|wake| (wake, 0)));
         let native = db
             .prepare(
-                "SELECT DISTINCT r.project_id,r.message_id,CAST(r.message_sequence AS TEXT) AS message_sequence
-                 FROM platform_messaging_delivery_recipients r
-                 JOIN platform_messaging_delivery_plans p USING(project_id,message_id,message_sequence)
+                "SELECT p.project_id,p.message_id,CAST(p.message_sequence AS TEXT) AS message_sequence
+                 FROM platform_messaging_delivery_plans p
                  JOIN platform_messaging_messages m
-                   ON (m.project_id,m.id,m.sequence)=(r.project_id,r.message_id,r.message_sequence) AND m.status='processing'
-                 WHERE r.mqtt_state='pending' AND r.kind IN ('mqtt-topic','mqtt-user') AND p.phase='ready'
-                 ORDER BY r.project_id,r.message_id LIMIT 32",
+                   ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
+                 WHERE p.phase='ready' AND m.status='processing' AND (
+                   EXISTS (
+                     SELECT 1 FROM platform_messaging_delivery_recipients r
+                     WHERE (r.project_id,r.message_id,r.message_sequence)=(p.project_id,p.message_id,p.message_sequence)
+                     AND r.mqtt_state='pending' AND r.kind IN ('mqtt-topic','mqtt-user')
+                   ) OR NOT EXISTS (
+                     SELECT 1 FROM platform_messaging_delivery_recipients r
+                     WHERE (r.project_id,r.message_id,r.message_sequence)=(p.project_id,p.message_id,p.message_sequence)
+                     AND r.kind NOT IN ('mqtt-topic','mqtt-user') AND r.mode<>'suppressed'
+                   )
+                 ) ORDER BY p.touched_at_ms,p.project_id,p.message_id LIMIT 32",
             )
             .all()
             .await?
@@ -85,7 +93,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &Wake) -> Result<(
             return if mqtt::record(db, wake).await? {
                 events::send_message_plans(env, vec![(wake.clone(), 0)]).await
             } else {
-                Ok(())
+                mqtt::finish_native(db, wake).await
             };
         }
     }

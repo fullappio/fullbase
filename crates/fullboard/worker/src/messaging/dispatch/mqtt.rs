@@ -11,6 +11,7 @@ use crate::{databases::valid_id, identifiers};
 use super::{NOW_MS, STAMP, Wake};
 
 const PER_WAKE: usize = 12;
+const DELIVERY_ERRORS_LIMIT: usize = 100;
 const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 const RECIPIENT: &str = "SELECT r.destination,r.kind,r.user_id,p.options FROM platform_messaging_delivery_recipients r
@@ -65,6 +66,48 @@ pub(super) async fn record(db: &D1Database, wake: &Wake) -> Result<bool> {
         append(db, wake, destination, &payload).await?;
     }
     Ok(rows.len() == PER_WAKE)
+}
+
+pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
+    // Finalize the current generation once every delivery belongs to the native adapter and has a result.
+    db.prepare(format!(
+        "WITH summary AS (
+            SELECT count(*) FILTER (WHERE mqtt_state='recorded') AS delivered,
+                   count(*) FILTER (WHERE mqtt_state='failed') AS failed
+            FROM platform_messaging_delivery_recipients
+            WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+              AND kind IN ('mqtt-topic','mqtt-user')
+         ), errors AS (
+            SELECT json_group_array(problem) AS messages FROM (
+                SELECT 'Failed sending to target ' || destination || ' with error: ' ||
+                       coalesce(mqtt_error,'Unknown error') AS problem
+                FROM platform_messaging_delivery_recipients
+                WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+                  AND kind IN ('mqtt-topic','mqtt-user') AND mqtt_state='failed'
+                ORDER BY delivery_key LIMIT {DELIVERY_ERRORS_LIMIT}
+            )
+         )
+         UPDATE platform_messaging_messages
+         SET status=CASE WHEN summary.failed=0 AND summary.delivered>0 THEN 'sent' ELSE 'failed' END,
+             delivered_total=summary.delivered,delivered_at={STAMP},updated_at={STAMP},revision=revision+1,
+             delivery_errors=CASE WHEN summary.delivered=0 AND summary.failed=0
+                 THEN json_array('Unknown error') ELSE errors.messages END
+         FROM summary CROSS JOIN errors
+         WHERE (project_id,id,sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND status='processing'
+           AND EXISTS (
+             SELECT 1 FROM platform_messaging_delivery_plans
+             WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND phase='ready'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM platform_messaging_delivery_recipients
+             WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+               AND CASE WHEN kind IN ('mqtt-topic','mqtt-user') THEN mqtt_state='pending' ELSE mode<>'suppressed' END
+           )"
+    ))
+    .bind_refs(wake.args().iter())?
+    .run()
+    .await?;
+    Ok(())
 }
 
 async fn append(db: &D1Database, wake: &Wake, destination: &Destination, payload: &str) -> Result<()> {
