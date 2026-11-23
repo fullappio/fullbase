@@ -1,0 +1,1246 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "messaging_provider_legacy_import",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers/legacy",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "expect_json": {
+        "/name": "Legacy A",
+        "/credentials": {
+          "bundleId": "com.example.primary",
+          "authKeyId": "KEY01",
+          "teamId": "TEAM01"
+        },
+        "/options/sandbox": false
+      }
+    },
+    {
+      "id": "messaging_provider_legacy_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers/legacy",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-b",
+        "x-appwrite-key": "standard_synthetic_parity-providers-b"
+      },
+      "expect_json": {
+        "/name": "Legacy B",
+        "/credentials": {
+          "bundleId": "com.example.tenantb",
+          "authKeyId": "KEY01",
+          "teamId": "TEAM01"
+        }
+      }
+    },
+    {
+      "id": "messaging_provider_legacy_rotate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Apns/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/apns/legacy",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "bundleId": "com.example.rotated",
+        "authKey": "synthetic-replacement",
+        "sandbox": true
+      },
+      "expect_json": {
+        "/credentials": {
+          "bundleId": "com.example.rotated",
+          "authKeyId": "KEY01",
+          "teamId": "TEAM01"
+        },
+        "/options/sandbox": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_apns",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Apns/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/apns",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "apns",
+        "name": "Provider apns",
+        "authKey": "synthetic-provider-field",
+        "authKeyId": "KEY02",
+        "teamId": "TEAM02",
+        "bundleId": "com.example.live",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "apns",
+        "/provider": "apns",
+        "/type": "push",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_apns",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Apns/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/apns/apns",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider apns",
+        "enabled": true,
+        "sandbox": false
+      },
+      "expect_json": {
+        "/$id": "apns",
+        "/type": "push",
+        "/enabled": true,
+        "/credentials": {
+          "authKeyId": "KEY02",
+          "teamId": "TEAM02",
+          "bundleId": "com.example.live"
+        },
+        "/name": "Updated Provider apns",
+        "/options/sandbox": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_appwrite",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Appwrite/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "appwrite",
+        "name": "Wren Appwrite",
+        "qos": 1,
+        "expiry": 3600
+      },
+      "expect_json": {
+        "/$id": "appwrite",
+        "/provider": "appwrite",
+        "/type": "push",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_appwrite",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Appwrite/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/appwrite/appwrite",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Wren Appwrite",
+        "enabled": true,
+        "qos": null
+      },
+      "expect_json": {
+        "/$id": "appwrite",
+        "/type": "push",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Wren Appwrite",
+        "/options/qos": null,
+        "/options/expiry": 3600
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_bird_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Bird/Email/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/bird-email",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "bird-email",
+        "name": "Provider bird-email",
+        "apiKey": "synthetic-provider-field",
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "bird-email",
+        "/provider": "bird",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_bird_email",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Bird/Email/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/bird-email/bird-email",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider bird-email",
+        "enabled": true,
+        "fromName": "Bird Sender"
+      },
+      "expect_json": {
+        "/$id": "bird-email",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider bird-email",
+        "/options/fromName": "Bird Sender"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_bird_sms",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Bird/Sms/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/bird-sms",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "bird-sms",
+        "name": "Provider bird-sms",
+        "apiKey": "synthetic-provider-field",
+        "from": "+16175551212",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "bird-sms",
+        "/provider": "bird",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_bird_sms",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Bird/Sms/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/bird-sms/bird-sms",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider bird-sms",
+        "enabled": true,
+        "from": "+16175551213"
+      },
+      "expect_json": {
+        "/$id": "bird-sms",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider bird-sms",
+        "/options/from": "+16175551213"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_fcm",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Fcm/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/fcm",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "fcm",
+        "name": "Provider fcm",
+        "serviceAccountJSON": {
+          "type": "service_account",
+          "project_id": "synthetic-project",
+          "client_email": "fixture@example.test",
+          "token_uri": "https://oauth2.example.test/token",
+          "private_key": "-----BEGIN PRIVATE KEY-----\nsynthetic-fixture\n-----END PRIVATE KEY-----\n",
+          "custom_nested": {}
+        },
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "fcm",
+        "/provider": "fcm",
+        "/type": "push",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_fcm",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Fcm/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/fcm/fcm",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider fcm",
+        "enabled": true,
+        "serviceAccountJSON": "{\"type\": \"service_account\", \"project_id\": \"synthetic-project\", \"client_email\": \"fixture@example.test\", \"token_uri\": \"https://oauth2.example.test/token\", \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nsynthetic-fixture\\n-----END PRIVATE KEY-----\\n\", \"custom_nested\": {}}"
+      },
+      "expect_json": {
+        "/$id": "fcm",
+        "/type": "push",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider fcm"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_mailgun",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Mailgun/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/mailgun",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "mailgun",
+        "name": "Provider mailgun",
+        "apiKey": "synthetic-provider-field",
+        "domain": "mail.example.test",
+        "isEuRegion": false,
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "mailgun",
+        "/provider": "mailgun",
+        "/type": "email",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_mailgun",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Mailgun/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/mailgun/mailgun",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider mailgun",
+        "enabled": true,
+        "isEuRegion": true
+      },
+      "expect_json": {
+        "/$id": "mailgun",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {
+          "domain": "mail.example.test",
+          "isEuRegion": true
+        },
+        "/name": "Updated Provider mailgun"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_msg91",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Msg91/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/msg91",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "msg91",
+        "name": "Provider msg91",
+        "templateId": "template-a",
+        "senderId": "sender-a",
+        "authKey": "synthetic-provider-field",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "msg91",
+        "/provider": "msg91",
+        "/type": "sms",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_msg91",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Msg91/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/msg91/msg91",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider msg91",
+        "enabled": true,
+        "templateId": "template-b"
+      },
+      "expect_json": {
+        "/$id": "msg91",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {
+          "templateId": "template-b",
+          "senderId": "sender-a"
+        },
+        "/name": "Updated Provider msg91"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_resend",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Resend/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/resend",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "resend",
+        "name": "Provider resend",
+        "apiKey": "synthetic-provider-field",
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "resend",
+        "/provider": "resend",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_resend",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Resend/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/resend/resend",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider resend",
+        "enabled": true,
+        "apiKey": "synthetic-replacement"
+      },
+      "expect_json": {
+        "/$id": "resend",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider resend"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_sendgrid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Sendgrid/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/sendgrid",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "sendgrid",
+        "name": "Provider sendgrid",
+        "apiKey": "synthetic-provider-field",
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "sendgrid",
+        "/provider": "sendgrid",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_sendgrid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Sendgrid/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/sendgrid/sendgrid",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider sendgrid",
+        "enabled": true,
+        "replyToName": "New reply"
+      },
+      "expect_json": {
+        "/$id": "sendgrid",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider sendgrid",
+        "/options/replyToName": "New reply"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_ses",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Ses/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/ses",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "ses",
+        "name": "Provider ses",
+        "accessKey": "KEY01",
+        "secretKey": "synthetic-provider-field",
+        "region": "eu-west-1",
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "ses",
+        "/provider": "ses",
+        "/type": "email",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_ses",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Ses/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/ses/ses",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider ses",
+        "enabled": true,
+        "region": "eu-west-2"
+      },
+      "expect_json": {
+        "/$id": "ses",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {
+          "accessKey": "KEY01",
+          "region": "eu-west-2"
+        },
+        "/name": "Updated Provider ses"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_smtp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Smtp/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/smtp",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "smtp",
+        "name": "Provider smtp",
+        "host": "tls://8.8.8.8:587;ssl://[2606:4700:4700::1111]:465",
+        "username": "synthetic-user",
+        "password": "synthetic-provider-field",
+        "fromEmail": "mail@example.test",
+        "fromName": "Sender",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "smtp",
+        "/provider": "smtp",
+        "/type": "email",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_smtp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Smtp/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/smtp/smtp",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider smtp",
+        "enabled": true,
+        "encryption": "none",
+        "autoTLS": false
+      },
+      "expect_json": {
+        "/$id": "smtp",
+        "/type": "email",
+        "/enabled": true,
+        "/credentials": {
+          "host": "tls://8.8.8.8:587;ssl://[2606:4700:4700::1111]:465",
+          "port": 587,
+          "username": "synthetic-user"
+        },
+        "/name": "Updated Provider smtp",
+        "/options/encryption": "",
+        "/options/autoTLS": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_telesign",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Telesign/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/telesign",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "telesign",
+        "name": "Provider telesign",
+        "customerId": "customer-a",
+        "apiKey": "synthetic-provider-field",
+        "from": "+16175551212",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "telesign",
+        "/provider": "telesign",
+        "/type": "sms",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_telesign",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Telesign/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/telesign/telesign",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider telesign",
+        "enabled": true,
+        "from": "+16175551213"
+      },
+      "expect_json": {
+        "/$id": "telesign",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {
+          "customerId": "customer-a"
+        },
+        "/name": "Updated Provider telesign",
+        "/options/from": "+16175551213"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_textmagic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Textmagic/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/textmagic",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "textmagic",
+        "name": "Provider textmagic",
+        "username": "synthetic-user",
+        "apiKey": "synthetic-provider-field",
+        "from": "+16175551212",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "textmagic",
+        "/provider": "textmagic",
+        "/type": "sms",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_textmagic",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Textmagic/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/textmagic/textmagic",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider textmagic",
+        "enabled": true,
+        "from": "+16175551213"
+      },
+      "expect_json": {
+        "/$id": "textmagic",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {
+          "username": "synthetic-user"
+        },
+        "/name": "Updated Provider textmagic",
+        "/options/from": "+16175551213"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_twilio",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Twilio/Create.php:35:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/twilio",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "twilio",
+        "name": "Provider twilio",
+        "accountSid": "account-a",
+        "authToken": "synthetic-provider-field",
+        "from": "+16175551212",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "twilio",
+        "/provider": "twilio",
+        "/type": "sms",
+        "/enabled": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_twilio",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Twilio/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/twilio/twilio",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider twilio",
+        "enabled": true,
+        "accountSid": "account-b"
+      },
+      "expect_json": {
+        "/$id": "twilio",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {
+          "accountSid": "account-b"
+        },
+        "/name": "Updated Provider twilio"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_create_vonage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Vonage/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/vonage",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "vonage",
+        "name": "Provider vonage",
+        "apiKey": "synthetic-provider-field",
+        "apiSecret": "synthetic-secondary",
+        "from": "+16175551212",
+        "enabled": true
+      },
+      "expect_json": {
+        "/$id": "vonage",
+        "/provider": "vonage",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_update_vonage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Vonage/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/vonage/vonage",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "name": "Updated Provider vonage",
+        "enabled": true,
+        "from": "+16175551213"
+      },
+      "expect_json": {
+        "/$id": "vonage",
+        "/type": "sms",
+        "/enabled": true,
+        "/credentials": {},
+        "/name": "Updated Provider vonage",
+        "/options/from": "+16175551213"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_bird_channel_mismatch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Bird/Email/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/bird-email/bird-sms",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/type": "provider_incorrect_type"
+      }
+    },
+    {
+      "id": "messaging_provider_create_incomplete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Apns/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/apns",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "incomplete",
+        "name": "Inactive",
+        "enabled": true
+      },
+      "expect_json": {
+        "/enabled": false,
+        "/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_activate_incomplete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Apns/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/apns/incomplete",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "enabled": true
+      },
+      "expect_json": {
+        "/type": "provider_missing_credentials"
+      }
+    },
+    {
+      "id": "messaging_provider_invalid_fcm",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Fcm/Create.php:37:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/fcm",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "invalid-fcm",
+        "name": "Invalid FCM",
+        "serviceAccountJSON": {}
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "messaging_provider_smtp_private_literal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Smtp/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/smtp/smtp",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "host": "tls://127.0.0.1:587"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "messaging_provider_smtp_mapped_private_literal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Smtp/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/smtp/smtp",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "host": "[::ffff:127.0.0.1]:587"
+      },
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "messaging_provider_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Appwrite/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 409,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "appwrite",
+        "name": "Duplicate"
+      },
+      "expect_json": {
+        "/type": "provider_already_exists"
+      }
+    },
+    {
+      "id": "messaging_provider_write_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Appwrite/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/messaging/providers/appwrite/appwrite",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-readonly"
+      },
+      "json_body": {
+        "enabled": false
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "messaging_provider_read_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-writeonly"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "messaging_provider_tenant_isolation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-providers-b",
+        "x-appwrite-key": "standard_synthetic_parity-providers-b"
+      },
+      "expect_json": {
+        "/type": "provider_not_found"
+      }
+    },
+    {
+      "id": "messaging_provider_list_search",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers?search=Wren&total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-readonly"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/providers/0/$id": "appwrite",
+        "/providers/0/credentials": {}
+      },
+      "normalize_json_pointers": [
+        "/providers/0/$createdAt",
+        "/providers/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_list_filter",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22provider%22%2C%22values%22%3A%5B%22bird%22%5D%7D",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "expect_json": {
+        "/total": 2,
+        "/providers/0/$id": "bird-email",
+        "/providers/0/type": "email",
+        "/providers/1/$id": "bird-sms",
+        "/providers/1/type": "sms"
+      },
+      "normalize_json_pointers": [
+        "/providers/0/$createdAt",
+        "/providers/0/$updatedAt",
+        "/providers/1/$createdAt",
+        "/providers/1/$updatedAt"
+      ]
+    },
+    {
+      "id": "messaging_provider_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 204,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      }
+    },
+    {
+      "id": "messaging_provider_deleted_is_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Get.php:28:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "expect_json": {
+        "/type": "provider_not_found"
+      }
+    },
+    {
+      "id": "messaging_provider_deleted_cursor",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/messaging/providers?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22values%22%3A%5B%22appwrite%22%5D%7D",
+      "expected_status": 404,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "expect_json": {
+        "/type": "general_cursor_not_found"
+      }
+    },
+    {
+      "id": "messaging_provider_recreate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Messaging/Http/Providers/Appwrite/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/messaging/providers/appwrite",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "parity-providers-a",
+        "x-appwrite-key": "standard_synthetic_parity-providers-a"
+      },
+      "json_body": {
+        "providerId": "appwrite",
+        "name": "New Appwrite",
+        "enabled": false
+      },
+      "expect_json": {
+        "/$id": "appwrite",
+        "/enabled": false,
+        "/options": {
+          "qos": null,
+          "expiry": null
+        }
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    }
+  ]
+}

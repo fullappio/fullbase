@@ -264,16 +264,36 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Utopia/Response/Model/Target.php" => {
             return Some("crates/fullboard/worker/migrations/0067_messaging_target_sessions.sql");
         }
+        "src/Appwrite/Utopia/Response/Model/Provider.php" => {
+            return Some("crates/fullboard/worker/src/messaging/providers.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
-        "src/Appwrite/Utopia/Database/Validator/Queries/Topics.php" => {
+        "src/Appwrite/Utopia/Database/Validator/Queries/Topics.php"
+        | "src/Appwrite/Utopia/Database/Validator/Queries/Providers.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         "src/Appwrite/Utopia/Database/Validator/Queries/Subscribers.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
         _ => (),
+    }
+    if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Providers/") {
+        return match action.rsplit_once('/') {
+            None if matches!(action, "Get.php" | "XList.php" | "Delete.php") => {
+                Some("crates/fullboard/worker/src/messaging/providers.rs")
+            }
+            Some(("Smtp", "Create.php" | "Update.php")) => {
+                Some("crates/fullboard/worker/src/messaging/providers/smtp.rs")
+            }
+            Some((
+                "Apns" | "Appwrite" | "Bird/Email" | "Bird/Sms" | "Fcm" | "Mailgun" | "Msg91" | "Resend" | "Sendgrid"
+                | "Ses" | "Telesign" | "Textmagic" | "Twilio" | "Vonage",
+                "Create.php" | "Update.php",
+            )) => Some("crates/fullboard/worker/src/messaging/providers/settings.rs"),
+            _ => None,
+        };
     }
     if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Users/Http/Users/Targets/") {
         return match action {
