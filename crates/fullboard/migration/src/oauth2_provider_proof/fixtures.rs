@@ -13,11 +13,13 @@ use crate::Result;
 use super::{CODE, PREFIX, PROJECT, SECRET, VK_DEVICE, parse_params};
 
 mod pkce;
+mod special;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wire {
     Form,
     Basic,
+    Bearer,
     QueryPost,
     QueryGet,
     Public,
@@ -64,6 +66,16 @@ pub(super) const CASES: &[Case] = &[
     Case { name: "webflow", token: "/api.webflow.com/oauth/access_token", wire: Wire::Form, pkce: false },
     Case { name: "yahoo", token: "/api.login.yahoo.com/oauth2/get_token", wire: Wire::Basic, pkce: false },
     Case { name: "yandex", token: "/oauth.yandex.com/token", wire: Wire::Basic, pkce: false },
+    Case { name: "instagram", token: "/api.instagram.com/oauth/access_token", wire: Wire::Form, pkce: false },
+    Case { name: "kakao", token: "/kauth.kakao.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "paypal", token: "/api.paypal.com/v1/oauth2/token", wire: Wire::Basic, pkce: false },
+    Case { name: "paypalSandbox", token: "/api.sandbox.paypal.com/v1/oauth2/token", wire: Wire::Basic, pkce: false },
+    Case { name: "salesforce", token: "/login.salesforce.com/services/oauth2/token", wire: Wire::Basic, pkce: false },
+    Case { name: "stripe", token: "/connect.stripe.com/oauth/token", wire: Wire::Bearer, pkce: false },
+    Case { name: "tiktok", token: "/open.tiktokapis.com/v2/oauth/token/", wire: Wire::Form, pkce: false },
+    Case { name: "workos", token: "/api.workos.com/user_management/authenticate", wire: Wire::Form, pkce: false },
+    Case { name: "yammer", token: "/www.yammer.com/oauth2/access_token", wire: Wire::Form, pkce: false },
+    Case { name: "zoho", token: "/accounts.zoho.com/oauth/v2/token", wire: Wire::Form, pkce: false },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -159,7 +171,7 @@ impl Step {
 
 impl Case {
     pub(super) fn renews(&self) -> bool {
-        matches!(self.name, "bitly" | "line" | "podio" | "reddit" | "spotify")
+        matches!(self.name, "bitly" | "instagram" | "line" | "podio" | "reddit" | "spotify" | "workos" | "zoho")
     }
 
     fn client(&self) -> String {
@@ -168,6 +180,9 @@ impl Case {
     pub(super) fn subject(&self) -> String {
         match self.name {
             "etsy" => "42".into(),
+            "instagram" => "774".into(),
+            "kakao" => "775".into(),
+            "stripe" => "acct_Synthetic".into(),
             "strava" => "774".into(),
             "wordpress" => "775".into(),
             _ => format!("subject-{}", self.name),
@@ -184,13 +199,17 @@ impl Case {
         }
     }
     pub(super) fn refresh(&self) -> String {
-        if self.name == "vk" { format!("{VK_DEVICE}:refresh-vk") } else { format!("refresh-{}", self.name) }
+        match self.name {
+            "instagram" => self.access(),
+            "vk" => format!("{VK_DEVICE}:refresh-vk"),
+            _ => format!("refresh-{}", self.name),
+        }
     }
     pub(super) fn display_name(&self) -> String {
         if self.name == "resend" { String::new() } else { format!("Fixture {}", self.name) }
     }
     pub(super) fn email(&self) -> String {
-        if matches!(self.name, "reddit" | "resend" | "roblox" | "strava") {
+        if matches!(self.name, "instagram" | "reddit" | "resend" | "roblox" | "strava" | "tiktok") {
             String::new()
         } else {
             format!("{}@oauth-wire.example.test", self.name)
@@ -208,13 +227,19 @@ impl Case {
                 | "dailymotion"
                 | "dropbox"
                 | "huggingface"
+                | "kakao"
                 | "patreon"
+                | "paypal"
+                | "paypalSandbox"
                 | "podio"
                 | "railway"
+                | "salesforce"
                 | "vercel"
                 | "wordpress"
+                | "workos"
                 | "x"
                 | "yahoo"
+                | "zoho"
                 | "zoom"
         )
     }
@@ -223,22 +248,36 @@ impl Case {
         let client = self.client();
         let callback = format!("{base}{PREFIX}/callback/{}/{PROJECT}", self.name);
         let mut params: BTreeMap<String, String> = BTreeMap::from([("code".into(), CODE.into())]);
-        if !matches!(self.name, "bitbucket" | "naver" | "roblox" | "strava" | "yandex") {
+        if !matches!(
+            self.name,
+            "bitbucket"
+                | "naver"
+                | "paypal"
+                | "paypalSandbox"
+                | "roblox"
+                | "strava"
+                | "stripe"
+                | "workos"
+                | "yammer"
+                | "yandex"
+        ) {
             params.insert("redirect_uri".into(), callback);
         }
         if self.wire != Wire::QueryGet && self.name != "bitly" {
             params.insert("grant_type".into(), "authorization_code".into());
         }
-        if self.wire != Wire::Basic || matches!(self.name, "huggingface" | "x") {
-            params.insert("client_id".into(), client.clone());
+        if !matches!(self.wire, Wire::Basic | Wire::Bearer) || matches!(self.name, "huggingface" | "x") {
+            let key = if self.name == "tiktok" { "client_key" } else { "client_id" };
+            params.insert(key.into(), client.clone());
         }
-        if !matches!(self.wire, Wire::Basic | Wire::Public) {
+        if !matches!(self.wire, Wire::Basic | Wire::Bearer | Wire::Public) {
             params.insert("client_secret".into(), SECRET.into());
         }
         let scope = match self.name {
             "appwrite" => Some("openid profile email"),
             "dailymotion" => Some("userinfo email"),
             "disqus" => Some("read email"),
+            "zoho" => Some("email profile"),
             _ => None,
         };
         if let Some(scope) = scope {
@@ -261,13 +300,24 @@ impl Case {
         let mut step = Step::new(
             if self.wire == Wire::QueryGet { "GET" } else { "POST" },
             self.token,
-            if self.name == "slack" { json!({"ok":true,"authed_user":token}) } else { token },
+            if self.name == "slack" {
+                json!({"ok":true,"authed_user":token})
+            } else {
+                special::token_response(self, token)
+            },
         );
         step.challenge = challenge;
         step.form_response = matches!(self.name, "bitly" | "cloudflare" | "huggingface");
-        if self.wire == Wire::Basic {
-            let value = STANDARD.encode(format!("{client}:{SECRET}"));
-            step.headers.push(("authorization", format!("Basic {value}")));
+        match self.wire {
+            Wire::Basic => {
+                let value = STANDARD.encode(format!("{client}:{SECRET}"));
+                step.headers.push(("authorization", format!("Basic {value}")));
+            }
+            Wire::Bearer => step.headers.push(("authorization", format!("Bearer {SECRET}"))),
+            _ => (),
+        }
+        if self.name == "tiktok" {
+            step.headers.push(("cache-control", "no-cache".into()));
         }
         let agent = format!("web:{client}:1.0 (by Appwrite)");
         if self.name == "reddit" {
@@ -276,10 +326,10 @@ impl Case {
         if matches!(self.wire, Wire::QueryGet | Wire::QueryPost) {
             step.query = params;
         } else {
-            let media = if self.name == "amazon" {
-                "application/x-www-form-urlencoded;charset=UTF-8"
-            } else {
-                "application/x-www-form-urlencoded"
+            let media = match self.name {
+                "amazon" => "application/x-www-form-urlencoded;charset=UTF-8",
+                "kakao" => "application/x-www-form-urlencoded;charset=utf-8",
+                _ => "application/x-www-form-urlencoded",
             };
             step.headers.push(("content-type", media.into()));
             step.form = params;
@@ -486,7 +536,10 @@ impl Case {
                 user.query.extend([("format".into(),"json".into()), ("oauth_token".into(), access)]);
                 steps.push(user);
             }
-            _ => steps.extend(pkce::profiles(self, &client, &access, &id, &name, &email)),
+            _ => steps.extend(
+                special::profile_steps(self, &access)
+                    .unwrap_or_else(|| pkce::profiles(self, &client, &access, &id, &name, &email)),
+            ),
         }
         if self.renews() {
             steps.extend(self.renewal_steps());
@@ -506,6 +559,9 @@ impl Case {
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        if matches!(self.name, "instagram" | "workos" | "zoho") {
+            return special::renewal_steps(self, exchange);
+        }
         if matches!(self.name, "bitly" | "podio") {
             exchange.form.extend([("client_id".into(), client), ("client_secret".into(), SECRET.into())]);
             if self.name == "bitly" {

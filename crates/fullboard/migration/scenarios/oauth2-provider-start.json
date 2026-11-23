@@ -549,6 +549,193 @@
           "pattern": "^https://oauth\\.yandex\\.com/authorize\\?"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_instagram",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/instagram?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-instagram-client",
+        "scope": "instagram_business_basic"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.instagram\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_kakao",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/kakao?project=parity-oauth-wire&scopes%5B0%5D=account_email&scopes%5B1%5D=profile_nickname",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-kakao-client",
+        "scope": "account_email,profile_nickname",
+        "prompt": "login,consent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://kauth\\.kakao\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_paypal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/paypal?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-paypal-client",
+        "scope": "openid profile email",
+        "flowEntry": "static"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.paypal\\.com/connect/\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_paypalSandbox",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/paypalSandbox?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-paypalSandbox-client",
+        "scope": "openid profile email",
+        "flowEntry": "static"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.sandbox\\.paypal\\.com/connect/\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_salesforce",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/salesforce?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-salesforce-client",
+        "scope": "openid profile",
+        "prompt": "login consent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://login\\.salesforce\\.com/services/oauth2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_stripe",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/stripe?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-stripe-client",
+        "scope": "read_write"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://connect\\.stripe\\.com/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_tiktok",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/tiktok?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": null,
+        "client_key": "fixture-tiktok-client",
+        "scope": "user.info.basic"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.tiktok\\.com/v2/auth/authorize/\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_workos",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/workos?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-workos-client",
+        "scope": null,
+        "provider": "authkit"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.workos\\.com/user_management/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_yammer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/yammer?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-yammer-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.yammer\\.com/oauth2/oauth2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_zoho",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/zoho?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-zoho-client",
+        "scope": "email profile",
+        "prompt": "consent"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://accounts\\.zoho\\.com/oauth/v2/auth\\?"
+        }
+      ]
     }
   ]
 }

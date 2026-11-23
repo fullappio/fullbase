@@ -305,7 +305,11 @@ impl fixtures::Case {
             send(agent, base, "PATCH", path, &headers, 200)?;
             let mut readback = request(agent, base, path, &headers, 200)?;
             let readback: Value = serde_json::from_slice(&readback.body_mut().read_to_vec()?)?;
-            let refresh = if self.name == "bitly" { self.refresh() } else { "rotated-refresh".into() };
+            let refresh = match self.name {
+                "bitly" => self.refresh(),
+                "instagram" => "rotated-access".into(),
+                _ => "rotated-refresh".into(),
+            };
             if readback["providerAccessToken"] != "rotated-access" || readback["providerRefreshToken"] != refresh {
                 return Err(format!("{} session lost the committed renewal credentials", self.name).into());
             }
