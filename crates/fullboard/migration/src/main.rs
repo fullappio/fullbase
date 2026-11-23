@@ -9,6 +9,7 @@ mod databases;
 mod devices;
 mod graphql_registry;
 mod local_wrangler;
+mod oidc_mock;
 mod parity_http;
 mod parity_realtime;
 mod passkey_challenges;
@@ -252,6 +253,10 @@ fn identity_target(source: &str) -> Option<&'static str> {
 fn port_target(source: &str) -> Option<&'static str> {
     match source {
         "app/config/oAuthProviders.php" => Some("crates/fullboard/worker/build/console/oauth.rs"),
+        "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php"
+        | "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/JWKS/Get.php" => {
+            Some("crates/fullboard/worker/src/oidc_mock.rs")
+        }
         "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Base.php"
         | "src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php" => {
             Some("crates/fullboard/worker/src/project/oauth2/update.rs")
@@ -933,10 +938,13 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|freeze-candidate|verify-candidate>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
+    if mode == "oidc-mock-jwk" {
+        return oidc_mock::write_key(BufWriter::new(io::stdout().lock()));
+    }
     let importer = match mode.as_str() {
         "projects-sql" => Some(projects::write_sql as fn(_, _) -> _),
         "compute-sql" => Some(compute::write_sql as fn(_, _) -> _),

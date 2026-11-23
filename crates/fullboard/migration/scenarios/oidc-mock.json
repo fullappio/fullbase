@@ -1,0 +1,50 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oidc_mock_jwks_supplies_public_key_only",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/JWKS/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/jwks",
+      "expected_status": 200,
+      "expect_json": {
+        "/keys/0/kty": "RSA",
+        "/keys/0/use": "sig",
+        "/keys/0/alg": "RS256",
+        "/keys/0/e": "AQAB"
+      },
+      "expect_json_patterns": {
+        "/keys/0/kid": "^[0-9a-f]{16}$",
+        "/keys/0/n": "^[A-Za-z0-9_-]{342}$"
+      },
+      "normalize_json_pointers": [
+        "/keys/0/kid",
+        "/keys/0/n"
+      ]
+    },
+    {
+      "id": "oidc_mock_signs_synthetic_claims",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=%7B%22iss%22%3A%22https%3A%2F%2Flocalhost%2Fv1%2Fmock%22%2C%22aud%22%3A%22parity-native-a%22%2C%22sub%22%3A%22fixture-native-subject%22%2C%22email%22%3A%22fixture-native%40example.test%22%2C%22email_verified%22%3Atrue%2C%22exp%22%3A1%7D",
+      "expected_status": 200,
+      "expect_json_patterns": {
+        "/token": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{342}$"
+      },
+      "normalize_json_pointers": [
+        "/token"
+      ]
+    },
+    {
+      "id": "oidc_mock_rejects_non_json_claims",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/IdToken/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/mock/tests/general/oauth2/id-token?claims=invalid-json",
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_mock",
+        "/message": "Invalid claims or header"
+      }
+    }
+  ]
+}

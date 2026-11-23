@@ -42,12 +42,7 @@ impl<'a> PublicKey<'a> {
                 json!({"kty":"RSA","n":encode(n),"e":encode(e),"ext":false}),
             ),
         };
-        let crypto = Reflect::get(&global(), &JsValue::from_str("crypto")).ok()?;
-        if !crypto.is_object() {
-            return None;
-        }
-        let crypto: web_sys::Crypto = crypto.unchecked_into();
-        let subtle = crypto.subtle();
+        let subtle = subtle()?;
         let algorithm: Object = JSON::parse(&algorithm.to_string()).ok()?.dyn_into().ok()?;
         let jwk: Object = JSON::parse(&jwk.to_string()).ok()?.dyn_into().ok()?;
         let usages = Array::of1(&JsValue::from_str("verify"));
@@ -76,4 +71,13 @@ impl<'a> PublicKey<'a> {
         };
         JsFuture::from(promise).await.ok().and_then(|value| value.as_bool()) == Some(true)
     }
+}
+
+pub(crate) fn subtle() -> Option<web_sys::SubtleCrypto> {
+    let crypto = Reflect::get(&global(), &JsValue::from_str("crypto")).ok()?;
+    if !crypto.is_object() {
+        return None;
+    }
+    let crypto: web_sys::Crypto = crypto.unchecked_into();
+    Some(crypto.subtle())
 }
