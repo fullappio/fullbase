@@ -1,0 +1,447 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "typed_records_document_red_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-shared-record",
+        "/name": "rouge"
+      }
+    },
+    {
+      "id": "typed_records_document_blue_tenant",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-blue",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-shared-record",
+        "/name": "bleu"
+      }
+    },
+    {
+      "id": "typed_records_documents_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/name": "rouge"
+      }
+    },
+    {
+      "id": "typed_records_document_key_without_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_documents_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "typed_records_document_wrong_database_type",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-vector/collections/typed-vector-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    },
+    {
+      "id": "typed_records_document_create_schemaless",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "typed-new-doc",
+        "data": {
+          "name": "Nouveau",
+          "labels": [
+            "sample",
+            "draft"
+          ],
+          "details": {
+            "active": false
+          }
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "typed-new-doc",
+        "/labels": [
+          "sample",
+          "draft"
+        ],
+        "/details/active": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_document_create_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "typed-empty-doc",
+        "data": {}
+      },
+      "expect_json": {
+        "/$id": "typed-empty-doc"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_document_delete_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-empty-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_records_document_update_schemaless",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "details": {
+            "active": true,
+            "score": 7
+          }
+        }
+      },
+      "expect_json": {
+        "/$id": "typed-new-doc",
+        "/name": "Nouveau",
+        "/details/active": true,
+        "/details/score": 7
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_document_query_nested_field",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Queries/Create.php:29:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/query",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"details.score\",\"values\":[7]}"
+        ]
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "typed-new-doc",
+        "/documents/0/details/score": 7
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_document_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_records_document_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-new-doc",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "typed_records_document_delete_shared_id_in_red",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_records_document_blue_survives_red_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents/typed-shared-record",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-blue",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-shared-record",
+        "/name": "bleu"
+      }
+    },
+    {
+      "id": "typed_records_vectors_empty_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "typed_records_vector_wrong_dimensions",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "documentId": "typed-invalid-vector",
+        "data": {
+          "embeddings": [
+            1,
+            0
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "typed_records_vector_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "typed-new-vector",
+        "data": {
+          "embeddings": [
+            1,
+            0,
+            0
+          ],
+          "metadata": {
+            "source": "initial",
+            "count": 1
+          }
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "typed-new-vector",
+        "/embeddings": [
+          1,
+          0,
+          0
+        ],
+        "/metadata/source": "initial"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_vector_guest_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "typed-new-vector",
+        "/embeddings": [
+          1,
+          0,
+          0
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_vector_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "embeddings": [
+            0,
+            1,
+            0
+          ],
+          "metadata": {
+            "source": "update",
+            "count": 2
+          }
+        }
+      },
+      "expect_json": {
+        "/embeddings": [
+          0,
+          1,
+          0
+        ],
+        "/metadata/count": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_vector_query_metadata",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Queries/Create.php:28:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents/query",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"metadata.count\",\"values\":[2]}"
+        ]
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "typed-new-vector",
+        "/documents/0/metadata/count": 2
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "typed_records_vector_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "typed_records_vector_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents/typed-new-vector",
+      "headers": {
+        "x-appwrite-project": "parity-catalog-red",
+        "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    }
+  ]
+}

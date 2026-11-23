@@ -1,0 +1,185 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_documents_native_document_events",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "native",
+          "path": "/v1/realtime?project=parity-catalog-red&channels%5B%5D=documentsdb.typed-shared-doc.collections.typed-doc-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "native",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "documentsdb.typed-shared-doc.collections.typed-doc-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "open",
+          "socket": "legacy",
+          "path": "/v1/realtime?project=parity-catalog-red&channels%5B%5D=databases.typed-shared-doc.collections.typed-doc-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "legacy",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.typed-shared-doc.collections.typed-doc-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/documentsdb/typed-shared-doc/collections/typed-doc-items/documents",
+          "headers": {
+            "x-appwrite-project": "parity-catalog-red",
+            "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+          },
+          "status": 201,
+          "body": {
+            "documentId": "typed-live-documents",
+            "data": {
+              "name": "Realtime témoin",
+              "details": {
+                "score": 11
+              }
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "native",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "documentsdb.typed-shared-doc.collections.typed-doc-items.documents.typed-live-documents.create",
+            "/data/payload/$id": "typed-live-documents",
+            "/data/payload/$databaseId": "typed-shared-doc",
+            "/data/payload/$collectionId": "typed-doc-items"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "legacy",
+          "timeout_ms": 1200
+        }
+      ]
+    },
+    {
+      "id": "realtime_vectors_native_document_events",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "native",
+          "path": "/v1/realtime?project=parity-catalog-red&channels%5B%5D=vectorsdb.typed-shared-vector.collections.typed-vector-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "native",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "vectorsdb.typed-shared-vector.collections.typed-vector-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "open",
+          "socket": "legacy",
+          "path": "/v1/realtime?project=parity-catalog-red&channels%5B%5D=databases.typed-shared-vector.collections.typed-vector-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "legacy",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.typed-shared-vector.collections.typed-vector-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/vectorsdb/typed-shared-vector/collections/typed-vector-items/documents",
+          "headers": {
+            "x-appwrite-project": "parity-catalog-red",
+            "x-appwrite-key": "standard_synthetic_typed_catalog_red"
+          },
+          "status": 201,
+          "body": {
+            "documentId": "typed-live-vectors",
+            "data": {
+              "embeddings": [
+                0,
+                0,
+                1
+              ],
+              "metadata": {
+                "source": "realtime"
+              }
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "native",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "vectorsdb.typed-shared-vector.collections.typed-vector-items.documents.typed-live-vectors.create",
+            "/data/payload/$id": "typed-live-vectors",
+            "/data/payload/$databaseId": "typed-shared-vector",
+            "/data/payload/$collectionId": "typed-vector-items"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "legacy",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}

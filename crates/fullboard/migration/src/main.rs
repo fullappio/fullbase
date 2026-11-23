@@ -75,12 +75,24 @@ const RECORD_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Queries/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Delete.php",
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Queries/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/XList.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Queries/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Delete.php",
 ];
 const RECORD_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php",
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php",
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php",
+    "src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Update.php",
 ];
 const CATALOG_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/Databases/Create.php",
