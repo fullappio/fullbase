@@ -193,8 +193,7 @@ pub async fn publish_project(env: &Env, project: &str) -> Result<()> {
         .all()
         .await?
         .results::<Delivery>()?;
-    publish_deliveries(env, pending).await?;
-    dispatch::announce(env, Some(project)).await
+    publish_deliveries(env, pending).await
 }
 
 async fn publish_deliveries(env: &Env, pending: Vec<Delivery>) -> Result<()> {

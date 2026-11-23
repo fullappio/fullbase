@@ -488,6 +488,12 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Schedule/Source/Functions.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/recurring.rs")
         }
+        "bin/schedule-messages"
+        | "src/Appwrite/Platform/Tasks/ScheduleMessages.php"
+        | "src/Appwrite/Schedule/Source/Messages.php" => Some("crates/fullboard/worker/src/messaging/dispatch.rs"),
+        "src/Appwrite/Platform/Workers/Messaging.php" => {
+            Some("crates/fullboard/worker/src/messaging/dispatch/recipients.rs")
+        }
         "src/Appwrite/Platform/Workers/Functions.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/event_dispatch.rs")
         }
@@ -731,6 +737,11 @@ fn port_state(source: &str) -> &'static str {
             "partially_implemented"
         }
         path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/realtime")) => {
+            "partially_implemented"
+        }
+        path if port_target(path)
+            .is_some_and(|target| target.starts_with("crates/fullboard/worker/src/messaging/dispatch")) =>
+        {
             "partially_implemented"
         }
         path if port_target(path) == Some("crates/fullboard/worker/src/presences.rs") => "partially_implemented",

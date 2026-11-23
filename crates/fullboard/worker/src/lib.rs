@@ -80,7 +80,13 @@ pub async fn fetch(mut request: Request, env: Env, context: Context) -> Result<R
         && matches!(request.method(), Method::Post | Method::Put | Method::Patch | Method::Delete)
         && let Ok(project) = project::event_project(&request)
     {
+        let path = request.path();
+        let wake_messages = path == "/v1/graphql"
+            || path.starts_with("/v1/messaging/messages/") && matches!(request.method(), Method::Post | Method::Patch);
         context.wait_until(async move {
+            if wake_messages && let Err(error) = messaging::dispatch::announce(&env, Some(&project)).await {
+                worker::console_error!("Failed to enqueue due messages; Cron will retry: {error}");
+            }
             if let Err(error) = events::publish_project(&env, &project).await {
                 worker::console_error!("Failed to enqueue platform events; the scheduler will retry: {error}");
             }
