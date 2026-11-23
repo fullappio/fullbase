@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+
+use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
@@ -12,7 +15,7 @@ use crate::{
     collections::{collection_missing, database_missing, decode_id, invalid_id},
     database_queries::{Catalog, RecordColumn},
     databases::{Family, Grant, valid_id},
-    http,
+    http, identifiers,
     permissions::{caller_roles, format as permission},
     project,
 };
@@ -124,7 +127,7 @@ impl<'a> Route<'a> {
     pub fn supports(&self, method: Method) -> bool {
         match method {
             Method::Get => true,
-            Method::Patch | Method::Delete => self.record.is_some(),
+            Method::Patch | Method::Put | Method::Delete => self.record.is_some(),
             Method::Post => self.record.is_none() || self.record == Some("query"),
             _ => false,
         }
@@ -135,7 +138,7 @@ impl<'a> Route<'a> {
         let action = match request.method() {
             Method::Delete => "delete",
             Method::Post if !query_post => "create",
-            Method::Patch => "update",
+            Method::Patch | Method::Put => "update",
             _ => "read",
         };
         let scope = self.family.record_scope(action != "read");
@@ -172,7 +175,15 @@ impl<'a> Route<'a> {
             return invalid_id(parent_parameter);
         };
         let record = if query_post { None } else { self.record };
-        let id = record.and_then(decode_id);
+        let id = match record {
+            Some(raw)
+                if request.method() == Method::Put
+                    && percent_decode_str(raw).decode_utf8().is_ok_and(|value| value == "unique()") =>
+            {
+                Some(Cow::Owned(identifiers::unique()?))
+            }
+            _ => record.and_then(decode_id),
+        };
         if record.is_some() && id.is_none() {
             return invalid_id(record_parameter);
         }

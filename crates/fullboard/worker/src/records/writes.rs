@@ -4,12 +4,13 @@ use chrono::{SecondsFormat, TimeDelta};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
-    Date, Env, Request, Response, Result,
+    Date, Env, Method, Request, Response, Result,
     d1::{D1Database, D1Type},
     js_sys::Date as JsDate,
 };
 
 mod bulk;
+mod upsert;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{
@@ -39,8 +40,9 @@ struct Snapshot {
 }
 
 struct Change<'a> {
-    previous: &'a Snapshot,
+    previous: Option<&'a Snapshot>,
     allowed_actions: &'a str,
+    check_unique: bool,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +50,7 @@ struct Check {
     eligible: u8,
     duplicate_value: u8,
     schema_current: u8,
+    record_exists: u8,
 }
 
 #[derive(Deserialize)]
@@ -223,8 +226,9 @@ impl Target<'_> {
             if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
                 return problem.response(item);
             }
+            let change = Change { previous: None, allowed_actions: self.args[3], check_unique: true };
             return self
-                .store(id, operation, data, None, &now, &schema)
+                .store(id, operation, data, change, &now, &schema)
                 .await?
                 .ok_or_else(|| worker::Error::RustError("record creation completed without a response".to_owned()));
         }
@@ -238,6 +242,9 @@ impl Target<'_> {
             },
             None => None,
         };
+        if request.method() == Method::Put {
+            return self.upsert(id, &data, permissions, request_time, &schema).await;
+        }
         let read_grants = self.roles.iter().map(|role| permission("read", role)).collect::<Vec<_>>();
         let read_grants = serde_json::to_string(&read_grants)?;
         for _ in 0..4 {
@@ -284,8 +291,8 @@ impl Target<'_> {
             }
             current.extend(patch);
             schema::normalize_relationships(attributes, &mut current);
-            let change = Change { previous: &snapshot, allowed_actions };
-            if let Some(response) = self.store(id, operation, current, Some(change), &now, &schema).await? {
+            let change = Change { previous: Some(&snapshot), allowed_actions, check_unique: true };
+            if let Some(response) = self.store(id, operation, current, change, &now, &schema).await? {
                 return Ok(response);
             }
         }
@@ -367,11 +374,11 @@ impl Target<'_> {
         id: &str,
         operation: &str,
         data: Map<String, Value>,
-        change: Option<Change<'_>>,
+        change: Change<'_>,
         now: &str,
         schema: &Schema,
     ) -> Result<Option<Response>> {
-        let creating = change.is_none();
+        let creating = change.previous.is_none();
         let item = self.item();
         let [project, database, collection, _, _] = self.args;
         let (parents, children, parent) =
@@ -380,7 +387,7 @@ impl Target<'_> {
         let event = format!("{namespace}.{database}.{parents}.{collection}.{children}.{id}.{operation}");
         let audit = format!("{item}.{operation}");
         let mut resource = format!("database/{database}/{parent}/{collection}");
-        if !creating {
+        if operation != "create" {
             write!(&mut resource, "/{item}/{id}").expect("String writes cannot fail");
         }
         let payload = serde_json::to_string(&data)?;
@@ -392,13 +399,11 @@ impl Target<'_> {
         }
         let token = identifiers::mutation_token()?;
         let mut scope = self.args;
-        if let Some(change) = &change {
-            scope[3] = change.allowed_actions;
-        }
+        scope[3] = change.allowed_actions;
         let mut args: Vec<_> = scope.into_iter().chain([id, &payload, &schema.revision]).map(D1Type::Text).collect();
-        let eligible = if let Some(change) = change {
-            args.push(change.previous.mutation_token.as_deref().map_or(D1Type::Null, D1Type::Text));
-            args.push(D1Type::Text(&change.previous.response));
+        let eligible = if let Some(previous) = change.previous {
+            args.push(previous.mutation_token.as_deref().map_or(D1Type::Null, D1Type::Text));
+            args.push(D1Type::Text(&previous.response));
             let source = records(self.family);
             format!(
                 "SELECT 1 FROM platform_data_records WHERE {RECORD_KEY}
@@ -410,16 +415,21 @@ impl Target<'_> {
         };
         let same_schema = same_schema("?8");
         let same_values = same_unique_values("?7", "other.response");
-        let unique_collision = format!(
-            "SELECT 1 FROM ({UNIQUE_INDEXES}) idx CROSS JOIN platform_data_records other
-             WHERE (other.project_id,other.database_id,other.collection_id)=(?1,?2,?3)
-               AND other.id<>?6 AND {same_values}"
-        );
+        let unique_collision = if change.check_unique {
+            format!(
+                "SELECT 1 FROM ({UNIQUE_INDEXES}) idx CROSS JOIN platform_data_records other
+                 WHERE (other.project_id,other.database_id,other.collection_id)=(?1,?2,?3)
+                   AND other.id<>?6 AND {same_values}"
+            )
+        } else {
+            "SELECT 1 WHERE 0".to_owned()
+        };
         let check = self
             .db
             .prepare(format!(
                 "SELECT EXISTS ({eligible}) AS eligible, EXISTS ({unique_collision}) AS duplicate_value,
-                              EXISTS ({same_schema}) AS schema_current"
+                              EXISTS ({same_schema}) AS schema_current,
+                              EXISTS (SELECT 1 FROM platform_data_records WHERE {RECORD_KEY}) AS record_exists"
             ))
             .bind_refs(args.iter())?;
         args.push(D1Type::Text(&token));
@@ -454,12 +464,16 @@ impl Target<'_> {
         };
         let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
             let data = self.public_record(&row.response, schema)?;
-            http::json_response(&data)?.with_status(if creating { 201 } else { 200 })
+            http::json_response(&data)?.with_status(if operation == "create" { 201 } else { 200 })
         } else {
             let check = check
                 .results::<Check>()?
                 .pop()
                 .ok_or_else(|| worker::Error::RustError("missing record write precondition result".to_owned()))?;
+            // An upsert that lost the insert race must re-read the winning record and its ACL.
+            if operation == "upsert" && creating && check.record_exists != 0 {
+                return Ok(None);
+            }
             if check.eligible == 0 {
                 return if creating { Ok(Some(Denial::Unauthorized.response()?)) } else { Ok(None) };
             }
@@ -524,14 +538,7 @@ impl Target<'_> {
         project_key: bool,
     ) -> std::result::Result<Option<Vec<String>>, Result<Response>> {
         let Some(provided) = provided else {
-            return Ok(creating.then(|| {
-                self.actor.map_or_else(Vec::new, |actor| {
-                    ["read", "update", "delete"]
-                        .iter()
-                        .map(|action| permission(action, &format!("user:{actor}")))
-                        .collect()
-                })
-            }));
+            return Ok(creating.then(|| self.default_grants()));
         };
         let invalid = || {
             http::error(
@@ -560,6 +567,12 @@ impl Target<'_> {
             }
         }
         Ok(Some(result))
+    }
+
+    fn default_grants(&self) -> Vec<String> {
+        self.actor.map_or_else(Vec::new, |actor| {
+            ["read", "update", "delete"].iter().map(|action| permission(action, &format!("user:{actor}"))).collect()
+        })
     }
 }
 

@@ -111,6 +111,24 @@ pub(super) fn normalize_relationships(attributes: &[Attribute], data: &mut Map<S
     }
 }
 
+pub(super) fn complete_upsert(
+    attributes: &[Attribute],
+    next: &mut Map<String, Value>,
+    current: &Map<String, Value>,
+) -> std::result::Result<(), Problem> {
+    for attribute in attributes {
+        if next.contains_key(&attribute.key) {
+            continue;
+        }
+        if attribute.required {
+            return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", attribute.key)));
+        }
+        let value = current.get(&attribute.key).unwrap_or(&attribute.default);
+        next.insert(attribute.key.clone(), value.clone());
+    }
+    Ok(())
+}
+
 impl Attribute {
     fn validate(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
         if value.is_null() && self.required && !stored_as_null {
@@ -219,7 +237,7 @@ fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
 }
 
-fn is_operator(value: &Value) -> bool {
+pub(super) fn is_operator(value: &Value) -> bool {
     fn method(value: &Value) -> bool {
         value.get("method").and_then(Value::as_str).is_some_and(|method| {
             matches!(
