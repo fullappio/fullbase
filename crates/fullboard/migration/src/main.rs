@@ -287,6 +287,11 @@ fn port_target(source: &str) -> Option<&'static str> {
         }
         "src/Appwrite/Auth/OAuth2/Amazon.php"
         | "src/Appwrite/Auth/OAuth2/Apple.php"
+        | "src/Appwrite/Auth/OAuth2/Atlassian.php"
+        | "src/Appwrite/Auth/OAuth2/Dropbox.php"
+        | "src/Appwrite/Auth/OAuth2/Figma.php"
+        | "src/Appwrite/Auth/OAuth2/Notion.php"
+        | "src/Appwrite/Auth/OAuth2/Patreon.php"
         | "src/Appwrite/Auth/OAuth2/Bitbucket.php"
         | "src/Appwrite/Auth/OAuth2/Box.php"
         | "src/Appwrite/Auth/OAuth2/Discord.php"

@@ -39,6 +39,11 @@ pub(super) const CASES: &[Case] = &[
     Case { name: "slack", token: "/slack.com/api/oauth.v2.access", wire: Wire::QueryGet, pkce: false },
     Case { name: "spotify", token: "/accounts.spotify.com/api/token", wire: Wire::Basic, pkce: false },
     Case { name: "twitch", token: "/id.twitch.tv/oauth2/token", wire: Wire::QueryPost, pkce: false },
+    Case { name: "atlassian", token: "/auth.atlassian.com/oauth/token", wire: Wire::Form, pkce: false },
+    Case { name: "dropbox", token: "/api.dropboxapi.com/oauth2/token", wire: Wire::Form, pkce: false },
+    Case { name: "figma", token: "/api.figma.com/v1/oauth/token", wire: Wire::Basic, pkce: false },
+    Case { name: "notion", token: "/api.notion.com/v1/oauth/token", wire: Wire::Basic, pkce: false },
+    Case { name: "patreon", token: "/www.patreon.com/api/oauth2/token", wire: Wire::Form, pkce: false },
     Case { name: "appwrite", token: "/cloud.appwrite.io/v1/oauth2/console/token", wire: Wire::Form, pkce: true },
     Case { name: "bird", token: "/platform.bird.com/v1/oauth/token", wire: Wire::Form, pkce: true },
     Case { name: "cloudflare", token: "/dash.cloudflare.com/oauth2/token", wire: Wire::Form, pkce: true },
@@ -167,7 +172,7 @@ impl Case {
     }
 
     pub(super) fn verifies_email(&self) -> bool {
-        matches!(self.name, "appwrite" | "bitbucket" | "railway" | "vercel" | "x")
+        matches!(self.name, "appwrite" | "atlassian" | "bitbucket" | "dropbox" | "patreon" | "railway" | "vercel" | "x")
     }
 
     pub(super) fn steps(&self, base: &str, state: &str, challenge: Option<String>) -> Vec<Step> {
@@ -294,6 +299,43 @@ impl Case {
                 );
                 who.headers.push(("client-id", client));
                 steps.push(who);
+            }
+            "atlassian" => steps.push(Step::bearer(
+                "/api.atlassian.com/me",
+                &access,
+                json!({"account_id":id,"name":name,"email":email,"email_verified":true}),
+            )),
+            "dropbox" => {
+                let mut user = Step::bearer(
+                    "/api.dropboxapi.com/2/users/get_current_account",
+                    &access,
+                    json!({"account_id":id,"name":{"display_name":name},"email":email,"email_verified":true}),
+                );
+                user.method = "POST";
+                steps.push(user);
+            }
+            "figma" => steps.push(Step::bearer(
+                "/api.figma.com/v1/me",
+                &access,
+                json!({"id":id,"handle":name,"email":email,"email_verified":true}),
+            )),
+            "notion" => {
+                let mut user = Step::bearer(
+                    "/api.notion.com/v1/users/me",
+                    &access,
+                    json!({"bot":{"owner":{"user":{"id":id,"name":name,"person":{"email":email}}}}}),
+                );
+                user.headers.push(("notion-version", "2021-08-16".into()));
+                steps.push(user);
+            }
+            "patreon" => {
+                let mut user = Step::bearer(
+                    "/www.patreon.com/api/oauth2/v2/identity",
+                    &access,
+                    json!({"data":{"id":id,"attributes":{"full_name":name,"email":email,"is_email_verified":true}}}),
+                );
+                user.query.insert("fields[user]".into(), "full_name,email,image_url,is_email_verified".into());
+                steps.push(user);
             }
             _ => steps.extend(pkce::profiles(self, &client, &access, &id, &name, &email)),
         }

@@ -64,6 +64,11 @@ impl Code<'_> {
             None => match self.provider {
                 "amazon" => "https://api.amazon.com/auth/o2/token",
                 "apple" => "https://appleid.apple.com/auth/token",
+                "atlassian" => "https://auth.atlassian.com/oauth/token",
+                "dropbox" => "https://api.dropboxapi.com/oauth2/token",
+                "figma" => "https://api.figma.com/v1/oauth/token",
+                "notion" => "https://api.notion.com/v1/oauth/token",
+                "patreon" => "https://www.patreon.com/api/oauth2/token",
                 "bitbucket" => "https://bitbucket.org/site/oauth2/access_token",
                 "box" => "https://account.box.com/api/oauth2/token",
                 "discord" => "https://discordapp.com/api/oauth2/token",
@@ -168,7 +173,7 @@ impl Code<'_> {
         if matches!(self.provider, "appwrite" | "discord" | "microsoft") {
             fields.push(("scope", self.scopes));
         }
-        if matches!(self.provider, "bitbucket" | "railway" | "reddit" | "spotify" | "x") {
+        if matches!(self.provider, "bitbucket" | "figma" | "notion" | "railway" | "reddit" | "spotify" | "x") {
             let proof = STANDARD.encode(format!("{}:{secret}", self.app_id));
             headers.set("Authorization", &format!("Basic {proof}")).map_err(|_| unavailable())?;
             if self.provider == "x" {
@@ -333,9 +338,8 @@ pub(in crate::account) async fn profile_photo(
             "picture",
         ),
         "linkedin" => (linkedin(transport, access).await.ok()?, "picture"),
-        "box" | "gitlab" | "reddit" | "slack" | "spotify" | "twitch" => {
-            (fixed::profile(transport, provider, client, access).await.ok()?, "picture")
-        }
+        "atlassian" | "box" | "dropbox" | "figma" | "gitlab" | "notion" | "patreon" | "reddit" | "slack"
+        | "spotify" | "twitch" => (fixed::profile(transport, provider, client, access).await.ok()?, "picture"),
         _ if pkce::Provider::get(provider).is_some() => {
             let token = json!({"id_token":id_token});
             (pkce_profile::profile(transport, provider, client, secret, &token, access).await.ok()?, "picture")

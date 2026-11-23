@@ -20,6 +20,51 @@ pub(super) async fn profile(
             let profile = provider_json(transport, url.as_str(), init).await?;
             Ok(claims(&profile["user_id"], &profile["name"], &profile["email"], &Value::Null))
         }
+        "atlassian" => {
+            let user = user_info(transport, "https://api.atlassian.com/me", "Bearer", access).await?;
+            Ok(attested(&user["account_id"], &user["name"], &user["email"], &user["picture"], &user["email_verified"]))
+        }
+        "dropbox" => {
+            let headers = provider_headers()?;
+            headers.set("Authorization", &format!("Bearer {access}")).map_err(|_| unavailable())?;
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post).with_headers(headers);
+            let user = provider_json(transport, "https://api.dropboxapi.com/2/users/get_current_account", init).await?;
+            Ok(attested(
+                &user["account_id"],
+                &user["name"]["display_name"],
+                &user["email"],
+                &user["profile_photo_url"],
+                &user["email_verified"],
+            ))
+        }
+        "figma" => {
+            let user = user_info(transport, "https://api.figma.com/v1/me", "Bearer", access).await?;
+            Ok(claims(&user["id"], &user["handle"], &user["email"], &user["img_url"]))
+        }
+        "notion" => {
+            let profile = user_info_with(
+                transport,
+                "https://api.notion.com/v1/users/me",
+                "Bearer",
+                access,
+                &[("Notion-Version", "2021-08-16")],
+            )
+            .await?;
+            let user = &profile["bot"]["owner"]["user"];
+            Ok(claims(&user["id"], &user["name"], &user["person"]["email"], &user["avatar_url"]))
+        }
+        "patreon" => {
+            let profile=user_info(transport,"https://www.patreon.com/api/oauth2/v2/identity?fields%5Buser%5D=full_name%2Cemail%2Cimage_url%2Cis_email_verified","Bearer",access).await?;
+            let user = &profile["data"]["attributes"];
+            Ok(attested(
+                &profile["data"]["id"],
+                &user["full_name"],
+                &user["email"],
+                &user["image_url"],
+                &user["is_email_verified"],
+            ))
+        }
         "bitbucket" => bitbucket(transport, access).await,
         "box" => {
             let profile = user_info(transport, "https://api.box.com/2.0/users/me", "Bearer", access).await?;
@@ -69,6 +114,12 @@ pub(super) async fn profile(
 
 fn claims(id: &Value, name: &Value, email: &Value, picture: &Value) -> Value {
     json!({"sub":identifier(id),"name":name,"email":email,"email_verified":false,"picture":picture})
+}
+
+fn attested(id: &Value, name: &Value, email: &Value, picture: &Value, verified: &Value) -> Value {
+    let mut profile = claims(id, name, email, picture);
+    profile["email_verified"] = json!(verified == true);
+    profile
 }
 
 async fn bitbucket(transport: &Transport, access: &str) -> Result<Value, Failure> {

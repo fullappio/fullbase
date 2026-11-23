@@ -20,6 +20,11 @@ impl Profile {
         let (name, endpoint, scopes): (_, _, &[_]) = match provider {
             "amazon" => ("amazon", "https://www.amazon.com/ap/oa", &["profile"]),
             "apple" => ("apple", "https://appleid.apple.com/auth/authorize", &["name", "email"]),
+            "atlassian" => ("atlassian", "https://auth.atlassian.com/authorize", &["read:me", "offline_access"]),
+            "dropbox" => ("dropbox", "https://www.dropbox.com/oauth2/authorize", &[]),
+            "figma" => ("figma", "https://www.figma.com/oauth", &["current_user:read"]),
+            "notion" => ("notion", "https://api.notion.com/v1/oauth/authorize", &[]),
+            "patreon" => ("patreon", "https://www.patreon.com/oauth2/authorize", &["identity", "identity[email]"]),
             "bitbucket" => ("bitbucket", "https://bitbucket.org/site/oauth2/authorize", &[]),
             "box" => ("box", "https://account.box.com/api/oauth2/authorize", &[]),
             "discord" => ("discord", "https://discordapp.com/api/oauth2/authorize", &["identify", "email"]),
@@ -86,7 +91,7 @@ impl Profile {
                 for (index, scope) in scopes.iter().enumerate() {
                     query.append_pair(&format!("scope[{index}]"), scope);
                 }
-            } else if self.name != "box" || !scopes.is_empty() {
+            } else if !matches!(self.name, "dropbox" | "notion") && (self.name != "box" || !scopes.is_empty()) {
                 let separator = if self.name == "linear" { "," } else { " " };
                 query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, &scopes.join(separator));
             }
@@ -103,7 +108,13 @@ impl Profile {
             if let Some(challenge) = challenge {
                 query.append_pair("code_challenge", challenge).append_pair("code_challenge_method", "S256");
             }
-            if self.name == "railway" {
+            if self.name == "atlassian" {
+                query.append_pair("audience", "api.atlassian.com");
+            }
+            if self.name == "notion" {
+                query.append_pair("owner", "user");
+            }
+            if matches!(self.name, "atlassian" | "railway") {
                 query.append_pair("prompt", "consent");
             }
             if self.name == "apple" {

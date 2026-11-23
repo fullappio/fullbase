@@ -184,6 +184,99 @@
           "pattern": "(?i)^a_oauth2_parity-oauth-wire=[a-f0-9]{32};.*httponly"
         }
       ]
+    },
+    {
+      "id": "oauth2_provider_start_atlassian",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/atlassian?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-atlassian-client",
+        "scope": "read:me offline_access",
+        "prompt": "consent",
+        "audience": "api.atlassian.com"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://auth\\.atlassian\\.com/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_dropbox",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/dropbox?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-dropbox-client",
+        "scope": null
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.dropbox\\.com/oauth2/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_figma",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/figma?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-figma-client",
+        "scope": "current_user:read"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.figma\\.com/oauth\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_notion",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/notion?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-notion-client",
+        "scope": null,
+        "owner": "user"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://api\\.notion\\.com/v1/oauth/authorize\\?"
+        }
+      ]
+    },
+    {
+      "id": "oauth2_provider_start_patreon",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/patreon?project=parity-oauth-wire",
+      "expected_status": 301,
+      "expect_location_query": {
+        "response_type": "code",
+        "client_id": "fixture-patreon-client",
+        "scope": "identity identity[email]"
+      },
+      "expect_header_patterns": [
+        {
+          "header": "location",
+          "pattern": "^https://www\\.patreon\\.com/oauth2/authorize\\?"
+        }
+      ]
     }
   ]
 }
