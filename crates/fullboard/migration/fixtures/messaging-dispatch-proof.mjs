@@ -15,6 +15,8 @@ const tenant = "parity-dispatch-a";
 const other = "parity-dispatch-b";
 const key = "standard_synthetic_parity_dispatch";
 const stamp = "2026-01-01T00:00:00.000+00:00";
+const scenarioResults = [];
+const passed = (scenario) => scenarioResults.push({ id: "messaging-dispatch-proof:" + scenario, status: "passed" });
 let outboundRequests = 0;
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: "127.0.0.1",
@@ -297,6 +299,7 @@ try {
   await mqttSettled("reused");
   assert.deepEqual((await mqttPublications(tenant, "native-only")).results, beforeRecovery);
   assert.equal((await row(tenant, "native-only")).message_revision, recoveredRevision);
+  passed("native_delivery_result_and_recovery");
   assert.equal((await get(
     "SELECT count(*) AS total FROM platform_messaging_push_ledger WHERE (project_id,id)=(?,?)", tenant, "expired",
   )).total, 0);
@@ -466,6 +469,7 @@ try {
   const first = await socket(tenant, device, true, true);
   assert.deepEqual(await subscribeWire(first, [wire, "users/neighbor", "users/+", "#", "broadcast",
     createHash("md5").update(wire).digest("hex")]), [1, 0x80, 0x80, 0x80, 0x80, 0x80]);
+  passed("websocket_subprotocol");
   const cursor = () => get(
     "SELECT delivery_sequence FROM platform_mqtt_cursors WHERE (project_id,user_id,client_id,topic)=(?,?,?,?)",
     tenant, "owner", device, wire,
@@ -495,9 +499,12 @@ try {
   assert.deepEqual(await second.receive(13), Buffer.from([0xd0, 0]));
   assert.deepEqual(await second.receive(13), Buffer.from([0xd0, 0]));
   assert.equal((await cursor()).delivery_sequence, before + 3);
+  passed("qos1_cross_transport_replay");
   await stmt("DELETE FROM platform_sessions WHERE (project_id,id)=(?,?)", tenant, "mqtt-proof-session").run();
   assert.equal(packetBody(await second.receive(14))[0], 0x87, "revoked TCP session was disconnected");
   await second.waitClosed();
+  passed("tcp_stream");
+  passed("session_isolation_and_revocation");
 
   await stmt("DELETE FROM platform_messaging_topics WHERE (project_id,id)=(?,?)", tenant, "broadcast").run();
   await stmt("INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
@@ -512,7 +519,12 @@ try {
   assert.deepEqual((await mqttPublications(tenant, "push-plan")).results.map((row) => row.wire_topic),
     ["users/no-device", "users/owner"]);
   assert.equal(outboundRequests, 0);
-  process.stdout.write("Messaging dispatch proof passed\n");
+  process.stdout.write(JSON.stringify({
+    suite: "messaging-dispatch-proof",
+    scope: "candidate",
+    status: "passed",
+    scenarios: scenarioResults,
+  }) + "\n");
 } finally {
   await runtime.dispose();
 }
