@@ -1,0 +1,184 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "session_refresh_mock_store",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-a",
+        "cookie": "a_session_parity-oauth-refresh-a=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-refresh-session",
+        "/providerAccessToken": "refreshed-123456",
+        "/providerRefreshToken": "tuvwxyz",
+        "/current": false,
+        "/secret": ""
+      },
+      "expect_duration": [
+        {
+          "start": "/$updatedAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 3000
+        },
+        {
+          "start": "/$updatedAt",
+          "end": "/providerAccessTokenExpiry",
+          "seconds": 14400,
+          "tolerance_ms": 3000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/expire",
+        "/providerAccessTokenExpiry"
+      ]
+    },
+    {
+      "id": "session_refresh_mock_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-a",
+        "cookie": "a_session_parity-oauth-refresh-a=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-refresh-session",
+        "/providerAccessToken": "refreshed-123456",
+        "/providerRefreshToken": "tuvwxyz",
+        "/current": true,
+        "/secret": ""
+      },
+      "expect_duration": [
+        {
+          "start": "/$updatedAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 3000
+        },
+        {
+          "start": "/$updatedAt",
+          "end": "/providerAccessTokenExpiry",
+          "seconds": 14400,
+          "tolerance_ms": 3000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/expire",
+        "/providerAccessTokenExpiry"
+      ]
+    },
+    {
+      "id": "session_refresh_mock_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/parity-refresh-rejected",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-a",
+        "cookie": "a_session_parity-oauth-refresh-a=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "user_oauth2_bad_request",
+        "/message": "Invalid refresh token: No description"
+      }
+    },
+    {
+      "id": "session_refresh_mock_rejection_preserves_state",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/parity-refresh-rejected",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-a",
+        "cookie": "a_session_parity-oauth-refresh-a=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-refresh-rejected",
+        "/providerAccessToken": "synthetic-refresh-kept",
+        "/providerRefreshToken": "incorrect-refresh",
+        "/current": false,
+        "/secret": "",
+        "/expire": "2099-01-01T00:00:00.000+00:00",
+        "/providerAccessTokenExpiry": "2098-12-31T19:00:00.000+00:00"
+      }
+    },
+    {
+      "id": "session_refresh_native_renews_without_exchange",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/parity-refresh-without",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-a",
+        "cookie": "a_session_parity-oauth-refresh-a=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-refresh-without",
+        "/providerAccessToken": "synthetic-refresh-no-exchange",
+        "/providerRefreshToken": "",
+        "/current": false,
+        "/secret": "",
+        "/providerAccessTokenExpiry": "2098-12-31T19:00:00.000+00:00"
+      },
+      "expect_duration": [
+        {
+          "start": "/$updatedAt",
+          "end": "/expire",
+          "seconds": 3600,
+          "tolerance_ms": 3000
+        }
+      ],
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "session_refresh_wrong_project_proof",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Update.php:40:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-b",
+        "cookie": "a_session_parity-oauth-refresh-b=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1hIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 401,
+      "expect_json": {}
+    },
+    {
+      "id": "session_refresh_same_id_other_project_untouched",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/current",
+      "headers": {
+        "x-appwrite-project": "parity-oauth-refresh-b",
+        "cookie": "a_session_parity-oauth-refresh-b=eyJpZCI6InBhcml0eS1yZWZyZXNoLXVzZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtb2F1dGgtcmVmcmVzaC1wcm9vZi1iIn0=",
+        "user-agent": "UNKNOWN"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-refresh-session",
+        "/providerAccessToken": "synthetic-refresh-original-b",
+        "/providerRefreshToken": "tuvwxyz",
+        "/current": true,
+        "/secret": "",
+        "/expire": "2099-01-01T00:00:00.000+00:00",
+        "/providerAccessTokenExpiry": "2098-12-31T19:00:00.000+00:00"
+      }
+    }
+  ]
+}

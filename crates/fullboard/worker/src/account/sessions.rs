@@ -317,13 +317,12 @@ async fn save_renewal(
             r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
               SELECT ?1, ?2, 'users.' || ?2 || '.sessions.' || s.id || '.update', 'session.update', 'user/' || ?2,
                  json_set(json_remove(s.response, '$.secret', '$.providerAccessToken', '$.providerRefreshToken'),
-                   '$."$id"', s.id, '$.userId', ?2, '$.current', json(iif(s.id = ?3, 'true', 'false'))), ?5
-              FROM platform_sessions s WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?4 AND changes() = 1"#,
+                   '$."$id"', s.id, '$.userId', ?2, '$.current', json('false')), ?4
+              FROM platform_sessions s WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?3 AND changes() = 1"#,
         )
         .bind_refs([
             &D1Type::Text(&user.project_id),
             &D1Type::Text(&user.user_id),
-            &D1Type::Text(&user.session_id),
             &D1Type::Text(id),
             &D1Type::Text(&stamp),
         ])?;
@@ -350,15 +349,7 @@ async fn save_renewal(
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));
-    let model = render_with_provider_credentials(
-        request,
-        env,
-        &locale,
-        &user.project_id,
-        &user.user_id,
-        Some(&user.session_id),
-        record,
-    )?;
+    let model = render_with_provider_credentials(request, env, &locale, &user.project_id, &user.user_id, None, record)?;
     let mut response = private_json(&model, 200)?;
     if let Some(device) = device {
         device.refresh(db, request, &mut response, &user.project_id).await?;
