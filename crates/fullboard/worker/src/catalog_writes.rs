@@ -247,6 +247,7 @@ impl Target<'_> {
         let creating = operation == Operation::Create;
         let deleting = operation == Operation::Delete;
         let collection = self.route.database.is_some();
+        let vector_write = collection && self.route.family == Family::Vectors && !deleting;
         let (table, identity, response) = if collection {
             (
                 "platform_collection_catalog",
@@ -382,7 +383,7 @@ impl Target<'_> {
             return Denial::Unauthorized.response();
         }
         if check.parent == 0 {
-            return database_missing(database);
+            return database_missing(if vector_write { "%s" } else { database });
         }
         let event = results.get(event_index).ok_or_else(result_error)?.results::<Event>()?.pop();
         let Some(event) = event else {
@@ -396,6 +397,7 @@ impl Target<'_> {
             if creating {
                 let article = if collection { "A " } else { "" };
                 let entity = if collection { self.entity } else { "Database" };
+                let id = if vector_write { "%s" } else { id };
                 return http::error(
                     409,
                     &format!("{}_already_exists", self.entity),
@@ -404,7 +406,11 @@ impl Target<'_> {
                     ),
                 );
             }
-            return if collection { collection_missing(self.route.tables(), id) } else { database_missing(id) };
+            return if collection {
+                collection_missing(self.route.tables(), if vector_write { "%s" } else { id })
+            } else {
+                database_missing(id)
+            };
         };
         if deleting {
             return Ok(Response::empty()?.with_status(204));
