@@ -18,14 +18,17 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
     let mut result = Vec::new();
     let mut project_providers = Vec::new();
     let mut known_ids = Vec::new();
+    let mut native_mock_ids = Vec::new();
     for provider in elements(array)? {
         let id = literal(required(provider, 0)?, &config.source)?;
         known_ids.push(id.clone());
-        let Some(action) = provider_classes.get(&id) else { continue };
         let settings = properties(required(provider, 1)?, &config.source)?;
-        if boolean(&settings, "enabled", &config.source)? != Some(true)
-            || boolean(&settings, "mock", &config.source)? == Some(true)
-        {
+        let mock = boolean(&settings, "mock", &config.source)? == Some(true);
+        if mock && settings.contains_key("idToken") {
+            native_mock_ids.push(id.clone());
+        }
+        let Some(action) = provider_classes.get(&id) else { continue };
+        if boolean(&settings, "enabled", &config.source)? != Some(true) || mock {
             continue;
         }
         let class = action
@@ -59,7 +62,15 @@ pub(super) fn generate(parser: &mut Parser, root: &Path, output: &Path) -> Build
         result.push(json!({"$id":id,"parameters":params}));
     }
     write(output, "console-oauth2-providers.json", &result)?;
-    write(output, "project-oauth2-providers.json", &json!({"known_ids":known_ids,"providers":project_providers}))
+    write(
+        output,
+        "project-oauth2-providers.json",
+        &json!({
+            "known_ids":known_ids,
+            "providers":project_providers,
+            "native_mock_ids":native_mock_ids,
+        }),
+    )
 }
 
 fn prompt_limit(actions: &[&Php], base: &Php, default: usize) -> BuildResult<usize> {

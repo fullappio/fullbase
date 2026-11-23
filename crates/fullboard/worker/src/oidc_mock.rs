@@ -16,6 +16,7 @@ use crate::{
 pub(crate) enum Route {
     IdToken,
     Jwks,
+    Native,
 }
 
 impl Route {
@@ -23,11 +24,12 @@ impl Route {
         match (method, path) {
             (Method::Get, "/v1/mock/tests/general/oauth2/id-token") => Some(Self::IdToken),
             (Method::Get, "/v1/mock/tests/general/oauth2/jwks") => Some(Self::Jwks),
+            (Method::Patch, "/v1/mock/tests/general/oauth2/native") => Some(Self::Native),
             _ => None,
         }
     }
 
-    pub(crate) async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
+    pub(crate) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
         let url = request.url()?;
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         let development = env.var("_APP_ENV").is_ok_and(|value| value.to_string() == "development");
@@ -37,6 +39,9 @@ impl Route {
         let Ok(secret) = env.secret("_APP_MOCK_OIDC_PRIVATE_JWK") else {
             return http::route_not_found();
         };
+        if matches!(self, Self::Native) {
+            return crate::project::configure_mock_native(request, env).await;
+        }
         let private = secret.to_string();
         let key: Value = serde_json::from_str(&private).map_err(|_| invalid_key())?;
         let n = key["n"].as_str().ok_or_else(invalid_key)?;
@@ -49,6 +54,7 @@ impl Route {
         let fingerprint = format!("{:x}", Sha1::digest(n_bytes));
         let kid = &fingerprint[..16];
         let payload = match self {
+            Self::Native => unreachable!("mock configuration is handled before signing"),
             Self::Jwks => json!({"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":kid,"n":n,"e":e}]}),
             Self::IdToken => {
                 let get =

@@ -26,6 +26,7 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
 struct Catalog {
     known_ids: Vec<String>,
     providers: Vec<Provider>,
+    native_mock_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

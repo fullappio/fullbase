@@ -2,6 +2,25 @@
   "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
   "scenarios": [
     {
+      "id": "oidc_mock_owner_configures_native_audience",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Native/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/mock/tests/general/oauth2/native",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1jYXRhbG9nLW93bmVyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWNhdGFsb2ctb3duZXIifQ=="
+      },
+      "expected_status": 204,
+      "json_body": {
+        "projectId": "parity-oauth2-a",
+        "provider": "mock",
+        "enabled": true,
+        "clientIds": [
+          "parity-native-a"
+        ]
+      }
+    },
+    {
       "id": "oidc_mock_jwks_supplies_public_key_only",
       "contract_id": "http:src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/JWKS/Get.php:25:GET",
       "method": "GET",

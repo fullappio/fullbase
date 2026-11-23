@@ -14,6 +14,7 @@ pub(crate) mod site_logs;
 
 pub(crate) use compute::descriptors::runtime_size as compute_runtime_size;
 pub(crate) use compute::variables::bindings as compute_variables;
+pub(crate) use oauth2::update::configure_mock_native;
 pub(crate) use platforms::allows_origin_scheme;
 
 use serde::Deserialize;
@@ -234,7 +235,6 @@ impl<'a> Route<'a> {
         if matches!(self, Self::OAuth2Legacy(_)) && access::request_project(request)? != "console" {
             return http::error(401, "general_access_forbidden", "Access to this API is forbidden.");
         }
-        let headers = request.headers();
         let admin = access::admin_mode(request, &target)?;
         if let Self::FunctionExecutions(action) = self
             && !admin
@@ -251,31 +251,10 @@ impl<'a> Route<'a> {
             };
         }
         let (proof, actor) = if admin {
-            for header in [
-                "X-Appwrite-Key",
-                "X-Appwrite-JWT",
-                "Authorization",
-                "X-Appwrite-Impersonate-User-Id",
-                "X-Appwrite-Impersonate-User-Email",
-                "X-Appwrite-Impersonate-User-Phone",
-            ] {
-                if headers.get(header)?.is_some_and(|value| !value.is_empty()) {
-                    return Denial::UnsupportedCredentials.response();
-                }
+            match console_proof(request, &db).await? {
+                Ok(proof) => proof,
+                Err(denial) => return denial.response(),
             }
-            let Some(user) = session::resolve(request, &db, "console").await? else {
-                return Denial::Unauthorized.response();
-            };
-            if user.enabled == 0 {
-                return Denial::Blocked.response();
-            }
-            if user.password_reset_required != 0 {
-                return Denial::PasswordResetRequired.response();
-            }
-            if user.factors < u32::from(user.minimum_factors) {
-                return Denial::MoreFactorsRequired.response();
-            }
-            (json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string(), user.user_id)
         } else {
             match access::require_project(request, env, scope, &target).await? {
                 Access::Granted { key_digest: Some(key), .. } => (json!({"key": key}).to_string(), String::new()),
@@ -343,6 +322,36 @@ impl<'a> Route<'a> {
             }
         }
     }
+}
+
+async fn console_proof(request: &Request, db: &D1Database) -> Result<std::result::Result<(String, String), Denial>> {
+    let headers = request.headers();
+    for header in [
+        "X-Appwrite-Key",
+        "X-Appwrite-JWT",
+        "Authorization",
+        "X-Appwrite-Impersonate-User-Id",
+        "X-Appwrite-Impersonate-User-Email",
+        "X-Appwrite-Impersonate-User-Phone",
+    ] {
+        if headers.get(header)?.is_some_and(|value| !value.is_empty()) {
+            return Ok(Err(Denial::UnsupportedCredentials));
+        }
+    }
+    let Some(user) = session::resolve(request, db, "console").await? else {
+        return Ok(Err(Denial::Unauthorized));
+    };
+    if user.enabled == 0 {
+        return Ok(Err(Denial::Blocked));
+    }
+    if user.password_reset_required != 0 {
+        return Ok(Err(Denial::PasswordResetRequired));
+    }
+    if user.factors < u32::from(user.minimum_factors) {
+        return Ok(Err(Denial::MoreFactorsRequired));
+    }
+    let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
+    Ok(Ok((proof, user.user_id)))
 }
 
 struct Grant<'a> {

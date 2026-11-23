@@ -258,7 +258,8 @@ fn port_target(source: &str) -> Option<&'static str> {
             Some("crates/fullboard/worker/src/oidc_mock.rs")
         }
         "src/Appwrite/Platform/Modules/Project/Http/Project/OAuth2/Base.php"
-        | "src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php" => {
+        | "src/Appwrite/Platform/Modules/Projects/Http/Projects/OAuth2/Update.php"
+        | "src/Appwrite/Platform/Modules/Mock/Http/Mock/Tests/General/OAuth2/Native/Update.php" => {
             Some("crates/fullboard/worker/src/project/oauth2/update.rs")
         }
         path if oauth2_update_action(path) => Some("crates/fullboard/worker/src/project/oauth2/update.rs"),

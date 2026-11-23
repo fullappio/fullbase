@@ -6,10 +6,16 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use crate::{access::Denial, account::input_named_fields, auth_secrets, http};
+use crate::{
+    access::{self, Denial, Scope},
+    account::{input_named_fields, invalid_parameter},
+    auth_secrets,
+    databases::valid_id,
+    http,
+};
 
 use super::{
-    super::{COLUMNS, Project},
+    super::{COLUMNS, Project, console_proof},
     CATALOG, Format, GRANTED, Grant, PURPOSE, Provider, StoredSettings, legacy_write_grant, private_json, provider,
     settings,
 };
@@ -71,10 +77,7 @@ pub(in crate::project) async fn legacy(
     let Some(provider) =
         input.get("provider").and_then(Value::as_str).filter(|id| CATALOG.known_ids.iter().any(|known| known == *id))
     else {
-        return crate::account::invalid_parameter(
-            "provider",
-            &format!("Value must be one of ({})", CATALOG.known_ids.join(", ")),
-        );
+        return invalid_parameter("provider", &format!("Value must be one of ({})", CATALOG.known_ids.join(", ")));
     };
     let changes =
         (|| Ok::<_, String>((text(&input, "appId", 256)?, text(&input, "secret", 512)?, boolean(&input, "enabled")?)))(
@@ -102,6 +105,64 @@ pub(in crate::project) async fn legacy(
                 let auth = serde_json::from_str(&project.auth_policy)?;
                 return project.response(env, db, grant, &auth, format).await;
             }
+            Write::TooLarge => return too_large(),
+            Write::Retry => (),
+        }
+    }
+    http::error(409, "general_conflict", "The project settings changed concurrently. Retry the request.")
+}
+
+pub(crate) async fn configure_mock_native(request: &mut Request, env: &Env) -> Result<Response> {
+    if access::request_project(request)? != "console" {
+        return http::error(401, "general_access_forbidden", "Access to this API is forbidden.");
+    }
+    let db = env.d1("PLATFORM")?;
+    let (proof, actor) = match console_proof(request, &db).await? {
+        Ok(proof) => proof,
+        Err(denial) => return denial.response(),
+    };
+    let input = match input_named_fields(request, &["projectId", "provider", "enabled", "appId", "clientIds[]"], 16_384)
+        .await?
+    {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let Some(project) = input.get("projectId").and_then(Value::as_str).filter(|id| valid_id(id)) else {
+        return invalid_parameter("projectId", "Value is not a valid identifier");
+    };
+    let provider = match input.get("provider") {
+        None => "mock",
+        Some(Value::String(provider)) if CATALOG.native_mock_ids.contains(provider) => provider,
+        _ => {
+            return invalid_parameter(
+                "provider",
+                &format!("Value must be one of ({})", CATALOG.native_mock_ids.join(", ")),
+            );
+        }
+    };
+    let changes = (|| {
+        Ok::<_, String>((text(&input, "appId", 256)?, boolean(&input, "enabled")?, strings(&input, "clientIds", 20)?))
+    })();
+    let (app_id, enabled, ids) = match changes {
+        Ok(changes) => changes,
+        Err(message) => return http::error(400, "general_argument_invalid", &message),
+    };
+    let grant = Grant { project, proof: &proof, actor: &actor, scope: Scope::ProjectsWrite, has_jwt: false };
+    for _ in 0..4 {
+        let Some(row) = settings(&db, &grant).await? else {
+            return Denial::ProjectNotFound.response();
+        };
+        if row.legacy_write_allowed == 0 {
+            return Denial::Unauthorized.response();
+        }
+        let mut config = row.open(env, project)?;
+        if let Some(app_id) = &app_id {
+            config.insert(format!("{provider}Appid"), json!(app_id));
+        }
+        config.insert(format!("{provider}NativeEnabled"), json!(enabled.unwrap_or_default()));
+        config.insert(format!("{provider}ClientIds"), json!(ids.as_deref().unwrap_or_default()));
+        match persist(env, &db, &grant, &row, provider, &config, None).await? {
+            Write::Updated(_) => return Ok(Response::empty()?.with_status(204)),
             Write::TooLarge => return too_large(),
             Write::Retry => (),
         }
