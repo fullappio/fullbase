@@ -27,7 +27,7 @@ pub(super) struct Applied<'a> {
     pub lease: &'a Refresh,
     pub sealed: String,
     pub expiry: String,
-    pub photo: Option<&'static str>,
+    pub photo: Option<String>,
     access: String,
     id_token: Option<String>,
 }

@@ -55,6 +55,20 @@ impl Profile {
             "webflow" => ("webflow", "https://webflow.com/oauth/authorize", &["authorized_user:read"]),
             "yahoo" => ("yahoo", "https://api.login.yahoo.com/oauth2/request_auth", &["openid", "profile", "email"]),
             "yandex" => ("yandex", "https://oauth.yandex.com/authorize", &[]),
+            "instagram" => ("instagram", "https://www.instagram.com/oauth/authorize", &["instagram_business_basic"]),
+            "kakao" => ("kakao", "https://kauth.kakao.com/oauth/authorize", &[]),
+            "paypal" => ("paypal", "https://www.paypal.com/connect/", &["openid", "profile", "email"]),
+            "paypalSandbox" => {
+                ("paypalSandbox", "https://www.sandbox.paypal.com/connect/", &["openid", "profile", "email"])
+            }
+            "salesforce" => {
+                ("salesforce", "https://login.salesforce.com/services/oauth2/authorize", &["openid", "profile"])
+            }
+            "stripe" => ("stripe", "https://connect.stripe.com/oauth/authorize", &["read_write"]),
+            "tiktok" => ("tiktok", "https://www.tiktok.com/v2/auth/authorize/", &["user.info.basic"]),
+            "workos" => ("workos", "https://api.workos.com/user_management/authorize", &[]),
+            "yammer" => ("yammer", "https://www.yammer.com/oauth2/oauth2/authorize", &[]),
+            "zoho" => ("zoho", "https://accounts.zoho.com/oauth/v2/auth", &["email", "profile"]),
             "google" => (
                 "google",
                 "https://accounts.google.com/o/oauth2/v2/auth",
@@ -100,18 +114,31 @@ impl Profile {
         };
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("client_id", app_id);
-            if !matches!(self.name, "bitbucket" | "yandex") {
+            query.append_pair(if self.name == "tiktok" { "client_key" } else { "client_id" }, app_id);
+            if matches!(self.name, "paypal" | "paypalSandbox") {
+                let mut callback = callback.clone();
+                if callback.host_str() == Some("localhost") {
+                    callback.set_host(Some("127.0.0.1"))?;
+                }
+                query.append_pair("redirect_uri", callback.as_str()).append_pair("flowEntry", "static");
+            } else if !matches!(self.name, "bitbucket" | "yandex") {
                 query.append_pair("redirect_uri", callback.as_str());
             }
             if matches!(self.name, "etsy" | "wordpress") {
                 for (index, scope) in scopes.iter().enumerate() {
                     query.append_pair(&format!("scope[{index}]"), scope);
                 }
-            } else if !matches!(self.name, "bitly" | "dropbox" | "naver" | "netlify" | "notion" | "podio")
-                && (self.name != "box" || !scopes.is_empty())
+            } else if !matches!(
+                self.name,
+                "bitly" | "dropbox" | "naver" | "netlify" | "notion" | "podio" | "workos" | "yammer"
+            ) && (!matches!(self.name, "box" | "kakao") || !scopes.is_empty())
             {
-                let separator = if matches!(self.name, "disqus" | "linear" | "strava") { "," } else { " " };
+                let separator =
+                    if matches!(self.name, "disqus" | "instagram" | "kakao" | "linear" | "strava" | "tiktok") {
+                        ","
+                    } else {
+                        " "
+                    };
                 query.append_pair(if self.name == "slack" { "user_scope" } else { "scope" }, &scopes.join(separator));
             }
             if self.name == "amazon" {
@@ -129,6 +156,9 @@ impl Profile {
             }
             if self.name == "atlassian" {
                 query.append_pair("audience", "api.atlassian.com");
+            }
+            if self.name == "workos" {
+                query.append_pair("provider", "authkit");
             }
             if self.name == "notion" {
                 query.append_pair("owner", "user");
@@ -151,14 +181,14 @@ impl Profile {
             if self.name == "twitch" {
                 query.append_pair("force_verify", "1");
             }
-            if matches!(self.name, "google" | "github" | "discord" | "microsoft") {
+            if matches!(self.name, "google" | "github" | "discord" | "kakao" | "microsoft" | "salesforce" | "zoho") {
                 let prompt = settings["prompt"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
-                    .join(" ");
+                    .join(if self.name == "kakao" { "," } else { " " });
                 if !prompt.is_empty() || self.name == "google" {
                     query.append_pair("prompt", if prompt.is_empty() { "consent" } else { &prompt });
                 }

@@ -39,7 +39,7 @@ pub(super) struct Tokens {
     pub access: String,
     pub refresh: String,
     pub expires_in: i64,
-    pub photo: Option<&'static str>,
+    pub photo: Option<String>,
     pub id_token: Option<String>,
 }
 
@@ -279,7 +279,8 @@ impl Adapter {
             return Err(Rejection::Provider);
         }
         let id_token = tokens["id_token"].as_str().filter(|value| value.len() <= 8192).map(str::to_owned);
-        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo: None, id_token })
+        let photo = crate::account::oauth2::inline_token_photo(&self.provider, &tokens);
+        Ok(Tokens { access: access.to_owned(), refresh, expires_in, photo, id_token })
     }
 
     pub(super) async fn profile_photo(&self, access: &str, id_token: Option<&str>) -> Option<String> {
@@ -335,7 +336,7 @@ impl Adapter {
             access: tokens.access,
             refresh: tokens.refresh.to_owned(),
             expires_in: i64::from(tokens.expires_in),
-            photo,
+            photo: photo.map(str::to_owned),
             id_token: None,
         })
     }

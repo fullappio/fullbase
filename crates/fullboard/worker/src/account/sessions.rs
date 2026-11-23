@@ -334,7 +334,7 @@ async fn save_renewal(
             &D1Type::Text(&stamp),
         ])?;
     let mut statements = vec![update, event];
-    if let Some(photo) = renewed.and_then(|data| data.photo) {
+    if let Some(photo) = renewed.and_then(|data| data.photo.as_deref()) {
         statements.push(
             db.prepare(
                 r#"UPDATE platform_identities SET metadata=json_set(metadata,'$.photo',?4),

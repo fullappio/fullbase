@@ -89,6 +89,16 @@ impl Code<'_> {
                 "webflow" => "https://api.webflow.com/oauth/access_token",
                 "yahoo" => "https://api.login.yahoo.com/oauth2/get_token",
                 "yandex" => "https://oauth.yandex.com/token",
+                "instagram" => "https://api.instagram.com/oauth/access_token",
+                "kakao" => "https://kauth.kakao.com/oauth/token",
+                "paypal" => "https://api.paypal.com/v1/oauth2/token",
+                "paypalSandbox" => "https://api.sandbox.paypal.com/v1/oauth2/token",
+                "salesforce" => "https://login.salesforce.com/services/oauth2/token",
+                "stripe" => "https://connect.stripe.com/oauth/token",
+                "tiktok" => "https://open.tiktokapis.com/v2/oauth/token/",
+                "workos" => "https://api.workos.com/user_management/authenticate",
+                "yammer" => "https://www.yammer.com/oauth2/access_token",
+                "zoho" => "https://accounts.zoho.com/oauth/v2/token",
                 "google" => "https://oauth2.googleapis.com/token",
                 "linkedin" => "https://www.linkedin.com/oauth/v2/accessToken",
                 "microsoft" => "https://login.microsoftonline.com/",
@@ -153,6 +163,8 @@ impl Code<'_> {
             "discord" => discord(self.transport, &access).await,
             "linkedin" => linkedin(self.transport, &access).await,
             "microsoft" => microsoft_claims(self.transport, &access).await,
+            "stripe" => fixed::stripe_profile(self.transport, &token["stripe_user_id"], &access).await,
+            "workos" | "zoho" => fixed::inline_claims(self.provider, &token).ok_or(Failure::MissingSubject),
             _ => fixed::profile(self.transport, self.provider, self.app_id, &secret, &access).await,
         };
         let claims = match claims {
@@ -168,10 +180,10 @@ impl Code<'_> {
             .unwrap_or_default()
             .min(31_536_000) as u32;
         let refresh = token["refresh_token"].as_str().unwrap_or_default();
-        let refresh = if self.provider == "vk" && !refresh.is_empty() {
-            format!("{}:{refresh}", self.device)
-        } else {
-            refresh.to_owned()
+        let refresh = match self.provider {
+            "instagram" => access.clone(),
+            "vk" if !refresh.is_empty() => format!("{}:{refresh}", self.device),
+            _ => refresh.to_owned(),
         };
         Ok(Ok(Identity { claims, access, refresh, expires_in }))
     }
@@ -179,13 +191,25 @@ impl Code<'_> {
     async fn tokens(&self, endpoint: &str, secret: &str) -> std::result::Result<Value, Failure> {
         let headers = provider_headers()?;
         let mut fields = vec![("code", self.code)];
-        if !matches!(self.provider, "bitbucket" | "naver" | "roblox" | "strava" | "yandex") {
+        if !matches!(
+            self.provider,
+            "bitbucket"
+                | "naver"
+                | "paypal"
+                | "paypalSandbox"
+                | "roblox"
+                | "strava"
+                | "stripe"
+                | "workos"
+                | "yammer"
+                | "yandex"
+        ) {
             fields.push(("redirect_uri", self.callback));
         }
         if !matches!(self.provider, "bitly" | "facebook" | "github" | "slack") {
             fields.push(("grant_type", "authorization_code"));
         }
-        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft") {
+        if matches!(self.provider, "appwrite" | "dailymotion" | "discord" | "disqus" | "microsoft" | "zoho") {
             fields.push(("scope", self.scopes));
         }
         if matches!(
@@ -195,8 +219,11 @@ impl Code<'_> {
                 | "figma"
                 | "huggingface"
                 | "notion"
+                | "paypal"
+                | "paypalSandbox"
                 | "railway"
                 | "reddit"
+                | "salesforce"
                 | "spotify"
                 | "x"
                 | "yahoo"
@@ -208,8 +235,11 @@ impl Code<'_> {
             if matches!(self.provider, "huggingface" | "x") {
                 fields.push(("client_id", self.app_id));
             }
+        } else if self.provider == "stripe" {
+            headers.set("Authorization", &format!("Bearer {secret}")).map_err(|_| unavailable())?;
         } else {
-            fields.push(("client_id", self.app_id));
+            let id = if self.provider == "tiktok" { "client_key" } else { "client_id" };
+            fields.push((id, self.app_id));
             if self.provider != "etsy" {
                 fields.push(("client_secret", secret));
             }
@@ -226,16 +256,19 @@ impl Code<'_> {
         if self.provider == "reddit" {
             headers.set("User-Agent", &fixed::reddit_agent(self.app_id)).map_err(|_| unavailable())?;
         }
+        if self.provider == "tiktok" {
+            headers.set("Cache-Control", "no-cache").map_err(|_| unavailable())?;
+        }
         let mut url = Url::parse(endpoint).map_err(|_| unavailable())?;
         let mut init = RequestInit::new();
         init.with_method(if matches!(self.provider, "facebook" | "slack") { Method::Get } else { Method::Post });
         if matches!(self.provider, "facebook" | "gitlab" | "slack" | "twitch") {
             url.query_pairs_mut().extend_pairs(fields);
         } else {
-            let content_type = if self.provider == "amazon" {
-                "application/x-www-form-urlencoded;charset=UTF-8"
-            } else {
-                "application/x-www-form-urlencoded"
+            let content_type = match self.provider {
+                "amazon" => "application/x-www-form-urlencoded;charset=UTF-8",
+                "kakao" => "application/x-www-form-urlencoded;charset=utf-8",
+                _ => "application/x-www-form-urlencoded",
             };
             headers.set("Content-Type", content_type).map_err(|_| unavailable())?;
             let payload = form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish();
@@ -255,10 +288,25 @@ impl Code<'_> {
         if !token["error"].is_null() {
             return Err(Failure::Rejected("The provider refused the authorization code"));
         }
-        if self.provider == "slack" {
-            token = token["authed_user"].take();
+        match self.provider {
+            "slack" => Ok(token["authed_user"].take()),
+            "instagram" => self.instagram_long_lived(token, secret).await,
+            _ => Ok(token),
         }
-        Ok(token)
+    }
+
+    async fn instagram_long_lived(&self, token: Value, secret: &str) -> std::result::Result<Value, Failure> {
+        let short = token["data"][0]["access_token"]
+            .as_str()
+            .or_else(|| token["access_token"].as_str())
+            .filter(|access| !access.is_empty())
+            .ok_or_else(unavailable)?;
+        fixed::query_profile(
+            self.transport,
+            "https://graph.instagram.com/access_token",
+            &[("grant_type", "ig_exchange_token"), ("client_secret", secret), ("access_token", short)],
+        )
+        .await
     }
 
     fn mock(&self) -> std::result::Result<Identity, Failure> {
@@ -359,7 +407,7 @@ pub(in crate::account) async fn profile_photo(
     }
     let (profile, photo_key) = match provider {
         "amazon" | "apple" | "appwrite" | "bird" | "bitly" | "cloudflare" | "microsoft" | "podio" | "resend"
-        | "webflow" => return Some(String::new()),
+        | "stripe" | "webflow" => return Some(String::new()),
         "bitbucket" => {
             let profile = user_info(transport, "https://api.bitbucket.org/2.0/user", "Bearer", access).await.ok()?;
             return photo(&profile["links"]["avatar"]["href"]);
@@ -377,8 +425,9 @@ pub(in crate::account) async fn profile_photo(
             (fixed::profile(transport, provider, client, secret, access).await.ok()?, "picture")
         }
         "atlassian" | "autodesk" | "box" | "dailymotion" | "dropbox" | "facebook" | "figma" | "gitlab"
-        | "huggingface" | "naver" | "netlify" | "notion" | "patreon" | "reddit" | "slack" | "spotify" | "strava"
-        | "twitch" | "wordpress" | "yahoo" | "yandex" | "zoom" => {
+        | "huggingface" | "instagram" | "kakao" | "naver" | "netlify" | "notion" | "patreon" | "paypal"
+        | "paypalSandbox" | "reddit" | "salesforce" | "slack" | "spotify" | "strava" | "tiktok" | "twitch"
+        | "wordpress" | "yahoo" | "yammer" | "yandex" | "zoom" => {
             (fixed::profile(transport, provider, client, "", access).await.ok()?, "picture")
         }
         _ if pkce::Provider::get(provider).is_some() => {
@@ -388,6 +437,11 @@ pub(in crate::account) async fn profile_photo(
         _ => return None,
     };
     photo(&profile[photo_key])
+}
+
+pub(in crate::account) fn inline_token_photo(provider: &str, tokens: &Value) -> Option<String> {
+    let claims = fixed::inline_claims(provider, tokens)?;
+    photo(&claims["picture"])
 }
 
 fn photo(value: &Value) -> Option<String> {

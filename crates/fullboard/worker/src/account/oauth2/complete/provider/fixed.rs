@@ -1,3 +1,7 @@
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use serde_json::{Value, json};
 use worker::{Method, RequestInit, Url};
 
@@ -205,6 +209,83 @@ pub(super) async fn profile(
                 .then(|| format!("https://avatars.yandex.net/get-yapic/{id}/islands-200"));
             Ok(claims(&user["id"], &user["display_name"], &user["default_email"], &json!(picture)))
         }
+        "instagram" => {
+            let user = query_profile(
+                transport,
+                "https://graph.instagram.com/me",
+                &[("fields", "user_id,username,name,profile_picture_url"), ("access_token", access)],
+            )
+            .await?;
+            let name = user["name"].as_str().or_else(|| user["username"].as_str());
+            Ok(claims(&user["user_id"], &json!(name), &Value::Null, &user["profile_picture_url"]))
+        }
+        "kakao" => {
+            let user = user_info(transport, "https://kapi.kakao.com/v2/user/me", "Bearer", access).await?;
+            let account = &user["kakao_account"];
+            let verified = account["is_email_valid"] == true && account["is_email_verified"] == true;
+            Ok(attested(
+                &user["id"],
+                &account["profile"]["nickname"],
+                &account["email"],
+                &account["profile"]["profile_image_url"],
+                &json!(verified),
+            ))
+        }
+        "paypal" | "paypalSandbox" => {
+            let endpoint = if provider == "paypalSandbox" {
+                "https://api.sandbox.paypal.com/v1/identity/oauth2/userinfo?schema=paypalv1.1"
+            } else {
+                "https://api.paypal.com/v1/identity/oauth2/userinfo?schema=paypalv1.1"
+            };
+            let user = user_info_with(
+                transport,
+                endpoint,
+                "Bearer",
+                &form_component(access),
+                &[("Content-Type", "application/json")],
+            )
+            .await?;
+            let email = user["emails"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["primary"] == true)
+                .and_then(|row| row["value"].as_str());
+            Ok(attested(&user["payer_id"], &user["name"], &json!(email), &user["picture"], &user["verified_account"]))
+        }
+        "salesforce" => {
+            let user = query_profile(
+                transport,
+                "https://login.salesforce.com/services/oauth2/userinfo",
+                &[("access_token", access)],
+            )
+            .await?;
+            Ok(attested(&user["user_id"], &user["name"], &user["email"], &user["picture"], &user["email_verified"]))
+        }
+        "tiktok" => {
+            let data = user_info(
+                transport,
+                "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,display_name,avatar_url",
+                "Bearer",
+                access,
+            )
+            .await?;
+            let user = &data["data"]["user"];
+            if !user.is_object() {
+                return Err(unavailable());
+            }
+            Ok(claims(&user["open_id"], &user["display_name"], &Value::Null, &user["avatar_url"]))
+        }
+        "yammer" => {
+            let user = user_info(
+                transport,
+                "https://www.yammer.com/api/v1/users/current.json",
+                "Bearer",
+                &form_component(access),
+            )
+            .await?;
+            Ok(claims(&user["id"], &user["full_name"], &user["email"], &user["mugshot_url"]))
+        }
         "gitlab" => gitlab(transport, access).await,
         "reddit" => {
             let agent = reddit_agent(client);
@@ -247,7 +328,57 @@ pub(super) async fn profile(
     }
 }
 
-async fn query_profile(transport: &Transport, endpoint: &str, fields: &[(&str, &str)]) -> Result<Value, Failure> {
+pub(super) async fn stripe_profile(transport: &Transport, account: &Value, access: &str) -> Result<Value, Failure> {
+    let account = account
+        .as_str()
+        .filter(|id| {
+            id.starts_with("acct_")
+                && id.len() > 5
+                && id.len() <= 128
+                && id[5..].bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+        .ok_or(Failure::MissingSubject)?;
+    let endpoint = format!("https://api.stripe.com/v1/accounts/{account}");
+    let user = user_info(transport, &endpoint, "Bearer", &form_component(access)).await?;
+    if user["id"] != account {
+        return Err(Failure::MissingSubject);
+    }
+    Ok(claims(&user["id"], &user["name"], &user["email"], &Value::Null))
+}
+
+pub(super) fn inline_claims(provider: &str, token: &Value) -> Option<Value> {
+    match provider {
+        "workos" => {
+            let user = &token["user"];
+            user["id"].as_str().filter(|id| !id.is_empty())?;
+            let name = profile_name(user, "first_name", "last_name");
+            Some(attested(
+                &user["id"],
+                &json!(name.trim()),
+                &user["email"],
+                &user["profile_picture_url"],
+                &user["email_verified"],
+            ))
+        }
+        "zoho" => {
+            // Accepted only from the fixed HTTPS token exchange or its renewal.
+            let jwt = token["id_token"].as_str().filter(|token| token.len() <= 8192)?;
+            let payload = jwt.split('.').nth(1)?;
+            let claims =
+                URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).or_else(|_| STANDARD.decode(payload)).ok()?;
+            let user: Value = serde_json::from_slice(&claims).ok()?;
+            user["sub"].as_str().filter(|id| !id.is_empty())?;
+            Some(attested(&user["sub"], &user["name"], &user["email"], &user["picture"], &user["email_verified"]))
+        }
+        _ => None,
+    }
+}
+
+pub(super) async fn query_profile(
+    transport: &Transport,
+    endpoint: &str,
+    fields: &[(&str, &str)],
+) -> Result<Value, Failure> {
     let mut url = Url::parse(endpoint).map_err(|_| unavailable())?;
     url.query_pairs_mut().extend_pairs(fields.iter().copied());
     let mut init = RequestInit::new();
