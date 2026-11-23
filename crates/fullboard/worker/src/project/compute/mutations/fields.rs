@@ -7,7 +7,7 @@ use crate::{account::invalid_parameter, compute_catalog::Kind, compute_models, h
 
 use super::super::super::keys::is_project_scope;
 
-use crate::project::compute::cron;
+use crate::project::compute::{cron, descriptors};
 
 type Document = Map<String, Value>;
 
@@ -15,11 +15,6 @@ static EVENTS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/compute-events.json")))
         .expect("valid Appwrite event schema")
 });
-static FRAMEWORKS: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/compute-frameworks.json")))
-        .expect("valid Appwrite framework catalog")
-});
-
 pub(super) enum Failure {
     Parameter(&'static str, String),
     Api(u16, &'static str, String),
@@ -89,6 +84,7 @@ pub(super) fn apply(
 ) -> std::result::Result<Document, Failure> {
     let mut result = previous.cloned().unwrap_or_else(|| compute_models::defaults(kind.name()).clone());
     let function = kind == Kind::Function;
+    let allowed: Vec<_> = descriptors::allowed_specifications(env).map(|spec| spec.slug).collect();
     if previous.is_none() {
         let default = if function {
             [("logging", json!(false)), ("interval", json!(0))]
@@ -96,7 +92,6 @@ pub(super) fn apply(
             [("timeout", json!(30)), ("adapter", json!(""))]
         };
         result.extend(default.into_iter().map(|(key, value)| (key.to_owned(), value)));
-        let allowed = specifications(env);
         let highest = allowed.last().copied().unwrap_or("s-1vcpu-512mb");
         let site_build = "s-2vcpu-2gb";
         let build = if !function && allowed.contains(&site_build) { site_build } else { highest };
@@ -123,7 +118,6 @@ pub(super) fn apply(
     for name in ["providerBranches", "providerPaths"] {
         fields.array(name, 100, |value| !value.is_empty() && value.chars().count() <= 128)?;
     }
-    let allowed = specifications(env);
     for name in ["buildSpecification", "runtimeSpecification"] {
         fields.put(name, &format!("Specification must be one of: {}", allowed.join(", ")), |value| {
             value.as_str().is_some_and(|value| allowed.contains(&value))
@@ -198,8 +192,7 @@ fn function_fields(fields: &mut Fields<'_>, env: &Env, creating: bool) -> std::r
 
 fn site_fields(fields: &mut Fields<'_>, env: &Env, creating: bool) -> std::result::Result<(), Failure> {
     let framework = text_value(fields.input, "framework")
-        .and_then(|name| FRAMEWORKS.get(name))
-        .and_then(Value::as_array)
+        .and_then(descriptors::framework)
         .ok_or_else(|| Failure::Parameter("framework", "Value must be a supported framework".to_owned()))?;
     fields.put("framework", "Value must be a supported framework", Value::is_string)?;
     runtime(fields, env, "buildRuntime", creating, Some("_APP_SITES_RUNTIMES"))?;
@@ -210,7 +203,7 @@ fn site_fields(fields: &mut Fields<'_>, env: &Env, creating: bool) -> std::resul
     fields
         .put("adapter", "Value must be static or ssr", |value| matches!(value.as_str(), Some("" | "static" | "ssr")))?;
     if let Some(adapter) = text_value(fields.input, "adapter").filter(|adapter| !adapter.is_empty())
-        && !framework.iter().any(|supported| supported.as_str() == Some(adapter))
+        && !framework.adapters.iter().any(|supported| supported.key == adapter)
     {
         return Err(Failure::Api(
             400,
@@ -300,25 +293,6 @@ fn vcs_fields(fields: &mut Fields<'_>, previous: Option<&Document>) -> std::resu
 
 fn text_value<'a>(fields: &'a Document, field: &str) -> Option<&'a str> {
     fields.get(field).and_then(Value::as_str)
-}
-
-fn specifications(env: &Env) -> Vec<&'static str> {
-    let cpus = origin::variable(env, "_APP_COMPUTE_CPUS").and_then(|value| value.parse().ok()).unwrap_or(0.0_f64);
-    let memory = origin::variable(env, "_APP_COMPUTE_MEMORY").and_then(|value| value.parse().ok()).unwrap_or(0_u32);
-    [
-        ("s-0.5vcpu-512mb", 0.5, 512),
-        ("s-1vcpu-512mb", 1.0, 512),
-        ("s-1vcpu-1gb", 1.0, 1024),
-        ("s-2vcpu-2gb", 2.0, 2048),
-        ("s-2vcpu-4gb", 2.0, 4096),
-        ("s-4vcpu-4gb", 4.0, 4096),
-        ("s-4vcpu-8gb", 4.0, 8192),
-        ("s-8vcpu-4gb", 8.0, 4096),
-        ("s-8vcpu-8gb", 8.0, 8192),
-    ]
-    .into_iter()
-    .filter_map(|(name, cpu, ram)| ((cpus == 0.0 || cpu <= cpus) && (memory == 0 || ram <= memory)).then_some(name))
-    .collect()
 }
 
 fn valid_event(event: &str) -> bool {

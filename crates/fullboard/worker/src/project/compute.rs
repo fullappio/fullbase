@@ -19,6 +19,7 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) enum Route<'a> {
     List(Kind),
+    Specifications(Kind),
     Get(Kind, &'a str),
     Deployments(Kind, &'a str, Option<&'a str>),
     Activate(Kind, &'a str, Option<&'a str>),
@@ -74,7 +75,10 @@ impl<'a> Route<'a> {
             return matches!(kind, Kind::Function).then_some(Self::Activate(kind, id, Some(deployment)));
         }
         if operation.is_empty() {
-            if matches!(id, "templates" | "specifications")
+            if id == "specifications" {
+                return Some(Self::Specifications(kind));
+            }
+            if id == "templates"
                 || matches!(kind, Kind::Site) && id == "frameworks"
                 || matches!(kind, Kind::Function) && id == "runtimes"
             {
@@ -92,6 +96,7 @@ impl<'a> Route<'a> {
     fn kind(self) -> Kind {
         match self {
             Self::List(kind)
+            | Self::Specifications(kind)
             | Self::Get(kind, _)
             | Self::Deployments(kind, _, _)
             | Self::Activate(kind, _, _)
@@ -143,6 +148,7 @@ impl<'a> Route<'a> {
         let scopes = grant.scopes()?;
         let base = [grant.project, grant.proof, &scopes, kind.name()];
         match self {
+            Self::Specifications(_) => return descriptors::specifications(request, env),
             Self::Create(_) => return mutations::write(request, env, db, grant, kind, parameter, None, &scopes).await,
             Self::Update(_, id) => {
                 return mutations::write(request, env, db, grant, kind, parameter, Some(id), &scopes).await;
@@ -292,4 +298,5 @@ fn resource_missing(kind: Kind) -> Result<Response> {
 mod activation;
 pub(super) mod cron;
 mod deployment_mutation;
+pub(super) mod descriptors;
 mod mutations;

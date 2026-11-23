@@ -74,6 +74,7 @@ pub enum Route<'a> {
     FunctionExecutions(function_executions::Route<'a>),
     Compute(compute::Route<'a>),
     RuntimeList,
+    FrameworkList,
     Revoke(Credentials),
 }
 
@@ -100,6 +101,7 @@ impl<'a> Route<'a> {
         match (method, path) {
             (Method::Get, "/v1/project") => return Some(Self::Get(None)),
             (Method::Get, "/v1/functions/runtimes") => return Some(Self::RuntimeList),
+            (Method::Get, "/v1/sites/frameworks") => return Some(Self::FrameworkList),
             (Method::Get, "/v1/project/policies") => return Some(Self::ListPolicies),
             (Method::Get, "/v1/project/prefs") => return Some(Self::GetPreferences),
             (Method::Put, "/v1/project/prefs") => {
@@ -187,7 +189,7 @@ impl<'a> Route<'a> {
             Self::SiteLogs(ref action) => (action.scope(), None),
             Self::FunctionExecutions(ref action) => (action.scope(), None),
             Self::Compute(action) => (action.scope(), None),
-            Self::RuntimeList => (Scope::Public, None),
+            Self::RuntimeList | Self::FrameworkList => (Scope::Public, None),
             Self::Revoke(_) => (Scope::UsersWrite, None),
         };
         let target = match target {
@@ -207,10 +209,13 @@ impl<'a> Route<'a> {
         {
             return action.respond_project(request, env, &db, &target).await;
         }
-        if matches!(self, Self::RuntimeList) && !admin {
+        if matches!(self, Self::RuntimeList | Self::FrameworkList) && !admin {
             return match access::require_project(request, env, Scope::Public, &target).await? {
                 Access::Denied(denial) => denial.response(),
-                Access::Granted { .. } => crate::runtimes::list(request, env),
+                Access::Granted { .. } => match self {
+                    Self::FrameworkList => compute::descriptors::frameworks(request, env),
+                    _ => crate::runtimes::list(request, env),
+                },
             };
         }
         let (proof, actor) = if admin {
@@ -269,14 +274,18 @@ impl<'a> Route<'a> {
                 match action {
                     Self::Get(_) => project.response(env, &db, &grant, &auth, format).await,
                     Self::GetPreferences => private_json(&project.preferences()?),
-                    Self::RuntimeList => {
+                    Self::RuntimeList | Self::FrameworkList => {
+                        let service = if matches!(action, Self::RuntimeList) { "functions" } else { "sites" };
                         if project.rest_enabled == 0 {
                             return Denial::ApiDisabled.response();
                         }
-                        if serde_json::from_str::<Value>(&project.services)?["functions"] == false {
+                        if serde_json::from_str::<Value>(&project.services)?[service] == false {
                             return Denial::ServiceDisabled.response();
                         }
-                        crate::runtimes::list(request, env)
+                        match action {
+                            Self::FrameworkList => compute::descriptors::frameworks(request, env),
+                            _ => crate::runtimes::list(request, env),
+                        }
                     }
                     Self::ListPolicies => policies::list(request, &db, &project, &auth).await,
                     Self::GetPolicy(id) => {

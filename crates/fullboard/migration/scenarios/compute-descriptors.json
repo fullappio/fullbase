@@ -1,0 +1,94 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "compute_descriptor_framework_uses_fallback_runtime_in_catalog_order",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Frameworks/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/sites/frameworks",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/total": 14,
+        "/frameworks/0/key": "analog",
+        "/frameworks/0/buildRuntime": "node-24",
+        "/frameworks/0/runtimes": [
+          "node-24"
+        ],
+        "/frameworks/0/adapters/0/key": "ssr",
+        "/frameworks/0/adapters/1/fallbackFile": "index.html",
+        "/frameworks/11/key": "react-native",
+        "/frameworks/13/key": "other"
+      }
+    },
+    {
+      "id": "compute_descriptor_framework_public_route_accepts_key_without_site_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Frameworks/XList.php:30:GET",
+      "method": "GET",
+      "path": "/v1/sites/frameworks?total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-b",
+        "x-appwrite-key": "standard_synthetic_activation_other_project"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/frameworks/0/key": "analog",
+        "/frameworks/0/runtimes": [
+          "node-24"
+        ]
+      }
+    },
+    {
+      "id": "compute_descriptor_site_build_specs_respect_host_limits",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Specifications/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/sites/specifications?type=builds",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_write"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/specifications/0/cpus": 0.5,
+        "/specifications/0/memory": 512,
+        "/specifications/0/enabled": true,
+        "/specifications/2/slug": "s-1vcpu-1gb"
+      }
+    },
+    {
+      "id": "compute_descriptor_function_runtime_specs_skip_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Specifications/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/functions/specifications?total=false",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_read"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/specifications/2/slug": "s-1vcpu-1gb",
+        "/specifications/2/enabled": true
+      }
+    },
+    {
+      "id": "compute_descriptor_site_specs_require_site_scope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Specifications/XList.php:29:GET",
+      "method": "GET",
+      "path": "/v1/sites/specifications",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_activation_read"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    }
+  ]
+}

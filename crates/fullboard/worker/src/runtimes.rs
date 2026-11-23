@@ -28,13 +28,19 @@ pub(crate) fn contains(id: &str) -> bool {
     CATALOG.iter().any(|runtime| runtime.id == id)
 }
 
-pub(crate) fn list(request: &Request, env: &Env) -> Result<Response> {
+pub(crate) fn include_total(request: &Request) -> Result<Option<bool>> {
     let total =
         request.url()?.query_pairs().filter(|(key, _)| key == "total").last().map(|(_, value)| value.into_owned());
-    let include_total = match total.as_deref() {
-        None | Some("true" | "1") => true,
-        Some("false" | "0") => false,
-        _ => return invalid_parameter("total", "Value must be a valid boolean"),
+    Ok(match total.as_deref() {
+        None | Some("true" | "1") => Some(true),
+        Some("false" | "0") => Some(false),
+        _ => None,
+    })
+}
+
+pub(crate) fn list(request: &Request, env: &Env) -> Result<Response> {
+    let Some(include_total) = include_total(request)? else {
+        return invalid_parameter("total", "Value must be a valid boolean");
     };
     let architecture = origin::variable(env, "APP_RUNTIME_ARCH").unwrap_or_else(|| "x86".to_owned());
     let allowlist = origin::variable(env, "_APP_FUNCTIONS_RUNTIMES").unwrap_or_default();

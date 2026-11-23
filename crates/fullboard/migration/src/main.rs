@@ -328,6 +328,11 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Functions/Http/Executions/Create.php" => {
             Some("crates/fullboard/worker/src/project/function_executions/create.rs")
         }
+        "src/Appwrite/Platform/Modules/Functions/Http/Specifications/XList.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Specifications/XList.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Frameworks/XList.php" => {
+            Some("crates/fullboard/worker/src/project/compute/descriptors.rs")
+        }
         "src/Appwrite/Platform/Modules/Functions/Http/Functions/Get.php"
         | "src/Appwrite/Platform/Modules/Functions/Http/Functions/XList.php"
         | "src/Appwrite/Platform/Modules/Sites/Http/Sites/Get.php"
