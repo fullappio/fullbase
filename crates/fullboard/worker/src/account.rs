@@ -25,6 +25,7 @@ pub(crate) mod identities;
 pub(crate) mod jwts;
 mod lifecycle;
 pub(crate) mod mfa;
+pub(crate) mod oauth2;
 mod passkeys;
 mod password;
 mod password_change;
@@ -58,6 +59,7 @@ pub fn matches_route(method: Method, path: &str) -> bool {
         || passkeys::Route::lookup(&method, path).is_some()
         || authenticate::login_tokens::Route::lookup(&method, path).is_some()
         || authenticate::native_oidc::matches(&method, path)
+        || oauth2::Callback::lookup(&method, path).is_some()
         || jwts::account_route(&method, path)
         || mfa::Route::lookup(&method, path).is_some()
         || sessions::matches(&method, path)
@@ -81,6 +83,9 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
     }
     if authenticate::native_oidc::matches(&request.method(), path) {
         return authenticate::native_oidc::respond(request, env).await;
+    }
+    if let Some(callback) = oauth2::Callback::lookup(&request.method(), path) {
+        return callback.respond(request, env).await;
     }
     let mfa = mfa::Route::lookup(&request.method(), path);
     let scope = mfa.as_ref().map_or(Scope::Account, mfa::Route::scope);

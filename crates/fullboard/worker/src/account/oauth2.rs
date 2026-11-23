@@ -1,0 +1,147 @@
+use percent_encoding::percent_decode_str;
+use serde_json::{Map, Value};
+use worker::{Env, Method, Request, Response, Result, Url, url::form_urlencoded};
+
+use crate::{origin, project::oauth_provider_ids};
+
+use super::{body_bytes, input_named_fields, invalid_parameter};
+
+const CALLBACK: &str = "/v1/account/sessions/oauth2/callback/";
+const SESSION: &str = "/v1/account/sessions/oauth2";
+const CACHE_CONTROL: &str = "no-store, no-cache, must-revalidate, max-age=0";
+const CALLBACK_FIELDS: [(&str, usize); 5] =
+    [("code", 2048), ("state", 2560), ("error", 2048), ("error_description", 2048), ("device_id", 256)];
+
+pub(crate) struct Callback<'a> {
+    provider: &'a str,
+    project: &'a str,
+}
+
+impl<'a> Callback<'a> {
+    pub(crate) fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        if !matches!(method, Method::Get | Method::Post) {
+            return None;
+        }
+        let tail = path.strip_prefix(CALLBACK)?;
+        let (provider, project) = tail.split_once('/')?;
+        (!provider.is_empty() && !project.is_empty() && !project.contains('/')).then_some(Self { provider, project })
+    }
+
+    pub(super) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        let provider = percent_decode_str(self.provider).decode_utf8().unwrap_or_default();
+        let project = percent_decode_str(self.project).decode_utf8().unwrap_or_default();
+        if !oauth_provider_ids().iter().any(|id| id == provider.as_ref()) {
+            return invalid_parameter(
+                "provider",
+                &format!("Value must be one of ({})", oauth_provider_ids().join(", ")),
+            );
+        }
+        if project.is_empty() || project.chars().count() > 1024 {
+            return invalid_parameter("projectId", "Value must be a valid string and no longer than 1024 chars");
+        }
+        let mut params = match callback_params(request).await? {
+            Ok(params) => params,
+            Err(response) => return Ok(response),
+        };
+        for (field, limit) in CALLBACK_FIELDS {
+            if params.get(field).is_some_and(|value| !value.as_str().is_some_and(|text| text.chars().count() <= limit))
+            {
+                return invalid_parameter(
+                    field,
+                    &format!("Value must be a valid string and no longer than {limit} chars"),
+                );
+            }
+        }
+        params.shift_remove("projectId");
+        params.insert("project".into(), Value::String(project.into_owned()));
+        let mut destination = request_origin(request, env)?;
+        destination.set_path(&format!("{SESSION}/{provider}/redirect"));
+        {
+            let mut query = destination.query_pairs_mut();
+            for (key, value) in params {
+                append_param(&mut query, &key, value);
+            }
+        }
+        redirect(destination.as_str())
+    }
+}
+
+async fn callback_params(request: &mut Request) -> Result<std::result::Result<Map<String, Value>, Response>> {
+    if request.method() == Method::Get {
+        return Ok(Ok(query_params(&request.url()?)));
+    }
+    if request.inner().body().is_none() {
+        return Ok(Ok(Map::new()));
+    }
+    let content_type = request.headers().get("content-type")?.unwrap_or_default();
+    let media = content_type.split(';').next().unwrap_or_default().trim();
+    if media.eq_ignore_ascii_case("multipart/form-data") {
+        return input_named_fields(
+            request,
+            &["code", "state", "error", "error_description", "device_id", "user", "id_token", "session_state", "iss"],
+            16_384,
+        )
+        .await;
+    }
+    let bytes = match body_bytes(request, 16_384).await? {
+        Ok(bytes) => bytes,
+        Err(response) => return Ok(Err(response)),
+    };
+    if media.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        return Ok(Ok(form_urlencoded::parse(&bytes)
+            .map(|(key, value)| (key.into_owned(), Value::String(value.into_owned())))
+            .collect()));
+    }
+    if media.eq_ignore_ascii_case("application/json") {
+        return Ok(Ok(serde_json::from_slice(&bytes).unwrap_or_default()));
+    }
+    Ok(Ok(Map::new()))
+}
+
+fn query_params(url: &Url) -> Map<String, Value> {
+    url.query_pairs().map(|(key, value)| (key.into_owned(), Value::String(value.into_owned()))).collect()
+}
+
+fn append_param(query: &mut form_urlencoded::Serializer<'_, worker::url::UrlQuery<'_>>, key: &str, value: Value) {
+    match value {
+        Value::Null => (),
+        Value::String(text) => {
+            query.append_pair(key, &text);
+        }
+        Value::Bool(value) => {
+            query.append_pair(key, if value { "1" } else { "0" });
+        }
+        Value::Number(number) => {
+            query.append_pair(key, &number.to_string());
+        }
+        Value::Array(items) => {
+            for (index, item) in items.into_iter().enumerate() {
+                append_param(query, &format!("{key}[{index}]"), item);
+            }
+        }
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                append_param(query, &format!("{key}[{name}]"), field);
+            }
+        }
+    }
+}
+
+fn request_origin(request: &Request, env: &Env) -> Result<Url> {
+    let mut url = request.url()?;
+    let scheme =
+        if origin::variable(env, "_APP_OPTIONS_FORCE_HTTPS").as_deref() == Some("disabled") { "http" } else { "https" };
+    url.set_scheme(scheme).map_err(|()| worker::Error::RustError("invalid OAuth2 callback scheme".to_owned()))?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
+fn redirect(destination: &str) -> Result<Response> {
+    let mut response = Response::empty()?.with_status(301);
+    let headers = response.headers_mut();
+    headers.set("Location", destination)?;
+    headers.set("Cache-Control", CACHE_CONTROL)?;
+    headers.set("Pragma", "no-cache")?;
+    Ok(response)
+}

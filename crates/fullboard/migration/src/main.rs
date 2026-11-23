@@ -256,6 +256,10 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/IdToken/Create.php" => {
             Some("crates/fullboard/worker/src/account/authenticate/native_oidc.rs")
         }
+        "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Get.php"
+        | "src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Create.php" => {
+            Some("crates/fullboard/worker/src/account/oauth2.rs")
+        }
         "src/Appwrite/Auth/OIDC/IdTokenVerifier.php"
         | "src/Appwrite/Auth/OIDC/Jwks.php"
         | "src/Appwrite/Auth/OIDC/JWT.php" => {
@@ -554,6 +558,7 @@ fn port_state(source: &str) -> &'static str {
             "partially_implemented"
         }
         path if port_target(path) == Some("crates/fullboard/worker/src/presences.rs") => "partially_implemented",
+        path if port_target(path) == Some("crates/fullboard/worker/src/account/oauth2.rs") => "partially_implemented",
         path if SCHEMA_LIST_ACTIONS.contains(&path)
             || RECORD_ACTIONS.contains(&path)
             || RECORD_WRITE_ACTIONS.contains(&path)

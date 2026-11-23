@@ -1,4 +1,4 @@
-use worker::{Env, Request, Response, Result, d1::D1Type};
+use worker::{Env, Method, Request, Response, Result, d1::D1Type};
 
 use crate::{
     access,
@@ -55,6 +55,8 @@ impl Cors {
         }
         let reflect = origin.can_reflect(&hosts, false).then(|| origin.header_value());
         let allowed = origin.allowed(env, &db, &hosts, selected).await?
+            || (request.method() == Method::Post
+                && crate::account::oauth2::Callback::lookup(&Method::Post, &request.path()).is_some())
             || (!admin && access::valid_origin_key(request, env, &db, &target).await?);
         Ok(Self { reflect, denial: (!allowed).then(|| origin.denial()) })
     }

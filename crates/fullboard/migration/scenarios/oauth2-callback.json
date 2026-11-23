@@ -1,0 +1,38 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oauth2_callback_get_uses_project_from_path",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/sessions/oauth2/callback/mock/parity-oauth-refresh-a?code=synthetic-code&state=fixture%2Bstate&project=unrelated&projectId=ignored",
+      "expected_status": 301,
+      "expect_headers": {
+        "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+        "pragma": "no-cache"
+      },
+      "expect_header_patterns": [
+        { "header": "location", "pattern": "^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/v1/account/sessions/oauth2/mock/redirect\\?code=synthetic-code&state=fixture%2Bstate&project=parity-oauth-refresh-a$" }
+      ]
+    },
+    {
+      "id": "oauth2_callback_post_preserves_form_post_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/OAuth2/Callback/Create.php:27:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/oauth2/callback/apple/parity-oauth-refresh-b?code=ignored-query",
+      "headers": {
+        "origin": "https://appleid.apple.com",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "text_body": "code=synthetic-apple-code&state=fixture%2Bstate&user=%7B%22name%22%3A%7B%22firstName%22%3A%22Test%22%7D%7D",
+      "expected_status": 301,
+      "expect_headers": {
+        "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+        "pragma": "no-cache"
+      },
+      "expect_header_patterns": [
+        { "header": "location", "pattern": "^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/v1/account/sessions/oauth2/apple/redirect\\?code=synthetic-apple-code&state=fixture%2Bstate&user=%7B%22name%22%3A%7B%22firstName%22%3A%22Test%22%7D%7D&project=parity-oauth-refresh-b$" }
+      ]
+    }
+  ]
+}

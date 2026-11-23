@@ -81,6 +81,10 @@ pub(super) fn has_provider(id: &str) -> bool {
     provider(id).is_some()
 }
 
+pub(crate) fn oauth_provider_ids() -> &'static [String] {
+    &CATALOG.known_ids
+}
+
 fn provider(id: &str) -> Option<&'static Provider> {
     CATALOG.providers.iter().find(|provider| provider.id == id)
 }
