@@ -270,6 +270,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Utopia/Response/Model/Message.php" => {
             return Some("crates/fullboard/worker/src/messaging/messages.rs");
         }
+        "src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Push/Get.php" => {
+            return Some("crates/fullboard/worker/src/storage/push.rs");
+        }
         "src/Appwrite/Utopia/Database/Validator/Queries/Targets.php" => {
             return Some("crates/fullboard/worker/src/database_queries.rs");
         }
@@ -286,6 +289,10 @@ fn port_target(source: &str) -> Option<&'static str> {
     if let Some(action) = source.strip_prefix("src/Appwrite/Platform/Modules/Messaging/Http/Messages/") {
         return match action {
             "Get.php" | "XList.php" | "Targets/XList.php" => Some("crates/fullboard/worker/src/messaging/messages.rs"),
+            "Action.php" | "Delete.php" | "Email/Create.php" | "Email/Update.php" | "Sms/Create.php"
+            | "Sms/Update.php" | "Push/Create.php" | "Push/Update.php" => {
+                Some("crates/fullboard/worker/src/messaging/messages/writes.rs")
+            }
             _ => None,
         };
     }

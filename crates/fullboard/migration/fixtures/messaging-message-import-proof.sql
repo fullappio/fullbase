@@ -1,6 +1,6 @@
 SELECT project_id, id, sequence, provider_type, status,
        json_array_length(topics) AS topics, json_array_length(users) AS users,
-       json_array_length(targets) AS targets, scheduled_at_ms,
+       json_array_length(targets) AS targets, scheduled_at_ms, dispatch_due_at_ms,
        schedule_id, schedule_internal_id, delivered_at, delivered_total,
        json_type(data,'$.image.url')='text' AS has_image_capability,
        json_type(data,'$.data.object')='object' AS retains_nested_object

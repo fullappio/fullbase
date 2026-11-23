@@ -60,7 +60,7 @@ struct Scenario {
     #[serde(default)]
     normalize_json_pointers: Vec<String>,
     #[serde(default)]
-    capture_json: BTreeMap<String, String>,
+    capture_json: BTreeMap<String, JsonCapture>,
     #[serde(default)]
     capture_header_json: BTreeMap<String, HeaderCapture>,
     #[serde(default)]
@@ -136,6 +136,37 @@ struct HeaderCapture {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum JsonCapture {
+    Pointer(String),
+    Query(JsonQueryCapture),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JsonQueryCapture {
+    pointer: String,
+    query: String,
+}
+
+impl JsonCapture {
+    fn pointer(&self) -> &str {
+        match self {
+            Self::Pointer(pointer) => pointer,
+            Self::Query(capture) => &capture.pointer,
+        }
+    }
+
+    fn capture<'a>(&self, body: &'a Value) -> Option<&'a str> {
+        let value = capture_value(body, self.pointer())?;
+        match self {
+            Self::Pointer(_) => Some(value),
+            Self::Query(capture) => query_parameter(value, &capture.query),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HeaderPattern {
     header: String,
@@ -181,6 +212,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/messaging-targets.json"),
         include_str!("../scenarios/messaging-providers.json"),
         include_str!("../scenarios/messaging-message-read.json"),
+        include_str!("../scenarios/messaging-message-write.json"),
         include_str!("../scenarios/project-policies.json"),
         include_str!("../scenarios/project-oauth2.json"),
         include_str!("../scenarios/oidc-mock.json"),
@@ -350,10 +382,17 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
                 return Err(format!("scenario {}: invalid Location query capture", scenario.id).into());
             }
         }
+        if scenario
+            .capture_json
+            .values()
+            .any(|capture| matches!(capture, JsonCapture::Query(capture) if !capture_name(&capture.query)))
+        {
+            return Err(format!("scenario {}: invalid JSON query capture", scenario.id).into());
+        }
         for (name, pointer) in scenario
             .capture_json
             .iter()
-            .map(|(name, pointer)| (name, Some(pointer.as_str())))
+            .map(|(name, capture)| (name, Some(capture.pointer())))
             .chain(scenario.capture_header_json.iter().map(|(name, capture)| (name, capture.pointer.as_deref())))
         {
             if !capture_name(name)
@@ -675,9 +714,9 @@ fn compare<'a>(
                     ));
                 }
             }
-            for (name, pointer) in &scenario.capture_json {
-                let left = capture_value(&parsed_a, pointer);
-                let right = capture_value(&parsed_b, pointer);
+            for (name, capture) in &scenario.capture_json {
+                let left = capture.capture(&parsed_a);
+                let right = capture.capture(&parsed_b);
                 match (left, right) {
                     (Some(left), Some(right)) => {
                         next_a.insert(name.clone(), left.to_owned());
@@ -784,11 +823,7 @@ fn header_capture(headers: &HeaderMap, capture: &HeaderCapture) -> Option<String
     }
     let value = headers.get(capture.header.as_str())?.to_str().ok()?;
     if let Some(name) = &capture.query {
-        let query = value.split_once('?')?.1.split('#').next()?;
-        return query.split('&').find_map(|parameter| {
-            let (key, value) = parameter.split_once('=')?;
-            (key == name && !value.is_empty()).then(|| value.to_owned())
-        });
+        return query_parameter(value, name).map(str::to_owned);
     }
     let Some(pointer) = &capture.pointer else {
         return (!value.is_empty()).then(|| value.to_owned());
@@ -799,6 +834,14 @@ fn header_capture(headers: &HeaderMap, capture: &HeaderCapture) -> Option<String
 
 fn capture_value<'a>(body: &'a Value, pointer: &str) -> Option<&'a str> {
     body.pointer(pointer)?.as_str().filter(|value| !value.is_empty())
+}
+
+fn query_parameter<'a>(url: &'a str, name: &str) -> Option<&'a str> {
+    let query = url.split_once('?')?.1.split('#').next()?;
+    query.split('&').find_map(|parameter| {
+        let (key, value) = parameter.split_once('=')?;
+        (key == name && !value.is_empty()).then_some(value)
+    })
 }
 
 fn value_kind(value: &Value) -> std::mem::Discriminant<Value> {
