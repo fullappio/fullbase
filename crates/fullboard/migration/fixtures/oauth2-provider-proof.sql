@@ -10,7 +10,7 @@ SELECT json_extract(payload,'$.provider') AS provider,
        sum(coalesce(json_extract(payload,'$.providerAccessToken'),'')<>''
            OR coalesce(json_extract(payload,'$.providerRefreshToken'),'')<>'') AS leaked_credentials
 FROM platform_outbox
-WHERE project_id='parity-oauth-wire' AND audit_event='session.update'
+WHERE project_id IN ('parity-oauth-wire','parity-oauth-oidc-discovery') AND audit_event='session.update'
 GROUP BY json_extract(payload,'$.provider') ORDER BY provider;
 
 SELECT project_id, count(*) AS pending_oidc_flows,
