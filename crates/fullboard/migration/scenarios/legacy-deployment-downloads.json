@@ -1,0 +1,56 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "imported_function_source_download_matches_export",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/shared-build/download?type=source",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expected_body_sha256": "cdc0b15123d1789a592b6a092d05cb6ab1a7c83f4fac70f23820eba8073e1db6",
+      "expect_headers": {
+        "content-type": "application/gzip",
+        "content-disposition": "attachment; filename=\"shared-build-source.tar.gz\""
+      }
+    },
+    {
+      "id": "imported_function_output_alias_matches_range",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Functions/Http/Deployments/Download/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/functions/shared-job/deployments/shared-build/build/download?type=output",
+      "expected_status": 206,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor",
+        "range": "bytes=5-17"
+      },
+      "expected_body_sha256": "4ee1bf8d9ffcc384c4564a2db1a6d59e1d1d54c4c6d69311bbc04731457d8977",
+      "expect_headers": {
+        "content-type": "application/octet-stream",
+        "content-disposition": "attachment; filename=\"shared-build-output-function-output.tar.gz\"",
+        "content-length": "13",
+        "content-range": "bytes 5-17/144"
+      }
+    },
+    {
+      "id": "imported_site_output_download_matches_export",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Sites/Http/Deployments/Download/Get.php:41:GET",
+      "method": "GET",
+      "path": "/v1/sites/shared-site/deployments/site-build/download?type=output",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-compute-a",
+        "x-appwrite-key": "standard_synthetic_compute_editor"
+      },
+      "expected_body_sha256": "1ee4721ab7200457b04e8cace1ef1964d907d5005059892810d9e59450434072",
+      "expect_headers": {
+        "content-type": "application/octet-stream",
+        "content-disposition": "attachment; filename=\"site-build-output-site-output.tar.gz\""
+      }
+    }
+  ]
+}

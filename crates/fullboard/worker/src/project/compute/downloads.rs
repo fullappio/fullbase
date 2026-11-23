@@ -12,9 +12,9 @@ const MAX_OPEN_RANGE: u64 = 10 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Artifact {
-    source_size: Option<u64>,
-    complete: Option<u8>,
-    deployment_sequence: Option<String>,
+    size: Option<u64>,
+    filename: Option<String>,
+    part_count: Option<u16>,
     parts: String,
 }
 
@@ -48,32 +48,44 @@ pub(super) async fn respond(
     }
     let source = db
         .prepare(format!(
-            "SELECT d.source_sequence AS deployment_sequence,u.source_size,(u.received=u.parts) AS complete,
-                (SELECT json_group_array(json_object('object_key',object_key,'size',size)) FROM (
-                    SELECT object_key,size FROM platform_compute_upload_parts
-                    WHERE (project_id,deployment_id)=(d.project_id,d.id) ORDER BY number
-                )) AS parts
+            "SELECT coalesce(a.size,CASE WHEN ?7='source' AND u.received=u.parts THEN u.source_size END) AS size,
+                 a.filename,coalesce(a.part_count,u.parts) AS part_count,
+                 CASE WHEN a.kind IS NOT NULL THEN (
+                   SELECT json_group_array(json_object('object_key',object_key,'size',size)) FROM (
+                       SELECT object_key,size FROM platform_compute_archive_parts
+                       WHERE (project_id,deployment_id,kind)=(a.project_id,a.deployment_id,a.kind) ORDER BY number
+                   )
+                 ) ELSE (
+                   SELECT json_group_array(json_object('object_key',object_key,'size',size)) FROM (
+                       SELECT object_key,size FROM platform_compute_upload_parts
+                       WHERE (project_id,deployment_id)=(d.project_id,d.id) ORDER BY number
+                   )
+                 ) END AS parts
          FROM platform_compute_resources r
          LEFT JOIN platform_compute_deployments d ON
             (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence,d.id)
                 =(r.project_id,r.kind,r.id,r.source_sequence,?6)
          LEFT JOIN platform_compute_uploads u ON (u.project_id,u.deployment_id)=(d.project_id,d.id)
+         LEFT JOIN platform_compute_archives a
+           ON (a.project_id,a.deployment_id,a.deployment_sequence,a.kind)=(d.project_id,d.id,d.source_sequence,?7)
          WHERE (r.project_id,r.kind,r.id)=(?1,?4,?5) AND {GRANTED}"
         ))
-        .bind_refs([grant.project, grant.proof, scopes, kind.name(), id, deployment].map(D1Type::Text).iter())?
+        .bind_refs(
+            [grant.project, grant.proof, scopes, kind.name(), id, deployment, &artifact_type].map(D1Type::Text).iter(),
+        )?
         .first::<Artifact>(None)
         .await?;
     let Some(source) = source else {
         return if grant.read(db).await?.is_some() { resource_missing(kind) } else { grant.denied(db).await };
     };
-    if source.deployment_sequence.is_none() {
+    let Some(size) = source.size.filter(|size| *size > 0) else {
         return deployment_missing();
-    }
-    if artifact_type == "output" {
-        return http::error(501, "general_service_unavailable", "Deployment output downloads require a build archive.");
-    }
-    let Some(size) = source.source_size.filter(|size| *size > 0 && source.complete == Some(1)) else {
-        return deployment_missing();
+    };
+    let (content_type, filename) = if artifact_type == "source" {
+        ("application/gzip", format!("{deployment}-source.tar.gz"))
+    } else {
+        let Some(filename) = source.filename else { return deployment_missing() };
+        ("application/octet-stream", format!("{deployment}-output-{filename}"))
     };
     let range = match request.headers().get("Range")?.filter(|range| !range.is_empty()) {
         None => None,
@@ -90,6 +102,9 @@ pub(super) async fn respond(
     };
     let (start, end) = range.unwrap_or((0, size - 1));
     let parts = serde_json::from_str::<Vec<Part>>(&source.parts)?;
+    if source.part_count.map(usize::from) != Some(parts.len()) {
+        return deployment_missing();
+    }
     let Some(slices) = plan(parts, size, start, end) else {
         return deployment_missing();
     };
@@ -108,10 +123,10 @@ pub(super) async fn respond(
         response.headers_mut().set("Content-Range", &format!("bytes {start}-{end}/{size}"))?;
     }
     let headers = response.headers_mut();
-    headers.set("Content-Type", "application/gzip")?;
+    headers.set("Content-Type", content_type)?;
     headers.set("Cache-Control", "private, max-age=3888000")?;
     headers.set("Content-Length", &(end - start + 1).to_string())?;
-    headers.set("Content-Disposition", &format!("attachment; filename=\"{deployment}-source.tar.gz\""))?;
+    headers.set("Content-Disposition", &format!("attachment; filename=\"{filename}\""))?;
     Ok(response)
 }
 
