@@ -4,7 +4,9 @@
 //! store. Two kinds of source exist:
 //!
 //! * `platform_usage_events` / `platform_usage_gauges` hold the series written
-//!   by the usage pipeline.
+//!   by the bounded producers in `0110_notifications_usage.sql` (site logs,
+//!   function executions, terminal messages, user and storage mutations) and
+//!   by the `workers/stats.rs` gauge sweep.
 //! * Request tables the Worker already writes are aggregated live:
 //!   `platform_site_logs` serves `network.requests` / `sites.requests`,
 //!   `platform_function_executions` serves `executions`, and the current

@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, not the PHP/self-hosted stack |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | Working tree at 2026-11-24, HEAD `c4eac2075c` at refresh (23:24 UTC), under active edit |
+| Snapshot | Working tree at 2026-11-24, HEAD `c4eac2075c` at refresh (23:26 UTC), under active edit |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tooling assumed | Wrangler 4.166.0 (`crates/fullboard/worker/package.json:5`), worker-build 0.8.7, Rust 1.99.1 |
 | Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. None was executed for this document. |
@@ -289,7 +289,7 @@ PY
 
 Acceptance: `integrity_check` returns `ok`, the table count is non-zero, the
 `console` project exists, and the `d1_migrations` count matches the migration
-file count in `crates/fullboard/worker/migrations` (123 at this snapshot). If the
+file count in `crates/fullboard/worker/migrations` (124 at this snapshot). If the
 local SQLite build lacks FTS5, the `platform_record_search` virtual table will
 fail; treat that as a verification-tool limitation, not a backup failure, and
 verify the same dump by importing it into a scratch D1 database instead.
@@ -352,7 +352,7 @@ the independent export in §3.2.
 | Constraint | Consequence | Rule |
 |---|---|---|
 | Files are tracked by filename in `d1_migrations` | Renaming or renumbering an applied file makes Wrangler run it again | Never rename an applied migration |
-| Gaps are harmless | Current tree has 123 files and gaps at `0102`, `0113`, `0115`, `0116`, `0117`, `0120`–`0129` | Do not fill gaps by renumbering; add the next number |
+| Gaps are harmless | Current tree has 124 files and gaps at `0102`, `0113`, `0115`, `0116`, `0117`, `0120`–`0129` | Do not fill gaps by renumbering; add the next number |
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Prefer expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql:35` drops `platform_email_tokens`; `0049_project_variables.sql:38` drops `platform_compute_variables`; `0026_email_login_tokens.sql:32` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time travel is whole-database | Restoring schema also restores every tenant's data to that point | Use only with an accepted, platform-wide RPO |
@@ -1445,7 +1445,7 @@ been exported for evidence.
    always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
 10. There is no CI deploy workflow; deployment and rollback are manual.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
-    the tree: **123** files through `0138` at 23:24 UTC, `AVATARS` declared, gaps
+    the tree: **124** files through `0139` at 23:26 UTC, `AVATARS` declared, gaps
     at `0102`, `0113`, `0115`-`0117` and `0120`-`0129`. Re-count before using the
     appendix.
 12. `request_project` defaults to `console` when no project is named; the query

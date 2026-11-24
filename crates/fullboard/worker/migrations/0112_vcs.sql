@@ -82,8 +82,11 @@ CREATE TABLE platform_vcs_pkce (
     provider TEXT NOT NULL,
     verifier TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
     PRIMARY KEY (project_id, nonce, provider)
 ) STRICT;
+
+CREATE INDEX platform_vcs_pkce_expiry ON platform_vcs_pkce (expires_at_ms);
 
 -- One row per consumed OAuth state or installation receipt, so a replayed
 -- callback cannot attach an installation twice.
@@ -94,8 +97,11 @@ CREATE TABLE platform_vcs_state_locks (
     -- gated on this value, so a replayed lock never re-runs the work.
     claim TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
     PRIMARY KEY (project_id, lock_key)
 ) STRICT;
+
+CREATE INDEX platform_vcs_state_locks_expiry ON platform_vcs_state_locks (expires_at_ms);
 
 -- Durable webhook work. A delivery is recorded before it is answered, so a
 -- consumer that is not deployed yet never loses the event: the scheduler or a
@@ -115,6 +121,12 @@ CREATE TABLE platform_vcs_jobs (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'done', 'failed')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     available_at_ms INTEGER NOT NULL DEFAULT 0,
+    -- Consumer lease. A crashed consumer is reclaimed after the lease expires.
+    lease TEXT NOT NULL DEFAULT '',
+    lease_until_ms INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at_ms INTEGER NOT NULL DEFAULT 0,
+    finished_at_ms INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (project_id, id)
@@ -122,6 +134,11 @@ CREATE TABLE platform_vcs_jobs (
 
 CREATE INDEX platform_vcs_jobs_pending
     ON platform_vcs_jobs (status, available_at_ms, project_id, id);
+CREATE INDEX platform_vcs_jobs_lease
+    ON platform_vcs_jobs (status, lease_until_ms);
+CREATE INDEX platform_vcs_jobs_terminal
+    ON platform_vcs_jobs (status, finished_at_ms)
+    WHERE finished_at_ms IS NOT NULL;
 CREATE UNIQUE INDEX platform_vcs_jobs_delivery
     ON platform_vcs_jobs (project_id, provider, delivery_id, kind, resource_type, resource_id)
     WHERE delivery_id <> '';

@@ -9,6 +9,9 @@
 //!
 //! The Appwrite logo route is public, always answers the same SVG, and only
 //! touches D1 when a valid `notification_track` token is presented.
+//!
+//! Rows are produced by the reference notifications worker, which is not
+//! ported: the local Worker imports or seeds them and only serves them here.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -34,6 +37,7 @@ const MAX_LIMIT: i64 = 5000;
 const MAX_OFFSET: i64 = 100_000;
 const MAX_QUERIES: usize = 100;
 const MAX_QUERY_LENGTH: usize = 4096;
+const MAX_TOTAL: i64 = 5000;
 const MAX_VALUES: usize = 100;
 const MAX_TOKEN_LENGTH: usize = 2048;
 
@@ -120,8 +124,11 @@ async fn list(request: &mut Request, env: &Env) -> Result<Response> {
 
     let total = if plan.include_total {
         db.prepare(format!(
-            "SELECT count(*) AS total FROM platform_notifications
-             WHERE project_id=?1 AND channel='console' AND resource_type='users' AND resource_id=?2 AND {filters}"
+            "SELECT count(*) AS total FROM (
+               SELECT 1 FROM platform_notifications
+               WHERE project_id=?1 AND channel='console' AND resource_type='users' AND resource_id=?2 AND {filters}
+               LIMIT {MAX_TOTAL}
+             )"
         ))
         .bind_refs(args.iter())?
         .first::<u32>(Some("total"))
@@ -414,14 +421,25 @@ impl Plan {
                 _ => (),
             }
         }
-        if plan.orders.is_empty() {
-            plan.orders.push(order("$sequence", false));
-        }
         if plan.orders.len() > 16 {
             return Ok(Err(invalid_query()?));
         }
+        // The reference appends `$sequence` as the tie-break, following the
+        // leading `$createdAt`/`$updatedAt` direction and ascending otherwise.
+        // `$id` follows it in the same direction, so the keyset is stable even
+        // when several rows share the requested order value.
+        let unique = plan.orders.iter().any(|order| matches!(order.column, "id" | "sequence"));
+        let sequence_descending = plan
+            .orders
+            .first()
+            .is_some_and(|order| order.descending && matches!(order.column, "created_at" | "updated_at"));
+        if !unique {
+            plan.orders.push(order("$sequence", sequence_descending));
+        }
+        let sequence_descending =
+            plan.orders.iter().find(|order| order.column == "sequence").is_some_and(|order| order.descending);
         if !plan.orders.iter().any(|order| order.column == "id") {
-            plan.orders.push(order("$id", false));
+            plan.orders.push(order("$id", sequence_descending));
         }
         if plan.cursor.is_some() && plan.offset != 0 {
             return Ok(Err(invalid_query()?));

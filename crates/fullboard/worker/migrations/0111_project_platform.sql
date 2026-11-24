@@ -9,7 +9,11 @@ CREATE TABLE platform_project_transfers (
     sender_team_sequence TEXT NOT NULL,
     recipient_team_id TEXT NOT NULL DEFAULT '',
     recipient_team_sequence TEXT NOT NULL DEFAULT '',
-    secret TEXT NOT NULL,
+    -- Secrets are sealed with the auth_secrets envelope. `secret` remains for
+    -- a one-time backfill of rows written before sealing and is cleared as
+    -- soon as they are opened.
+    secret TEXT,
+    sealed_secret TEXT,
     expires_at TEXT NOT NULL,
     expires_at_ms INTEGER NOT NULL,
     created_at TEXT NOT NULL,

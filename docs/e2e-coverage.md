@@ -14,8 +14,8 @@ videos, migrations, reviews/reports, notifications, usage, VCS, S3, alerts, mock
 HTTP core, presences/MQTT, worker scheduler, storage ACL/encryption/compression/tokens,
 services importers, record relations, outbox and relation integrity, CORS/origin, static
 sites and compatibility), and the Users, Organization, Storage-ACL, MFA, session and
-impersonation scenarios. The three largest previous "not covered" lists are consequently
-empty or proof-only; the genuinely open items are behavioural (see §5).
+impersonation scenarios. The previous 13-service "not covered" list is now empty: those
+services are proof-only, and the genuinely open items are behavioural (see §5).
 
 ## How coverage is defined here
 
@@ -75,8 +75,8 @@ neither; at this snapshot that set is empty.
 | Registered scenarios | 2,970 (2,924 HTTP + 46 realtime) |
 | Candidate-only manifests | 9 |
 | Candidate-only scenarios | 55 |
-| Proof-named artifacts under `fixtures/` | 146 (20 `.md`, 59 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
-| Substantive proof artifacts | 146 |
+| Proof-named artifacts under `fixtures/` | 148 (20 `.md`, 61 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
+| Substantive proof artifacts | 148 |
 | Services with at least one registered scenario | 20 |
 | Services with proof artifacts but no registered scenario | 16 |
 | Services with neither a scenario nor a proof | **0** |
@@ -100,7 +100,7 @@ Service status distribution:
 | Registered scenarios | 2,835 | 2,970 | +135 |
 | Candidate-only manifests | 4 | 9 | +5 |
 | Candidate-only scenarios | 35 | 55 | +20 |
-| Proof artifacts | 81 | 146 | +65 |
+| Proof artifacts | 81 | 148 | +67 |
 | Services with no scenario and no proof | 13 | 0 | −13 |
 
 The 15 new manifests are `account-mfa` (22), `account-session-invalidation` (25),
@@ -240,6 +240,7 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/services-proof.mjs` | Importers | users, webhooks, videos, migrations, reviews, notifications, usage, alerts, schedules, avatars, VCS rows, sequences, idempotence, FK rejection, sealed secrets |
 | `fixtures/record-relations-proof.mjs` | Relation importer | two-way/one-way `manyToMany`, scalar relations, canonical junction rows from JSONL imports |
 | `fixtures/relation-integrity-proof.mjs` | Relation table | `STRICT` table, eight-column PK, project/collection/record FKs, cascade, parent/child indexes |
+| `fixtures/project-scoped-ids-proof.mjs` | Project-scoped IDs | key/platform uniqueness moves to `(project_id, id)`; cross-project ID reuse |
 | `fixtures/outbox-autoincrement-proof.mjs` | Outbox IDs | `AUTOINCREMENT` rebuild preserves ids and does not reuse them after pruning |
 | `fixtures/cleanup-indexes-proof.mjs` | Cleanup indexes | index shape/predicates and no duplicate access paths |
 | `fixtures/compat-proof.sh` / `.rs` | Response compatibility | `X-Appwrite-Response-Format` V16/V27/V30, absent/newer/unknown header, unit-test matrix |
@@ -254,6 +255,7 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/config-coverage-proof.mjs` | Config catalogues | reference `app/config` vs generated/mirrored Worker artefacts |
 | `fixtures/project-platform-proof.mjs` | Project platforms | web/Android/Apple/Linux/Windows platform matrices and legacy aliases |
 | `fixtures/compute-execution-proof.mjs` | Compute | function/site deployment and execution paths, headers/JWT, sync/async, logs |
+| `fixtures/compute-deployment-index-proof.mjs` | Compute indexes | deployment list/delete planner uses the per-resource index |
 | `fixtures/static-sites-proof.mjs` | Static sites | custom-domain/preview serving, clean URLs, SPA/404 fallback, HEAD/ranges/conditionals, traversal refusal |
 | `fixtures/runtimes-proof.mjs` | Runtimes/specs | function runtimes, site frameworks, specifications, pinned catalogue shape |
 | `fixtures/graphql-proof.mjs` | GraphQL | introspection, variables/fragments/aliases/directives, partial errors, 204/file passthrough, batching, auth, isolation |
@@ -741,19 +743,20 @@ Registered: 140 manifests / 2970 scenarios. Candidate-only: 9 manifests / 55 sce
 
 ### Appendix B — Proof artifacts by area
 
-There are 146 proof-named files: 20 `.md`, 59 `.mjs`, 65 `.sql`, 1 `.rs` and 1 `.sh`. Names
-below are relative to `crates/fullboard/migration/fixtures/`. `candidate` means the file has
-not been executed in this audit; `recorded` means `migration-status.md` or the RFC records an
-executed count.
+There are 148 proof-named files at this snapshot: 20 `.md`, 61 `.mjs`, 65 `.sql`, 1 `.rs`
+and 1 `.sh`. The fixture directory was still receiving proofs during the refresh, so recount
+before using this as a gate. Names below are relative to `crates/fullboard/migration/fixtures/`.
+`candidate` means the file has not been executed in this audit; `recorded` means
+`migration-status.md` or the RFC records an executed count.
 
 | Area | Files | Artifacts (prefixes unless one file) | Status |
 |---|---:|---|---|
 | Databases / records / relationships / transactions | 52 | `database-*` (encryption, families, list-cache, many-to-one/many-to-many, nested relationships/depth, relationship cascades/deletes/oneway/peer-events/select/updates, relationships, schema-deletes, spatial, all `database-transaction-*`, `database-transactions`, `database-query-operators`, `database-transaction-lifecycle`, `database-relation-join`, `record-search-index`), `record-*`, `typed-records`, `bulk-records`, `collection-*`, `catalog-schema`, `embeddings` (`.md` + `.mjs`) | recorded for list-cache/relations/encryption; new proof files candidate |
-| Relation / outbox integrity | 4 | `relation-integrity`, `record-relations`, `outbox-autoincrement`, `cleanup-indexes` | candidate |
+| Relation / outbox integrity | 5 | `relation-integrity`, `record-relations`, `outbox-autoincrement`, `cleanup-indexes`, `project-scoped-ids` | candidate |
 | Account / sessions / OAuth2 / passkeys / users | 20 | `account-flow`, `session-lifecycle` (`.md` + `.mjs`), `session-provider`, `session-refresh`, `oauth2-*`, `native-oidc`, `project-oauth2`, `access`, `passkey-device` (`.md` + `.mjs`), `users-admin` (`.md` + `.mjs`), `users-alerts-unsubscribed`, `impersonation` | candidate (SQL seed proofs are companion evidence) |
 | Messaging / MQTT / presences | 11 | `messaging` (dispatch, dispatch-hardening, providers, provider, message-import/write, push-ledger-import, target, target-sequence), `presences-mqtt` | recorded for dispatch/recipient order; others candidate |
 | Storage / S3 / object keys | 14 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy`, `storage-pagination` (each `.md` + `.mjs`), `s3-gateway`, `object-keys` | compression/upload-policy recorded; encryption/tokens/ACL/S3 candidate |
-| Compute / scheduler / static sites / runtimes | 9 | `compute-execution`, `deployment-upload`, `native-build`, `native-build-cleanup`, `project-platform` (`.mjs` + `.sql`), `runtimes`, `static-sites`, `worker-scheduler` | scheduler/runtimes recorded; others candidate |
+| Compute / scheduler / static sites / runtimes | 10 | `compute-execution`, `compute-deployment-index`, `deployment-upload`, `native-build`, `native-build-cleanup`, `project-platform` (`.mjs` + `.sql`), `runtimes`, `static-sites`, `worker-scheduler` | scheduler/runtimes recorded; others candidate |
 | Console / health / HTTP core / compat | 13 | `abuse`, `abuse-writes`, `config-coverage`, `console-admin`, `console-admin-access`, `console-key`, `health`, `http-core`, `mock-routes`, `operations`, `origin`, `compat-proof.rs` + `compat-proof.sh` | candidate |
 | Realtime | 5 | `realtime-admin` (`.md` + `.sql`), `realtime-edges` (`.md` + `.mjs` + `.sql`) | admin recorded candidate-only; edges candidate |
 | GraphQL | 2 | `graphql` (`.md` + `.mjs`) | recorded 22/22 |
@@ -771,7 +774,7 @@ executed count.
 
 Other runnable harnesses that are not named `*proof*`: `fixtures/fuzz-http.mjs` (negative-input
 fuzz boundary), `fixtures/new-services-smoke.mjs` (candidate smoke over the new services) and
-`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 146.
+`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 148.
 
 ### Appendix C — Reproducing the counts
 
@@ -813,7 +816,7 @@ jq -s 'map(.scenarios | length) | add' crates/fullboard/migration/scenarios/*.js
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_http.rs
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_realtime.rs
 
-# 146 proof-named files
+# 148 proof-named files
 ls crates/fullboard/migration/fixtures/*proof* | wc -l
 ```
 
