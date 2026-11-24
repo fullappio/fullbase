@@ -1,0 +1,154 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "admin_mode_unknown_impersonation_target_is_refused",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "unknown",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "x-appwrite-mode": "admin",
+            "x-appwrite-impersonate-user-id": "admin-target-missing"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "unknown",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        },
+        {
+          "op": "open",
+          "socket": "project_unknown",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-impersonate-user-id": "admin-user-missing"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "project_unknown",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        }
+      ]
+    },
+    {
+      "id": "admin_mode_accepts_read_capable_standard_key",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "key",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_reader",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "key",
+          "fields": {
+            "/type": "connected",
+            "/data/user": null
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/key-public-1",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "key"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "key",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "key-public-1"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "narrow",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_narrow",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "narrow",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        },
+        {
+          "op": "open",
+          "socket": "foreign",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_b_reader",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "foreign",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        }
+      ]
+    },
+    {
+      "id": "admin_mode_requires_credentials",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        }
+      ]
+    }
+  ]
+}

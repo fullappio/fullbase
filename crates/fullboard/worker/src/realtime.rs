@@ -40,6 +40,10 @@ pub struct Realtime {
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Identity {
+    /// The project whose session store and users hold this credential: the
+    /// socket's own project, or `console` for an admin-mode console session.
+    #[serde(default)]
+    scope: String,
     user: String,
     session: String,
     digest: Option<String>,
@@ -50,6 +54,7 @@ struct Identity {
 impl Identity {
     fn from_user(user: &SessionUser, legacy: bool) -> Self {
         Self {
+            scope: user.project_id.clone(),
             user: user.user_id.clone(),
             session: user.session_id.clone(),
             digest: user.jwt_expires_at_ms.is_none().then(|| user.digest.clone()),
@@ -58,13 +63,28 @@ impl Identity {
         }
     }
 
+    fn credential_scope<'a>(&'a self, project: &'a str) -> &'a str {
+        if self.scope.is_empty() { project } else { &self.scope }
+    }
+
     async fn active(&self, db: &D1Database, project: &str) -> Result<Option<SessionUser>> {
         let expiry = self.jwt_expiry.as_deref().and_then(|date| date.parse().ok()).unwrap_or(u64::MAX);
-        let user = session::resolve_jwt(db, project, &self.user, &self.session, self.legacy, expiry).await?;
+        let scope = self.credential_scope(project);
+        let user = session::resolve_jwt(db, scope, &self.user, &self.session, self.legacy, expiry).await?;
         Ok(user.filter(|user| {
             self.digest.as_deref().is_none_or(|digest| digest == user.digest) && user_error(user).is_none()
         }))
     }
+}
+
+/// The console membership that granted an admin-mode socket its access. `roles`
+/// is the raw membership role list, kept so a role, team or project transfer
+/// change ends the socket, as the reference closes it.
+#[derive(Clone, Deserialize, Serialize)]
+struct Admin {
+    user: String,
+    team: String,
+    roles: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -72,7 +92,17 @@ struct Socket {
     id: String,
     project: String,
     identity: Option<Identity>,
+    #[serde(default)]
+    admin: Option<Admin>,
+    #[serde(default)]
+    impersonate: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
     guest: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    authenticated: bool,
     after: String,
     minute: u64,
     messages: u16,
@@ -81,17 +111,114 @@ struct Socket {
 }
 
 impl Socket {
+    /// The identity used for account channels and event audiences. An admin
+    /// connection is no user of the project it administers, and an admin-mode
+    /// impersonation keeps that empty subscriber id.
     fn user(&self) -> &str {
-        self.identity.as_ref().map_or("", |identity| &identity.user)
+        if self.admin.is_some() || self.key.is_some() {
+            return "";
+        }
+        self.impersonate.as_deref().unwrap_or_else(|| self.identity.as_ref().map_or("", |identity| &identity.user))
+    }
+
+    fn owner(&self) -> &str {
+        if self.owner.is_empty() { self.user() } else { &self.owner }
     }
 }
 
 #[derive(Deserialize)]
 struct Project {
+    id: String,
     hosts: String,
     services: String,
     auth_policy: String,
+    metadata: String,
+    team: String,
     websocket_enabled: u8,
+}
+
+impl Project {
+    fn metadata(&self) -> Result<Value> {
+        Ok(serde_json::from_str(&self.metadata)?)
+    }
+
+    /// The read roles the project itself grants, used as the audience of a
+    /// standard-key admin socket: a key is a project credential, so it may see
+    /// what the project's own read permissions expose.
+    fn read_roles(&self) -> Result<Vec<String>> {
+        let metadata = self.metadata()?;
+        let mut roles = vec!["any".to_owned()];
+        for permission in metadata["$permissions"].as_array().into_iter().flatten() {
+            let Some(permission) = permission.as_str() else { continue };
+            let Some((action, role)) = permission.split_once("(\"") else { continue };
+            let Some(role) = role.strip_suffix("\")") else { continue };
+            if action == "read" && !roles.iter().any(|existing| existing == role) {
+                roles.push(role.to_owned());
+            }
+        }
+        Ok(roles)
+    }
+
+    /// The REST admin-mode project read check: a confirmed membership is not
+    /// enough when its only role belongs to another project.
+    fn permits_read(&self, raw_roles: &[String]) -> Result<bool> {
+        let metadata = self.metadata()?;
+        let Some(permissions) = metadata["$permissions"].as_array() else {
+            return Ok(raw_roles.iter().any(|role| {
+                matches!(role.as_str(), "owner" | "admin" | "developer")
+                    || role.strip_prefix("project-").and_then(|rest| rest.rsplit_once('-')).is_some_and(
+                        |(project, role)| project == self.id && matches!(role, "owner" | "admin" | "developer"),
+                    )
+            }));
+        };
+        for permission in permissions {
+            let Some(permission) = permission.as_str() else { continue };
+            let Some((action, role)) = permission.split_once("(\"") else { continue };
+            let Some(role) = role.strip_suffix("\")") else { continue };
+            if action != "read" {
+                continue;
+            }
+            if role == "any" || raw_roles.iter().any(|value| value == role) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// What one socket is allowed to see, recomputed from the database before every
+/// delivery so a revoked session, membership or key stops events immediately.
+struct Viewer {
+    session: Option<SessionUser>,
+    subscriber: String,
+    roles: Vec<String>,
+    guest: bool,
+}
+
+/// The result of connection authentication, before the socket is created.
+struct Authentication {
+    identity: Option<Identity>,
+    admin: Option<Admin>,
+    impersonate: Option<String>,
+    key: Option<String>,
+    profile: Option<Value>,
+    owner: String,
+    authenticated: bool,
+    roles: Vec<String>,
+}
+
+impl Authentication {
+    fn subscriber(&self) -> &str {
+        if self.admin.is_some() || self.key.is_some() {
+            ""
+        } else {
+            self.impersonate.as_deref().unwrap_or_else(|| self.identity.as_ref().map_or("", |identity| &identity.user))
+        }
+    }
+
+    fn privileged(&self) -> bool {
+        self.key.is_some() || self.roles.iter().any(|role| matches!(role.as_str(), "owner" | "admin" | "developer"))
+    }
 }
 
 pub fn matches(request: &Request) -> bool {
@@ -181,15 +308,11 @@ impl DurableObject for Realtime {
         let Some(project) = settings(&db, &socket.project).await? else {
             return close_unauthorized(&ws);
         };
-        let user = match &socket.identity {
-            Some(identity) => match identity.active(&db, &socket.project).await? {
-                Some(user) => Some(user),
-                None => return close_unauthorized(&ws),
-            },
-            None => None,
+        let Some(viewer) = self.viewer(&db, &socket.project, &project, &socket).await? else {
+            return close_unauthorized(&ws);
         };
         let policy: Value = serde_json::from_str(&project.auth_policy)?;
-        let inner = self.handle_frame(&db, &mut socket, frame, user.as_ref(), &policy).await?;
+        let inner = self.handle_frame(&db, &mut socket, frame, &viewer, &policy).await?;
         match inner {
             Ok(response) => {
                 ws.serialize_attachment(&socket)?;
@@ -241,32 +364,32 @@ impl Realtime {
         let Some(project) = settings(&db, &id).await? else {
             return refuse(Error::policy("Missing or unknown project ID"));
         };
-        let local = authenticate(&self.env, request, &db, &id).await?;
-        let (user, legacy) = match local {
-            Ok((user, legacy)) => (user, legacy),
+        let admin_mode = admin_requested(request)?;
+        let authentication = match authenticate(&self.env, request, &db, &id, &project).await? {
+            Ok(authentication) => authentication,
             Err(error) => return refuse(error),
         };
-        if project.websocket_enabled == 0 {
+        if project.websocket_enabled == 0 && !authentication.privileged() {
             return refuse(Error {
                 code: 403,
                 message: "The requested API is disabled. You can enable the API from the Appwrite console.",
             });
         }
-        if let Some(message) = rejected_origin(&self.env, &db, request, &id, &project).await? {
+        if let Some(message) = rejected_origin(&self.env, &db, request, &id, &project, admin_mode).await? {
             return refuse_frame(1008, &message);
         }
-        let user_id = user.as_ref().map_or("", |user| user.user_id.as_str());
+        let user_id = authentication.subscriber().to_owned();
         let guest = guest_key(request)?;
         let room = self.state.get_websockets();
-        if room.len() >= PROJECT_CONNECTIONS || !room_limit(&room, user_id, &guest, "")? {
+        if room.len() >= PROJECT_CONNECTIONS || !room_limit(&room, &authentication.owner, &guest, "")? {
             return refuse(Error::policy("Too many open connections. Close an existing connection and try again."));
         }
-        let (channels, slots) = match protocol::url_subscriptions(&request.url()?, user_id) {
+        let (channels, slots) = match protocol::url_subscriptions(&request.url()?, &user_id) {
             Ok(data) => data,
             Err(error) => return refuse(error),
         };
         let policy: Value = serde_json::from_str(&project.auth_policy)?;
-        if user.is_none() && !channels.is_empty() && deny_guests(&policy) {
+        if !authentication.authenticated && !channels.is_empty() && deny_guests(&policy) {
             return refuse(Error::policy("This project does not allow guests to subscribe. Sign in first."));
         }
         let after = latest(&db, &id).await?;
@@ -274,7 +397,7 @@ impl Realtime {
         let mut mapping = BTreeMap::new();
         for (index, (channels, queries)) in slots {
             let subscription_id = identifiers::unique()?;
-            let subscription = match Subscription::new(subscription_id.clone(), channels, queries, user_id, &after) {
+            let subscription = match Subscription::new(subscription_id.clone(), channels, queries, &user_id, &after) {
                 Ok(subscription) => subscription,
                 Err(error) => return refuse(error),
             };
@@ -288,8 +411,13 @@ impl Realtime {
         let socket = Socket {
             id: connection.clone(),
             project: id,
-            identity: user.as_ref().map(|user| Identity::from_user(user, legacy)),
+            identity: authentication.identity,
+            admin: authentication.admin,
+            impersonate: authentication.impersonate,
+            key: authentication.key,
             guest,
+            owner: authentication.owner,
+            authenticated: authentication.authenticated,
             after,
             minute: Date::now().as_millis() / 60_000,
             messages: 0,
@@ -308,8 +436,9 @@ impl Realtime {
         } else {
             json!(mapping)
         };
-        let user = user.map(|user| serde_json::from_str::<Value>(&user.account_profile)).transpose()?;
-        pair.server.send(&json!({"type":"connected","data":{"channels":channels,"subscriptions":ids,"user":user}}))?;
+        pair.server.send(
+            &json!({"type":"connected","data":{"channels":channels,"subscriptions":ids,"user":authentication.profile}}),
+        )?;
         Response::from_websocket(pair.client)
     }
 
@@ -318,7 +447,7 @@ impl Realtime {
         db: &D1Database,
         socket: &mut Socket,
         frame: Frame,
-        user: Option<&SessionUser>,
+        viewer: &Viewer,
         policy: &Value,
     ) -> Result<std::result::Result<Value, Error>> {
         let store = self.state.storage();
@@ -326,7 +455,7 @@ impl Realtime {
         match frame.kind.as_str() {
             "ping" => return Ok(Ok(json!({"type":"pong"}))),
             "subscribe" => {
-                if user.is_none() && deny_guests(policy) {
+                if viewer.guest && deny_guests(policy) {
                     return Ok(Err(Error::unauthorized(
                         "This project does not allow guests to subscribe. Sign in first.",
                     )));
@@ -348,11 +477,11 @@ impl Realtime {
                     if add.channels.len() > 100 {
                         return Ok(Err(Error::invalid("channels must contain at most 100 channels.")));
                     }
-                    let validated = match Subscription::new(id.clone(), add.channels, add.queries, socket.user(), &from)
-                    {
-                        Ok(subscription) => subscription,
-                        Err(error) => return Ok(Err(error)),
-                    };
+                    let validated =
+                        match Subscription::new(id.clone(), add.channels, add.queries, &viewer.subscriber, &from) {
+                            Ok(subscription) => subscription,
+                            Err(error) => return Ok(Err(error)),
+                        };
                     response.push(
                         json!({"subscriptionId": id, "channels": validated.channels, "queries": validated.queries}),
                     );
@@ -363,7 +492,7 @@ impl Realtime {
                                 raw.push(channel);
                             }
                         }
-                        *current = match Subscription::new(id, raw, validated.queries, socket.user(), &from) {
+                        *current = match Subscription::new(id, raw, validated.queries, &viewer.subscriber, &from) {
                             Ok(subscription) => subscription,
                             Err(error) => return Ok(Err(error)),
                         };
@@ -394,6 +523,12 @@ impl Realtime {
                 Ok(Ok(json!({"type":"response","data":{"to":"unsubscribe","success":true,"subscriptions":response}})))
             }
             "authentication" => {
+                if socket.impersonate.is_some() {
+                    return Ok(Err(Error::invalid("Cannot re-authenticate on an impersonated connection.")));
+                }
+                if socket.admin.is_some() || socket.key.is_some() {
+                    return Ok(Err(Error::invalid("Cannot re-authenticate on an admin-mode connection.")));
+                }
                 let Some(token) =
                     frame.data["session"].as_str().filter(|token| !token.is_empty() && token.len() <= 2048)
                 else {
@@ -431,19 +566,21 @@ impl Realtime {
                     socket.has_presence = false;
                 }
                 store.put(&socket.id, subscriptions).await?;
+                socket.owner = user.user_id.clone();
+                socket.authenticated = true;
                 socket.identity = Some(Identity::from_user(&user, false));
                 socket.after = from;
                 let profile: Value = serde_json::from_str(&user.account_profile)?;
                 Ok(Ok(json!({"type":"response","data":{"to":"authentication","success":true,"user":profile}})))
             }
             "presence" => {
-                let Some(user) = user else {
+                let (Some(session), false) = (viewer.session.as_ref(), viewer.subscriber.is_empty()) else {
                     return Ok(Err(Error::unauthorized("User must be authorized")));
                 };
                 if socket.project == "console" {
                     return Ok(Err(Error::policy("Presence requires a project context.")));
                 }
-                Ok(match presences::socket_upsert(db, user, &socket.id, frame.data).await? {
+                Ok(match presences::socket_upsert(db, session, &socket.id, frame.data).await? {
                     Ok(presence) => {
                         socket.has_presence = true;
                         Ok(json!({"type":"response","data":{"to":"presence","presence":presence}}))
@@ -478,26 +615,19 @@ impl Realtime {
             if socket.project != project_id {
                 continue;
             }
-            let identity = match &socket.identity {
-                Some(identity) => match identity.active(&db, project_id).await? {
-                    Some(user) => Some(user),
-                    None => {
-                        if socket.has_presence {
-                            presences::release(&db, project_id, &socket.id).await?;
-                        }
-                        let _ = close_unauthorized(&ws);
-                        continue;
-                    }
-                },
-                None => None,
+            let Some(viewer) = self.viewer(&db, project_id, &project, &socket).await? else {
+                if socket.has_presence {
+                    presences::release(&db, project_id, &socket.id).await?;
+                }
+                let _ = close_unauthorized(&ws);
+                continue;
             };
             let mut subscriptions = store.get::<Vec<Subscription>>(&socket.id).await?.unwrap_or_default();
-            if identity.is_none() && deny_guests(&policy) && !subscriptions.is_empty() {
+            if viewer.guest && deny_guests(&policy) && !subscriptions.is_empty() {
                 subscriptions.clear();
                 store.put(&socket.id, &subscriptions).await?;
             }
-            let roles = permissions::caller_roles(identity.as_ref())?;
-            active.push((ws, socket, subscriptions, roles));
+            active.push((ws, socket, subscriptions, viewer));
         }
         if active.is_empty() {
             return Ok(());
@@ -517,18 +647,16 @@ impl Realtime {
         for row in &events {
             let event = row.project(&db, project_id, &services).await?;
             let id = protocol::cursor(&row.id);
-            for (ws, socket, subscriptions, roles) in &mut active {
+            for (ws, socket, subscriptions, viewer) in &mut active {
                 if id <= protocol::cursor(&socket.after) {
                     continue;
                 }
                 if let Some(event) = &event
-                    && let Some(payload) = event.payload(socket.user(), roles, &policy)
+                    && let Some(payload) = event.payload(socket.user(), &viewer.roles, &policy)
                 {
                     let mut matches = matching_subscriptions(subscriptions, id, &event.channels, &payload);
-                    if !matches.is_empty()
-                        && let Some(identity) = &socket.identity
-                    {
-                        let Some(user) = identity.active(&db, project_id).await? else {
+                    if !matches.is_empty() {
+                        let Some(current) = self.viewer(&db, project_id, &project, socket).await? else {
                             if socket.has_presence {
                                 presences::release(&db, project_id, &socket.id).await?;
                             }
@@ -536,8 +664,8 @@ impl Realtime {
                             subscriptions.clear();
                             continue;
                         };
-                        *roles = permissions::caller_roles(Some(&user))?;
-                        if event.payload(socket.user(), roles, &policy).is_none() {
+                        *viewer = current;
+                        if event.payload(socket.user(), &viewer.roles, &policy).is_none() {
                             matches.clear();
                         }
                     }
@@ -560,6 +688,94 @@ impl Realtime {
         store.set_alarm(next).await?;
         Ok(())
     }
+
+    /// Recomputes the socket's authorization. A `None` answer means the
+    /// credential or membership behind it was revoked and the socket must close.
+    async fn viewer(
+        &self,
+        db: &D1Database,
+        project_id: &str,
+        project: &Project,
+        socket: &Socket,
+    ) -> Result<Option<Viewer>> {
+        if let Some(digest) = &socket.key {
+            let Some(scopes) = access::key_scopes(db, project_id, digest).await? else {
+                return Ok(None);
+            };
+            if !scopes.iter().any(|scope| admin_read_scope(scope)) {
+                return Ok(None);
+            }
+            return Ok(Some(Viewer {
+                session: None,
+                subscriber: String::new(),
+                roles: project.read_roles()?,
+                guest: false,
+            }));
+        }
+        let Some(identity) = &socket.identity else {
+            return Ok(Some(Viewer {
+                session: None,
+                subscriber: String::new(),
+                roles: permissions::caller_roles(None)?,
+                guest: true,
+            }));
+        };
+        let Some(caller) = identity.active(db, project_id).await? else {
+            return Ok(None);
+        };
+        if let Some(target_id) = &socket.impersonate {
+            if !impersonator(&caller) || caller.session_id.is_empty() {
+                return Ok(None);
+            }
+            let scope = identity.credential_scope(project_id);
+            let Some(target) = session::resolve_user(db, scope, target_id).await? else {
+                return Ok(None);
+            };
+            if target.enabled == 0 {
+                return Ok(None);
+            }
+            if let Some(admin) = &socket.admin {
+                if admin.team.is_empty() || project.team != admin.team {
+                    return Ok(None);
+                }
+                let Some(roles) = membership_roles(db, &admin.team, &target.user_id).await? else {
+                    return Ok(None);
+                };
+                if roles != admin.roles || !project.permits_read(&project_read_roles(&admin.team, &roles))? {
+                    return Ok(None);
+                }
+                return Ok(Some(Viewer {
+                    session: Some(target),
+                    subscriber: String::new(),
+                    roles: admin_roles(project_id, &roles),
+                    guest: false,
+                }));
+            }
+            let subscriber = target.user_id.clone();
+            let roles = permissions::caller_roles(Some(&target))?;
+            return Ok(Some(Viewer { session: Some(target), subscriber, roles, guest: false }));
+        }
+        if let Some(admin) = &socket.admin {
+            if admin.user != caller.user_id || admin.team.is_empty() || project.team != admin.team {
+                return Ok(None);
+            }
+            let Some(roles) = membership_roles(db, &admin.team, &caller.user_id).await? else {
+                return Ok(None);
+            };
+            if roles != admin.roles || !project.permits_read(&project_read_roles(&admin.team, &roles))? {
+                return Ok(None);
+            }
+            return Ok(Some(Viewer {
+                session: Some(caller),
+                subscriber: String::new(),
+                roles: admin_roles(project_id, &roles),
+                guest: false,
+            }));
+        }
+        let subscriber = caller.user_id.clone();
+        let roles = permissions::caller_roles(Some(&caller))?;
+        Ok(Some(Viewer { session: Some(caller), subscriber, roles, guest: false }))
+    }
 }
 
 fn matching_subscriptions<'a>(
@@ -576,21 +792,50 @@ async fn authenticate(
     request: &Request,
     db: &D1Database,
     project: &str,
-) -> Result<std::result::Result<(Option<SessionUser>, bool), Error>> {
-    let url = request.url()?;
-    let query =
-        |name: &str| url.query_pairs().filter(|(key, _)| key == name).last().map(|(_, value)| value.into_owned());
-    let mode = query("mode").or(request.headers().get("x-appwrite-mode")?).unwrap_or_default();
-    if mode == "admin" || request.headers().get("x-appwrite-impersonate-user-id")?.is_some_and(|id| !id.is_empty()) {
-        return Ok(Err(Error::policy("This Realtime authentication mode is unsupported.")));
+    settings: &Project,
+) -> Result<std::result::Result<Authentication, Error>> {
+    let impersonate = impersonate_id(request)?;
+    if admin_requested(request)? && project != "console" {
+        let (caller, legacy) = match credential(env, request, db, "console").await? {
+            Ok(credential) => credential,
+            Err(error) => return Ok(Err(error)),
+        };
+        return match caller {
+            Some(caller) => admin_authentication(db, project, settings, caller, legacy, impersonate).await,
+            None if request.headers().get("x-appwrite-key")?.is_some_and(|key| !key.is_empty()) => {
+                key_authentication(env, request, db, project, settings, impersonate).await
+            }
+            None => Ok(Err(unauthorized())),
+        };
     }
-    let session = session::resolve(request, db, project).await?;
-    let jwt = request.headers().get("x-appwrite-jwt")?.or_else(|| query("jwt")).filter(|value| !value.is_empty());
+    let (caller, legacy) = match credential(env, request, db, project).await? {
+        Ok(credential) => credential,
+        Err(error) => return Ok(Err(error)),
+    };
+    match (caller, impersonate) {
+        (Some(caller), Some(target)) => impersonate_authentication(db, project, caller, legacy, &target).await,
+        (Some(caller), None) => default_authentication(Some(caller), legacy),
+        (None, _) => default_authentication(None, false),
+    }
+}
+
+async fn credential(
+    env: &Env,
+    request: &Request,
+    db: &D1Database,
+    scope: &str,
+) -> Result<std::result::Result<(Option<SessionUser>, bool), Error>> {
+    let session = session::resolve(request, db, scope).await?;
+    let jwt = request
+        .headers()
+        .get("x-appwrite-jwt")?
+        .or_else(|| query_value(request, "jwt"))
+        .filter(|value| !value.is_empty());
     let (user, legacy) = if let Some(jwt) = jwt {
         if session.is_some() {
             return Ok(Err(Error { code: 403, message: "JWT and cookie used in the same request." }));
         }
-        match access::resolve_jwt(env, db, project, &jwt).await? {
+        match access::resolve_jwt(env, db, scope, &jwt).await? {
             Ok(Some((user, legacy))) => (Some(user), legacy),
             Ok(None) => (None, false),
             Err(Denial::JwtInvalid) => return Ok(Err(Error::unauthorized("The JWT token is invalid."))),
@@ -605,6 +850,304 @@ async fn authenticate(
         return Ok(Err(error));
     }
     Ok(Ok((user, legacy)))
+}
+
+fn default_authentication(
+    user: Option<SessionUser>,
+    legacy: bool,
+) -> Result<std::result::Result<Authentication, Error>> {
+    match user {
+        Some(user) => {
+            let profile = profile(&user)?;
+            let owner = user.user_id.clone();
+            Ok(Ok(Authentication {
+                identity: Some(Identity::from_user(&user, legacy)),
+                admin: None,
+                impersonate: None,
+                key: None,
+                profile: Some(profile),
+                owner,
+                authenticated: true,
+                roles: permissions::caller_roles(Some(&user))?,
+            }))
+        }
+        None => Ok(Ok(Authentication {
+            identity: None,
+            admin: None,
+            impersonate: None,
+            key: None,
+            profile: None,
+            owner: String::new(),
+            authenticated: false,
+            roles: permissions::caller_roles(None)?,
+        })),
+    }
+}
+
+async fn impersonate_authentication(
+    db: &D1Database,
+    project: &str,
+    caller: SessionUser,
+    legacy: bool,
+    target: &str,
+) -> Result<std::result::Result<Authentication, Error>> {
+    if !impersonator(&caller) {
+        return default_authentication(Some(caller), legacy);
+    }
+    if let Some(error) = session_error(&caller) {
+        return Ok(Err(error));
+    }
+    let scope = if project == "console" { "console" } else { project };
+    let Some(target) = session::resolve_user(db, scope, target).await? else {
+        return Ok(Err(unauthorized()));
+    };
+    if target.enabled == 0 {
+        return Ok(Err(Error { code: 403, message: "The current user has been blocked." }));
+    }
+    let subscriber = target.user_id.clone();
+    let roles = permissions::caller_roles(Some(&target))?;
+    let profile = profile(&target)?;
+    Ok(Ok(Authentication {
+        identity: Some(Identity::from_user(&caller, legacy)),
+        admin: None,
+        impersonate: Some(subscriber.clone()),
+        key: None,
+        profile: Some(profile),
+        owner: subscriber,
+        authenticated: true,
+        roles,
+    }))
+}
+
+async fn admin_authentication(
+    db: &D1Database,
+    project: &str,
+    settings: &Project,
+    caller: SessionUser,
+    legacy: bool,
+    impersonate: Option<String>,
+) -> Result<std::result::Result<Authentication, Error>> {
+    let impersonate = if impersonator(&caller) { impersonate } else { None };
+    if let Some(target) = impersonate {
+        if let Some(error) = session_error(&caller) {
+            return Ok(Err(error));
+        }
+        let Some(target) = session::resolve_user(db, "console", &target).await? else {
+            return Ok(Err(unauthorized()));
+        };
+        if target.enabled == 0 {
+            return Ok(Err(Error { code: 403, message: "The current user has been blocked." }));
+        }
+        let Some(roles) = membership_roles(db, &settings.team, &target.user_id).await? else {
+            return Ok(Err(unauthorized()));
+        };
+        if !settings.permits_read(&project_read_roles(&settings.team, &roles))? {
+            return Ok(Err(project_not_found()));
+        }
+        let admin = Admin { user: target.user_id.clone(), team: settings.team.clone(), roles };
+        let profile = profile(&target)?;
+        let owner = target.user_id.clone();
+        return Ok(Ok(Authentication {
+            identity: Some(Identity::from_user(&caller, legacy)),
+            admin: Some(admin.clone()),
+            impersonate: Some(target.user_id),
+            key: None,
+            profile: Some(profile),
+            owner,
+            authenticated: true,
+            roles: admin_roles(project, &admin.roles),
+        }));
+    }
+    let Some(roles) = membership_roles(db, &settings.team, &caller.user_id).await? else {
+        return Ok(Err(unauthorized()));
+    };
+    if !settings.permits_read(&project_read_roles(&settings.team, &roles))? {
+        return Ok(Err(project_not_found()));
+    }
+    let admin = Admin { user: caller.user_id.clone(), team: settings.team.clone(), roles };
+    let profile = profile(&caller)?;
+    let owner = caller.user_id.clone();
+    Ok(Ok(Authentication {
+        identity: Some(Identity::from_user(&caller, legacy)),
+        admin: Some(admin.clone()),
+        impersonate: None,
+        key: None,
+        profile: Some(profile),
+        owner,
+        authenticated: true,
+        roles: admin_roles(project, &admin.roles),
+    }))
+}
+
+async fn key_authentication(
+    env: &Env,
+    request: &Request,
+    db: &D1Database,
+    project: &str,
+    settings: &Project,
+    impersonate: Option<String>,
+) -> Result<std::result::Result<Authentication, Error>> {
+    if impersonate.is_some() {
+        return Ok(Err(Error::unauthorized("More factors are required to complete the sign in process.")));
+    }
+    let (digest, scopes) = match access::resolve_standard_key(env, db, request, project).await? {
+        Ok(key) => key,
+        Err(denial) => return Ok(Err(key_error(denial))),
+    };
+    if !scopes.iter().any(|scope| admin_read_scope(scope)) {
+        return Ok(Err(unauthorized()));
+    }
+    Ok(Ok(Authentication {
+        identity: None,
+        admin: None,
+        impersonate: None,
+        key: Some(digest.clone()),
+        profile: None,
+        owner: format!("key:{digest}"),
+        authenticated: true,
+        roles: settings.read_roles()?,
+    }))
+}
+
+fn key_error(denial: Denial) -> Error {
+    match denial {
+        Denial::KeyExpired => Error {
+            code: 401,
+            message: "The project key has expired. Please generate a new key using the Appwrite console.",
+        },
+        Denial::ProjectHeaderRequired => Error {
+            code: 403,
+            message: "When using project API key, make sure to pass x-appwrite-project header with your project ID.",
+        },
+        _ => unauthorized(),
+    }
+}
+
+fn unauthorized() -> Error {
+    Error::unauthorized("The current user is not authorized to perform the requested action.")
+}
+
+fn project_not_found() -> Error {
+    Error {
+        code: 404,
+        message: "Project with the requested ID could not be found. Please check the value of the X-Appwrite-Project header to ensure the correct project ID is being used.",
+    }
+}
+
+fn session_error(user: &SessionUser) -> Option<Error> {
+    (user.session_id.is_empty() || user.factors < u32::from(user.minimum_factors))
+        .then(|| Error::unauthorized("More factors are required to complete the sign in process."))
+}
+
+fn profile(user: &SessionUser) -> Result<Value> {
+    Ok(serde_json::from_str(&user.account_profile)?)
+}
+
+fn impersonator(user: &SessionUser) -> bool {
+    user.enabled != 0
+        && serde_json::from_str::<Value>(&user.account_profile)
+            .ok()
+            .and_then(|profile| profile["impersonator"].as_bool())
+            == Some(true)
+}
+
+async fn membership_roles(db: &D1Database, team: &str, user: &str) -> Result<Option<Vec<String>>> {
+    if team.is_empty() {
+        return Ok(None);
+    }
+    let roles = db
+        .prepare(
+            "SELECT roles FROM platform_memberships
+             WHERE project_id='console' AND team_id=?1 AND user_id=?2 AND confirmed=1
+             LIMIT 1",
+        )
+        .bind_refs([team, user].map(D1Type::Text).iter())?
+        .first::<String>(Some("roles"))
+        .await?;
+    Ok(roles.and_then(|roles| serde_json::from_str::<Vec<String>>(&roles).ok()).filter(|roles| !roles.is_empty()))
+}
+
+/// Mirrors the reference's admin role derivation: a team-wide role stays as is,
+/// a role scoped to this project loses its `project-{id}-` prefix.
+fn admin_roles(project: &str, raw: &[String]) -> Vec<String> {
+    let mut roles = Vec::new();
+    for role in raw {
+        let derived = match role.strip_prefix("project-").map(|rest| rest.rsplit_once('-')) {
+            Some(Some((id, role))) if id == project => Some(role),
+            Some(_) => None,
+            None => Some(role.as_str()),
+        };
+        if let Some(role) = derived
+            && !roles.iter().any(|existing| existing == role)
+        {
+            roles.push(role.to_owned());
+        }
+    }
+    roles
+}
+
+/// The console member's roles as they appear in a project's read permissions.
+/// Console identity roles (`user:{id}`, `users`) are deliberately absent so a
+/// console user that shares an id with a project user gains nothing here.
+fn project_read_roles(team: &str, raw: &[String]) -> Vec<String> {
+    let mut roles = Vec::new();
+    if !team.is_empty() {
+        roles.push(format!("team:{team}"));
+    }
+    for role in raw {
+        if !roles.iter().any(|existing| existing == role) {
+            roles.push(role.clone());
+        }
+        if !team.is_empty() {
+            let scoped = format!("team:{team}/{role}");
+            if !roles.contains(&scoped) {
+                roles.push(scoped);
+            }
+        }
+    }
+    roles
+}
+
+fn admin_read_scope(scope: &str) -> bool {
+    matches!(
+        scope,
+        "documents.read"
+            | "rows.read"
+            | "files.read"
+            | "users.read"
+            | "teams.read"
+            | "presences.read"
+            | "databases.read"
+            | "collections.read"
+            | "tables.read"
+            | "buckets.read"
+            | "messages.read"
+            | "topics.read"
+            | "executions.read"
+            | "providers.read"
+            | "subscribers.read"
+            | "documentsdb.documents.read"
+            | "vectorsdb.documents.read"
+    )
+}
+
+fn admin_requested(request: &Request) -> Result<bool> {
+    let mode = query_value(request, "mode").or(request.headers().get("x-appwrite-mode")?).unwrap_or_default();
+    Ok(mode == "admin")
+}
+
+fn impersonate_id(request: &Request) -> Result<Option<String>> {
+    Ok(request
+        .headers()
+        .get("x-appwrite-impersonate-user-id")?
+        .filter(|id| !id.is_empty())
+        .or_else(|| query_value(request, "impersonateuserid"))
+        .or_else(|| query_value(request, "impersonateUserId"))
+        .filter(|id| !id.is_empty()))
+}
+
+fn query_value(request: &Request, name: &str) -> Option<String> {
+    request.url().ok()?.query_pairs().filter(|(key, _)| key == name).last().map(|(_, value)| value.into_owned())
 }
 
 fn user_error(user: &SessionUser) -> Option<Error> {
@@ -640,7 +1183,8 @@ fn project_id(request: &Request) -> Result<String> {
 
 async fn settings(db: &D1Database, id: &str) -> Result<Option<Project>> {
     db.prepare(
-        "SELECT platform_hosts AS hosts, services, auth_policy,
+        "SELECT id, platform_hosts AS hosts, services, auth_policy, project_metadata AS metadata,
+            coalesce(json_extract(project_metadata, '$.teamId'), '') AS team,
             coalesce(json_extract(project_metadata, '$.websocketEnabled'), 1) AS websocket_enabled
          FROM platform_projects WHERE id = ?1
         AND coalesce(json_extract(services, '$.realtime'), 1)",
@@ -656,6 +1200,7 @@ async fn rejected_origin(
     request: &Request,
     id: &str,
     project: &Project,
+    admin: bool,
 ) -> Result<Option<String>> {
     let Some(raw) = request.headers().get("origin")? else {
         return Ok(None);
@@ -668,12 +1213,14 @@ async fn rejected_origin(
     if let Some(extra) = crate::origin::variable(env, "_APP_CONSOLE_HOSTNAMES") {
         hosts.extend(extra.split(',').map(str::trim).filter(|host| !host.is_empty()).map(str::to_ascii_lowercase));
     }
-    let client = (id != "console").then_some(id);
+    // Admin mode carries the console session, so only console hosts may use it:
+    // project web platforms and custom schemes stay out of its origin policy.
+    let client = (!admin && id != "console").then_some(id);
     if client.is_some() {
         hosts.extend(serde_json::from_str::<Vec<String>>(&project.hosts)?);
     }
     if let Some(host) = origin.host()
-        && crate::project::proxy::allows_origin(env, db, host, id, false).await?
+        && crate::project::proxy::allows_origin(env, db, host, id, admin).await?
     {
         hosts.push(host.to_owned());
     }
@@ -690,14 +1237,14 @@ fn guest_key(request: &Request) -> Result<String> {
     Ok(session::digest(&network))
 }
 
-fn room_limit(sockets: &[WebSocket], user: &str, guest: &str, current: &str) -> Result<bool> {
-    let max = if user.is_empty() { 128 } else { 32 };
+fn room_limit(sockets: &[WebSocket], owner: &str, guest: &str, current: &str) -> Result<bool> {
+    let max = if owner.is_empty() { 128 } else { 32 };
     let mut active = 0usize;
     for socket in sockets {
         if let Some(socket) = socket.deserialize_attachment::<Socket>()?
             && socket.id != current
-            && socket.user() == user
-            && (!user.is_empty() || socket.guest == guest)
+            && socket.owner() == owner
+            && (!owner.is_empty() || socket.guest == guest)
         {
             active += 1;
         }

@@ -33,6 +33,7 @@ pub fn scenario_ids() -> Result<BTreeMap<String, Vec<String>>> {
     for source in [
         include_str!("../scenarios/realtime.json"),
         include_str!("../scenarios/realtime-identities.json"),
+        include_str!("../scenarios/realtime-admin-impersonation.json"),
         include_str!("../scenarios/realtime-project-controls.json"),
         include_str!("../scenarios/realtime-project-platforms.json"),
         include_str!("../scenarios/realtime-proxy-rules.json"),
@@ -380,6 +381,57 @@ pub fn run(args: &[String], mut output: impl Write) -> Result<()> {
     output.flush()?;
     if !passed {
         return Err("realtime parity scenarios diverged".into());
+    }
+    Ok(())
+}
+
+/// Runs a manifest against one endpoint only. Used by proofs for behaviour the
+/// frozen reference does not share (a stricter refusal) or does not implement
+/// (standard-key admin mode), where comparing both sides would hide the result.
+pub fn run_proof(args: &[String], mut output: impl Write) -> Result<()> {
+    let [candidate, path] = args else {
+        return Err("usage: fullboard-migration realtime-proof <http://loopback:port> <manifest.json>".into());
+    };
+    let mut candidate = Endpoint::new(candidate)?;
+    let manifest: Manifest = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    if manifest.reference != REFERENCE || manifest.scenarios.is_empty() {
+        return Err("realtime proof manifest requires the frozen Git reference and scenarios".into());
+    }
+    let mut ids = BTreeSet::new();
+    for scenario in &manifest.scenarios {
+        if !ids.insert(&scenario.id) {
+            return Err("realtime proof manifest repeats a scenario ID".into());
+        }
+        scenario.validate()?;
+    }
+    let mut passed = true;
+    for scenario in manifest.scenarios {
+        let mut failure = None;
+        for (index, step) in scenario.steps.iter().enumerate() {
+            if let Err(error) = candidate.execute(step) {
+                failure = Some((index + 1, error.to_string()));
+                break;
+            }
+        }
+        match failure {
+            None => crate::write_record(
+                &mut output,
+                &json!({"id":scenario.id,"contract_id":scenario.contract_id,"state":"passed"}),
+            )?,
+            Some((step, error)) => {
+                crate::write_record(
+                    &mut output,
+                    &json!({"id":scenario.id,"contract_id":scenario.contract_id,
+                    "state":"failed","step":step,"differences":[error]}),
+                )?;
+                passed = false;
+            }
+        }
+        candidate.sockets.clear();
+    }
+    output.flush()?;
+    if !passed {
+        return Err("realtime proof scenarios diverged".into());
     }
     Ok(())
 }

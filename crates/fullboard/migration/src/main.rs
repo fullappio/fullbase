@@ -1247,6 +1247,9 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "parity-realtime") {
         return parity_realtime::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
+    if args.first().is_some_and(|mode| mode == "realtime-proof") {
+        return parity_realtime::run_proof(&args[1..], BufWriter::new(io::stdout().lock()));
+    }
     if args.first().is_some_and(|mode| mode == "proxy-edge-proof") {
         return proxy_edge_proof::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
@@ -1294,7 +1297,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };

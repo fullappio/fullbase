@@ -447,6 +447,42 @@ pub(crate) async fn valid_origin_key(request: &Request, env: &Env, db: &D1Databa
     Ok(resolve_key(env, db, headers, project, &secret, "").await?.is_ok())
 }
 
+/// Resolves the standard project key on the request. Realtime admin mode accepts a
+/// key as a server credential; ephemeral and dynamic keys are not admin-capable
+/// and are refused here.
+pub(crate) async fn resolve_standard_key(
+    env: &Env,
+    db: &D1Database,
+    request: &Request,
+    project: &str,
+) -> Result<std::result::Result<(String, Vec<String>), Denial>> {
+    let headers = request.headers();
+    let Some(secret) = headers.get("x-appwrite-key")?.filter(|key| !key.is_empty()) else {
+        return Ok(Err(Denial::Unauthorized));
+    };
+    if secret.split_once('_').is_some_and(|(kind, _)| kind != "standard") {
+        return Ok(Err(Denial::UnsupportedCredentials));
+    }
+    let (digest, key) = match resolve_key(env, db, headers, project, &secret, "").await? {
+        Ok(key) => key,
+        Err(denial) => return Ok(Err(denial)),
+    };
+    Ok(Ok((digest, serde_json::from_str(&key.scopes)?)))
+}
+
+pub(crate) async fn key_scopes(db: &D1Database, project: &str, digest: &str) -> Result<Option<Vec<String>>> {
+    let scopes = db
+        .prepare(
+            "SELECT scopes FROM platform_project_keys
+             WHERE project_id=?1 AND secret_digest=?2
+               AND (expires_at_ms IS NULL OR expires_at_ms>=?3)",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Text(digest), &D1Type::Real(Date::now().as_millis() as f64)])?
+        .first::<String>(Some("scopes"))
+        .await?;
+    scopes.map(|scopes| serde_json::from_str::<Vec<String>>(&scopes).map_err(worker::Error::from)).transpose()
+}
+
 async fn resolve_key(
     env: &Env,
     db: &D1Database,

@@ -1,0 +1,570 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "admin_mode_admits_console_members_and_refuses_others",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "owner",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-root"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "member_b",
+          "path": "/v1/realtime?project=parity-admin-b&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcmVzdHJpY3RlZCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "member_b",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-restricted"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "stranger",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXN0cmFuZ2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLXN0cmFuZ2VyIn0=",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "stranger",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        },
+        {
+          "op": "open",
+          "socket": "wrong_project",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcmVzdHJpY3RlZCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "wrong_project",
+          "fields": {
+            "/type": "error",
+            "/data/code": 404
+          }
+        },
+        {
+          "op": "open",
+          "socket": "foreign_org",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLW90aGVyLW9yZyIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1hZG1pbi1vdGhlci1vcmcifQ==",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "foreign_org",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        }
+      ]
+    },
+    {
+      "id": "admin_mode_receives_project_audience_only",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "owner",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "connected"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "bob",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWJvYiJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-user-bob"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/admin-public-1",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "public"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "admin-public-1"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "admin-public-1"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/bob-secret-1",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "bob"
+            },
+            "permissions": [
+              "read(\"user:admin-user-bob\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "bob",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "bob-secret-1"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "owner",
+          "timeout_ms": 1200
+        },
+        {
+          "op": "open",
+          "socket": "carol",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tY2Fyb2wifQ=="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "carol",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-user-carol"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/carol-secret-1",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "carol"
+            },
+            "permissions": [
+              "read(\"user:admin-user-carol\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "carol",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "carol-secret-1"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "bob",
+          "timeout_ms": 1200
+        }
+      ]
+    },
+    {
+      "id": "project_impersonation_uses_target_roles",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "impersonated",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-impersonate-user-id": "admin-user-bob"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "impersonated",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-user-bob"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "carol",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tY2Fyb2wifQ=="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "carol",
+          "fields": {
+            "/type": "connected"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/bob-secret-2",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "bob"
+            },
+            "permissions": [
+              "read(\"user:admin-user-bob\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "impersonated",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "bob-secret-2"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "carol",
+          "timeout_ms": 1200
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/carol-secret-2",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "carol"
+            },
+            "permissions": [
+              "read(\"user:admin-user-carol\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "carol",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "carol-secret-2"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "impersonated",
+          "timeout_ms": 1200
+        }
+      ]
+    },
+    {
+      "id": "impersonation_refuses_blocked_target",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "blocked",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-impersonate-user-id": "admin-user-blocked"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "blocked",
+          "fields": {
+            "/type": "error",
+            "/data/code": 403
+          }
+        }
+      ]
+    },
+    {
+      "id": "impersonation_header_does_not_elevate_ordinary_caller",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "ordinary",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItcGxhaW4iLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1wbGFpbiJ9",
+            "x-appwrite-impersonate-user-id": "admin-user-bob"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "ordinary",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-user-plain"
+          }
+        }
+      ]
+    },
+    {
+      "id": "admin_mode_impersonation_uses_target_membership",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "target",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "x-appwrite-mode": "admin",
+            "x-appwrite-impersonate-user-id": "admin-target"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "target",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "admin-target"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "restricted",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "x-appwrite-mode": "admin",
+            "x-appwrite-impersonate-user-id": "admin-restricted"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "restricted",
+          "fields": {
+            "/type": "error",
+            "/data/code": 404
+          }
+        },
+        {
+          "op": "open",
+          "socket": "stranger",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "x-appwrite-mode": "admin",
+            "x-appwrite-impersonate-user-id": "admin-stranger"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "stranger",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          }
+        },
+        {
+          "op": "open",
+          "socket": "blocked",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "x-appwrite-mode": "admin",
+            "x-appwrite-impersonate-user-id": "admin-blocked-target"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "blocked",
+          "fields": {
+            "/type": "error",
+            "/data/code": 403
+          }
+        }
+      ]
+    },
+    {
+      "id": "admin_mode_projects_are_isolated",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "a",
+          "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "a",
+          "fields": {
+            "/type": "connected"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "b",
+          "path": "/v1/realtime?project=parity-admin-b&channels[]=documents",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "x-appwrite-mode": "admin"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "b",
+          "fields": {
+            "/type": "connected"
+          }
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/isolation-a",
+          "headers": {
+            "x-appwrite-project": "parity-admin-a",
+            "x-appwrite-key": "standard_synthetic_parity_admin_a_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "a"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "a",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "isolation-a"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "b",
+          "timeout_ms": 1200
+        },
+        {
+          "op": "http",
+          "method": "PUT",
+          "path": "/v1/databases/admin-db/collections/admin-items/documents/isolation-b",
+          "headers": {
+            "x-appwrite-project": "parity-admin-b",
+            "x-appwrite-key": "standard_synthetic_parity_admin_b_writer"
+          },
+          "body": {
+            "data": {
+              "tag": "b"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "b",
+          "fields": {
+            "/type": "event",
+            "/data/payload/$id": "isolation-b"
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "a",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}

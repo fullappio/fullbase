@@ -98,6 +98,19 @@ async fn resolve_credential(credential: Credential, db: &D1Database, project: &s
     .await
 }
 
+pub async fn resolve_user(db: &D1Database, project: &str, user_id: &str) -> Result<Option<SessionUser>> {
+    db.prepare(
+        "SELECT u.project_id, u.id AS user_id, '' AS session_id, '' AS digest, 0 AS factors,
+                u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile,
+                (SELECT json_group_array(role) FROM platform_team_role_grants g
+                 WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+         FROM platform_users u WHERE u.project_id = ?1 AND u.id = ?2",
+    )
+    .bind_refs([&D1Type::Text(project), &D1Type::Text(user_id)])?
+    .first::<SessionUser>(None)
+    .await
+}
+
 pub async fn resolve_jwt(
     db: &D1Database,
     project: &str,
@@ -111,16 +124,7 @@ pub async fn resolve_jwt(
         return Ok(None);
     }
     let user = if session_id.is_empty() {
-        db.prepare(
-            "SELECT u.project_id, u.id AS user_id, '' AS session_id, '' AS digest, 0 AS factors,
-                    u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile,
-                    (SELECT json_group_array(role) FROM platform_team_role_grants g
-                     WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
-             FROM platform_users u WHERE u.project_id = ?1 AND u.id = ?2",
-        )
-        .bind_refs([&D1Type::Text(project), &D1Type::Text(user_id)])?
-        .first::<SessionUser>(None)
-        .await?
+        resolve_user(db, project, user_id).await?
     } else {
         db.prepare(
             "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, s.factors,
