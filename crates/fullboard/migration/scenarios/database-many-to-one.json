@@ -1,0 +1,223 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "many_to_one_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "relation-parents",
+        "type": "manyToOne",
+        "twoWay": true,
+        "key": "owner",
+        "twoWayKey": "ownedChildren",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "relation-parents",
+        "/relationType": "manyToOne",
+        "/twoWay": true,
+        "/twoWayKey": "ownedChildren",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "many_to_one_inverse",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/columns/ownedChildren",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "ownedChildren",
+        "/relatedTable": "relation-children",
+        "/relationType": "manyToOne",
+        "/twoWayKey": "owner",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "many_to_one_link_a",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "owner": "parent-a"
+        }
+      },
+      "expect_json": {
+        "/label": "Child A",
+        "/owner": "parent-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_link_b",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "owner": "parent-a"
+        }
+      },
+      "expect_json": {
+        "/label": "Child B",
+        "/owner": "parent-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_parent_virtual",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-a",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent A"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_unlink_a",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "owner": null
+        }
+      },
+      "expect_json": {
+        "/label": "Child A",
+        "/owner": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_child_a_null",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/owner": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_child_b_kept",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/owner": "parent-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "many_to_one_invalid_array",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "owner": [
+            "parent-a"
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "relationship_value_invalid"
+      },
+      "normalize_json_pointers": []
+    }
+  ]
+}

@@ -263,18 +263,15 @@ impl Attribute {
     }
 
     pub(super) fn stores_relationship_key(&self) -> bool {
-        let parent = self.side.as_deref().unwrap_or("parent") == "parent";
-        match self.relation_type.as_deref().unwrap_or("oneToOne") {
-            "oneToOne" => parent || self.two_way,
-            "oneToMany" => !parent,
-            "manyToOne" => parent,
-            "manyToMany" => false,
-            _ => true,
-        }
+        relationship_stores_key(
+            self.relation_type.as_deref().unwrap_or("oneToOne"),
+            self.side.as_deref().unwrap_or("parent"),
+            self.two_way,
+        )
     }
 
     fn validate_relationship(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
-        if !matches!(self.relation_type.as_deref(), Some("oneToOne" | "oneToMany")) {
+        if !matches!(self.relation_type.as_deref(), Some("oneToOne" | "oneToMany" | "manyToOne")) {
             return Err(Problem::Unsupported("Writes of this relationship type have not been ported."));
         }
         if value.is_null() {
@@ -365,6 +362,17 @@ impl Attribute {
     fn in_integer_range(&self, number: i64) -> bool {
         self.min.as_ref().and_then(integer_bound).is_none_or(|min| number >= min)
             && self.max.as_ref().and_then(integer_bound).is_none_or(|max| number <= max)
+    }
+}
+
+pub(super) fn relationship_stores_key(relation_type: &str, side: &str, two_way: bool) -> bool {
+    let parent = side == "parent";
+    match relation_type {
+        "oneToOne" => parent || two_way,
+        "oneToMany" => !parent,
+        "manyToOne" => parent,
+        "manyToMany" => false,
+        _ => true,
     }
 }
 

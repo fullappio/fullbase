@@ -683,6 +683,15 @@ impl Target<'_> {
                 continue;
             };
             let Some(value) = data.get(&attribute.key) else { continue };
+            let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };
+            let inverse_stores = schema::relationship_stores_key(
+                attribute.relation_type.as_deref().unwrap_or("oneToOne"),
+                inverse_side,
+                attribute.two_way,
+            );
+            if !inverse_stores {
+                continue;
+            }
             let old = if attribute.stores_relationship_key() {
                 relationship_ids(previous.as_ref().and_then(|document| document.get(&attribute.key)))
             } else {
@@ -702,21 +711,13 @@ impl Target<'_> {
             };
             let new = relationship_ids(Some(value));
             let path = format!("$.{}", serde_json::json!(two_way_key));
-            let inverse_array =
-                attribute.relation_type.as_deref() == Some("oneToMany") && attribute.side.as_deref() == Some("child");
             for related_id in old.difference(&new) {
-                let response = if inverse_array {
-                    "CASE WHEN EXISTS(SELECT 1 FROM json_each(response,?8) WHERE value=?6)
-                       THEN json_set(response,?8,json((SELECT json_group_array(value)
-                            FROM json_each(response,?8) WHERE value<>?6))) ELSE response END"
-                } else {
-                    "CASE WHEN json_extract(response,?8)=?6
-                       THEN json_set(response,?8,json('null')) ELSE response END"
-                };
                 statements.push(
                     self.db
                         .prepare(format!(
-                            "UPDATE platform_data_records SET response={response}
+                            "UPDATE platform_data_records
+                             SET response=CASE WHEN json_extract(response,?8)=?6
+                               THEN json_set(response,?8,json('null')) ELSE response END
                              WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
                         ))
                         .bind_refs(
@@ -727,16 +728,10 @@ impl Target<'_> {
                 );
             }
             for related_id in new.difference(&old) {
-                let response = if inverse_array {
-                    "CASE WHEN EXISTS(SELECT 1 FROM json_each(response,?8) WHERE value=?6)
-                       THEN response ELSE json_set(response,?8 || '[#]', ?6) END"
-                } else {
-                    "json_set(response,?8,?6)"
-                };
                 statements.push(
                     self.db
                         .prepare(format!(
-                            "UPDATE platform_data_records SET response={response}
+                            "UPDATE platform_data_records SET response=json_set(response,?8,?6)
                              WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
                         ))
                         .bind_refs(
