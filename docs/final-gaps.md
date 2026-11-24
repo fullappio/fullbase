@@ -1,20 +1,20 @@
 # Final gap review — Rust/Cloudflare port
 
-**Status: read-only review, 2026-11-24T22:42Z.** This is the consolidated list of
+**Status: read-only review, 2026-11-24T22:46Z.** This is the consolidated list of
 remaining gaps before the final campaign, as requested by the documentation index
 ([`docs/README.md`](README.md), "Pending documents"). It does not modify code,
 configuration, scenarios, the RFC or any existing document.
 
 - **Reference:** `f5ceb0b92ad128b13f81110b85f63d044d426654`, the commit the migration
   tool reads (`crates/fullboard/migration/src/main.rs`, `REFERENCE`).
-- **Candidate snapshot:** HEAD `6b13f2fa13bed545abf0c9e93e6107e4c27c528f` plus 160
+- **Candidate snapshot:** HEAD `092b41cc2521b020eb50c5f5c100064b1352ebe4` plus 160
   untracked paths; worker `src/` SHA-256
-  `51b711017668ac27dcab6f3474e8a1dc790b090c0dda6758a757803f0a2c0fda`.
+  `cdd5dd3996b8cc08c1b2d062fe2d9dd4d6f5607a1739854b6d99cd561ef53392`.
 - **The tree was being written while this review ran.** The docs set grew from 20 to 32
-  files and several worker modules were committed between 22:00Z and 22:42Z. A
-  documented gap can therefore close between two reads. Every finding below was
-  re-verified against the cited source at the snapshot above; re-check the line before
-  acting.
+  files, HEAD moved through `a2479371`, `6b13f2fa` and `092b41cc`, and several worker
+  modules were committed between 22:00Z and 22:46Z. A documented gap can therefore close
+  between two reads. Every finding below was re-verified against the cited source at the
+  snapshot above; re-check the line before acting.
 - **Not run:** the Worker was not built or deployed, no request was sent to a running
   instance, and no A/B scenario was executed. This is static source analysis. The
   existing local proofs are the only runtime evidence.
@@ -28,10 +28,13 @@ configuration, scenarios, the RFC or any existing document.
 | **(c) Cloud-only surfaces** | **15 services** | No HTTP route exists in this repository's PHP reference; cannot be implemented from it |
 | **(d) Unverified-but-implemented** | **8 areas** | Handlers/proofs exist but no reference A/B run or no registered parity scenario |
 
-Route-level result: **851 reference HTTP declarations; 836 have a dispatcher arm and a
-handler (98.2 %); 15 have no arm (1.8 %).** The 15 are counted once under (b) item B1.
-The current route map is [`api-mapping.md`](api-mapping.md); its "Missing declarations"
-table matches the source at this snapshot.
+Route-level result: **851 reference HTTP declarations; 845 have a dispatcher arm and a
+handler (99.3 %); 6 have no arm (0.7 %).** The 6 are counted once under (b) item B1.
+They are all in the DocumentsDB/VectorsDB index namespaces and the two
+`attributes/:key/relationship` aliases. The `/v1/projects/:projectId/webhooks` family
+and the `/v1/teams/:teamId/photo` aliases are now implemented
+(`webhooks.rs:99-121`, `avatars.rs:31-45`), so the 15-route table in the 22:05Z
+`api-mapping.md` is already stale for those 9 routes.
 
 SDK-level result (derived here, not regenerated): **4 normal-build SDK methods still
 return 404** — `documentsDB.createIndex`, `documentsDB.deleteIndex`,
@@ -169,7 +172,7 @@ that already records the gap.
 
 | ID | Gap | Evidence | Docs |
 |---|---|---|---|
-| **B1** | **15 reference routes have no arm**: DocumentsDB/VectorsDB index create/delete (4), `/v1/projects/:projectId/webhooks` family (6), `/v1/teams/:teamId/photo` aliases (3), `attributes/:key/relationship` and `columns/:key/relationship` aliases (2). Of these, 4 are normal SDK methods (`documentsDB.*Index`, `vectorsDB.*Index`). | `schema_writes.rs:94-118` accepts only `databases`/`tablesdb`; `webhooks.rs:92` accepts only `/v1/webhooks`; `avatars.rs:24` accepts only `/v1/avatars/`; `teams.rs` has no `photo` arm | `api-mapping.md` "Missing declarations" (current) |
+| **B1** | **6 reference routes have no arm**: DocumentsDB/VectorsDB index create/delete (4) and `attributes/:key/relationship` / `columns/:key/relationship` aliases (2). Of these, 4 are normal SDK methods (`documentsDB.*Index`, `vectorsDB.*Index`). The 6 webhook aliases and 3 team-photo aliases are now implemented. | `schema_writes.rs:94-118` accepts only `databases`/`tablesdb` and only `attributes/{type}/:key`; no `documentsdb`/`vectorsdb` branch exists | `api-mapping.md` "Missing declarations" still lists 15; its webhook/photo rows are stale |
 | **B2** | **Import residual**: no object mode for avatar photo bytes or video R2 artifacts; `reviewChats` has no table; `alertsUnsubscribed` is dropped by the project importer. The 11 service importers (`webhooks-sql`, `videos-sql`, `schedules-sql`, `vcs-sql`, …) and `record-relations-sql` now exist. | `main.rs:1353` usage (no `avatars-objects`/`videos-objects`); `services.rs:4313-4320` writes photo metadata only; `services.rs` has no review-chat writer | `data-import.md` §6.2-§6.4, §9 (its "29 missing" count is stale) |
 | **B3** | **Console notifications are never created**: `platform_notifications` has read/update paths only; no `INSERT` in the Worker. | `notifications.rs` list/get/update; no `INSERT INTO platform_notifications` anywhere under `worker/src` | `data-model.md:1005` |
 | **B4** | **Monitors are never evaluated**: no evaluator job reads `platform_monitors`; the API can create a monitor but it cannot fire. | no `platform_monitor*` consumer in `workers/` or `events.rs` | `operations.md` §13.2 item 6 |
@@ -330,7 +333,7 @@ Ranking is by user impact first (broken flows, data loss, security), then by bre
 | 12 | Console notifications are never inserted (B3) | Doc | Notification centre is permanently empty after migration |
 | 13 | No video transcoder (B6) | Doc | Renditions stay pending; video feature is metadata-only |
 | 14 | `worker-stats-usage` has no writer (B7) | Doc | Usage-event charts are empty |
-| 15 | 15 missing reference routes; 4 are normal SDK methods (B1) | Doc | `documentsDB`/`vectorsDB` index create/delete 404; webhook/photo aliases absent |
+| 15 | 6 missing reference routes; 4 are normal SDK methods (B1) | Doc | `documentsDB`/`vectorsDB` index create/delete and two relationship-update aliases 404 |
 | 16 | Error contract mismatches: F-01, F-08, F-09, F-10 (B21) | Doc | 501 on `Authorization`, unknown `general_conflict`, cursor 404, file 400 vs 403 |
 | 17 | DB `regex`, joins, aggregates and random order return 501 (B10) | Doc | Console offers operators that fail |
 | 18 | Storage `zstd` and antivirus return 501 (B11) | Doc | A bucket can be configured into a state that rejects uploads |
@@ -345,11 +348,11 @@ Areas checked exhaustively enough to say "no undiscovered code gap" at this snap
 (route-level, not behavioural parity):
 
 1. **HTTP route dispatch.** 851 declarations were compared with the current route tables.
-   The only missing arms are the 15 in B1. All 79 Account, 47 Users, 132 Project,
+   The only missing arms are the 6 in B1. All 79 Account, 47 Users, 132 Project,
    34 Functions, 27 Sites, 52 Messaging, 14 Storage, 13 Teams, 16 Organization,
    8 Locale, 15 Health, 19 Mock, 12 Proxy and 25 Videos declarations now have a handler.
-   The previously missing SMTP/LDAP/video-profile/user MFA/passkeys/templates/jobs
-   families were verified in the working tree.
+   The previously missing SMTP/LDAP/video-profile/user MFA/passkeys/templates/jobs,
+   project-webhook and team-photo families were verified in the working tree.
 2. **SDK surface.** Every locked method except the four `documentsDB`/`vectorsDB` index
    methods maps to a route arm. The 26-method count in `sdk-api-coverage.md` is stale.
 3. **SDK-visible create/delete statuses.** Spot checks of account, session, team, bucket,
@@ -369,8 +372,8 @@ Areas checked exhaustively enough to say "no undiscovered code gap" at this snap
 6. **Cross-tenant boundaries.** New project/user/team/schedule/key modules scope reads
    and writes by `project_id` and the caller grant; no new cross-tenant predicate gap was
    found. The VCS admin fix was re-read, not trusted from the report.
-7. **Webhooks (canonical family).** List/create/get/update/delete/secret/signature and
-   Cron delivery are present; the only gap is the `/v1/projects/:id/webhooks` aliases.
+7. **Webhooks (both families).** List/create/get/update/delete/secret/signature, the
+   `/v1/projects/:id/webhooks` aliases and Cron delivery are present. No route gap.
 8. **Realtime/MQTT limits.** Connection, guest, all-factor, channel, subscription and
    frame limits are implemented (`realtime.rs`, `protocol.rs`); MQTT revalidates the
    session on each delivery (`mqtt/auth.rs:61-69`). Only the console tail is missing.

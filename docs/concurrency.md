@@ -12,7 +12,7 @@
 
 The Worker uses one D1 database (`PLATFORM`) for every tenant and treats `db.batch()` as its only transaction primitive. There is no explicit `BEGIN`/`COMMIT`, no D1 Sessions/read-replication use, and no row-level security: tenant isolation is the `project_id` predicate in every statement. Under that model D1 serializes writers, so a statement that combines a check and its write is atomic, and most write paths are correctly built around this fact: outbox rows are written in the same batch as the mutation, record writes carry a previous-response/mutation-token predicate, bulk writes compare snapshots, team removal of the last owner embeds the owner check in the `DELETE`/`UPDATE`, and transaction commit uses a finalization token plus a `status='pending'`/operation-count guard.
 
-The audit still found **1 high**, **8 medium** and **11 low** risks. The high risk is identity-email ownership: `platform_identity_emails` is a non-unique `UNION ALL` view, and the OAuth path bypasses its email check when the account already has an identity, so two users in one project can end up owning the same provider email. The reference explicitly implements write-then-confirm deletion for this race (`User::linkIdentity`), and that protection is not reproduced. Two medium findings are also behaviour differences rather than missing checks: OAuth session refresh exchanges a one-use refresh token before the D1 compare-and-swap, and a concurrent non-provider renewal returns 404 where the reference simply extends the session.
+The audit found **no High finding**, **9 Medium** and **11 Low** risks. The most important data-integrity gap is identity-email ownership: `platform_identity_emails` is a non-unique `UNION ALL` view, every writer repeats the same check, and the reference's write-then-confirm protection is not reproduced. I found no current D1 request sequence that creates a duplicate identity email; the listed risk is the missing schema invariant and the legacy/import/future-writer surface, not a demonstrated live race. Two medium findings are behaviour differences rather than missing checks: OAuth session refresh exchanges a one-use refresh token before the D1 compare-and-swap, and a concurrent non-provider renewal returns 404 where the reference simply extends the session.
 
 Storage and compute have the largest **partial-write** surface because R2/D1 are not one transaction. The Storage API itself keeps the row and bucket total in one trigger-backed batch, but the S3-compatible gateway updates the file row, bucket total and old-object GC ledger in separate transactions. Compute native builds hold a fixed 120-second lease with no heartbeat; a build that runs longer can be claimed twice, and the attempt counter can eventually fail a deployment whose original worker is still building.
 
@@ -174,37 +174,33 @@ A retry that generates `id.unique()` creates a second resource. This matches the
 
 Every finding is stated against the current source. "Reference" says whether the PHP reference behaviour is reproduced, not whether the finding is severe.
 
-### F-01 — High — Identity email ownership is not revalidated for an account that already has an identity
+### F-01 — Medium — Identity-email ownership has no schema-level uniqueness and no post-write confirmation
 
-**Files:** `crates/fullboard/worker/src/account/authenticate/native_oidc/store.rs:66-72` (`EMAIL_FREE`), `:179-196` (account resolution/email checks), `:476-497` (existing-account `UPDATE ... WHERE`), `:561-566` (identity upsert); `crates/fullboard/worker/migrations/0029_external_identities.sql:27-31` (`platform_identity_emails` view); reference `src/Appwrite/Utopia/Database/Documents/User.php:611-643` and `src/Appwrite/Platform/Modules/Account/Base.php:484-498`.
+**Files:** `crates/fullboard/worker/src/account/authenticate/native_oidc/store.rs:66-72` (`EMAIL_FREE`), `:179-196` (account resolution/email checks), `:476-497` (existing-account `UPDATE ... WHERE`), `:351-390` (existing identity reuses the stored response and does not write a new `providerEmail`), `:561-566` (identity upsert); `crates/fullboard/worker/migrations/0029_external_identities.sql:24-31` (`platform_identity_emails` view); reference `src/Appwrite/Utopia/Database/Documents/User.php:611-643` and `src/Appwrite/Platform/Modules/Account/Base.php:484-498`.
 
-**Scenario.** User A signs in through provider P1 and gets identity email `x@example.com`. User B already has a P2 identity and therefore `hasIdentity = true`. B starts a P3 sign-in whose verified provider email is `x@example.com`. `account()` resolves B by the P3 provider/uid or by an earlier identity; `Write.begin` takes the existing-account branch. The `UPDATE` condition is:
+**Scenario.** The OAuth write path currently checks a *new* identity's email against `platform_identity_emails` in the same statement (`EMAIL_FREE`). The shortcut `hasIdentity AND activeId IS NULL` is not a current bypass: when the incoming provider/uid identity already exists, `identity()` at `store.rs:351-390` reuses the stored response and does not replace `providerEmail`. A concurrent same-provider sign-in is serialized by D1, and the second batch sees the first identity through the `resolved` CTE (`store.rs:23-38`, `:500-510`). I found no current request sequence that duplicates an identity email race under D1.
 
-```sql
-AND ((json_extract(?6,'$.hasIdentity') AND json_extract(?5,'$.activeId') IS NULL) OR ({EMAIL_FREE}))
-```
+The invariant is still not a database invariant. `platform_identity_emails` is a `UNION ALL` view over `platform_legacy_identity_emails` and `lower(provider_email)`; both source tables allow the same `(project_id, email)` for different users (`0017_identity.sql:24-31` only keys `(project_id,user_id,email)`). A legacy/imported duplicate, a future identity writer, or a non-serialized adapter can therefore create two owners with no error. The reference compensates for exactly that class of race by reading ownership again after the write and deleting the losing identity (`User::linkIdentity`); the Rust path has no equivalent post-write confirmation or schema constraint.
 
-For a normal non-active OAuth sign-in, `activeId` is null and `hasIdentity` is true, so the `EMAIL_FREE` branch is short-circuited. The identity insert below then adds `x@example.com` to B, giving two users the same email in `platform_identity_emails`. The same bypass means the `email=` column can be updated to that address when no `platform_users.email` unique conflict exists. This is sequential, not just a race.
+**Impact.** If a duplicate already exists in legacy data, or is introduced by a future writer, `RESOLVE` in `store.rs:23-38` picks a user by identity email (`ORDER BY origin, preference, id`) and can link a new provider to the wrong account. That is an account-identity confusion confined to one project, not a cross-tenant read/write. Under current D1 code paths the risk is latent rather than demonstrated.
 
-**Impact.** Two users in the same project own the same provider email. `RESOLVE` in `store.rs:23-38` later picks a user by identity email using `ORDER BY origin, preference, id`, so a sign-in for a provider that does not match an existing `(provider, uid)` can link a new identity to the wrong user. That is an account-identity confusion / potential account-takeover primitive, confined to one project but not to one user.
+**Reference.** Not reproduced. `User::linkIdentity` does write-then-confirm (`User.php:611-643`); `upsertIdentity` drops a newly created user on a duplicate (`Base.php:484-498`). The Rust port relies only on pre-checks in each writer.
 
-**Reference.** Not reproduced. `User::linkIdentity` reads ownership again after the identity row is written and deletes that row when another user holds the email; `upsertIdentity` drops a newly created user if the identity link throws. The Rust path has no post-write confirmation and skips the pre-check for existing accounts.
-
-**Fix.** Make identity-email ownership a first-class invariant: always include the `platform_identity_emails` check in the existing-account `UPDATE`/identity insert (not only when `hasIdentity` is false and not only when `activeId` is set), or materialize an owner table with a unique `(project_id, lower(email))` key and a trigger that permits additional identities only for the same `user_id`. Add a backfill query that reports duplicate `(project, lower(provider_email))` owners.
+**Fix.** Materialize an owner table with a unique `(project_id, lower(email))` key and a trigger that permits additional identities only for the same `user_id`; or add a unique owner row per project/email that is updated transactionally with each identity insert. Add a backfill/report query for duplicate `(project, lower(provider_email))` owners and, for defence in depth, a post-commit confirmation like the reference.
 
 ---
 
-### F-02 — Medium — `platform_identity_emails` is a non-unique derived view, so correctness depends on every writer repeating the same check
+### F-02 — Medium — The same identity-email predicate is duplicated across seven writers and can drift
 
 **Files:** `crates/fullboard/worker/migrations/0029_external_identities.sql:24-31`; `crates/fullboard/worker/migrations/0017_identity.sql:24-31`; check sites at `account/users/create.rs:181`, `account/authenticate.rs:401`, `account/contact.rs:24`, `account/authenticate/login_tokens.rs:292`, `account/authenticate/native_oidc/store.rs:67` and `:415`, `teams/memberships.rs:365`.
 
-**Scenario.** The view unions the legacy identity table and `lower(provider_email)` from `platform_identities`; neither side has a unique `(project_id, email)` constraint. Any writer that omits or misorders the pre-check (a future provider, an importer, a migration, or the existing-account path in F-01) can create a second owner. A concurrent writer is protected only because D1 serializes its statement and every current writer puts the check in the same statement; the invariant is not enforced if one writer reads earlier and writes later.
+**Scenario.** The ownership rule is expressed seven times as a `SELECT EXISTS` against the view. A new identity/user/import writer that omits or moves the check outside its write statement can create a second owner. A future change to the view (adding a provider-side alias, for example) must be reflected in all seven predicates and in the reference's post-write confirmation. There is no unit or schema test that enumerates the writers or asserts the invariant.
 
-**Impact.** Duplicate identity email rows, ambiguous `RESOLVE`, login to the wrong account, and inconsistent user-email/identity-email ownership. The safety property is not local to the schema, so it is easy to lose in future code.
+**Impact.** Drift is easy: the same class of bug that the reference fixes with one `confirmIdentity()` method would require seven coordinated edits here. This is a maintainability/correctness risk that supports F-01; it is not an independent current race.
 
-**Reference.** Not reproduced. The reference has no unique index either, but it compensates with a write-then-read-after-commit confirmation (`User.php:590-643`), which the Rust port does not implement.
+**Reference.** Not reproduced as a single enforcement point. The reference centralizes the rule in `User::linkIdentity`/`confirmIdentity` (`User.php:611-643`); the Rust port spreads it across modules.
 
-**Fix.** Add the owner table/trigger described in F-01, and make the view only a compatibility read. At minimum, add a regression check that enumerates duplicate `(project_id, lower(email))` owners across `platform_identity_emails` and fails the deployment health check if any exist.
+**Fix.** Centralize the check in a database trigger or a single domain method used by every identity writer, and add a deployment check for duplicates. At minimum add a test that writes an identity for a second user with the same email and asserts the rejection on every route.
 
 ---
 
@@ -464,9 +460,9 @@ For a normal non-active OAuth sign-in, `activeId` is null and `hasIdentity` is t
 | Two owners demoted/deleted concurrently | same | serialized: the second sees no other owner and is refused | same outcome with team lock | **Reproduced**, safe |
 | Console two-team creation race | `teams.rs:229-275` | `NOT EXISTS team` in the insert; one wins | single organization rule | **Reproduced**, safe |
 | Membership accept double-click | `teams/memberships/invitation.rs:300-420` | `confirmed=0` + digest guard; second gets already-confirmed | claim/update | **Reproduced**, safe |
-| Duplicate identity email across users | `native_oidc/store.rs:476-566` | `EMAIL_FREE` bypass for existing identity; no post-write confirm | write-then-confirm, delete on foreign owner | **Not reproduced** (F-01/F-02) |
+| Duplicate identity email across users | `native_oidc/store.rs:66-72`, `:476-566` | Current new-identity path checks in the writing statement; existing identity reuses the stored email; no post-write confirm | write-then-confirm, delete on foreign owner | **No current D1 race found**; schema gap remains (F-01/F-02) |
 | Concurrent first OAuth sign-in for the same provider/sub | `native_oidc/store.rs:500-566` | `resolved` CTE + identity unique; second batch sees identity | drop new user on Duplicate | **Reproduced**, safe |
-| Double identity insert for a different user same email | same | only the unique provider/uid blocks; email ownership is not unique | `identityEmailTaken` | **Not reproduced** (F-01) |
+| Double identity insert for a different user same email | same | only the unique provider/uid blocks; email ownership is not a database constraint | `identityEmailTaken` + post-confirm | **Not reproduced as a schema invariant** (F-01) |
 | Double send of a message plan | `messaging/dispatch.rs:90-135` | plan claim + revision CAS; recipients unique | queue claim | **Reproduced**, safe |
 | Double push publication | `messaging/dispatch/mqtt.rs:145-200` | push ledger and publication unique; recipient update only `pending` | push ledger | **Reproduced**, safe |
 | Double webhook fan-out | `0106_webhooks.sql` trigger + `webhooks/delivery.rs:162-184` | unique `(outbox,webhook)`; delivery lease | ledger/queue | **Reproduced**, at-least-once |
@@ -509,8 +505,8 @@ The residual cross-tenant risks are **global constraints**, not row-level races:
 
 | Rank | Risk | Finding | Severity | Current mitigation | Residual exposure |
 |---:|---|---|---|---|---|
-| 1 | Two users in one project can own the same provider email; OAuth resolution can link a new provider to the wrong user | F-01 | **High** | D1 statement atomicity only for the pre-check; no post-write confirm | Identity confusion / account-takeover ambiguity |
-| 2 | Identity-email uniqueness is a non-unique `UNION ALL` view; every writer must repeat the check | F-02 | Medium | Seven call-site checks | Any future/importer path that forgets the check |
+| 1 | Identity-email ownership is not a schema invariant; a duplicate link can make OAuth resolution choose the wrong user | F-01 | Medium | In-statement pre-checks on current writers; D1 serializes them | Legacy/import/future-writer duplicate; latent identity confusion |
+| 2 | The same identity-email check is duplicated in seven writers | F-02 | Medium | Seven call-site checks | Any future/importer path that forgets the check |
 | 3 | OAuth refresh token rotated at provider before the D1 CAS; CAS/D1 failure loses the new token | F-03 | Medium | 30 s lease, CAS, conflict response | Forced re-authentication; permanent for one-use rotation |
 | 4 | Concurrent non-provider session renewal returns 404 | F-04 | Medium | CAS prevents lost update | Spurious sign-out / client error |
 | 5 | Compute build lease expires after 120 s with no heartbeat | F-05 | Medium | Finish is fenced by lease | Duplicate builds, duplicate R2 work, false failed deployment after 5 attempts |
@@ -530,7 +526,7 @@ The residual cross-tenant risks are **global constraints**, not row-level races:
 | 19 | No generic idempotency key | F-19 | Low | Natural IDs, `x-appwrite-id`, transaction token | Duplicate resource on client retry |
 | 20 | Overlapping Cron invocations are not single-flight | F-20 | Low | Idempotent sweeps, interval map | Duplicate scans/mail/proxy/build wakes |
 
-Severity count: **1 High, 8 Medium, 11 Low**.
+Severity count: **0 High, 9 Medium, 11 Low**.
 
 ---
 

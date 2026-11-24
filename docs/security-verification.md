@@ -1,0 +1,437 @@
+# Security Verification — Worker Modules Security Review
+
+- **Date:** 2026-11-24
+- **Review under verification:** [`docs/security-review.md`](security-review.md)
+- **Snapshot:** working tree at `6b13f2fa13` (2026-11-24T22:41Z), 251 dirty entries (160 untracked, 89 modified). The branch was still moving while this document was written; line numbers are from that snapshot.
+- **Scope:** `crates/fullboard/worker/src/{vcs.rs,vcs/**,access.rs,project.rs,s3/**,s3.rs,storage/files/encryption.rs,storage/files/{upload,delivery,multipart}.rs,avatars/generated.rs,webhooks.rs,webhooks/**,migrations.rs,migrations/**}` plus the proof fixtures under `crates/fullboard/migration/fixtures/`.
+- **Method:** read-only static review of the current tree, plus inspection of the proof fixtures and the release notes. No Worker was built or started, no `cargo test` or proof script was run, and no HTTP/S3/OAuth/provider request was made. No code, configuration, migration, RFC or existing document was changed; this file is the only artifact.
+- **Runtime status:** **not re-verified in this pass.** The proof fixtures listed below assert the fixed behaviour, but no run log for the new scenarios is committed. `docs/release-notes.md:48` still says the S3 SigV4 fix needs runtime re-verification, and `docs/release-notes.md:195` and `:203` say the VCS/S3/storage fixes need a disposable runtime test. The only recorded pass that covers a reviewed fix is the storage-encryption proof (`docs/release-notes.md:46`: 12 scenarios, including rejection of the placeholder key).
+
+Status legend:
+
+- **Fixed** — the reviewed defect is absent in the current source and no bypass was found in the changed path. Runtime evidence is called out separately.
+- **Partially fixed** — the main path is closed but a residual bypass, trust boundary or coverage gap remains.
+- **Open** — the reviewed defect is still present, or no fix exists in the tree.
+- **Not reproducible** — the reported defect could not be reproduced from the source.
+
+## Summary
+
+| # | Severity | Area | Status | Key evidence |
+|---|----------|------|--------|--------------|
+| 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:42-72`; `vcs-proof.mjs` foreign-console scenario |
+| 2 | High | Storage encryption placeholder key | **Fixed** | `storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs` placeholder scenario |
+| 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:168-170`, `468-493`, AWS vectors at `:517-567`; `s3-gateway-proof.mjs` |
+| 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:704-713`, `855-905`, `773-777`, `167-222` |
+| 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:190-217`, `events.rs:54-56`, `webhooks.rs:220` |
+| 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1365-1441`; `migrations-api-proof.mjs` encrypted round trip |
+| 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
+| 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:95-109`, `138-156`, `406-410` |
+| 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2358-2363`; `vcs-proof.mjs` provider-redirect scenario |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:962-983`, `migrations/providers.rs:343-359` |
+| 11 | Low | S3 signed-header rules | **Partially fixed** | `s3/auth.rs:127-138`, `266-282`; `s3.rs:1601-1617` |
+| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:343-391`; `migrations-api-proof.mjs:884-916` |
+| 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:775-814` |
+| 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4235-4256`, call at `:4201`; `vcs-proof.mjs:856-861` |
+| 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:513-526` |
+| 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:477-485`; `avatars-proof.mjs:414-418` |
+| 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-41`, `111-121`, `167-222`; `avatars-proof.mjs:706-732` |
+| 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-290` |
+| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:816-825`, `907-909` |
+| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:726-753`; `migrations-api-proof.mjs:844-882` |
+
+**Counts:** 14 Fixed, 3 Partially fixed, 3 Open, 0 Not reproducible.
+
+---
+
+## 1. Critical — VCS `mode=admin` bypasses project membership
+
+**Status: Fixed.**
+
+**Code path.** `vcs.rs:386-516` is the single authorization gate for every project-scoped VCS route; the public `authorize`/`callback`/`events` routes are dispatched before it (`vcs.rs:320-343`). The admin branch no longer trusts `console_proof` alone:
+
+- `vcs.rs:435` tests `access::admin_mode`.
+- `vcs.rs:440-443` proves the console session with `project::console_proof`.
+- `vcs.rs:444-450` selects the target row with `project::GRANTED`, binding `project`, the proof JSON and the VCS scope list (`vcs.rs:389`, `:518-520`).
+- `vcs.rs:451-455` answers `project_not_found` for a foreign console account, without confirming that the target exists.
+- `vcs.rs:456-459` applies `rest_enabled` / VCS service enablement, then returns `Caller { project, actor }`.
+
+`project::GRANTED` (`project.rs:42-72`) is the same predicate used by migrations (`migrations.rs:149-163`) and reviews (`reviews.rs:258-272`). Its session branch (`project.rs:46-71`) requires:
+
+- `s.project_id='console'` and `target.id<>'console'`;
+- a `platform_memberships` row for the console user and the project's `teamId`, with `confirmed=1`;
+- `owner`/`admin`/`developer` (or project-prefixed) roles;
+- the target project's `$permissions` read grant for that team/role when `$permissions` is present;
+- the `teamInternalId` guard;
+- session/user validity (`enabled`, `password_reset_required`, factors, invalidation stamp).
+
+The admin branch therefore cannot read another tenant's installations: every later query still uses `caller.project`, e.g. `installation_row` (`vcs.rs:573-579`), `installation_for_project` (`vcs.rs:582-589`), `get_installation` (`vcs.rs:617`), `delete_installation` (`vcs.rs:625`), and `authorize_redirect` (`vcs.rs:1384`).
+
+**Proof.** `crates/fullboard/migration/fixtures/vcs-proof.mjs:405-448` seeds a console account (`console-foreign`) that is only a member of project B's console team, then calls twelve project-A VCS routes with `mode=admin` and asserts 401/404 plus absence of the protected fields. It also asserts the foreign `DELETE` changed nothing and that project B still works for its owner. Scenario: `vcs_project_membership_and_permissions_required`. This is a proof fixture; no run output is committed.
+
+**Residual / new issue.** No cross-tenant bypass found. The branch reuses the same `GRANTED` predicate as the reference; the scope list is only consulted in the key branch of `GRANTED`, which matches `migrations::Grant::authenticate` (console sessions are not scope-limited).
+
+---
+
+## 2. High — storage encryption accepts the shipped placeholder key
+
+**Status: Fixed.**
+
+**Code path.** `storage/files/encryption.rs:95-105` now filters both the empty value and the shipped placeholder:
+
+```rust
+.filter(|value| !value.is_empty() && value != "your-secret-key")?;
+```
+
+`master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:193-194`); the multipart finalize path does the same (`storage/files/multipart.rs:366-367`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
+
+**Proof.** `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs:578-594` restarts Miniflare on the same D1/R2 state with `_APP_OPENSSL_KEY_V1=your-secret-key`, creates a bucket that requests encryption, uploads a file, and asserts a `500 general_server_error` with `Encryption key is not configured… _APP_OPENSSL_KEY_V1` and no D1 row. Scenario: `placeholder_key_rejected`. The scenario table and expected output are in `storage-encryption-proof.md:52-57` and `:132`. `docs/release-notes.md:46` records the encryption proof as 12 scenarios verified, including the placeholder case.
+
+**Residual / new issue.** This is intentionally fail-closed for existing data too: an object already encrypted with the placeholder becomes unreadable after the fix (500 on delivery). That is a data-availability consequence for a deployment that shipped the placeholder, not a bypass. The requested Rust unit test for `master_key` is not present; the Miniflare proof is the only executable check.
+
+---
+
+## 3. High — S3 SigV4 verification rejected every valid signature
+
+**Status: Fixed** at code level. Runtime re-verification is still pending.
+
+**Code path.** `s3/auth.rs:168-170` now hex-encodes the computed HMAC before the constant-time comparison:
+
+```rust
+let expected = hex_encode(&hmac_sha256(signing_key.as_slice(), string_to_sign.as_bytes()));
+if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
+```
+
+`signature` is required to be 64 lowercase hex characters (`s3/auth.rs:130-138`, `is_sha256_hex` at `:491-493`), and `hex_encode`/`constant_time_eq` are at `:468-489`. This matches the 64-character hex sent in `Authorization: … Signature=…` and `X-Amz-Signature=…`.
+
+**Signed-header rules (also Finding 11).** `s3/auth.rs:133-134` now requires `host` in `SignedHeaders` for both forms and `x-amz-content-sha256` for header-signed requests. `verify_signed_amz_headers` (`:253-264`) requires every other `x-amz-*` header to be signed. `verify_payload` (`:266-282`) rejects `UNSIGNED-PAYLOAD` for header-authenticated requests.
+
+**Proof.** Unit tests exercise the AWS S3 “GET Object” header-signed vector and the presigned-URL vector, plus a comparison test that rejects raw-vs-hex and uppercase (`s3/auth.rs:517-567`). `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` drives real header-signed and presigned operations: valid presigned GET at `:490-495`, invalid signature at `:540-546`, unsigned `x-amz-*` header at `:548-555`, and `signed_header_rules` at `:555-582` (unsigned payload rejected, missing `host` rejected, missing `x-amz-content-sha256` rejected).
+
+**Runtime caveat.** `docs/release-notes.md:48` explicitly says: “The S3 SigV4 finding still needs runtime re-verification although the working tree now compares a hex-encoded HMAC.” Do not treat the proof fixture as a recorded pass.
+
+---
+
+## 4. High (conditional) — screenshot endpoint can be used as an internal-network SSRF pivot
+
+**Status: Partially fixed.**
+
+**What changed.**
+
+- `avatars/generated.rs:704-713` validates the caller URL with `public_url` and then resolves the **entire top-level redirect chain in the worker** before contacting the browser service.
+- `screenshot_destination` (`:855-905`) uses `RequestRedirect::Manual`, re-runs `public_url` on every hop, caps the chain at `MAX_REDIRECTS`, and returns fixed `avatar_remote_url_failed` messages for non-public hops and too many redirects.
+- The browser request is built with the final URL and `allowRedirects: false` (`:773-777`), so a compliant browser service does not follow a second redirect chain.
+- The route is rate-limited: `throttle` (`:167-222`) is applied to `image`, `favicon` and `screenshot` (`:111-121`), 60 requests per 60 s per project + caller address.
+
+**Proof.** `crates/fullboard/migration/fixtures/avatars-proof.mjs` blocks `10.0.0.5`, `169.254.169.254`, `127.0.0.1` and `localhost` in its outbound stub (`:94-110`). It asserts private destinations for all three routes (`:428-449`), that the browser receives `allowRedirects:false` and the validated final URL (`:452-510`), and that the 61st screenshot request returns 429 (`:706-732`).
+
+**Residual bypass (flagged).**
+
+- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:756-776` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
+- The browser request still uses `RequestRedirect::Follow` for the worker→browser call (`:810`). That is to the configured trusted `_APP_BROWSER_HOST`, but a compromised/misconfigured browser host or a proxy in front of it could redirect.
+- DNS rebinding is still possible: the worker resolves the hostname for its pre-flight GET, and the browser resolves it again when rendering. A hostname that answers public for the worker and private for the browser is not detected.
+- `allowRedirects` is a request field with no in-repo browser contract. If the deployed browser service ignores it, the top-level redirect mitigation is advisory.
+
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:756-812` plus the browser-service deployment (`_APP_BROWSER_HOST`).
+
+---
+
+## 5. Medium — webhook delivery ran synchronously inside API requests
+
+**Status: Fixed.**
+
+**Code path.** The request handler `webhooks.rs:220-255` no longer calls `drain`; the only call site is the Cron Trigger handler:
+
+- `events.rs:54-56`: `crate::webhooks::drain(&env, None)` after the other scheduled maintenance.
+- `webhooks/delivery.rs:190-217`: `drain` claims at most `BATCH = 5` (`:34`), stops when `BUDGET_MS = 20_000` (`:35`) has elapsed, and processes each delivery sequentially with a 15 s `AbortSignal` (`:30`, `:378`).
+- `delivery.rs:220-253`: `prune` still removes delivered/failed/skipped rows after 7 days, and now removes `pending`/`sending` rows after 30 days (`PENDING_RETENTION_MS`, `:37`), logging the expired count.
+- The deployment has a per-minute Cron Trigger (`crates/fullboard/worker/wrangler.toml:64`).
+
+**Proof.** `crates/fullboard/migration/fixtures/webhooks-proof.mjs:139-154` invokes `worker.scheduled` for every settle, and `:339-342` asserts a `GET /v1/webhooks` does not produce an outbound request. The delivery still succeeds through the scheduler (`signed_delivery_from_outbox`). This is a proof fixture; no run output is committed.
+
+**Residual / new issue.** Delivery now depends on the Cron Trigger; a deployment without the scheduled handler would queue forever. The budget is checked before claiming the next row (`delivery.rs:198-201`), so a pass can overshoot 20 s by one 15 s delivery (up to ~75 s). That is a scheduler latency issue, not an API-request block.
+
+---
+
+## 6. Medium — migration exports claimed encryption but were stored as plaintext
+
+**Status: Fixed.**
+
+**Code path.** `migrations/transfer.rs:1365-1441` now prepares the export through the storage envelope:
+
+- `ensure_default_bucket` (`:1443-1473`) creates the default bucket with `encryption` reflecting whether an instance key is available, using `ON CONFLICT DO NOTHING`.
+- `create_export_file` creates a per-file `Envelope` when `encryption::master_key(env)` is present (`:1382-1387`), encrypts the CSV/JSON bytes (`:1384-1387`), writes the object with `open-ssl-*` custom metadata (`:1389-1395`), records `sizeActual` as the stored (encrypted) length and `encryption: envelope.is_some()` (`:1414-1419`).
+- `read_object` (`:726-754`) opens the envelope from R2 custom metadata and decrypts before parsing, so an encrypted upload created by the normal storage path can now be imported. It also checks `head.size()` against `stored_limit()` **before** `bucket.get`, then checks the streamed length and the plaintext length.
+
+**Proof.** `crates/fullboard/migration/fixtures/migrations-api-proof.mjs:749-807` uploads an encrypted JSON file, asserts the R2 custom metadata contains `open-ssl-cipher`/`open-ssl-key`, asserts the stored bytes do not contain the plaintext marker, downloads and imports it. `:809-842` exports the collection, asserts `encryption:true`, `sizeActual > sizeOriginal`, the same custom metadata, non-plaintext bytes, a successful download, and a re-import of the encrypted export. Scenarios: `encrypted_import` and `encrypted_export_round_trip`.
+
+**Residual / new issue (flagged).** The export chooses encryption from the presence of the master key, not from the default bucket's `encryption` policy. If the bucket was created earlier with `encryption=true` and the key is later removed, `create_export_file` writes plaintext (with `encryption:false` in the file model) while the bucket model still says `encryption=true`. Normal storage uploads fail closed in that state (`upload.rs:193-194`); exports do not. The file model is truthful, but the bucket policy is not applied. This is an edge-case policy gap, not the original “both claim encrypted” defect.
+
+---
+
+## 7. Medium — VCS session authorization skipped project `$permissions`
+
+**Status: Fixed** in behaviour. The implementation is an inline equivalent of `GRANTED`, not a literal reuse.
+
+**Code path.** `vcs.rs:473-510` replaces the old role-only check with a single `SessionGrant` query over `platform_projects p`:
+
+- `EXISTS` over `platform_memberships m` for `m.project_id = p.id`, `m.user_id = ?2`, `m.confirmed = 1`;
+- allowed roles `owner`, `admin`, `developer` and the project-prefixed forms (`:487-489`);
+- if `project_metadata.$permissions` is absent, only `owner`/`developer` (and project-prefixed owner/developer) (`:491-493`);
+- if present, an exact `read("team:<m.team_id>/<role>")` grant must exist (`:494-498`);
+- `grant.granted == 0` returns `general_unauthorized_scope` (`:508-510`).
+
+The session itself was already resolved and checked by `session::resolve` (`vcs.rs:461-472`), which covers expiry, invalidation, user enabled, password-reset and factors (`session.rs:69-113`).
+
+**Proof.** `vcs-proof.mjs:445-448` seeds `limited-a` as a confirmed `developer` in project A whose `$permissions` grants only `read("team:team-a/owner")`, then asserts `GET /vcs/installations` with that project session returns `401 general_unauthorized_scope` and no `installations`. The owner session still lists four installations. Scenario: `vcs_project_membership_and_permissions_required` (same block as Finding 1).
+
+**Residual / new issue (flagged).** The inline SQL differs from `project::GRANTED` in two ways: it does not require `m.team_id` to equal the project's `project_metadata.teamId`, and it omits the `teamInternalId` / `team.source_sequence` guard (`project.rs:51-61`). It only grants when an explicit `$permissions` entry names that same team, so this is not a cross-tenant path, but it is a consistency gap with the shared predicate. The review recommended reusing `project::GRANTED`; that was not done literally.
+
+---
+
+## 8. Medium — webhook logs retained URL query values and raw fetch errors
+
+**Status: Fixed.**
+
+**Code path.** `webhooks/delivery.rs:95-109` `printable_url` now clears userinfo, **query** and fragment, leaving only origin/path. `failure_log` (`:138-156`) writes a fixed `URL:`, `Method:`, optional `Status code:`/body, or `Client Error: {error}`. Transport failures are replaced with the fixed `Transport error` category in the `unwrap_or_else` at `:406-410`; every other `Outcome::Failed` constructed in `step` uses a fixed message (`:293-297`, `:311-315`, `:326-330`, `:344-348`), and the 3xx/4xx path deliberately uses `error: String::new()` (`:388-401`). The log is stored through `failure` at `:472-489`.
+
+**Proof.** `webhooks-proof.mjs:426-445` configures a failing webhook with `?token=log-secret`, then asserts the stored log contains the path but neither the signing key nor `log-secret`. `:529-542` asserts a transport error is logged as `Client Error: Transport error` and contains neither `transport-secret-token` nor the raw `internal detail` text. Scenario `transport_error_redacted`; the query-redaction assertion is inside `retry_failure_accounting_and_pause`.
+
+**Residual / new issue.** If a stored URL cannot be parsed by `Url::parse`, `printable_url` returns the raw string (`:107`), including any query. Webhook creation validates the URL, so this requires legacy/corrupt data. The receiver's response body is still logged (capped at 10,000 chars); that is intentional reference behaviour, not the reviewed defect.
+
+---
+
+## 9. Medium — VCS provider requests followed redirects with bearer tokens
+
+**Status: Fixed.** Receipt expiry is fixed in code but has no proof scenario.
+
+**Code path.**
+
+- `vcs.rs:1002-1031` `send` builds every provider request with `RequestRedirect::Error` (`:1016`), so a provider redirect fails the request instead of forwarding `Authorization: Bearer …` or the OAuth token-exchange body (which contains the client secret).
+- `verify_receipt` (`vcs.rs:2317-2383`) now requires `exp` and `iat` (`:2358-2363`), rejects `exp <= iat`, caps `exp-iat` at 3600 s, allows 300 s clock skew, and checks `nbf`; the Entire branch additionally checks `aud` and `installation_id` (`:2370-2378`).
+- The receipt lock is still `receipt-<sha256(receipt_id)>` scoped to `state.project_id` (`:1823-1833`), not explicitly to the provider. The receipt signature is provider-specific (Origin JWKS vs Entire JWKS), so a receipt cannot cross providers, but the lock itself is not provider-bound.
+
+**Proof.** `vcs-proof.mjs:847-854` turns on a provider redirect to `https://evil.example/token` for the GitHub App token endpoint and asserts the VCS call returns `400 general_provider_failure` and `evilRedirectHits === 0`. Scenario: `provider_redirects_do_not_forward_tokens`. `:823-845` tests Entire event tokens with missing `exp`, missing `iat`, and an over-long lifetime; all return 401. There is **no** proof scenario for Origin/Entire **installation receipts** or for token-exchange redirects specifically.
+
+---
+
+## 10. Medium / conditional — outbound destination checks are not DNS-pinned
+
+**Status: Open.**
+
+No DNS resolution or address pinning was added.
+
+- Webhooks validate labels and a public suffix at creation and again at delivery (`webhooks/url.rs:44-84`); no address is resolved, and `deliverable` is syntactic.
+- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:962-983`), but the comment at `:965-967` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
+- Migrations `public_host` parses IP literals and rejects private ranges (`migrations/providers.rs:343-359`), but does not resolve hostnames. Provider outbound access is disabled (`providers.rs:281-289` returns 501), so this one is dormant.
+
+**Impact:** a public-looking hostname whose DNS answer becomes loopback/RFC1918/link-local at connect time passes validation. On Cloudflare Workers private-IP fetch destinations are generally blocked, but self-hosted/Workers-for-Platforms and the browser service may differ. The screenshot path is covered in Finding 4; the webhook path is project-admin controlled; the avatar image/favicon paths are public.
+
+**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:962-983`, `crates/fullboard/worker/src/migrations/providers.rs:343-359`.
+
+---
+
+## 11. Low — S3 signed-header rules / unsigned payloads
+
+**Status: Partially fixed.**
+
+**What changed.** `s3/auth.rs:130-138` now requires:
+
+- a non-empty 64-char lowercase hex signature;
+- `host` in `SignedHeaders` for **both** header-signed and presigned requests;
+- `x-amz-content-sha256` in `SignedHeaders` for header-signed requests;
+- `SignedHeaders` to be sorted and duplicate-free.
+
+`verify_signed_amz_headers` (`:253-264`) requires every `x-amz-*` header except `x-amz-content-sha256` to be signed (the content hash itself is mandatory in `SignedHeaders`). `verify_payload` (`:266-282`) rejects `UNSIGNED-PAYLOAD` for header-authenticated requests.
+
+**Residual bypass (flagged).** `verify_payload` still returns `Ok(())` for an empty value or any value starting with `streaming-` (`:272-274`). `s3.rs:1601-1617` implements the unsigned `aws-chunked` decoder and only rejects `STREAMING-AWS4-HMAC-SHA256-*` (`:1603-1604`); `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (and other unsigned streaming forms) are decoded without chunk signatures. The canonical request uses the literal streaming token as the payload hash (`s3/auth.rs:394-401`), so the body itself is not bound by the SigV4 signature. A captured header-signed request declaring such a form can have its chunked body replaced within the 15-minute clock window. The review asked to reject `UNSIGNED-PAYLOAD` and unsupported `STREAMING-*` or implement keyed chunk-signature verification; only the first part is done.
+
+**Proof.** `s3-gateway-proof.mjs:555-582` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; it does not exercise `STREAMING-*`.
+
+**Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:266-282`, `crates/fullboard/worker/src/s3.rs:1601-1617`.
+
+---
+
+## 12. Low — migrations IPv4-mapped IPv6 host bypass
+
+**Status: Fixed.**
+
+**Code path.** `migrations/providers.rs:343-359` now strips `[`/`]`, trims the trailing dot, lowercases, and then parses the result as `IpAddr` before the label fallback. `public_address` (`:362-392`) handles IPv4 and IPv6 separately; the IPv6 branch rejects loopback/unspecified/multicast/unique-local/link-local and then recurses through `to_ipv4_mapped()` (`:386-388`), so `::ffff:127.0.0.1`, `::ffff:7f00:1`, `::ffff:a00:1` and `::ffff:10.0.0.1` are judged as their IPv4 addresses. The deprecated IPv4-compatible `::/96` range is rejected by the final segment check (`:389`).
+
+**Proof.** `migrations-api-proof.mjs:884-916` submits `https://[::ffff:127.0.0.1]/v1`, `https://[::ffff:7f00:1]/v1`, `https://[::ffff:a00:1]/v1` and a Supabase `databaseHost` of `::ffff:10.0.0.1`; all return `400 general_argument_invalid`. Scenario: `mapped_address_rejected`.
+
+**Residual / new issue.** Provider outbound is still disabled, so this path remains dormant in production (`providers.rs:281-289`).
+
+---
+
+## 13. Low — VCS OAuth redirect/state hardening
+
+**Status: Fixed**, with one PKCE coverage note.
+
+**Code path.**
+
+- `authorize_redirect` validates both `success` and `failure` through `registered_redirect` before signing (`vcs.rs:1401-1410`); `registered_redirect` requires an `http(s)` URL on a deployment host (`:1326-1340`, `http.rs:7-23`).
+- The signed `State` includes the provider (`vcs.rs:1172-1180`, payload at `:1203`), and the callback rejects a state minted for a different provider (`:1533-1539`).
+- The callback re-validates the signed success/failure URLs before using them as a `Location` (`:1540-1548`).
+- PKCE is generated and stored for GitLab and Gitea (`pkce_enabled` `:1342-1344`, `store_pkce` `:1352-1366`), added to the authorize URL (`:1448-1462`), consumed once in the callback (`:1597-1603`), and sent as `code_verifier` in token exchange (`:2048-2069`).
+
+**Proof.** `vcs-proof.mjs:775-814` asserts:
+
+- GitHub authorize works and has no PKCE parameters;
+- `success=https://evil.example/phish` returns `400 general_argument_invalid`;
+- GitLab authorize includes `code_challenge_method=S256` and a challenge of at least 43 characters;
+- a GitHub state presented to the GitLab callback returns `400 general_argument_invalid`.
+
+Scenario: `authorize_state_pkce_and_redirect_hardening`.
+
+**Residual / new issue.** `pkce_enabled` excludes Bitbucket (`vcs.rs:1342-1344`), so the Bitbucket authorization-code flow still has no PKCE. The review named GitLab/Gitea/Bitbucket; the port only added PKCE where the providers were treated as supporting it. If Bitbucket supports PKCE, this sub-item remains open. GitHub uses the App installation flow, not an authorization-code flow, so its exclusion is expected. The proof does not cover Bitbucket PKCE.
+
+**Owner/file:** `crates/fullboard/worker/src/vcs.rs:1342-1344` for the Bitbucket note.
+
+---
+
+## 14. Low — VCS webhook body buffered before the size limit
+
+**Status: Fixed.**
+
+**Code path.** `vcs.rs:4235-4256` `read_limited_body` now:
+
+1. parses `Content-Length` and returns `413 general_payload_too_large` before reading if it exceeds the cap (`:4236-4240`);
+2. otherwise streams the body and checks each chunk against the remaining budget (`:4242-4254`), so a missing/lying `Content-Length` is still bounded.
+
+The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `:4201`) **before** signature verification (`:4205`) and before UTF-8 conversion/parsing (`:4216`).
+
+**Proof.** `vcs-proof.mjs:856-861` posts a 1,048,577-byte unsigned GitHub body and asserts `413`. Scenario: `webhook_body_size_enforced_before_buffering`.
+
+---
+
+## 15. Low — webhook 3xx responses were marked delivered
+
+**Status: Fixed.**
+
+**Code path.** `webhooks/delivery.rs:381-402` now treats **any** status `>= 300` as `Outcome::Failed`, records the status and (bounded) response body, and leaves the delivery pending for retry. Only statuses `< 300` reach `Outcome::Delivered` (`:403`). `RequestRedirect::Manual` remains at `:376`, so the payload is not forwarded to the redirect target.
+
+**Proof.** `webhooks-proof.mjs:513-526` configures a webhook that returns `302`, then asserts the delivery row is `pending`, `response_status = 302`, the log matches `Status code: 302`, and the webhook remains enabled. Scenario: `redirect_is_a_delivery_failure`.
+
+---
+
+## 16. Low — avatar SVG responses lacked a restrictive CSP
+
+**Status: Fixed.**
+
+**Code path.** `avatars/generated.rs:477-485` serves sanitized favicon SVG with `Content-Security-Policy: default-src 'none'; sandbox` in addition to the existing `X-Content-Type-Options: nosniff` from `picture()`.
+
+**Proof.** `avatars-proof.mjs:414-418` requests a favicon whose page contains a `<script>`/`onclick` SVG, asserts `content-type: image/svg+xml`, and asserts the exact CSP header. The same block asserts the sanitizer removed the script/handler.
+
+**Residual / new issue.** The header is applied only to the favicon SVG path in this module. Storage-delivered SVG already uses `Content-Disposition: attachment` and a CSP (`storage/files/delivery.rs:182-203`); the notifications logo is server-generated static SVG (`notifications.rs:698-702`) and is not attacker-controlled.
+
+---
+
+## 17. Low — public avatar fetches have no rate limit and a 10 MB decode budget
+
+**Status: Partially fixed.**
+
+**What changed.** `avatars/generated.rs:167-222` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:40-41`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:111-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:211-220`).
+
+**Proof.** `avatars-proof.mjs:706-732` sends 61 screenshot requests from the same `cf-connecting-ip`, asserts the first 60 are 200 and the 61st is 429 with `X-RateLimit-Limit: 60`.
+
+**Residual bypass (flagged).**
+
+- The caller address comes from `cf-connecting-ip`, else the **first** `x-forwarded-for` entry (`:176-185`). In a deployment where the Worker is not behind a trusted proxy that overwrites `X-Forwarded-For`, an attacker can rotate that header and reset the quota. `cf-connecting-ip` is trustworthy on Cloudflare; the fallback is not.
+- `_APP_OPTIONS_ABUSE=disabled` turns the throttle off entirely (`:173-175`).
+- There is still no cap on concurrent decode work and no caching/allowlisting; the 10 MB fetch limit and 32 MiB image memory limit remain (`:38`, `:256`). A distributed attacker can still consume substantial CPU/memory within the quota.
+
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:172-221`.
+
+---
+
+## 18. Low — migration provider credentials in GET query strings
+
+**Status: Open.**
+
+`migrations/providers.rs:217-290` still reads `endpoint`, `projectID`, `key`, `serviceAccount`, `apiKey`, `databaseHost`, `username`, `password`, `adminSecret`, etc. from the query string in the report routes. The routes validate the values and then return `unsupported(...)` 501 (`:281-289`), so no outbound request is made, but the credentials are still present in the request URL and can be captured by proxies, access logs or browser history.
+
+**Owner/file:** `crates/fullboard/worker/src/migrations/providers.rs:217-290`.
+
+---
+
+## 19. Low — screenshot errors return internal detail
+
+**Status: Open.**
+
+`avatars/generated.rs:816-825` still returns raw fetch/browser error text to the caller:
+
+```rust
+Err(error) => return screenshot_failed(&error.to_string()),
+```
+
+`screenshot_failed` (`:907-909`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:855-905`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
+
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:816-825`, `:907-909`.
+
+---
+
+## 20. Low — migration import read the whole object before the 20 MB limit
+
+**Status: Fixed.**
+
+**Code path.** `migrations/transfer.rs:726-754` `read_object` now:
+
+- `bucket.head(key)` and checks `head.size()` against `stored_limit()` **before** `bucket.get` (`:728-733`);
+- checks the streamed length again after `body.bytes()` (`:743-745`);
+- opens/decrypts the envelope if present (`:734-749`);
+- rejects plaintext above `IMPORT_LIMIT = 20_000_000` (`:750-752`).
+
+`stored_limit` (`:29-31`) adds the envelope overhead for the maximum plaintext, so an encrypted 20 MB import is accepted while a larger object is rejected before materialization.
+
+**Proof.** `migrations-api-proof.mjs:844-882` creates a 20,100,000-byte R2 object, inserts the storage row, starts an import, and asserts the job is `failed` with `exceeds the 20000000 byte limit`. Scenario: `import_size_bound`.
+
+---
+
+## New bugs and residual bypasses introduced or left by the fixes
+
+No fix introduced a new cross-tenant or authentication bypass. The following are the remaining gaps, ordered by impact:
+
+1. **Screenshot subresource SSRF (Finding 4).** Top-level redirects are now worker-validated, but the browser service still resolves and fetches subresources and performs a second DNS resolution. The only control is the `allowRedirects:false` field and deployment policy, neither of which is enforced in this repository. A deployment that exposes the browser service on a network with metadata/internal services remains exposed.
+2. **S3 unsigned streaming payloads (Finding 11).** `STREAMING-UNSIGNED-PAYLOAD-TRAILER` and similar forms are accepted for header-authenticated requests (`s3/auth.rs:272`, `s3.rs:1601-1617`). The SigV4 signature does not bind the chunked body.
+3. **Avatar rate-limit bypass (Finding 17).** The `X-Forwarded-For` fallback is caller-controlled when no trusted proxy overwrites it; rotating it resets the 60/min quota. `_APP_OPTIONS_ABUSE=disabled` also disables the control.
+4. **Export policy edge (Finding 6).** If the default bucket is `encryption=true` but the instance key is removed later, exports are written plaintext with `encryption:false`; normal uploads fail closed. The bucket policy is not honored by the export path.
+5. **VCS session predicate divergence (Finding 7).** The inline SQL omits the `teamInternalId`/project-team binding from `project::GRANTED`. It requires an explicit `$permissions` grant for the same team, so this is not a cross-tenant path, but it is weaker than the shared predicate.
+6. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1827` keys the one-time lock on `state.project_id` plus the receipt ID. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
+7. **Webhook delivery depends on the Cron Trigger (Finding 5).** `events.rs:54` is the only drain call. A deployment without the scheduled handler will never deliver. The 20 s budget is checked before the next claim, so a pass can exceed it by one 15 s delivery.
+
+Operational note: rejecting the placeholder key also makes objects already encrypted with `your-secret-key` unreadable (500 on delivery). This is fail-closed and intentional, but it needs an upgrade note for any deployment that used the default `.env` value.
+
+## Proof inventory and runtime status
+
+| Proof file | Scenarios relevant to this review | Recorded pass? |
+|---|---|---|
+| `crates/fullboard/migration/fixtures/vcs-proof.mjs` | cross-project installation denial; foreign-console admin denial on 12 routes; limited-developer `$permissions`; authorize/PKCE/open-redirect/state; provider redirects; webhook body cap; Entire token `exp`/`iat` | No run log committed |
+| `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs` / `.md` | `placeholder_key_rejected` plus 11 envelope scenarios | `docs/release-notes.md:46` records 12 scenarios verified |
+| `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` | valid header-signed and presigned requests; invalid signature; unsigned `x-amz-*`; `signed_header_rules` | No run log; `docs/release-notes.md:48` says runtime re-verification is still required |
+| `crates/fullboard/migration/fixtures/avatars-proof.mjs` | private destinations; screenshot redirects; `allowRedirects:false`; rate limit; SVG CSP | No run log committed |
+| `crates/fullboard/migration/fixtures/webhooks-proof.mjs` | no drain on read; scheduler delivery; query redaction; transport redaction; 3xx failure | No run log committed |
+| `crates/fullboard/migration/fixtures/migrations-api-proof.mjs` | encrypted import; encrypted export round trip; import size bound; mapped address rejection | No run log committed |
+| `crates/fullboard/worker/src/s3/auth.rs` `#[cfg(test)]` | AWS header-signed and presigned vectors; hex comparison | Unit tests exist; not run in this pass |
+
+## Verification limits
+
+- This pass did not build the Worker, run `cargo test`, start Miniflare, or execute any proof. The proof fixtures are cited as **assertions**, not as executed results.
+- The working tree was moving during the review (`HEAD` changed and commits continued while it was read). Re-run the line references against the commit you intend to merge.
+- The browser service is outside this repository; Finding 4 cannot be closed from this tree alone.
+- A static fix is not a verified fix. The VCS admin grant, S3 SigV4 comparison, placeholder-key rejection and the remaining proof scenarios still need a disposable runtime run before merge sign-off.
+
+## Open items
+
+| # | Status | Severity | Owner / file | Why it is open |
+|---|--------|----------|--------------|----------------|
+| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:756-812`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
+| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:962-983`; `crates/fullboard/worker/src/migrations/providers.rs:343-359` | No DNS resolution or address pinning for outbound destinations |
+| 11 | Partially fixed | Low | `crates/fullboard/worker/src/s3/auth.rs:266-282`; `crates/fullboard/worker/src/s3.rs:1601-1617` | `STREAMING-*` unsigned payloads are accepted; no keyed chunk-signature verification |
+| 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:172-221` | `X-Forwarded-For` fallback is spoofable; no concurrency cap; abuse kill switch disables the quota |
+| 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-290` | Provider credentials are still read from GET query strings (reports return 501) |
+| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:816-825` | Raw browser/fetch error text is returned to the caller |
+| 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1382-1387`, `:1446` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
+| 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:51-61` | Inline session predicate omits the `teamInternalId` / project-team binding |
+| 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1827` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
+| 5 | Residual | Low | `crates/fullboard/worker/src/events.rs:54`; `crates/fullboard/worker/src/webhooks/delivery.rs:34-35` | Delivery requires the Cron Trigger; budget can overshoot by one 15 s delivery |
+| 13 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1342-1344` | Bitbucket authorization-code flow has no PKCE; provider support not established in-tree |

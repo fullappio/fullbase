@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, not the PHP/self-hosted stack |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | Working tree at 2026-11-24, HEAD `e75cfa24ae` at final check, under active edit |
+| Snapshot | Working tree at 2026-11-24, HEAD `72430d61a0` at refresh (22:40 UTC), under active edit |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tooling assumed | Wrangler 4.166.0 (`crates/fullboard/worker/package.json:5`), worker-build 0.8.7, Rust 1.99.1 |
 | Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. None was executed for this document. |
@@ -27,6 +27,7 @@ symbol/function name when a line has moved. Repository paths are root-relative.
 # Tracked config (local)              # Promoted deployment (docs/deployment.md §15.2)
 fullboard-platform-local               fullboard-platform
 fullboard-events-local                 fullboard-events
+fullboard-events-dlq-local             fullboard-events-dlq
 fullboard-files-local                  fullboard-files
 fullboard-functions-local              fullboard-functions
 fullboard-sites-local                  fullboard-sites
@@ -36,7 +37,7 @@ fullboard-avatars-local                fullboard-avatars
 
 The stable binding names are `PLATFORM`, `FILES`, `FUNCTIONS`, `SITES`,
 `BUILDS`, `AVATARS`, `COMPUTE_LOADER`, `AUTH_EMAIL`, `EVENTS`, `REALTIME` and
-`MQTT` (`crates/fullboard/worker/wrangler.toml:16-76`). Use the binding where
+`MQTT` (`crates/fullboard/worker/wrangler.toml:34-95`). Use the binding where
 Wrangler accepts it; use the database/bucket/queue name where it does not.
 
 Run Wrangler from the Worker directory so it finds `wrangler.toml`,
@@ -60,7 +61,7 @@ cd crates/fullboard/worker
 | `AVATARS` | R2 | `fullboard-avatars-local` | Avatar photos; falls back to `FILES` when absent | `src/avatars/photo.rs:383-386` |
 | `COMPUTE_LOADER` | Worker Loader | beta binding | No storage | `src/compute_runtime.rs:334-337` |
 | `AUTH_EMAIL` | Send Email | zone sender | Delivery state is in D1 producer tables | `src/email.rs:9-43` |
-| `EVENTS` | Queue producer + consumer | `fullboard-events-local` | Message body only; recovery is the D1 outbox | `src/events.rs:34-390` |
+| `EVENTS` | Queue producer + consumer | `fullboard-events-local`; DLQ `fullboard-events-dlq-local` | Message body only; recovery is the D1 outbox | `src/events.rs:34-390` |
 | `REALTIME` | Durable Object | class `Realtime` | Socket/filter state and alarms; ephemeral | `src/realtime.rs:236,270,350,426` |
 | `MQTT` | Durable Object | class `MqttBroker` | Socket/filter state and alarms; 16 shards | `src/mqtt.rs:91,113-114,190-197` |
 | cron | Trigger | `* * * * *` | `platform_worker_jobs` ledger for gated tasks | `src/events.rs:34-184`, `src/workers/mod.rs` |
@@ -183,9 +184,12 @@ failure. If the ledger has no row for a failure, inspect `wrangler tail`.
 
 ### 2.4 Account-level alarms for D1, R2 and Queues
 
-No alarm, notification, dashboard or `[observability]` block exists in the
-repository (`wrangler.toml:1-76`; [`docs/deployment.md`](deployment.md) §1 F17).
-Configure the account's notification channel externally, using these signals:
+No alarm, notification or dashboard is declared in the repository.
+`[observability]` does enable Workers Logs and a 10% trace sample
+(`crates/fullboard/worker/wrangler.toml:16-32`; [`docs/observability.md`](observability.md)),
+but it declares no alert delivery, and persisted logs/traces require Workers
+Paid. Configure the account's notification channel externally, using these
+signals:
 
 | Plane | Cloudflare-side signal | Code-side proxy | Suggested trigger |
 |---|---|---|---|
@@ -285,7 +289,7 @@ PY
 
 Acceptance: `integrity_check` returns `ok`, the table count is non-zero, the
 `console` project exists, and the `d1_migrations` count matches the migration
-file count in `crates/fullboard/worker/migrations` (113 at this snapshot). If the
+file count in `crates/fullboard/worker/migrations` (115 at this snapshot). If the
 local SQLite build lacks FTS5, the `platform_record_search` virtual table will
 fail; treat that as a verification-tool limitation, not a backup failure, and
 verify the same dump by importing it into a scratch D1 database instead.
@@ -348,7 +352,7 @@ the independent export in §3.2.
 | Constraint | Consequence | Rule |
 |---|---|---|
 | Files are tracked by filename in `d1_migrations` | Renaming or renumbering an applied file makes Wrangler run it again | Never rename an applied migration |
-| Gaps are harmless | Current tree has 113 files and gaps at `0102`, `0104`, `0113`, `0115`, `0116`, `0117` | Do not fill gaps by renumbering; add the next number |
+| Gaps are harmless | Current tree has 115 files and gaps at `0102`, `0104`, `0113`, `0115`, `0116`, `0117`, `0120`–`0129` | Do not fill gaps by renumbering; add the next number |
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Prefer expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql:35` drops `platform_email_tokens`; `0049_project_variables.sql:38` drops `platform_compute_variables`; `0026_email_login_tokens.sql:32` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time travel is whole-database | Restoring schema also restores every tenant's data to that point | Use only with an accepted, platform-wide RPO |
@@ -558,8 +562,9 @@ orphans awaiting `platform_storage_gc`, and missing objects are a restore gap.
 ### 5.1 Declared topology
 
 `EVENTS` is both producer and consumer of `fullboard-events-local`, with
-`max_batch_size = 20` and `max_batch_timeout = 5`
-(`wrangler.toml:51-58`). The message body is
+`max_batch_size = 20`, `max_batch_timeout = 5`, `max_retries = 5` and
+`dead_letter_queue = "fullboard-events-dlq-local"`
+(`wrangler.toml:69-80`). The message body is
 `Delivery { id, schema, function_project, function_schedule, build, message_plan }`
 (`src/events.rs:19-32`).
 
@@ -570,8 +575,10 @@ function schedules, messaging plans and project outbox (`src/events.rs:195-274`)
 
 - Every consumer branch calls `message.retry()` on a handler error and
   `message.ack()` on success (`src/events.rs:282-390`).
-- There is **no `max_retries` and no `dead_letter_queue`** in `wrangler.toml`.
-  Cloudflare's default retry policy applies; after it, the message is discarded.
+- The consumer declares `max_retries = 5` and a dead-letter queue
+  (`wrangler.toml:79-80`). After five failed attempts Cloudflare moves the body
+  to `fullboard-events-dlq-local`; the DLQ has no consumer and no alarm, so a
+  message there stays until an operator inspects or purges it.
 - A malformed message logs `Invalid platform event delivery` and is not
   explicitly acked or retried (`src/events.rs:286-289`). Treat it as dropped
   when the batch returns.
@@ -591,11 +598,17 @@ the queue has no archive, and an acked message is gone.
 
 ### 5.3 DLQ status
 
-Not configured. Do not assume a dead-letter queue exists, do not look for one in
-the dashboard, and do not add `dead_letter_queue` to production config as part
-of an incident. The safety net is the D1 outbox and the recovery table above.
-If a DLQ is introduced later, it must be a reviewed config change with its own
-consumer and alarm; this runbook does not cover that target state.
+**Declared, not provisioned.** `wrangler.toml:80` names
+`fullboard-events-dlq-local` as `dead_letter_queue`, but the queue does not
+exist and nothing consumes it or alerts on it. Create
+`fullboard-events-dlq` before deploying a production consumer
+([`docs/observability.md`](observability.md) §2). Wrangler's deploy preflight
+does not check the `dead_letter_queue` value, so a missing queue fails while the
+consumer is created, not at config validation.
+
+Do not treat the DLQ as the recovery path: the D1 outbox and the cron recovery
+in §5.2 remain authoritative. If a DLQ is introduced operationally, it needs its
+own consumer and alarm; this runbook does not cover that target state.
 
 ### 5.4 Replay procedures
 
@@ -650,12 +663,16 @@ source comment is explicit: messaging retries would send duplicate mail
 ```sh
 # [remote]
 npx wrangler queues info fullboard-events-local
+npx wrangler queues info fullboard-events-dlq-local
 npx wrangler queues consumer list fullboard-events-local
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT count(*) AS pending, min(id) AS oldest FROM platform_outbox WHERE dispatched_at IS NULL;" --yes
 ```
 
 - `pending` should return to 0; the cron drains at most 100/min.
+- After five failed attempts a message moves to `fullboard-events-dlq-local`.
+  Inspect the DLQ before purging it; the DLQ is not replayed automatically and
+  has no consumer or alarm.
 - If a poison message causes repeated retries, pause delivery, capture the
   message/error, then resume:
   ```sh
@@ -751,8 +768,9 @@ handler therefore returns success even when every task failed. Consequences:
 - Cloudflare will not retry the cron invocation and cannot alert on its failure.
 - The only durable evidence is `platform_worker_jobs` (gated tasks) and
   `wrangler tail` (everything).
-- The Worker has no persistent Workers Logs configured, so tail must be running
-  during the incident to capture the evidence (§10.1).
+- The Worker declares Workers Logs with `persist = true`, but that retention
+  needs Workers Paid; `wrangler tail` is still the only live capture during an
+  incident (§10.1).
 
 ### 7.3 A failed gated task waits for its interval
 
@@ -1084,12 +1102,13 @@ tick will log a failure until it is.
 
 ### 10.1 Logs
 
-- No `[observability]` block exists (`wrangler.toml:1-76`). Workers Logs are
-  not enabled, so there is no retained log history in the repository's
-  configuration.
+- `[observability]` is declared (`crates/fullboard/worker/wrangler.toml:16-32`;
+  [`docs/observability.md`](observability.md)): Workers Logs with
+  `invocation_logs = true`, `persist = true`, and query-string redaction.
+  Retention requires Workers Paid; with a free plan there is still no
+  post-hoc log history. No Logpush destination or external sink is configured.
 - Live logs: `npx wrangler tail fullboard --format=json` (`[external]`). Start
-  it before making changes; it is the only way to capture a failure that is not
-  recorded in D1.
+  it before making changes; it is the only live capture and works on every plan.
 - Filter examples:
   ```sh
   npx wrangler tail fullboard --status error
@@ -1105,11 +1124,14 @@ tick will log a failure until it is.
 
 ### 10.2 Traces
 
-None. The Rust Worker has no OpenTelemetry, no Workers Trace Events and no
-span instrumentation. There is nothing to query; do not promise trace-based
-root cause analysis. The D1 ledgers (`platform_worker_jobs`,
-`platform_outbox`, `platform_event_log`, `platform_webhook_deliveries`,
-`platform_migrations`) are the closest durable execution history.
+None at the application level. `[observability.traces]` enables invocation
+trace events with a 10% head sample and `persist = true`
+(`crates/fullboard/worker/wrangler.toml:29-32`), but the Rust Worker has no
+OpenTelemetry, no spans and no trace ids of its own. Traces show the invocation,
+not the internal steps; there is nothing to query for a sub-request root cause.
+The D1 ledgers (`platform_worker_jobs`, `platform_outbox`,
+`platform_event_log`, `platform_webhook_deliveries`, `platform_migrations`) are
+the closest durable execution history.
 
 ### 10.3 Metrics
 
@@ -1128,7 +1150,8 @@ root cause analysis. The D1 ledgers (`platform_worker_jobs`,
 
 ### 10.4 Known blind spots
 
-1. No persistent logs; a post-hoc incident has no Worker log history.
+1. Logs persist only on Workers Paid; without it, a post-hoc incident has no
+   Worker log history. No external log destination or pager integration exists.
 2. No trace correlation.
 3. No alert configuration in the repository.
 4. `/v1/health` is dependency-free and always passes.
@@ -1399,9 +1422,12 @@ been exported for evidence.
 
 ### 13.2 Material gaps
 
-1. No `[observability]`, no persistent Workers Logs, no traces, no alert
-   configuration.
-2. No DLQ and no `max_retries`; recovery relies on the outbox/scheduled paths.
+1. `[observability]` enables Workers Logs and a 10% trace sample, but there is no
+   alert delivery or external destination, and persistence requires Workers
+   Paid.
+2. `max_retries = 5` and a DLQ are declared, but neither queue exists yet and the
+   DLQ has no consumer or alarm; recovery still relies on the outbox/scheduled
+   paths.
 3. No down migrations; Time Travel is whole-database and 30 days.
 4. No re-seal/re-encrypt job for old key versions.
 5. Webhook delivery is request-driven, not cron-driven, and failures
@@ -1414,9 +1440,10 @@ been exported for evidence.
    `queue-retry`, `maintenance`, `stats-resources`, `usage-setup`, `vars`)
    always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
 10. There is no CI deploy workflow; deployment and rollback are manual.
-11. The migration inventory in [`docs/deployment.md`](deployment.md) records 112
-    files and an undeclared `AVATARS`; the current tree has **113** files,
-    `AVATARS` declared, and gaps at `0102`, `0104`, `0113`, `0115`-`0117`.
+11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
+    the tree: **115** files through `0131`, `AVATARS` declared, gaps at `0102`,
+    `0104`, `0113`, `0115`-`0117` and `0120`-`0129`. Re-count before using the
+    appendix.
     Re-count before using the appendix.
 12. `request_project` defaults to `console` when no project is named; the query
     parameter wins over the header (`src/access.rs:291-301`).
@@ -1458,6 +1485,7 @@ are required.
 | R2 lock list | `npx wrangler r2 bucket lock list fullboard-files-local` |
 | R2 object get | `npx wrangler r2 object get fullboard-files-local/<key> --remote --file=<file>` |
 | Queue info | `npx wrangler queues info fullboard-events-local` |
+| DLQ info | `npx wrangler queues info fullboard-events-dlq-local` |
 | Queue consumer list | `npx wrangler queues consumer list fullboard-events-local` |
 | Queue pause | `npx wrangler queues pause-delivery fullboard-events-local` |
 | Queue resume | `npx wrangler queues resume-delivery fullboard-events-local` |
@@ -1483,7 +1511,7 @@ present them as production remediation. For production, use the equivalent
 
 | Topic | Repository evidence |
 |---|---|
-| Bindings, cron, queue, DO tags | `crates/fullboard/worker/wrangler.toml:1-76` |
+| Bindings, cron, queue, DO tags | `crates/fullboard/worker/wrangler.toml:1-95` |
 | Deployment audit and production ordering | `docs/deployment.md` §1-16 |
 | Binding matrix and blockers | `docs/deployment.md` §2, §13 |
 | D1 migrations and rollback statement | `docs/deployment.md` §4, §15.5, §15.8 |

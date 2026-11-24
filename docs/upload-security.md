@@ -5,6 +5,7 @@
 - **Method:** Static, read-only source review. No Rust, PHP, configuration, migration or existing documentation was changed. No deployment or live request was exercised.
 - **Result:** **18 upload-relevant entry points** were inventoried across 8 families. Eight accept caller-supplied bytes directly; four fetch or copy bytes server-side; six consume an existing storage object or write a derived object. Twenty findings are recorded below; the highest 15 are summarised at the end.
 - **Snapshot:** the working tree as of 2026-11-24. Some files in this tree are untracked/modified; function names are given next to line references so the findings survive small line shifts.
+- **Document:** `docs/upload-security.md`.
 
 Severity labels:
 
@@ -58,8 +59,8 @@ The count below treats **entry points**, not families: the two Storage modes, th
 | 9 | `POST /v1/functions/:id/deployments/duplicate` (and sites) | existing deployment parts | source manifest size | part count, size and SHA-256 re-verified | `compute-source/*` copies |
 | 10 | `POST /v1/migrations/json/imports` | Storage file ID/object key | 20 MB (`IMPORT_LIMIT`), head size checked first | JSON array/object validation; `$id`, permissions, 2 MB row cap | existing object key |
 | 11 | `POST /v1/migrations/csv/imports` | Storage file ID/object key | 20 MB, head size checked first | UTF-8, header validation, column count, per-cell conversion; 2 MB row cap | existing object key |
-| 12 | `POST /v1/videos` | Storage file ID | bucket max (no second size check) | MIME prefix/suffix allowlist; ACL on bucket/file | existing object key |
-| 13 | `POST /v1/videos/:videoId/captions` | Storage file ID | bucket max (no second size check) | MIME allowlist (`text/vtt`, `text/plain`, `application/x-subrip`); caption code/name | existing object key |
+| 12 | `POST /v1/videos` | Storage file ID | bucket max re-checked against the file model | MIME prefix/suffix allowlist; ACL on bucket/file | existing object key |
+| 13 | `POST /v1/videos/:videoId/captions` | Storage file ID | bucket max at upload only (no second size check) | MIME allowlist (`text/vtt`, `text/plain`, `application/x-subrip`); caption code/name | existing object key |
 | 14 | `PUT /v1/s3/:bucket/:key` | raw PUT body | 32 MiB `MAX_PUT_BYTES`; bucket max; S3 buckets must be plaintext/no-compression/no-strip | filename extension only; no content validation, no SVG sanitizer | random `fullboard/files/{16-byte token}` |
 | 15 | `PUT /v1/s3/:bucket/:key` with `x-amz-copy-source` | existing source object | destination bucket max; source must be readable | destination extension only; no content validation | random `fullboard/files/{16-byte token}` |
 | 16 | `POST /v1/graphql` multipart `InputFile` | multipart file mapped into GraphQL variables | 20 MB total, ≤10 fields | re-sent as multipart to the normal Storage create action; Storage rules apply | random Storage key |
@@ -564,7 +565,21 @@ These are accepted limitations of the Worker deployment, not silent bypasses. Th
 
 ---
 
-## 5. Top 15 risks
+## 5. Relationship to the prior security review
+
+The following findings in `docs/security-review.md` were re-checked against this tree and appear **closed** (the prior text is stale):
+
+- Storage encryption placeholder key: `master_key_for()` now filters `your-secret-key` (`storage/files/encryption.rs:95-105`).
+- S3 SigV4 hex comparison: `expected` is hex-encoded before comparison (`s3/auth.rs:168-169`).
+- Migration exports written plaintext: `create_export_file()` creates and writes an envelope when a key exists (`migrations/transfer.rs:1387-1402`).
+- Migration import reads the whole object before the 20 MB check: `read_object()` now `head()`s and checks `stored_limit()` before reading (`transfer.rs:729-757`).
+- SVG responses lack CSP: Storage delivery forces SVG to attachment and sets CSP (`storage/files/delivery.rs:180-203`); avatar SVG responses remain a separate hardening item.
+
+The prior review's VCS authorization, webhook, and migration-provider findings are outside this upload scope and were not re-adjudicated.
+
+---
+
+## 6. Top 15 risks
 
 Ranked by combined likelihood and impact. Findings F-16–F-20 are lower-severity follow-ups and are not in this list.
 
@@ -588,7 +603,7 @@ Ranked by combined likelihood and impact. Findings F-16–F-20 are lower-severit
 
 ---
 
-## 6. No issue found
+## 7. No issue found
 
 The following areas were reviewed and no exploitable defect was found within the static scope. This list is deliberately narrower than “everything is safe”; see the findings above for the gaps.
 
@@ -607,21 +622,3 @@ The following areas were reviewed and no exploitable defect was found within the
 - **Videos/captions ACLs.** `source_file()` applies bucket/file security and project scope (`videos/storage.rs:70-129`); caption MIME/code/name are allowlisted and artifact keys require `videos/{project}/` with no `..` (`videos/storage.rs:131-148`; `videos/api.rs:718-770`). No cross-tenant path found; the S3-forged MIME caveat is F-02.
 - **Compute manifest integrity.** Part count, contiguous numbering, per-part size/SHA-256 and total size are re-verified before assembly (`compute_builds.rs:144-185`); duplicate deployment copies re-verify the same fields (`project/compute/duplicates.rs:80-140`). No manifest bypass found.
 - **Filename header injection.** `Content-Disposition` replaces control characters, quotes and backslashes, and percent-encodes `filename*` (`storage/files/delivery.rs:183-198`; `s3.rs:1048-1065`). Bidi spoofing remains (F-14), but CRLF/quote injection was not found.
-
----
-
-## 7. Relationship to the prior security review
-
-The following findings in `docs/security-review.md` were re-checked against this tree and appear **closed** (the prior text is stale):
-
-- Storage encryption placeholder key: `master_key_for()` now filters `your-secret-key` (`storage/files/encryption.rs:95-105`).
-- S3 SigV4 hex comparison: `expected` is hex-encoded before comparison (`s3/auth.rs:168-169`).
-- Migration exports written plaintext: `create_export_file()` creates and writes an envelope when a key exists (`migrations/transfer.rs:1387-1402`).
-- Migration import reads the whole object before the 20 MB check: `read_object()` now `head()`s and checks `stored_limit()` before reading (`transfer.rs:729-757`).
-- SVG responses lack CSP: Storage delivery forces SVG to attachment and sets CSP (`storage/files/delivery.rs:180-203`); avatar SVG responses remain a separate hardening item.
-
-The prior review's VCS authorization, webhook, and migration-provider findings are outside this upload scope and were not re-adjudicated.
-
----
-
-*Document path: `docs/upload-security.md`. Read-only audit; no code, configuration, migration, RFC or existing documentation was modified.*

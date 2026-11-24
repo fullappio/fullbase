@@ -54,7 +54,7 @@ Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules
 
 - **No forward table references.** Every table/view referenced by a migration is created earlier in the same or an earlier file. All 799 statements execute in order against a fresh database.
 - **No missing static table/column after the current set.** 883 static SQL literals extracted from the Worker were prepared against the final schema. The 13 prepare failures are CTE names (`marker`, `inputs`, `chosen`, `job`) or dynamic format fragments, not missing schema objects.
-- **Late fixes landed during the audit.** `0130_outbox_autoincrement.sql` addresses M-04/M-05's outbox cursor and rebuilds the outbox; `0131_relation_integrity.sql` addresses M-10/M-21 by rebuilding `platform_record_relations` with tenant/collection/record FKs and `STRICT`. Both are evaluated in the findings below rather than being assumed correct because they target known bugs.
+- **Late fixes landed during the audit.** `0130_outbox_autoincrement.sql` addresses the original M-04 outbox cursor bug by rebuilding the outbox; `0131_relation_integrity.sql` addresses the original M-10/M-21 relation defects by rebuilding `platform_record_relations` with tenant/collection/record FKs and `STRICT`. Both are evaluated in the findings below rather than being assumed correct because they target known bugs.
 - **One transient gap during the audit.** `platform_vcs_pkce` was briefly absent from `0112_vcs.sql` while that file was being edited; the current snapshot includes it at `0112_vcs.sql:79`. Deployments using an earlier revision of `0112` will fail VCS PKCE authorization. Recheck the applied file hash before promoting.
 - **`platform_video_profiles` moved between migrations.** `0107_videos.sql` creates renditions with `profile_id` (`0107:53-80`) but the profile table is now created later in `0111_project_platform.sql:44-57`. There is no FK, so this applies. It is a logical/module-boundary smell: a future FK cannot be added in `0107`, and the video schema is split across two unrelated migrations.
 - **Tables with no producer in this Worker.** `platform_notifications`, `platform_usage_events`, `platform_monitor_usage_metrics` and `platform_monitor_probe_signals` are read by the Worker but no `INSERT` exists under `crates/fullboard/worker/src`. They can only be populated by imports/another process today. This is a completeness issue, not a migration failure, but it makes the alert/usage features silently empty and leaves retention ownership undefined.
@@ -105,13 +105,18 @@ D1 is single-threaded and limits a query to 30 seconds. A sufficiently large ten
 
 **Fix:** Make project deletion a durable tombstone plus an asynchronous bounded deletion worker, deleting one collection/table page at a time (the existing `workers/deletes.rs` pattern). Do not rely on a single cascade through triggers. As an interim measure, delete in bounded batches by collection and skip the per-row outbox/FTS work for the delete path, then remove the tombstone. Add a load test with at least 100k records and a few thousand deployments.
 
-#### M-04 — Outbox rowid reuse breaks realtime resume
+#### M-04 — The outbox rebuild fixes future reuse only for non-empty tables, and is a full-table rewrite
 
-**Where:** `0004_account_preferences.sql:3-13` (`id INTEGER PRIMARY KEY`, no `AUTOINCREMENT`), `realtime.rs:1261` (`SELECT max(id)`), `realtime/delivery.rs:32-35` (`WHERE id > cursor`), `workers/maintenance.rs:38-47` (delete dispatched rows after 7 days).
+**Where:** `0004_account_preferences.sql:3-13` (original `id INTEGER PRIMARY KEY`, no `AUTOINCREMENT`), `0130_outbox_autoincrement.sql:30-125` (the fix), `realtime.rs:1261` (`SELECT max(id)`), `realtime/delivery.rs:32-35` (`WHERE id > cursor`), `workers/maintenance.rs:38-47` (delete dispatched rows after 7 days).
 
-**Impact:** SQLite reuses the largest rowid after rows are deleted when the table has no `AUTOINCREMENT`. The outbox cleanup can empty a project's (or the whole database's) outbox during a quiet period. The next inserted event gets id `1`, which is lower than a client's stored realtime cursor. A reconnecting client asks for `id > old_cursor` and silently misses the new event. The failure is intermittent and load-dependent, exactly the kind of realtime correctness bug that is hard to reproduce later.
+**Impact:** `0130` correctly changes the outbox to `id INTEGER PRIMARY KEY AUTOINCREMENT` and copies existing rows with their ids, so a non-empty outbox seeds `sqlite_sequence` to the current high-water mark. Two gaps remain:
 
-**Fix:** Give the outbox a monotonic id that is never reused. The robust fix is a table rebuild to `id INTEGER PRIMARY KEY AUTOINCREMENT` (requires handling the inbound FKs from `platform_event_log`, `platform_realtime_acl`, `platform_webhook_deliveries`, `platform_function_event_origins`, `platform_function_event_payloads`, and `platform_function_executions.event_outbox_id`). A less invasive fix is a singleton high-water table (`platform_outbox_sequence`) assigned in every insert path, plus a migration that seeds it from `max(id)`. Add a test that deletes all outbox rows, inserts a new event, and asserts the id is greater than the previous high-water mark.
+- **An already-empty outbox has no high-water to copy.** If retention already emptied the table before `0130`, the migration creates `sqlite_sequence` at `0` and the next event gets id `1`. A client whose cursor was `500` still misses that event. The migration cannot recover an id that no longer exists; it only prevents future reuse after the first post-migration insert. A one-time client reconnect after the migration is required, or the cursor must become `(created_at,id)`/timestamp-based.
+- **The migration is a full-table rewrite.** It copies the whole outbox and every dependent ledger (event log, realtime ACL, webhook deliveries, function payloads/origins/jobs) into scratch tables, deletes the live rows, drops and recreates the outbox, restores everything, and recreates 26 triggers and three indexes. On a database with millions of outbox/webhook rows this can exceed D1's 30-second statement budget and temporarily doubles the storage of those tables against the 10 GB limit. A failure rolls back cleanly, but the tenant remains unpromotable.
+
+The migration also hard-codes the final definitions of 20 triggers on other tables. That is correct for the current linear history, but it will silently revert a trigger changed by any future branch that lands before `0130` and is later merged.
+
+**Fix:** Keep `0130` for the permanent fix, but establish a one-time cursor reset/reconnect during promotion. Seed a durable `platform_outbox_high_water` row from the greatest id still present in any outbox-dependent ledger before cleanup; if all are empty, document that old cursors are invalid and force a full realtime resync. Run the migration against a production-sized copy and record its duration against the 30-second migration budget; if it cannot fit, split the rebuild into a maintenance procedure or use the high-water table approach instead of a physical rebuild. Add a schema test that compares the recreated trigger SQL with the live schema after `0130`.
 
 #### M-05 — Pending webhook deliveries are deleted with the outbox after 7 days
 
@@ -164,13 +169,13 @@ D1 is single-threaded and limits a query to 30 seconds. A sufficiently large ten
 
 **Fix:** Make both constraints project-scoped: `UNIQUE (project_id, id)` / `CREATE UNIQUE INDEX ... ON (project_id, id) WHERE id IS NOT NULL`. Change the conflict targets to `(project_id, id)`. Add a migration that first checks for duplicate `(project_id,id)` values (there should be none) before rebuilding the indexes.
 
-#### M-10 — `platform_record_relations` has no tenant/record FK and survives project deletion
+#### M-10 — `0131` fixes relation integrity but silently drops orphan edges
 
-**Where:** `0093_record_relations.sql:1-16`; project deletion at `project/directory/write.rs:198-205` relies on cascades.
+**Where:** original `0093_record_relations.sql:1-16` (no `STRICT`, no FKs); fix `0131_relation_integrity.sql:17-90`; the `WHERE EXISTS` filter at `:43-75` drops any edge whose project, collection or record is missing.
 
-**Impact:** `platform_record_relations` stores only IDs and has no FK to `platform_projects`, `platform_collection_catalog` or `platform_data_records`. When a project, database or collection is deleted through a plain SQL cascade, relation rows remain. Because project IDs and record IDs are user-supplied and can be reused after deletion, stale relations can reappear in a new project that reuses the same identifiers. This is tenant residue, and at minimum a storage leak. Collection/database deletion has explicit cleanup in `catalog_writes.rs:553,585`, but project deletion does not.
+**Impact:** The tenant/record FKs and cascades are a real improvement and close the project-deletion leak described in earlier revisions of this audit. The migration is not lossless, however: every pre-existing edge that fails one of the five `EXISTS` checks is silently discarded, with no count, no quarantine table and no way to distinguish an intentional stale edge from a relation whose record was written before the edge (an ordering the old schema allowed). On a production migration this can be a silent data loss that is only noticed when a many-to-many UI loses links.
 
-**Fix:** Rebuild with `FOREIGN KEY (project_id) REFERENCES platform_projects(id) ON DELETE CASCADE` and add it to `STRICT`. Add explicit cleanup for collection/database deletes, or composite FKs if relation rows are guaranteed to have live records. Backfill by deleting rows whose `(project_id, database_id, collection_id, parent_id)` or child tuple no longer exists before adding the FK.
+**Fix:** Insert rejected rows into a `platform_record_relations_orphans` table (or write a count to the migration log) before dropping them, and fail the migration if the orphan count exceeds an expected threshold. Add a pre-flight query that classifies each rejection reason. If relation writers can legitimately insert before records, fix the write order first, then run the rebuild. The `STRICT`/FK/cascade part is correct; only the silent deletion needs to become observable.
 
 ### Medium
 
@@ -186,7 +191,6 @@ D1 is single-threaded and limits a query to 30 seconds. A sufficiently large ten
 | M-18 | Four read-only tables have no producer in this Worker | `0110_notifications_usage.sql:12-59` (`platform_notifications`), `:61-73` (`platform_usage_events`), `0118_alerts.sql:208-219` (`platform_monitor_usage_metrics`), `:225-237` (`platform_monitor_probe_signals`); readers `notifications.rs`, `usage.rs:1040`, `alerts.rs:1980,2082` | The API can read empty series forever; the alert evaluator has no readings, so usage/probe monitors never fire. Retention cannot be assigned to a producer that does not exist | Either land the producer and its bounded retention, or mark these endpoints/features unsupported until they have one |
 | M-19 | Migration history has no retention | `0108_migrations.sql:1-28`; `migrations/jobs.rs:269` deletes only on explicit delete | One row per migration job, including full `response` JSON, forever | Add a retention window for terminal jobs and a bounded prune; keep failures longer if audit requires |
 | M-20 | Scratch batch tables only clean up on the success path | `0075_record_create_batches.sql`, `0077_record_mutation_batches.sql`, `0098_record_delete_plan.sql`; inline deletes in `records/writes/bulk.rs:563`, `records/writes/mutations.rs:381`, `records/writes/cascade.rs:264-276` | A Worker crash between staging and cleanup leaves rows with no timestamp, so no sweep can find them; tokens/scopes are random so rows accumulate | Add `created_at_ms` and a scheduled bounded delete by age; or use a per-invocation temporary mechanism |
-| M-21 | `platform_record_relations` is the only non-`STRICT` application table | `0093_record_relations.sql:1` | Type drift, no `CHECK` enforcement, unlike every peer table | Rebuild with `STRICT`; combine with the M-10 FK change |
 | M-22 | `platform_user_prefs_updated` and `platform_user_registered` can insert NULL `created_at` | `0004_account_preferences.sql:17-30`, `0017_identity.sql:42-57`; `platform_outbox.created_at` is `NOT NULL` (`0004:11`) | A legacy/imported user without `$updatedAt`/`$createdAt` in `account_profile` causes the prefs update or user creation to abort in the trigger | Use `coalesce(json_extract(...), strftime(...))` or a stored timestamp column |
 | M-23 | Disabling a user no longer clears account tokens | `0028_blocked_account_tokens.sql:3-8` intentionally drops the `enabled` branch from `0027_account_tokens.sql:41-46` | Password-reset/login tokens for a disabled user survive until expiry. Use paths check `enabled=1`, so this is defense-in-depth rather than immediate account takeover | Restore an `enabled=0` branch, or document why disabled-user tokens must remain; add a test on the disable path |
 | M-24 | Target sequence ordering has no uniqueness guarantee | `0101_target_sequences.sql:1-18`; the order index is non-unique (`:20-21`) | Concurrent/retried target inserts can share a `sequence`; message recipient order becomes non-deterministic | Add `UNIQUE (project_id, sequence)` if the reference guarantees it, and handle the migration's `INSERT OR IGNORE` duplicates first |
@@ -197,6 +201,8 @@ D1 is single-threaded and limits a query to 30 seconds. A sufficiently large ten
 | M-29 | Deployment-detach trigger scans proxy rules per deployment | `0047_deployment_mutations.sql:4-42`; JSON predicates at `:10-20` | Deleting a function/site with D deployments scans all project proxy rules D times and updates the resource each time; project deletion multiplies it | Promote the deployment identifiers to indexed columns, or delete the dependent rules once per resource instead of per deployment |
 | M-30 | Video cascades emit an outbox event per child row | `0107_videos.sql:184-252` | Deleting one video emits delete events for the video, each rendition and each caption; each event fans out to webhooks and realtime ACL | Suppress outbox emission when the parent is being cascade-deleted, or batch the event with a parent identifier; keep individual events for explicit child deletes |
 | M-31 | Storage cleanup updates the bucket once per file | `0013_storage.sql:74-84` | Deleting a bucket/project with N files performs N `UPDATE`s of the same bucket row and N `storage_gc` inserts | Recompute the bucket total once in the delete path; queue objects in a batched statement |
+
+M-21 from an earlier revision (non-`STRICT` `platform_record_relations`) is closed by `0131`; the live table is now `STRICT` with tenant FKs.
 
 ### Low
 
@@ -218,7 +224,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 | Assumption | Status | Action |
 |---|---|---|
-| `STRICT` tables | Supported; 145/146 application tables use it | Keep it; add it to `platform_record_relations` (M-21) |
+| `STRICT` tables | Supported; all 146 application tables use it after `0131` | Keep it |
 | FTS5 (`fts5`, `unicode61 remove_diacritics 2`) | Supported by D1 | Safe, but M-01 makes the record-search usage unsafe |
 | JSON functions (`json_valid`, `json_type`, `json_extract`, `json_each`, `json_group_array`) | Supported | Fine; note `json_group_array` order is not guaranteed |
 | Partial and expression indexes | Supported; all expressions here are deterministic (`lower`, `json_extract`, `length`) | Fine. Verify `platform_sessions_provider_subject` and `platform_compute_branch_deployments` on a remote staging DB |
@@ -245,7 +251,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 **What is wrong or risky:**
 
 1. **Two user-supplied IDs are globally unique (M-09):** project keys and client platforms. Fix to `(project_id,id)`.
-2. **`platform_record_relations` has no tenant FK (M-10):** project deletion leaves rows; ID reuse can resurrect them.
+2. **`platform_record_relations` tenant integrity is fixed by `0131`:** project/collection/record FKs now cascade, and the table is `STRICT`. The remaining issue is the migration's silent drop of pre-existing orphan edges (M-10), not the live schema.
 3. **Project-scoped tables without a `project_id` FK:** `platform_outbox` (blanks on project delete), `platform_proxy_hostnames` (must survive for remote deletion), `platform_jwt_session_owners` (security ledger), `platform_record_delete_plan` (scratch), `platform_function_input_gc` (GC), `platform_compute_build_objects` (GC). The last two have no project cleanup; they rely on GC and can outlive the project briefly. Document each exception in the table's comment.
 4. **Two installation sources of truth:** `platform_review_installations` (`0109:13-28`) and `platform_vcs_installations` (`0112:10-33`). The current `0109` comment says the API mirrors VCS-only installations and writes `reviewNewRepositories` to both. There is no FK or reconciliation job. If a write to one succeeds and the other fails, reviews and VCS disagree. Add an explicit reconciliation task or collapse to one table with a compatibility view.
 5. **Global object keys are not tenant-scoped (L-04).** Authorization is correct, but operational attribution and leak blast radius are worse than a prefixed key.
@@ -295,16 +301,16 @@ The migrations use only features D1 documents as supported. The risks are limits
 |---:|---|---|---|---|
 | 1 | Record full-text writes scan the whole FTS table; fulltext-index changes rebuild a collection inside a trigger | Critical | M-01 (`0103:12-171`) | Companion rowid map + contentless FTS; move backfill to batched schema jobs |
 | 2 | Project deletion is an unbounded synchronous cascade through FTS, compute and storage triggers | High | M-03 (`write.rs:198-205`, `0038:52-56`, `0103:84-90`, `0107:184-252`, `0013:74-84`) | Tombstone + bounded delete worker; batch by collection |
-| 3 | Outbox rowid reuse makes realtime cursors miss events after a quiet period | High | M-04 (`0004:4`, `realtime.rs:1261`, `realtime/delivery.rs:32-35`) | `AUTOINCREMENT` rebuild or persistent outbox high-water |
+| 3 | `0130` fixes future outbox id reuse but cannot recover an already-deleted high-water, and copies/deletes/restores every outbox and ledger row in one migration | High | M-04 (`0004:4`, `0130:30-125`, `realtime/delivery.rs:32-35`) | Seed a durable high-water, force one cursor reset, and size-test the rebuild |
 | 4 | Pending webhook deliveries are cascade-deleted with the outbox at 7 days | High | M-05 (`0106:42`, `maintenance.rs:36-47`, `webhooks/delivery.rs:36-37`) | Skip outbox deletion while a pending delivery exists, or remove the cascade |
 | 5 | Cleanup sweeps full-scan sessions, tokens, refresh, transactions, outbox, usage and webhooks | High | M-06 (eight statements/plans) | Add the eight indexes in one migration; test plans |
 | 6 | Deployments have no resource index; listing/deleting one resource scans all project deployments | High | M-07 (`0038:12-31`) | `(project_id, resource_kind, resource_id, resource_sequence)` |
 | 7 | VCS jobs are persisted but never consumed or pruned | High | M-08 (`0112:97-124`, `vcs.rs:4936-4960`) | Add the worker/prune or remove the feature |
 | 8 | Project-transfer secret is plaintext | Critical | M-02 (`0111:12`, `transfers.rs:180-202`) | Store a digest, return the secret once |
 | 9 | Global unique key/platform IDs block the same ID in another project | High | M-09 (`0033:7`, `0034:4`, `keys.rs:226-232`, `platforms.rs:274-278`) | Composite `(project_id,id)` uniqueness |
-| 10 | Project deletion leaves record relationships and other tenant residue because they have no tenant FK | High | M-10 (`0093:1-16`, `write.rs:198-205`) | Add project FK/cascade and explicit cleanup |
+| 10 | One 10 GB D1 database holds every tenant, while `platform_jwt_session_owners`, usage gauges, probe signals, notifications and migration history have no retention | High | §1, §5, §7 | Add retention/archiving and a per-tenant capacity alarm; split tenants before the limit |
 
-Also on the watch list: `platform_jwt_session_owners` (M-11) is a one-row-per-session-unbounded table, and the single 10 GB database limit is the ceiling for every table in this list (see §5).
+Also on the watch list: `0131` silently drops pre-existing relation edges that fail its new FKs (M-10), so the migration needs a quarantine/count before it runs against production data.
 
 ## 9. Migrations that look safe
 
@@ -315,7 +321,7 @@ Also on the watch list: `platform_jwt_session_owners` (M-11) is a one-row-per-se
 0029–0032, 0035–0037, 0039–0046, 0050–0056, 0058,
 0059, 0060, 0062, 0063, 0064–0069, 0071–0076,
 0080–0086, 0087, 0088–0090, 0092, 0094–0097,
-0099–0101, 0105, 0114, 0119
+0099–0101, 0105, 0114, 0119, 0131
 ```
 
 Notes on that list:
@@ -326,12 +332,13 @@ Notes on that list:
 - `0063` is safe from the Critical/High review; its missing identity lookup index is M-14.
 - `0074`/`0076` only redefine the realtime ACL trigger; the final definition is the one in `0097`.
 - `0119` is bounded (one row per scheduled task name).
+- `0131` is safe from the Critical/High review but has the silent orphan-edge deletion in M-10; quarantine/count before running it on real data.
 
-**Files with a Critical/High finding:** `0002`, `0004`, `0009`, `0013`, `0015`, `0033`, `0034`, `0038`, `0047`, `0057`, `0061`, `0079`, `0093`, `0103`, `0106`, `0107`, `0110`, `0111`, `0112`. `0102` and `0104` are numbering gaps, not files. Medium/Low-only files are intentionally not in this blocking list; their defects are still in §4 and §7.
+**Files with a Critical/High finding:** `0002`, `0004`, `0009`, `0013`, `0015`, `0033`, `0034`, `0038`, `0047`, `0057`, `0061`, `0079`, `0103`, `0106`, `0107`, `0110`, `0111`, `0112`, `0130`. `0102` and `0104` are numbering gaps, not files. Medium/Low-only files are intentionally not in this blocking list; their defects are still in §4 and §7.
 
 ## 10. Verification limits
 
 - The replay proves SQLite syntax, ordering, FK targets and trigger creation. It does not prove D1 remote behavior, D1's current SQLite version, or Miniflare parity.
-- The local D1 state is at 99 applied migrations, so no route using `0100`–`0119` was exercised here. Production must apply the full set before serving traffic.
-- The Worker tree is under active edit. `0107`, `0109`, `0111` and `0118` changed during this audit; the findings use the 22:25 snapshot. Re-run the parse after any migration edit, especially for line numbers and for the transient `platform_vcs_pkce` issue noted in §3.
+- The local D1 state is at 99 applied migrations, so no route using `0100`–`0131` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
+- The Worker tree is under active edit. `0107`, `0109`, `0111`, `0118`, and the late `0130`/`0131` files changed during this audit; the findings use the 22:39 snapshot. Re-run the parse after any migration edit, especially for line numbers and for the transient `platform_vcs_pkce` issue noted in §3.
 - No remote credentials, Cloudflare account, or network were used. No migration, Rust, configuration, RFC, or existing document was modified.

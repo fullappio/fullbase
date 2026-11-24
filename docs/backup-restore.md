@@ -429,7 +429,9 @@ These are inherent to the local state and the harness, not bugs:
     correctly, because Miniflare looks them up through the metadata database.
 12. **Backup confidentiality is the operator's job.** Files are mode 0600 by
     default, but a backup directory can be copied; encrypt it and delete
-    plaintext copies when they are no longer needed.
+    plaintext copies when they are no longer needed. The manifest is an
+    integrity check, not a signature: `verify` detects accidental corruption,
+    not a deliberate rewrite of both the files and `manifest.sha256`.
 
 ## 9. Failure handling and exit codes
 

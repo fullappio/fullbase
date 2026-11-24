@@ -849,6 +849,7 @@ Plan destructive schema changes accordingly.
 |---|---|---|
 | No Cloudflare authentication | `wrangler whoami` → "You are not authenticated"; no `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` in the environment | `wrangler login` or an API token |
 | No remote resources for this Worker | no account access; every resource name in `crates/fullboard/worker/wrangler.toml` ends in `-local` | provisioning in [§15.2](#152-provision-resources) |
+| Workers Paid plan | the bundle is ~5.7 MiB gzip (over the 3 MiB free limit) and persisted Workers Logs/traces are Paid features | a paid Workers subscription |
 | Dynamic Workers (Worker Loaders) is beta | `crates/fullboard/worker/wrangler.toml:38-39`, `crates/fullboard/worker/src/compute_runtime.rs:334` | account allowlist from Cloudflare |
 | Email Sending is beta and needs a verified sender | `crates/fullboard/worker/wrangler.toml:44-45`, `crates/fullboard/worker/src/email.rs:10` | Email Routing/Sending enabled on the zone |
 | MQTT over TLS 8883 needs TCP ingress | `crates/fullboard/worker/src/lib.rs:65-68` | Spectrum or an equivalent TCP route |
@@ -863,16 +864,18 @@ and environment prerequisites.
 
 ## Appendix A — migration inventory
 
-112 files, `0001`–`0119`, gaps at 0102–0104, 0113, 0115–0117.
+115 files, `0001`–`0131`, gaps at 0102, 0104, 0113, 0115–0117 and 0120–0129.
 
 Applied locally (99): `0001`–`0099`.
-Pending locally (13): `0100_messaging_delivery_metrics.sql`,
-`0101_target_sequences.sql`, `0105_avatar_photos.sql`, `0106_webhooks.sql`,
-`0107_videos.sql`, `0108_migrations.sql`, `0109_reviews.sql`,
-`0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`,
-`0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`.
+Pending locally (16): `0100_messaging_delivery_metrics.sql`,
+`0101_target_sequences.sql`, `0103_record_query_operators.sql`,
+`0105_avatar_photos.sql`, `0106_webhooks.sql`, `0107_videos.sql`,
+`0108_migrations.sql`, `0109_reviews.sql`, `0110_notifications_usage.sql`,
+`0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`,
+`0118_alerts.sql`, `0119_worker_jobs.sql`, `0130_outbox_autoincrement.sql`,
+`0131_relation_integrity.sql`.
 
-`npx wrangler d1 migrations list PLATFORM --local` reports the 13 pending
+`npx wrangler d1 migrations list PLATFORM --local` reports the 16 pending
 files above; `wrangler d1 migrations list PLATFORM --remote` must report none
 after [§15.5](#155-apply-d1-migrations-before-the-worker-serves-traffic).
 
@@ -894,6 +897,6 @@ after [§15.5](#155-apply-d1-migrations-before-the-worker-serves-traffic).
 | Rollback | `npx wrangler rollback <version-id>` |
 | Create D1 | `npx wrangler d1 create fullboard-platform` |
 | Create R2 | `npx wrangler r2 bucket create fullboard-files` (etc.) |
-| Create queue | `npx wrangler queues create fullboard-events` |
+| Create queue | `npx wrangler queues create fullboard-events` (and `fullboard-events-dlq`) |
 | Set secret | `npx wrangler secret put _APP_OPENSSL_KEY_V1` |
 | List secrets | `npx wrangler secret list` |

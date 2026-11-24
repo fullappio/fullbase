@@ -1,7 +1,7 @@
 # HTTP Security Headers — Rust Worker Audit
 
 - **Date:** 2026-11-24
-- **Scope:** `crates/fullboard/worker/src/{lib.rs,http.rs,cors.rs,realtime.rs,mqtt.rs,s3.rs,static_sites.rs,static_sites/**,storage/files/delivery.rs,avatars/**,console/**,graphql.rs,compute_runtime.rs}`
+- **Scope:** `crates/fullboard/worker/src/{lib.rs,http.rs,cors.rs,realtime.rs,mqtt.rs,s3.rs,static_sites.rs,static_sites/**,storage/files/**,avatars/**,console/**,graphql.rs,compute_runtime.rs,project/proxy.rs,project/compute/downloads.rs,videos/**}`
 - **Reference:** the PHP implementation in `app/controllers/general.php`, `app/controllers/shared/api.php`, `src/Appwrite/Network/Cors.php`, `src/Appwrite/Platform/Modules/{S3,Storage,Console}`, and `app/config/storage/mimes.php`
 - **Method:** static, read-only source review. No Rust, configuration, RFC or existing document was changed. No tests, containers, network calls or external services were run.
 - **Snapshot:** the working tree was being edited while this audit was taken. Findings cite the state observed at 2026-11-24 22:20 UTC; line numbers can drift by a few lines in later edits.
@@ -223,7 +223,7 @@ This matches the reference convention (`app/controllers/general.php:87` sets `co
 
 **Impact:**
 - On `http://`, the primary cookie carries `SameSite=None` without `Secure`; Chrome/Firefox reject that combination. The legacy cookie (no `SameSite`, no `Secure` on HTTP) is still accepted by the client and read as the fallback (`session.rs:250-264`), so the weaker duplicate becomes the effective session credential over plaintext.
-- `Domain=.api.example.com` is sent to every subdomain of the API host. If a static site, function domain or custom domain is provisioned beneath that name, the browser sends the session cookie to that host. Function/site code does not receive it (cookies are stripped in `compute_runtime.rs:302-317`), but any future handler that forwards cookies, or any subdomain that is not stripped, is exposed. No `__Host-` prefix prevents a sibling subdomain from overwriting the cookie.
+- `Domain=.api.example.com` is sent to every subdomain of the API host. If a static site, function domain or custom domain is provisioned beneath that name, the browser sends the session cookie to that host. Function/site code does not receive it (cookies are stripped in `compute_runtime.rs:302-317`), but any future handler that forwards cookies, or any subdomain that is not stripped, is exposed. The absence of a `__Host-` prefix also lets a sibling subdomain overwrite the cookie for the parent domain.
 - `SameSite=None` is broader than necessary for same-site console/API deployments; it increases CSRF surface for browsers that do not enforce the origin check.
 
 **Fix:** Issue host-only cookies (drop `Domain`) or scope to the narrowest parent that actually needs sharing; use the `__Host-` prefix for host-only cookies. Always set `Secure` in production, independent of the observed scheme. Give the legacy cookie an explicit `SameSite=Lax` (or stop emitting it outside a compatibility window). Add `SameSite` to `a_jwt_console`. Consider `SameSite=Lax` for same-site apps and reserve `None` for documented cross-site SDK flows.
@@ -283,7 +283,7 @@ pub(crate) fn preflight(request: &Request) -> Result<Response> {
 }
 ```
 
-`can_reflect(&[], true)` skips the allow-list (`origin.rs:38-40`: `preflight || matches_host(...)`), and `apply()` unconditionally sends `Access-Control-Allow-Credentials: true` (`cors.rs:78`). The actual request still goes through `Cors::inspect()` and returns 403 for a disallowed origin (`cors.rs:56-61`; `lib.rs:92-94`), so this is not a direct data-read bypass.
+`can_reflect(&[], true)` skips the allow-list (`origin.rs:38-40`: `preflight || matches_host(...)`), and `apply()` unconditionally sends `Access-Control-Allow-Credentials: true` (`cors.rs:78`). The actual request still goes through `Cors::inspect()` and returns 403 for a disallowed origin (`cors.rs:56-61`; `lib.rs:92-94`), so this is not a direct data-read bypass. A second origin-independent branch exempts every `POST` to an OAuth callback path (`cors.rs:57-60`); nonce binding in `oauth2/complete.rs:129-134` mitigates login CSRF, but the exemption should be tested and documented.
 
 **Impact:** An unregistered origin receives a successful credentialed preflight, then a 403 on the real request. This violates the reference's credential invariant, enables origin-policy probing and preflight cache pollution, and can mislead clients into believing an origin is allowed. A reverse proxy that caches preflights per `Vary: Origin` is safe; one that ignores `Vary` is not. **Low/Medium.**
 
@@ -407,7 +407,7 @@ Use this list when promoting a deployment; each item is deployment-dependent and
 4. Keep user content (static sites, function domains) on a registrable domain separate from the API/console cookie domain, or remove `Domain` from session cookies (finding 3).
 5. Verify the console URL and site preview domains are HTTPS and not parent/child of the API cookie domain.
 6. Add a synthetic check that every response path in §2 carries `X-Content-Type-Options: nosniff`, and that `/`, `/recover`, OAuth callbacks and file views carry `Referrer-Policy: no-referrer`.
-7. Do not put MQTT behind a browser origin policy that the Worker does not enforce; require a token-bound connection and monitor connection floods (finding 6).
+7. Do not assume MQTT is protected by a browser origin policy; the Worker does not enforce one. Require a token-bound connection and monitor connection floods (finding 6).
 8. If `_APP_OPTIONS_FORCE_HTTPS=disabled` in any non-local environment, treat it as a release blocker; the Worker does not compensate (finding 1).
 
 ---

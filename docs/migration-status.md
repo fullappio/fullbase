@@ -1,6 +1,8 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`. La référence Appwrite reste le commit
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `72430d61a0` au
+rafraîchissement du 24 novembre 2026 (22:40 UTC), arbre en cours d'édition. La
+référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
 ## Registre

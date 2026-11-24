@@ -16,9 +16,15 @@
   not run either.
 - **Companion documents:** [`docs/security-review.md`](security-review.md) is the finding
   register for the modules reviewed on 2026-11-24; this document does not repeat its
-  evidence. [`docs/architecture.md`](architecture.md) describes the system shape;
+  evidence. [`docs/upload-security.md`](upload-security.md) is the deeper upload/S3 audit,
+  [`docs/http-security.md`](http-security.md) the header/cookie audit,
+  [`docs/dependencies.md`](dependencies.md) the dependency audit and
+  [`docs/final-gaps.md`](final-gaps.md) the functional gap register.
+  [`docs/architecture.md`](architecture.md) describes the system shape;
   [`docs/deployment.md`](deployment.md) describes the deployment prerequisites;
-  [`docs/data-model.md`](data-model.md) is the table inventory.
+  [`docs/data-model.md`](data-model.md) is the table inventory. Where a companion audit is
+  more specific than this document, the companion wins; the affected row here is marked
+  and linked.
 
 ## Snapshot and validity
 
@@ -32,6 +38,10 @@ The working tree is moving. At the time of writing:
 - `docs/security-verification.md` **does not exist** in the tree at this snapshot. This
   document does not assume its contents. When it lands, its runtime evidence should be
   used to move the `Fixed / unverified` rows below to `Verified`.
+- `docs/upload-security.md`, `docs/http-security.md`, `docs/dependencies.md` and
+  `docs/final-gaps.md` appeared while this document was being written. Their findings are
+  incorporated by reference: upload/S3 gaps in R33–R34, cookie/header gaps in R31, and
+  dependency gaps in R29. They were not re-reviewed line by line here.
 
 Consequences:
 
@@ -228,7 +238,7 @@ tree.
 | **T** | Cross-tenant read/write by a query that omits `project_id` or `GRANTED`. | Every tenant statement is expected to carry `project_id`; admin routes use the single `project::GRANTED` predicate (`project.rs:42-72`). There is no row-level security: the SQL is the boundary. | R2 |
 | **T** | Confused deputy: send `?project=<victim>` or `mode=admin` to a normal project route, hoping the route trusts it. | `access::require_project` rejects admin mode and any non-empty `Authorization` header (`access.rs:332-334`); admin-capable modules must call `console_proof` + `GRANTED` themselves. | R1, R6 |
 | **R** | Repudiate an admin action. | Mutations write audit fields into `platform_outbox`, but retention is seven days and there is no immutable audit table. | R19 |
-| **I** | Read secrets from error bodies, headers or stack traces. | `http::error` emits a fixed JSON shape and clamps status (`http.rs:56-72`); reviewed handlers do not format backtraces. The screenshot route is the exception (R20). | R20 |
+| **I** | Read secrets from error bodies, headers or stack traces. | `http::error` emits a fixed JSON shape and clamps status (`http.rs:56-72`); reviewed handlers do not format backtraces. The screenshot route is the exception (R20). Static-host, proxy-redirect and WebSocket responses return before `cors.apply`, so they do not get the global header baseline (`http-security.md` #1). | R20, R31 |
 | **D** | Flood cheap public routes or send expensive bodies. | Per-route body limits (account 16 KiB, records queries 512 KiB, reviews/embeddings 1–8 MiB, VCS webhook 1 MiB), image/range caps and MQTT quotas. No global edge rate limit; guest writes are not throttled (R24). | R24, R27 |
 | **E** | Reach a service the project disabled, or use a key to reopen it. | `project_enabled` checks account/locale, the route's service and the REST/GraphQL protocol; standard keys now pass the same gate (`access.rs:550-562`). Admin modules must re-check; migrations does not (R6). | R6 |
 
@@ -238,7 +248,7 @@ tree.
 |---|---|---|---|
 | **S** | Credential stuffing or OTP brute force against login, reset, MFA, OAuth2 or passkey routes. | `account::abuse::Reservation` is used by sessions, password change, phone, passkey, MFA, OAuth2 start/complete, email tokens and JWTs; counters are project-scoped and prune in cron (`account/abuse.rs`). | — |
 | **T** | Fixate or revive a session after logout, password reset or block. | Session rows carry `expires_at_ms`, `factors`, and the project carries `sessions_invalidated_at_ms`; the active predicate checks all of them (`session.rs:15-23`, `resolve_jwt`). | — |
-| **I** | Steal the session cookie via script or cross-site request. | Cookie is `HttpOnly`, `SameSite=None` with `Secure` only on HTTPS (`session.rs:216-231`); CORS denies a disallowed `Origin` before dispatch (`lib.rs:90-100`), so a browser form POST with cookies is refused. `SameSite=None` still depends on HTTPS and the origin check. | R19 |
+| **I** | Steal the session cookie via script or cross-site request. | Cookie is `HttpOnly`, `SameSite=None` with `Secure` only on HTTPS (`session.rs:216-231`); CORS denies a disallowed `Origin` before dispatch (`lib.rs:90-100`), so a browser form POST with cookies is refused. The legacy duplicate has no `SameSite`; on plain HTTP the modern browser rejects the primary cookie and the legacy cookie becomes effective (`http-security.md` #2). Deployment must enforce HTTPS. | R19, R31 |
 | **R** | Deny that a credential was issued or revoked. | Session/secret rows are project-scoped; there is no user-visible issuance log beyond the outbox. | R19 |
 | **D** | Exhaust the auth-attempt table or lock out a victim. | The reservation is atomic and windowed; a per-IP and per-subject limit is applied. A determined attacker can still consume a victim's subject budget (lockout). | Residual |
 | **E** | Use a JWT together with a cookie, or a legacy JWT without a session owner. | JWT + session is refused (`JwtAndSession`); legacy tokens require `platform_jwt_session_owners` and an unambiguous session ID (`session.rs` `resolve_jwt`). | — |
@@ -281,8 +291,10 @@ tree.
 |---|---|---|---|
 | **S** | Forge a SigV4 signature, replay a captured request, or use a key from another project. | HMAC is hex-encoded before constant-time comparison (`s3/auth.rs:163`); the credential project is the access key ID; the secret is opened from the sealed key row; key expiry is checked; scopes are enforced per operation; `host` is required in `SignedHeaders`; `UNSIGNED-PAYLOAD` and `streaming-*` are refused for header-signed requests (`s3/auth.rs:127-136`, `:268-275`). | R22 |
 | **T** | Read or copy an object from another project. | Bucket and object queries include `project_id`; copy sources are read through the same project scope; logical keys are never R2 paths (random mutation tokens). | R4 |
+| **T** | Write an SVG/HTML or a mismatched file through S3, bypassing the storage content policy. | The S3 write path checks the filename extension and normalizes the content type, but skips the storage `validateContent()`/SVG sanitizer (`upload-security.md` #2). | R34 |
 | **I** | Learn a secret from an S3 error. | `xml::error` returns a generic code/message; no secret or stack trace. | — |
-| **D** | Abuse presigned URLs or large lists. | Presigned expiry is capped (`MAX_PRESIGNED_EXPIRY`), clock skew 15 minutes, pagination limits; the edge has no S3-specific rate limit (R23 applies to the API, not this gateway). | R22 |
+| **D** | Send a large headerless body; it is buffered before SigV4. | `s3.rs` calls `request.bytes()` before `session.authenticate()` and has no streaming cap (`upload-security.md` #1). A 100 MB body can be materialized before the signature is checked. | R33 |
+| **D** | Abuse presigned URLs or large lists. | Presigned expiry is capped (`MAX_PRESIGNED_EXPIRY`), clock skew 15 minutes, pagination limits; the edge has no S3-specific rate limit. | R22 |
 | **E** | Use a presigned URL after key rotation or project deletion. | Key expiry and project-scoped row lookup; deletion cascades the key and bucket. A still-valid presigned URL is a bearer credential until it expires (R22). | R22 |
 
 ### B7 — Storage file plane
@@ -291,9 +303,9 @@ tree.
 |---|---|---|---|
 | **S** | Read a file with no ACL or a leaked token. | Delivery requires bucket/file permissions or a valid file token; tokens are project/bucket/file/object-bound, expiring and revocable; the token secret is sealed and never persisted in clear (`storage/tokens.rs`; `storage-acl-proof.mjs`, `storage-tokens-proof.mjs`). | — |
 | **T** | Traverse out of the object namespace or overwrite another object. | Logical keys reject empty/`.`/`..` segments; R2 keys are random; file IDs are validated; multipart part numbers/ranges are bounded (`storage/files/*`, `upload_range.rs`). | R13 |
-| **I** | Recover plaintext from R2, a backup or a leaked object. | Per-file random 32-byte key, AES-256-GCM segments with AAD (version, index, last), key wrapped with `SHA-256(_APP_OPENSSL_KEY_V*)`; placeholder key is rejected and the upload fails closed (`storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs`). | R32 |
-| **D** | Upload a huge object or a decompression bomb. | `_APP_STORAGE_LIMIT`, single-upload/multipart caps, range caps, image pixel/memory limits. Whole objects are still buffered in several paths (R27). | R27 |
-| **E** | Upload executable content (SVG/HTML) or malware. | Extension/MIME checks, optional metadata strip, optional gzip, SVG allowlist sanitizer + `default-src 'none'; sandbox` on SVG responses; antivirus is **disabled** in `wrangler.toml` (`APP_STORAGE_ANTIVIRUS = "disabled"`) (R31). | R14, R31 |
+| **I** | Recover plaintext from R2, a backup or a leaked object. | Per-file random 32-byte key, AES-256-GCM segments with AAD (version, index, last), key wrapped with `SHA-256(_APP_OPENSSL_KEY_V*)`; placeholder key is rejected and the upload fails closed (`storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs`). **Caveat:** multipart chunks are written as they arrive and the assembled object is encrypted at finalize, so a failed finalize can leave plaintext chunks (`upload-security.md` #3). | R32, R34 |
+| **D** | Upload a huge object or a decompression bomb. | Hard-coded 30 MB bucket/S3 default; `_APP_STORAGE_LIMIT` is only quoted in error text and is not read (`upload-security.md` #11); single-upload/multipart caps, range caps, image pixel/memory limits. Whole objects are still buffered in several paths (R27). | R27, R34 |
+| **E** | Upload executable content (SVG/HTML) or malware. | Extension/MIME checks, optional metadata strip, optional gzip, SVG allowlist sanitizer + `default-src 'none'; sandbox` on SVG responses; antivirus is **disabled** in `wrangler.toml` (`APP_STORAGE_ANTIVIRUS = "disabled"`). The S3 path skips the sanitizer and SVG detection only inspects the first 2 KB (`upload-security.md` #2, #9). | R14, R31, R34 |
 
 ### B8 — Compute and Dynamic Workers
 
@@ -444,11 +456,22 @@ Status legend:
 | R31 | The checked-in deployment config cannot deploy as-is, and defaults disable protections. | **Residual (deployment)** | `wrangler.toml` uses `-local` resource names and a zero D1 UUID, no route; `workers_dev=false`; `APP_STORAGE_ANTIVIRUS=disabled`; `APP_STORAGE_SIGNATURE=local`. A deployment that keeps these fails or runs without antivirus. |
 | R32 | One instance key family protects every tenant; there is no KMS or per-tenant key. | **Residual (architectural)** | JWT, sealing and storage all derive from `_APP_OPENSSL_KEY_V*`; all tenants share the Worker secret set. Operator compromise or key loss is platform-wide. |
 
-**Register counts:** 32 risks — 3 Open (R6, R20, R24), 1 Process gap (R30), 7 Fixed /
-unverified (R1, R5, R11, R12, R17, R25, R26), 13 Residual (R2, R3, R9, R10, R19, R21,
-R22, R23, R27, R28, R29, R31, R32) and 8 Mitigated (R4, R7, R8, R13, R14, R15, R16,
-R18). The authoritative classification is the Status column; a control can have a residual
-tail even when its status is Fixed.
+### 6.9 Upload and S3 follow-ups
+
+These two rows are the security-relevant part of [`docs/upload-security.md`](upload-security.md);
+that audit holds the full 20-finding inventory and the line evidence. They are not
+re-derived here.
+
+| ID | Risk | Status | Evidence and reasoning |
+|---|---|---|---|
+| R33 | A large headerless S3 request is fully buffered before SigV4 authentication. | **Open (high, availability)** | `s3.rs` reads `request.bytes()` before `session.authenticate()` and has no stream cap; a 100 MB body is materialized before the signature is checked (`upload-security.md` #1). Fix: check `Content-Length`, stream with a hard cap, authenticate before reading the body where the signature allows. |
+| R34 | Upload content policy is bypassed or applied after bytes are stored: S3 skips `validateContent()`/SVG sanitization, SVG detection reads only the first 2 KB, multipart chunks are plaintext until finalize, and `_APP_STORAGE_LIMIT` is not read. | **Open (high/medium)** | `upload-security.md` #2, #3, #9, #11. The storage path has an allowlist sanitizer and CSP for delivered SVG, but the S3 path checks only the extension; multipart chunks are written before the key check; the 30 MB default is hard-coded. Fix: share one content-validation step across storage and S3, validate the whole SVG (not 2 KB), check the key before the first chunk, and read the configured limit. |
+
+**Register counts:** 34 risks — 5 Open (R6, R20, R24, R33, R34), 1 Process gap (R30),
+7 Fixed / unverified (R1, R5, R11, R12, R17, R25, R26), 13 Residual (R2, R3, R9, R10,
+R19, R21, R22, R23, R27, R28, R29, R31, R32) and 8 Mitigated (R4, R7, R8, R13, R14,
+R15, R16, R18). The authoritative classification is the Status column; a control can have
+a residual tail even when its status is Fixed.
 
 ---
 
@@ -505,6 +528,8 @@ does not pre-empt that evidence.
 | G1 | Guest-reachable record/file/function writes have no abuse or rate control (R24). | **Medium** (availability, cost) | `access.rs` admits guests for `DocumentsWrite`, `RowsWrite`, `FilesWrite`, `ExecutionsWrite`; `records`, `storage` and `compute` never reserve an abuse counter. The PHP reference enforces an `abuse` label for these scopes. | Add a project/IP fixed-window reservation on guest-write paths, or require an edge rate-limit rule before exposing such a project. Add a proof scenario that a guest write is throttled. |
 | G2 | Migrations admin routes ignore the project's `migrations` service flag and `rest_enabled` (R6). | **Low** (intra-tenant policy) | `migrations::Grant::authenticate` calls `GRANTED` only; VCS has `disabled_response`. | Reuse the VCS `disabled_response` pattern; add a negative test with a developer role and a disabled service. |
 | G3 | Screenshot failures return internal fetch/browser detail (R20). | **Low** (information disclosure) | `screenshot_failed(&error.to_string())` and the status string reach the caller. | Return a fixed `avatar_remote_url_failed` message; log the detail. |
+| G6 | The S3 gateway buffers the request body before authenticating it (R33). | **High** (availability) | `s3.rs` reads `request.bytes()` before `session.authenticate()`; there is no `Content-Length` or stream cap. | Authenticate the headers first where possible, then stream the body with a hard cap; add a headerless-large-body proof. See `upload-security.md` #1. |
+| G7 | The S3/upload content policy is bypassed or applied after storage: S3 skips SVG sanitization, SVG detection reads 2 KB, multipart chunks are plaintext until finalize, and `_APP_STORAGE_LIMIT` is ignored (R34). | **High/Medium** (integrity, confidentiality, cost) | `upload-security.md` #2, #3, #9, #11; the storage path has the sanitizer, the S3 path only checks the extension; multipart writes chunks before the key check; the 30 MB default is hard-coded. | One shared `validateContent()` for storage and S3; validate the whole SVG; check the key before the first chunk; read the configured limit. |
 
 ### 8.2 Process gaps
 
