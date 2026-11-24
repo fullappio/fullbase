@@ -253,11 +253,39 @@ pub struct RecordColumn {
     pub relation_type: Option<String>,
     #[serde(default)]
     pub side: Option<String>,
+    #[serde(default, rename = "twoWay")]
+    two_way: bool,
+    #[serde(default, rename = "twoWayKey")]
+    pub two_way_key: Option<String>,
+    #[serde(default, rename = "relatedCollection")]
+    pub related_collection: Option<String>,
 }
 
 impl RecordColumn {
     pub fn available(&self) -> bool {
         self.status.as_deref().is_none_or(|status| status == "available")
+    }
+
+    /// Whether the relation value is stored on this record as a related id.
+    pub fn stores_relation_key(&self) -> bool {
+        let side = self.side.as_deref().unwrap_or("parent");
+        match self.relation_type.as_deref().unwrap_or("oneToOne") {
+            "oneToOne" => side == "parent" || self.two_way,
+            "oneToMany" => side == "child",
+            "manyToOne" => side == "parent",
+            "manyToMany" => false,
+            _ => true,
+        }
+    }
+
+    /// Whether the expanded relation is a list of documents.
+    pub fn relation_list(&self) -> bool {
+        match self.relation_type.as_deref() {
+            Some("oneToMany") => self.side.as_deref() != Some("child"),
+            Some("manyToOne") => self.side.as_deref() != Some("parent"),
+            Some("manyToMany") => true,
+            _ => false,
+        }
     }
 }
 
@@ -320,6 +348,8 @@ pub struct QueryPlan<'a> {
     pub offset: i32,
     pub include_total: bool,
     pub selections: Vec<String>,
+    /// Relationship keys selected as `<key>.*`, expanded by the record read path.
+    pub relations: Vec<String>,
     expire_compute_logs: bool,
 }
 
@@ -401,6 +431,7 @@ impl<'a> QueryPlan<'a> {
             offset: 0,
             include_total: true,
             selections: Vec::new(),
+            relations: Vec::new(),
             expire_compute_logs: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
         };
         let mut count = 0;
@@ -517,6 +548,20 @@ impl<'a> QueryPlan<'a> {
                                 }
                                 for value in &wire.values {
                                     let name = value.as_str().ok_or(QueryError::Invalid)?;
+                                    if let Some(key) =
+                                        name.strip_suffix(".*").filter(|key| !key.is_empty() && !key.contains('.'))
+                                        && columns
+                                            .iter()
+                                            .any(|column| column.key == key && column.kind == "relationship")
+                                    {
+                                        if !columns.iter().any(|column| column.key == key && column.available()) {
+                                            return Err(QueryError::Invalid);
+                                        }
+                                        if !query.relations.iter().any(|relation| relation == key) {
+                                            query.relations.push(key.to_owned());
+                                        }
+                                        continue;
+                                    }
                                     if name.contains('.') {
                                         return Err(QueryError::Unsupported);
                                     }
@@ -613,10 +658,12 @@ impl<'a> QueryPlan<'a> {
         {
             record.insert("status".to_owned(), "failed".into());
         }
-        if self.selections.is_empty() || self.selections.iter().any(|name| name == "*") {
+        if self.selections.iter().any(|name| name == "*") || (self.selections.is_empty() && self.relations.is_empty()) {
             return;
         }
-        record.retain(|name, _| STORED_FIELDS.contains(&name.as_str()) || self.selections.contains(name));
+        record.retain(|name, _| {
+            STORED_FIELDS.contains(&name.as_str()) || self.selections.contains(name) || self.relations.contains(name)
+        });
     }
 
     fn compile(&mut self, query: Wire, depth: usize) -> Result<String, QueryError> {

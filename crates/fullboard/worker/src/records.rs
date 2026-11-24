@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
@@ -10,7 +12,7 @@ use crate::{
     account::input_with_limit,
     catalog_page::{self, Page},
     collections::{collection_missing, database_missing, decode_id, invalid_id},
-    database_queries::{Catalog, RecordColumn},
+    database_queries::{Catalog, QueryPlan, RecordColumn},
     databases::{Family, Grant, valid_id},
     http,
     permissions::{caller_roles, format as permission},
@@ -332,8 +334,6 @@ impl<'a> Route<'a> {
                 _ => {}
             }
         }
-        let cacheable = id.is_none() && ttl > 0 && total_valid && transaction.is_none();
-
         let columns = columns(&db, &fixed[..3]).await?;
         let catalog = Catalog::Records(&columns, self.family);
         let mut source = records(self.family);
@@ -351,6 +351,22 @@ impl<'a> Route<'a> {
             bindings.push(transaction);
         }
         let staged = transaction.is_some();
+        let relations = QueryPlan::parse(request, catalog, 0).map_or_else(|_| Vec::new(), |plan| plan.relations);
+        // An expanded page depends on rows outside the cached collection, so it is
+        // never served from the list cache in this slice.
+        let cacheable = id.is_none() && ttl > 0 && total_valid && transaction.is_none() && relations.is_empty();
+        let expansion = RelationExpansion {
+            db: &db,
+            project: &project,
+            database: &database,
+            collection: &collection,
+            permissions: &permissions,
+            privilege: fixed[4],
+            family: self.family,
+            tables: self.tables(),
+            staged,
+            columns: &columns,
+        };
         if let Some(id) = id {
             return match catalog_page::first(request, &db, catalog, &source, &bindings, &id).await? {
                 Page::Rejected(response) => Ok(response),
@@ -360,6 +376,7 @@ impl<'a> Route<'a> {
                     };
                     record_model(&mut record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
+                    expansion.expand(std::slice::from_mut(&mut record), &relations).await?;
                     default_relations(&mut record, &columns);
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
@@ -431,6 +448,9 @@ impl<'a> Route<'a> {
                 for record in &mut documents {
                     record_model(record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, record, staged).await?;
+                }
+                expansion.expand(&mut documents, &relations).await?;
+                for record in &mut documents {
                     default_relations(record, &columns);
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
@@ -538,6 +558,218 @@ async fn populate_relations(
         record.insert(column.key.clone(), Value::Array(rows.into_iter().map(|row| Value::String(row.id)).collect()));
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct RelatedRow {
+    owner: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct StoredRecord {
+    response: String,
+}
+
+/// Expands the relationship keys a read selected as `<key>.*`.
+///
+/// Related rows read through `records()`, the same source and ACL gate as the list
+/// itself, so a missing, disabled or unreadable related row becomes `null` or is
+/// omitted instead of leaking.
+struct RelationExpansion<'a> {
+    db: &'a D1Database,
+    project: &'a str,
+    database: &'a str,
+    collection: &'a str,
+    permissions: &'a str,
+    privilege: &'a str,
+    family: Family,
+    tables: bool,
+    staged: bool,
+    columns: &'a [RecordColumn],
+}
+
+impl RelationExpansion<'_> {
+    async fn expand(&self, documents: &mut [Map<String, Value>], selected: &[String]) -> Result<()> {
+        if documents.is_empty() {
+            return Ok(());
+        }
+        for key in selected {
+            let Some(column) = self
+                .columns
+                .iter()
+                .find(|column| column.key == *key && column.kind == "relationship" && column.available())
+            else {
+                continue;
+            };
+            let Some(related_collection) = column.related_collection.as_deref() else { continue };
+            let list = column.relation_list();
+            let stored = column.stores_relation_key();
+            // Per document: the related ids the row names, or `None` while a virtual
+            // relation still has to be resolved from the inverse side or the junction.
+            let mut inline: Vec<Option<Value>> = Vec::with_capacity(documents.len());
+            let mut candidates: Vec<Option<Vec<String>>> = Vec::with_capacity(documents.len());
+            let mut owners: Vec<String> = Vec::new();
+            for document in documents.iter() {
+                let present = document.get(key);
+                inline.push(present.cloned());
+                if stored || present.is_some_and(|value| value.is_array() || self.staged) {
+                    candidates.push(Some(value_ids(present)));
+                } else {
+                    candidates.push(None);
+                    if let Some(id) = document.get("$id").and_then(Value::as_str) {
+                        owners.push(id.to_owned());
+                    }
+                }
+            }
+            if !owners.is_empty() {
+                let mut resolved: HashMap<String, Vec<String>> = HashMap::new();
+                for row in self.virtual_rows(column, &owners).await? {
+                    resolved.entry(row.owner).or_default().push(row.id);
+                }
+                for (document, candidate) in documents.iter().zip(candidates.iter_mut()) {
+                    if candidate.is_none() {
+                        let id = document.get("$id").and_then(Value::as_str).unwrap_or_default();
+                        *candidate = Some(resolved.remove(id).unwrap_or_default());
+                    }
+                }
+            }
+
+            let mut ids: Vec<String> = Vec::new();
+            for id in candidates.iter().flatten().flatten() {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            let mut related = self.readable(related_collection, &ids).await?;
+            if !related.is_empty() {
+                let related_columns = columns(self.db, &[self.project, self.database, related_collection]).await?;
+                for document in related.values_mut() {
+                    record_model(document, &related_columns, self.tables, false);
+                }
+            }
+            for ((document, candidate), inline) in documents.iter_mut().zip(candidates).zip(inline) {
+                let ids = candidate.unwrap_or_default();
+                let value = if list {
+                    Value::Array(
+                        ids.iter()
+                            .filter_map(|id| {
+                                related
+                                    .get(id)
+                                    .cloned()
+                                    .map(Value::Object)
+                                    .or_else(|| inline_value(inline.as_ref(), id))
+                            })
+                            .collect(),
+                    )
+                } else {
+                    ids.first()
+                        .and_then(|id| {
+                            related.get(id).cloned().map(Value::Object).or_else(|| inline_value(inline.as_ref(), id))
+                        })
+                        .unwrap_or(Value::Null)
+                };
+                document.insert(key.clone(), value);
+            }
+        }
+        Ok(())
+    }
+
+    /// The related ids of a virtual relation for each owner, ordered like the
+    /// unexpanded ids `populate_relations` returns.
+    async fn virtual_rows(&self, column: &RecordColumn, owners: &[String]) -> Result<Vec<RelatedRow>> {
+        let Some(related) = column.related_collection.as_deref() else { return Ok(Vec::new()) };
+        let owners = serde_json::to_string(owners)?;
+        let path;
+        let (sql, args): (String, Vec<&str>) = if column.relation_type.as_deref() == Some("manyToMany") {
+            if column.side.as_deref() == Some("parent") {
+                (
+                    "SELECT parent_id AS owner, child_id AS id FROM platform_record_relations
+                     WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
+                       AND parent_key=?4 AND parent_id IN (SELECT CAST(value AS TEXT) FROM json_each(?5))
+                     ORDER BY parent_id, child_id"
+                        .to_owned(),
+                    vec![self.project, self.database, self.collection, &column.key, &owners],
+                )
+            } else {
+                (
+                    "SELECT child_id AS owner, parent_id AS id FROM platform_record_relations
+                     WHERE project_id=?1 AND database_id=?2 AND child_collection_id=?3
+                       AND child_key=?4 AND child_id IN (SELECT CAST(value AS TEXT) FROM json_each(?5))
+                     ORDER BY child_id, parent_id"
+                        .to_owned(),
+                    vec![self.project, self.database, self.collection, &column.key, &owners],
+                )
+            }
+        } else {
+            let Some(two_way_key) = column.two_way_key.as_deref() else { return Ok(Vec::new()) };
+            path = format!("$.\"{two_way_key}\"");
+            (
+                "SELECT r.id AS id, json_extract(r.response, ?5) AS owner
+                 FROM platform_data_records r
+                 WHERE r.project_id=?1 AND r.database_id=?2 AND r.collection_id=?3
+                   AND json_extract(r.response, ?5) IN (SELECT CAST(value AS TEXT) FROM json_each(?4))
+                 ORDER BY owner, coalesce(r.source_sequence, r.rowid)"
+                    .to_owned(),
+                vec![self.project, self.database, related, &owners, path.as_str()],
+            )
+        };
+        let args: Vec<D1Type> = args.into_iter().map(D1Type::Text).collect();
+        self.db.prepare(sql).bind_refs(args.iter())?.all().await?.results::<RelatedRow>()
+    }
+
+    /// Related records the caller may read, keyed by id.
+    async fn readable(&self, collection: &str, ids: &[String]) -> Result<HashMap<String, Map<String, Value>>> {
+        let mut documents = HashMap::new();
+        if ids.is_empty() {
+            return Ok(documents);
+        }
+        let ids = serde_json::to_string(ids)?;
+        let args = [self.project, self.database, collection, self.permissions, self.privilege, &ids];
+        let rows = self
+            .db
+            .prepare(format!(
+                "SELECT response FROM ({}) WHERE cursor_key IN (SELECT CAST(value AS TEXT) FROM json_each(?6))",
+                records(self.family)
+            ))
+            .bind_refs(args.map(D1Type::Text).iter())?
+            .all()
+            .await?
+            .results::<StoredRecord>()?;
+        for row in rows {
+            let document: Map<String, Value> = serde_json::from_str(&row.response)?;
+            if let Some(id) = document.get("$id").and_then(Value::as_str) {
+                documents.insert(id.to_owned(), document);
+            }
+        }
+        Ok(documents)
+    }
+}
+
+fn value_ids(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items.iter().filter_map(relation_string).collect(),
+        Some(value) => relation_string(value).into_iter().collect(),
+        None => Vec::new(),
+    }
+}
+
+fn relation_string(value: &Value) -> Option<String> {
+    relation_id(value).and_then(|value| value.as_str().map(str::to_owned))
+}
+
+/// A staged pending view keeps the nested document the caller submitted. When its
+/// row is not committed yet, the expansion returns that view instead of dropping it.
+fn inline_value(inline: Option<&Value>, id: &str) -> Option<Value> {
+    match inline {
+        Some(Value::Array(items)) => items
+            .iter()
+            .find(|item| item.get("$id").and_then(Value::as_str) == Some(id))
+            .filter(|item| item.is_object())
+            .cloned(),
+        Some(value) if value.is_object() && value.get("$id").and_then(Value::as_str) == Some(id) => Some(value.clone()),
+        _ => None,
+    }
 }
 
 fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn]) {
