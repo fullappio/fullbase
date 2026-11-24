@@ -495,6 +495,15 @@ impl Attribute {
                     false
                 }
             }
+            "point" | "linestring" | "polygon" => {
+                if let Err(detail) = spatial(self.kind.as_str(), value) {
+                    return Err(Problem::Invalid(format!(
+                        "Attribute \"{label}\" has invalid type. Value must be a valid {}: {detail}",
+                        self.kind
+                    )));
+                }
+                true
+            }
             _ => return Err(Problem::Unsupported("Writes for this attribute type have not been ported.")),
         };
         if !valid {
@@ -567,6 +576,207 @@ fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
 }
 
+/// The reference `Spatial` validator: a point is `[longitude, latitude]`, a
+/// linestring a list of points and a polygon a list of closed rings. WKT of the
+/// matching type is accepted as well and stored in its coordinate form, which is
+/// what the reference reads back.
+fn spatial(kind: &str, value: &mut Value) -> std::result::Result<(), String> {
+    if let Some(text) = value.as_str() {
+        let (parsed, mut coordinates) = parse_wkt(text)?;
+        if parsed != kind {
+            return Err(format!("WKT must be a {}, got a {}", kind.to_ascii_uppercase(), parsed.to_ascii_uppercase()));
+        }
+        geometry(kind, &mut coordinates)?;
+        *value = coordinates;
+        return Ok(());
+    }
+    if !value.is_array() {
+        return Err("Spatial value must be array or WKT string".to_owned());
+    }
+    geometry(kind, value)
+}
+
+fn geometry(kind: &str, value: &mut Value) -> std::result::Result<(), String> {
+    match kind {
+        "point" => point(value),
+        "linestring" => linestring(value),
+        _ => polygon(value),
+    }
+}
+
+fn point(value: &mut Value) -> std::result::Result<(), String> {
+    match point_parts(value) {
+        Ok((x, y)) => {
+            *value = coordinate_pair(x, y);
+            Ok(())
+        }
+        Err(PointProblem::Shape) => Err("Point must be an array of two numeric values [x, y]".to_owned()),
+        Err(PointProblem::Numeric) => Err("Point coordinates must be numeric values".to_owned()),
+        Err(PointProblem::Coordinate(detail)) => Err(detail),
+    }
+}
+
+fn linestring(value: &mut Value) -> std::result::Result<(), String> {
+    let Some(points) = value.as_array().filter(|points| points.len() >= 2) else {
+        return Err("LineString must contain at least two points".to_owned());
+    };
+    let mut output = Vec::with_capacity(points.len());
+    for (index, point) in points.iter().enumerate() {
+        match point_parts(point) {
+            Ok((x, y)) => output.push(coordinate_pair(x, y)),
+            Err(PointProblem::Shape) => {
+                return Err("Each point in LineString must be an array of two values [x, y]".to_owned());
+            }
+            Err(PointProblem::Numeric) => {
+                return Err("Each point in LineString must have numeric coordinates".to_owned());
+            }
+            Err(PointProblem::Coordinate(detail)) => {
+                return Err(format!("Invalid coordinates at point #{index}: {detail}"));
+            }
+        }
+    }
+    *value = Value::Array(output);
+    Ok(())
+}
+
+fn polygon(value: &mut Value) -> std::result::Result<(), String> {
+    let Some(points) = value.as_array().filter(|points| !points.is_empty()) else {
+        return Err("Polygon must contain at least one ring".to_owned());
+    };
+    let single_ring = points
+        .first()
+        .and_then(Value::as_array)
+        .is_some_and(|point| point.len() == 2 && numeric(&point[0]).is_some() && numeric(&point[1]).is_some());
+    let rings: Vec<&Value> = if single_ring { vec![value] } else { points.iter().collect() };
+    let mut output = Vec::with_capacity(rings.len());
+    for (ring_index, ring) in rings.iter().enumerate() {
+        let Some(points) = ring.as_array().filter(|points| !points.is_empty()) else {
+            return Err(format!("Ring #{ring_index} must be an array of points"));
+        };
+        if points.len() < 4 {
+            return Err(format!("Ring #{ring_index} must contain at least 4 points to form a closed polygon"));
+        }
+        let mut normalized = Vec::with_capacity(points.len());
+        for (point_index, point) in points.iter().enumerate() {
+            match point_parts(point) {
+                Ok((x, y)) => normalized.push(coordinate_pair(x, y)),
+                Err(PointProblem::Shape) => {
+                    return Err(format!(
+                        "Point #{point_index} in ring #{ring_index} must be an array of two values [x, y]"
+                    ));
+                }
+                Err(PointProblem::Numeric) => {
+                    return Err(format!("Coordinates of point #{point_index} in ring #{ring_index} must be numeric"));
+                }
+                Err(PointProblem::Coordinate(detail)) => {
+                    return Err(format!("Invalid coordinates at point #{point_index} in ring #{ring_index}: {detail}"));
+                }
+            }
+        }
+        if points.first() != points.last() {
+            return Err(format!("Ring #{ring_index} must be closed (first point must equal last point)"));
+        }
+        output.push(Value::Array(normalized));
+    }
+    *value = Value::Array(output);
+    Ok(())
+}
+
+enum PointProblem {
+    Shape,
+    Numeric,
+    Coordinate(String),
+}
+
+fn point_parts(value: &Value) -> std::result::Result<(f64, f64), PointProblem> {
+    let Some(point) = value.as_array().filter(|point| point.len() == 2) else {
+        return Err(PointProblem::Shape);
+    };
+    let x = numeric(&point[0]).ok_or(PointProblem::Numeric)?;
+    let y = numeric(&point[1]).ok_or(PointProblem::Numeric)?;
+    coordinate(x, y).map_err(PointProblem::Coordinate)?;
+    Ok((x, y))
+}
+
+fn numeric(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        // PHP's `is_numeric` accepts numeric strings but not "NAN".
+        Value::String(text) => text.trim().parse::<f64>().ok().filter(|value| !value.is_nan()),
+        _ => None,
+    }
+}
+
+fn coordinate(x: f64, y: f64) -> std::result::Result<(), String> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Coordinates must be finite numbers".to_owned());
+    }
+    if !(-180.0..=180.0).contains(&x) {
+        return Err(format!("Longitude (x) must be between -180 and 180, got {x}"));
+    }
+    if !(-90.0..=90.0).contains(&y) {
+        return Err(format!("Latitude (y) must be between -90 and 90, got {y}"));
+    }
+    Ok(())
+}
+
+fn coordinate_pair(x: f64, y: f64) -> Value {
+    Value::Array(vec![Value::from(x), Value::from(y)])
+}
+
+fn parse_wkt(text: &str) -> std::result::Result<(&'static str, Value), String> {
+    let malformed = || "WKT must be a well-formed POINT, LINESTRING or POLYGON".to_owned();
+    let text = text.trim();
+    let open = text.find('(').ok_or_else(malformed)?;
+    if !text.ends_with(')') {
+        return Err(malformed());
+    }
+    let kind = match text[..open].trim().to_ascii_uppercase().as_str() {
+        "POINT" => "point",
+        "LINESTRING" => "linestring",
+        "POLYGON" => "polygon",
+        _ => return Err(malformed()),
+    };
+    let body = &text[open + 1..text.len() - 1];
+    let coordinates = match kind {
+        "point" => parse_wkt_point(body).map(|(x, y)| coordinate_pair(x, y)),
+        "linestring" => parse_wkt_points(body).map(Value::Array),
+        _ => parse_wkt_rings(body).map(Value::Array),
+    }
+    .ok_or_else(malformed)?;
+    Ok((kind, coordinates))
+}
+
+fn parse_wkt_point(text: &str) -> Option<(f64, f64)> {
+    let mut tokens = text.split_whitespace();
+    let x = tokens.next()?.parse::<f64>().ok()?;
+    let y = tokens.next()?.parse::<f64>().ok()?;
+    tokens.next().is_none().then_some((x, y))
+}
+
+fn parse_wkt_points(text: &str) -> Option<Vec<Value>> {
+    text.split(',').map(|point| parse_wkt_point(point).map(|(x, y)| coordinate_pair(x, y))).collect()
+}
+
+fn parse_wkt_rings(text: &str) -> Option<Vec<Value>> {
+    let mut rings = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let inner = rest.strip_prefix('(')?;
+        let close = inner.find(')')?;
+        rings.push(Value::Array(parse_wkt_points(&inner[..close])?));
+        rest = inner[close + 1..].trim();
+        if rest.is_empty() {
+            break;
+        }
+        rest = rest.strip_prefix(',')?.trim();
+        if rest.is_empty() {
+            return None;
+        }
+    }
+    (!rings.is_empty()).then_some(rings)
+}
+
 fn timestamp(value: &str) -> Option<String> {
     Some(parse_timestamp(value)?.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
@@ -577,8 +787,16 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
     }
     let attribute: Attribute =
         serde_json::from_value(Value::Object(definition.clone())).map_err(|error| error.to_string())?;
+    // A spatial default is stored as submitted, like the reference attribute
+    // document; record writes normalize coordinates when the value is applied.
+    let submitted = spatial_attribute(attribute.kind.as_str()).then(|| value.clone());
     match attribute.validate(value, false, true) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            if let Some(submitted) = submitted {
+                *value = submitted;
+            }
+            Ok(())
+        }
         Err(Problem::Invalid(message) | Problem::Relationship(message) | Problem::OperatorSyntax(message)) => {
             Err(message)
         }
@@ -586,6 +804,10 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
         Err(Problem::Unauthorized) => Err("Unauthorized".to_owned()),
         Err(Problem::Unsupported(message)) => Err(message.to_owned()),
     }
+}
+
+fn spatial_attribute(kind: &str) -> bool {
+    matches!(kind, "point" | "linestring" | "polygon")
 }
 
 pub(super) fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {

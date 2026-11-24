@@ -1,0 +1,874 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "spatial_column_point_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Point/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/point",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "location",
+        "required": false,
+        "description": "Point location"
+      },
+      "expect_json": {
+        "/key": "location",
+        "/type": "point",
+        "/required": false,
+        "/array": false,
+        "/description": "Point location",
+        "/default": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_column_point_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/location",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "location",
+        "/type": "point",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_column_line_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Line/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/line",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "route",
+        "required": false,
+        "description": "Line route"
+      },
+      "expect_json": {
+        "/key": "route",
+        "/type": "linestring",
+        "/required": false,
+        "/array": false,
+        "/default": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_column_line_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/route",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "route",
+        "/type": "linestring",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_column_polygon_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Polygon/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/polygon",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "area",
+        "required": false,
+        "description": "Polygon area"
+      },
+      "expect_json": {
+        "/key": "area",
+        "/type": "polygon",
+        "/required": false,
+        "/array": false,
+        "/default": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_column_polygon_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/columns/area",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "area",
+        "/type": "polygon",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_index_fulltext_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "search-title",
+        "type": "fulltext",
+        "columns": [
+          "title"
+        ]
+      },
+      "expect_json": {
+        "/key": "search-title",
+        "/type": "fulltext",
+        "/columns": [
+          "title"
+        ],
+        "/orders": [],
+        "/lengths": [
+          null
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_index_fulltext_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes/search-title",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "search-title",
+        "/type": "fulltext",
+        "/columns": [
+          "title"
+        ],
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_index_spatial_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "by-location",
+        "type": "spatial",
+        "columns": [
+          "location"
+        ]
+      },
+      "expect_json": {
+        "/key": "by-location",
+        "/type": "spatial",
+        "/columns": [
+          "location"
+        ],
+        "/orders": [],
+        "/lengths": [
+          null
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_index_spatial_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes/by-location",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "by-location",
+        "/type": "spatial",
+        "/columns": [
+          "location"
+        ],
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_index_trigram_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "title-trigram",
+        "type": "trigram",
+        "columns": [
+          "title"
+        ]
+      },
+      "expect_json": {
+        "/key": "title-trigram",
+        "/type": "trigram",
+        "/columns": [
+          "title"
+        ],
+        "/orders": [],
+        "/lengths": [
+          null
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_index_trigram_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes/title-trigram",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "title-trigram",
+        "/type": "trigram",
+        "/columns": [
+          "title"
+        ],
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_index_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Indexes/XList.php:33:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/indexes",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/indexes/0/type": "fulltext",
+        "/indexes/1/type": "spatial",
+        "/indexes/2/type": "trigram"
+      },
+      "normalize_json_pointers": [
+        "/indexes/0/$id",
+        "/indexes/0/$createdAt",
+        "/indexes/0/$updatedAt",
+        "/indexes/1/$id",
+        "/indexes/1/$createdAt",
+        "/indexes/1/$updatedAt",
+        "/indexes/2/$id",
+        "/indexes/2/$createdAt",
+        "/indexes/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_table_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/columns/2/key": "location",
+        "/columns/2/type": "point",
+        "/columns/3/type": "linestring",
+        "/columns/4/type": "polygon",
+        "/indexes/0/key": "search-title",
+        "/indexes/1/key": "by-location",
+        "/indexes/2/key": "title-trigram"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/columns/2/$createdAt",
+        "/columns/2/$updatedAt",
+        "/columns/3/$createdAt",
+        "/columns/3/$updatedAt",
+        "/columns/4/$createdAt",
+        "/columns/4/$updatedAt",
+        "/indexes/0/$id",
+        "/indexes/0/$createdAt",
+        "/indexes/0/$updatedAt",
+        "/indexes/1/$id",
+        "/indexes/1/$createdAt",
+        "/indexes/1/$updatedAt",
+        "/indexes/2/$id",
+        "/indexes/2/$createdAt",
+        "/indexes/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_row_create_arrays",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "place-a",
+        "data": {
+          "name": "Place A",
+          "location": [
+            13.4,
+            52.5
+          ],
+          "route": [
+            [
+              13.4,
+              52.5
+            ],
+            [
+              13.5,
+              52.6
+            ]
+          ],
+          "area": [
+            [
+              [
+                13.4,
+                52.5
+              ],
+              [
+                13.4,
+                52.6
+              ],
+              [
+                13.5,
+                52.6
+              ],
+              [
+                13.4,
+                52.5
+              ]
+            ]
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "place-a",
+        "/name": "Place A",
+        "/location": [
+          13.4,
+          52.5
+        ],
+        "/route": [
+          [
+            13.4,
+            52.5
+          ],
+          [
+            13.5,
+            52.6
+          ]
+        ],
+        "/area": [
+          [
+            [
+              13.4,
+              52.5
+            ],
+            [
+              13.4,
+              52.6
+            ],
+            [
+              13.5,
+              52.6
+            ],
+            [
+              13.4,
+              52.5
+            ]
+          ]
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "spatial_row_create_wkt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "place-b",
+        "data": {
+          "name": "Place B",
+          "location": "POINT(13.4 52.5)",
+          "route": "LINESTRING(13.4 52.5, 13.5 52.6)",
+          "area": "POLYGON((13.4 52.5, 13.4 52.6, 13.5 52.6, 13.4 52.5))"
+        }
+      },
+      "expect_json": {
+        "/$id": "place-b",
+        "/location": [
+          13.4,
+          52.5
+        ],
+        "/route": [
+          [
+            13.4,
+            52.5
+          ],
+          [
+            13.5,
+            52.6
+          ]
+        ],
+        "/area": [
+          [
+            [
+              13.4,
+              52.5
+            ],
+            [
+              13.4,
+              52.6
+            ],
+            [
+              13.5,
+              52.6
+            ],
+            [
+              13.4,
+              52.5
+            ]
+          ]
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "spatial_row_invalid_point",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rowId": "place-invalid-point",
+        "data": {
+          "name": "Invalid point",
+          "location": [
+            13.4,
+            52.5,
+            1.0
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure",
+        "/message": "Invalid document structure: Attribute \"location\" has invalid type. Value must be a valid point: Point must be an array of two numeric values [x, y]"
+      }
+    },
+    {
+      "id": "spatial_row_invalid_point_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows/place-invalid-point",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "spatial_row_invalid_linestring",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rowId": "place-invalid-line",
+        "data": {
+          "name": "Invalid line",
+          "route": [
+            [
+              13.4,
+              52.5
+            ]
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure",
+        "/message": "Invalid document structure: Attribute \"route\" has invalid type. Value must be a valid linestring: LineString must contain at least two points"
+      }
+    },
+    {
+      "id": "spatial_row_invalid_polygon",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rowId": "place-invalid-polygon",
+        "data": {
+          "name": "Invalid polygon",
+          "area": [
+            [
+              13.4,
+              52.5
+            ],
+            [
+              13.4,
+              52.6
+            ],
+            [
+              13.5,
+              52.6
+            ],
+            [
+              13.6,
+              52.7
+            ]
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure",
+        "/message": "Invalid document structure: Attribute \"area\" has invalid type. Value must be a valid polygon: Ring #0 must be closed (first point must equal last point)"
+      }
+    },
+    {
+      "id": "spatial_row_invalid_bounds",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rowId": "place-invalid-bounds",
+        "data": {
+          "name": "Invalid bounds",
+          "location": [
+            200.0,
+            52.5
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure",
+        "/message": "Invalid document structure: Attribute \"location\" has invalid type. Value must be a valid point: Longitude (x) must be between -180 and 180, got 200"
+      }
+    },
+    {
+      "id": "spatial_row_invalid_polygon_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/spatial-db/tables/spatial-places/rows/place-invalid-polygon",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "spatial_legacy_point_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Point/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/attributes/point",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "location",
+        "required": false
+      },
+      "expect_json": {
+        "/key": "location",
+        "/type": "point",
+        "/array": false
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_legacy_point_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Get.php:52:GET",
+      "method": "GET",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/attributes/location",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "location",
+        "/type": "point",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_legacy_index_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Indexes/Create.php:50:POST",
+      "method": "POST",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/indexes",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "key": "by-legacy-location",
+        "type": "spatial",
+        "attributes": [
+          "location"
+        ]
+      },
+      "expect_json": {
+        "/key": "by-legacy-location",
+        "/type": "spatial",
+        "/attributes": [
+          "location"
+        ],
+        "/orders": [],
+        "/lengths": [
+          null
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "spatial_legacy_index_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Indexes/Get.php:35:GET",
+      "method": "GET",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/indexes/by-legacy-location",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "by-legacy-location",
+        "/type": "spatial",
+        "/attributes": [
+          "location"
+        ],
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "spatial_legacy_document_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/documents",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "legacy-a",
+        "data": {
+          "name": "Legacy A",
+          "location": [
+            2.35,
+            48.86
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "legacy-a",
+        "/name": "Legacy A",
+        "/location": [
+          2.35,
+          48.86
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "spatial_legacy_document_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/spatial-legacy/collections/spatial-legacy-places/documents",
+      "headers": {
+        "x-appwrite-project": "parity-spatial",
+        "x-appwrite-key": "standard_synthetic_parity-spatial"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "documentId": "legacy-invalid",
+        "data": {
+          "name": "Legacy invalid",
+          "location": {
+            "x": 2.35,
+            "y": 48.86
+          }
+        }
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure",
+        "/message": "Invalid document structure: Attribute \"location\" has invalid type. Value must be a valid point: Spatial value must be array or WKT string"
+      }
+    }
+  ]
+}

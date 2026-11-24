@@ -69,6 +69,8 @@ struct Snapshot {
 struct Column {
     key: String,
     array: u8,
+    #[serde(rename = "type")]
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -197,8 +199,12 @@ impl<'a> Route<'a> {
                     schema::attribute(&body, 0, &now)
                 } else {
                     let columns: Vec<Column> = serde_json::from_str(&snapshot.attributes)?;
-                    let columns =
-                        columns.into_iter().map(|column| (column.key, column.array != 0)).collect::<BTreeMap<_, _>>();
+                    let columns = columns
+                        .into_iter()
+                        .map(|column| {
+                            (column.key, schema::KnownAttribute { array: column.array != 0, kind: column.kind })
+                        })
+                        .collect::<BTreeMap<_, _>>();
                     for field in ["orders", "lengths"] {
                         if body.get(field).and_then(Value::as_array).is_some_and(Vec::is_empty) {
                             body.remove(field);
@@ -461,7 +467,7 @@ async fn snapshot(db: &D1Database, args: [&str; 5]) -> Result<Option<Snapshot>> 
     db.prepare(
         "SELECT (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision, s.definition, s.validation,
                 EXISTS (SELECT 1 FROM platform_schema_jobs j WHERE j.id = s.mutation_token) AS active_job,
-                (SELECT json_group_array(json_object('key', a.key, 'array', coalesce(json_extract(a.definition, '$.array'), 0)))
+                (SELECT json_group_array(json_object('key', a.key, 'array', coalesce(json_extract(a.definition, '$.array'), 0), 'type', coalesce(a.definition ->> '$.type', '')))
                  FROM platform_collection_schema a
                  WHERE a.project_id = ?1 AND a.database_id = ?2 AND a.collection_id = ?3 AND a.kind = 'attribute'
                    AND coalesce(json_extract(a.definition, '$.status'), 'available') = 'available') AS attributes,

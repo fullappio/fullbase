@@ -1,0 +1,2 @@
+{"projectId":"parity-spatial","database":{"$id":"spatial-db","$sequence":5701,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"Spatial tables","description":"","enabled":true,"type":"tablesdb","status":"ready"}}
+{"projectId":"parity-spatial","database":{"$id":"spatial-legacy","$sequence":5702,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"Spatial legacy","description":"","enabled":true,"type":"legacy","status":"ready"}}

@@ -1,0 +1,1 @@
+{"$id":"parity-spatial","$sequence":5700,"name":"parity-spatial","keys":[{"secret":"standard_synthetic_parity-spatial","scopes":["tables.read","tables.write","columns.read","columns.write","indexes.read","indexes.write","rows.read","rows.write","collections.read","collections.write","attributes.read","attributes.write","documents.read","documents.write"]}]}

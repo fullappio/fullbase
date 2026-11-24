@@ -21,6 +21,12 @@ pub(crate) struct Definition {
     pub(crate) validation: Option<Map<String, Value>>,
 }
 
+/// The parts of an existing attribute an index definition is checked against.
+pub(crate) struct KnownAttribute {
+    pub(crate) array: bool,
+    pub(crate) kind: String,
+}
+
 pub(super) fn parse(
     body: &Map<String, Value>,
     family: Family,
@@ -46,7 +52,8 @@ pub(super) fn parse(
             .ok_or_else(|| Input::invalid(format!("Attribute at position {position} must be an object")))?;
         let definition = attribute(entry, position, now)?;
         let array = definition.definition.get("array").and_then(Value::as_bool) == Some(true);
-        if attributes.insert(definition.key.clone(), array).is_some() {
+        let kind = definition.definition.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
+        if attributes.insert(definition.key.clone(), KnownAttribute { array, kind }).is_some() {
             return Err(Input::invalid(format!("Duplicate attribute key: {}", definition.key)));
         }
         entries.push(definition);
@@ -140,9 +147,7 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
                 "Relationship attributes cannot be created inline. Use the create relationship endpoint instead.",
             ));
         }
-        "point" | "linestring" | "polygon" => {
-            return Err(Input::unsupported("Spatial attributes have not been ported."));
-        }
+        "point" | "linestring" | "polygon" => source,
         _ => return Err(Input::invalid(format!("Invalid type for attribute '{key}': {source}"))),
     };
     let filters = list(entry, "filters")?;
@@ -165,6 +170,9 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
     let required = flag(entry, "required", false)?;
     let array = flag(entry, "array", false)?;
     let signed = flag(entry, "signed", true)?;
+    if spatial_attribute(kind) && array {
+        return Err(Input::invalid(format!("Attribute '{key}': spatial attributes cannot be arrays")));
+    }
     let mut default = entry.get("default").cloned().unwrap_or(Value::Null);
     if !default.is_null() && (required || array) {
         let option = if required { "required" } else { "array" };
@@ -275,7 +283,7 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
 
 pub(crate) fn index(
     entry: &Map<String, Value>,
-    known: &BTreeMap<String, bool>,
+    known: &BTreeMap<String, KnownAttribute>,
     position: usize,
     now: &str,
     family: Family,
@@ -284,7 +292,13 @@ pub(crate) fn index(
     let field = text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Index '{key}' must have a type")))?;
     match field {
         "key" | "unique" => {}
-        "fulltext" | "spatial" | "trigram" => return Err(Input::unsupported("This index type has not been ported.")),
+        "spatial" if family == Family::Documents => {
+            return Err(Input::invalid("Spatial indexes are not supported"));
+        }
+        "trigram" if family == Family::Documents => {
+            return Err(Input::invalid("Trigram indexes are not supported"));
+        }
+        "fulltext" | "spatial" | "trigram" => {}
         _ => return Err(Input::invalid(format!("Invalid type for index '{key}': {field}"))),
     }
     let names = if family == Family::Tables && entry.contains_key("columns") { "columns" } else { "attributes" };
@@ -301,8 +315,8 @@ pub(crate) fn index(
         }
         if !matches!(attribute, "$id" | "$createdAt" | "$updatedAt") {
             match known.get(attribute) {
-                Some(false) => {}
-                Some(true) => {
+                Some(KnownAttribute { array: false, .. }) => {}
+                Some(KnownAttribute { array: true, .. }) => {
                     return Err(Input::invalid("Creating indexes on array attributes is not currently supported."));
                 }
                 None if family == Family::Documents && valid_id(attribute) => {}
@@ -322,6 +336,73 @@ pub(crate) fn index(
     {
         return Err(Input::invalid(format!("Invalid order or length in index '{key}'")));
     }
+    // The reference validates the index against the adapter profile; this runtime
+    // mirrors the PostgreSQL profile the reference instance uses.
+    let named = |attribute: &str| -> Option<&str> {
+        match attribute {
+            "$id" => Some("string"),
+            "$createdAt" | "$updatedAt" => Some("datetime"),
+            _ => known.get(attribute).map(|known| known.kind.as_str()),
+        }
+    };
+    let defined = family != Family::Documents;
+    let non_null = |values: &[Value]| values.iter().any(|value| !value.is_null() && value.as_u64() != Some(0));
+    if defined {
+        match field {
+            "fulltext" => {
+                for attribute in attributes {
+                    let Some(attribute) = attribute.as_str() else { continue };
+                    if !named(attribute).is_some_and(string_attribute) {
+                        return Err(Input::invalid(format!(
+                            "Attribute \"{attribute}\" cannot be part of a fulltext index, must be of type string"
+                        )));
+                    }
+                }
+            }
+            "trigram" => {
+                for attribute in attributes {
+                    let Some(attribute) = attribute.as_str() else { continue };
+                    if !named(attribute).is_some_and(string_attribute) {
+                        return Err(Input::invalid("Trigram index can only be created on string type attributes"));
+                    }
+                }
+                if orders.iter().any(|value| !value.is_null()) || non_null(lengths) {
+                    return Err(Input::invalid("Trigram indexes do not support orders or lengths"));
+                }
+            }
+            "spatial" => {
+                if attributes.len() != 1 {
+                    return Err(Input::invalid("Spatial index must have exactly one attribute"));
+                }
+                let attribute = attributes[0].as_str().unwrap_or_default();
+                let kind = named(attribute).unwrap_or_default();
+                if !spatial_attribute(kind) {
+                    return Err(Input::invalid(format!(
+                        "Spatial index can only be created on spatial attributes (point, linestring, polygon). Attribute \"{attribute}\" is of type \"{kind}\""
+                    )));
+                }
+                if orders.iter().any(|value| !value.is_null()) {
+                    return Err(Input::invalid(
+                        "Spatial indexes with explicit orders are not supported. Remove the orders to create this index.",
+                    ));
+                }
+                if non_null(lengths) {
+                    return Err(Input::invalid(format!("Cannot set a length on \"{kind}\" attributes")));
+                }
+            }
+            _ => {
+                for attribute in attributes {
+                    let Some(attribute) = attribute.as_str() else { continue };
+                    let kind = named(attribute).unwrap_or_default();
+                    if spatial_attribute(kind) {
+                        return Err(Input::invalid(format!(
+                            "Cannot create {field} index on spatial attribute \"{attribute}\". Spatial attributes require spatial indexes."
+                        )));
+                    }
+                }
+            }
+        }
+    }
     let lengths = (0..attributes.len())
         .map(|position| {
             lengths.get(position).and_then(Value::as_u64).filter(|length| *length != 0).map_or(Value::Null, Value::from)
@@ -340,6 +421,14 @@ fn map(value: Value) -> Map<String, Value> {
         Value::Object(value) => value,
         _ => unreachable!("schema definitions are JSON objects"),
     }
+}
+
+fn string_attribute(kind: &str) -> bool {
+    matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext")
+}
+
+fn spatial_attribute(kind: &str) -> bool {
+    matches!(kind, "point" | "linestring" | "polygon")
 }
 
 fn key<'a>(entry: &'a Map<String, Value>, entity: &str) -> Result<&'a str, Input> {
