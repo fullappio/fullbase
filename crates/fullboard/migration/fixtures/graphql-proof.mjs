@@ -323,7 +323,7 @@ try {
   // Argument shapes: required file input, JSON service account, associative
   // preferences and list coercion all match the reference mapper.
   const shape = await graphql(`{
-    storage: __type(name: "Query") { fields { name args { name type { kind name ofType { kind name } } } } }
+    storage: __type(name: "Mutation") { fields { name args { name type { kind name ofType { kind name } } } } }
   }`);
   const storageFile = shape.json.data.storage.fields.find((field) => field.name === "storageCreateFile");
   assert.equal(storageFile.args.find((arg) => arg.name === "file").type.name, "NON_NULL");
@@ -476,6 +476,7 @@ try {
       scope: "candidate",
       status: "passed",
       known_missing_working: [...KNOWN_MISSING].filter((name) => !missing.has(name)),
+      missing: [...missing],
       scenarios,
     }) + "\n",
   );

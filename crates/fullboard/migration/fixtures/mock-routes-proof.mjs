@@ -251,11 +251,11 @@ try {
   assert.equal(JSON.parse(stored.profile).name, "Outdated key");
   passed("api_key_created_unprefixed");
 
-  const authenticated = await request(runtime, "GET", "/v1/users", {
+  const authenticated = await request(runtime, "GET", "/v1/project", {
     headers: { "x-appwrite-project": project, "x-appwrite-key": key.secret },
   });
   assert.equal(authenticated.status, 200);
-  assert.ok(Array.isArray(bodyJson(authenticated).users));
+  assert.equal(bodyJson(authenticated).$id, project);
   passed("api_key_authenticates_unprefixed");
 
   // The regular key endpoint unseals the stored copy, so the mock secret must

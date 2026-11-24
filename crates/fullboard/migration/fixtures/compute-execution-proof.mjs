@@ -540,7 +540,7 @@ try {
         installationId,
         providerRepositoryId: repositoryId,
         providerBranch: "main",
-        providerRootDirectory: "",
+        providerRootDirectory: "app",
       },
     });
   }

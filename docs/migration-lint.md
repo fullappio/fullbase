@@ -5,37 +5,37 @@ Read-only audit. No migration, Rust source, configuration, RFC, or existing docu
 | | |
 |---|---|
 | Scope | All SQL under `crates/fullboard/worker/migrations/`; cross-checks against `crates/fullboard/worker/src/**` and `src/workers/**` |
-| Migration snapshot | 2026-11-24T22:55:33Z, 116 files, aggregate SHA-256 of the sorted per-file hashes `a7f1275068fb3f77157fcc4ba2392f7be4663d1fc72c73bd478351fc955fc859` |
-| Repository snapshot | HEAD `7a2965edc6` plus the working tree; `0104`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130` and `0131` were edited/added while this audit was running and were re-snapshotted |
-| Verification | All 818 statements replayed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`: zero errors. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the final schema |
+| Migration snapshot | 2026-11-24T23:09:37Z, 123 files, aggregate SHA-256 of the sorted per-file hashes `b8bbedbf078bebe6616dc05b2937c7a4c1c53992ba9cca229c96b02b85370a4a` |
+| Repository snapshot | HEAD `fd8095617e` plus the working tree; `0104`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130`–`0134`, `0136`–`0138` were edited/added while this audit was running and were re-snapshotted |
+| Verification | 867 statements executed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`; 865 apply and **2 fail at `0134_relation_validation.sql`**. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the schema without the two failed triggers |
 | Not executed | Any remote D1/Miniflare deployment, any migration application, any write. The local `.wrangler` D1 database is at `0099_list_cache.sql` (99 rows), not at this snapshot |
 | Audience | Migration author / on-call operator. Line numbers are a snapshot; prefer the cited object name when a file moves |
 
 ## 0. Verdict
 
-The set is internally coherent: all migrations apply cleanly in order, foreign-key targets exist before use, there are no live table/view/index/trigger name collisions, and no static Rust query references a missing table or column. The main risks are not malformed DDL. They are **write amplification in triggers, missing cleanup indexes, unbounded retention, and two tenant-uniqueness mistakes**.
+The set is internally coherent through `0133` and the migration files parse except for one blocking defect, but `0134` does not compile. The main risks are **a migration that cannot be applied**, write amplification in triggers, unbounded retention, and tenant-uniqueness mistakes.
 
 The most important problems:
 
-1. The record full-text table cannot delete by its tenant/record keys; every record write scans the whole FTS table and every collection deletion is quadratic in the number of records.
-2. Deleting a project still ends in a cascade: the deletion worker stops at the first short/empty tenant table and then deletes the project row, whose FKs cascade every remaining row on a single-threaded 10 GB D1 database.
-3. The `0130` outbox rebuild fixes rowid reuse for non-empty tables but cannot recover an already-deleted high-water mark, and it copies/deletes/restores every outbox and delivery row in one migration.
+1. **`0134_relation_validation.sql` does not apply.** Both triggers use `RAISE(ABORT, 'literal:' || NEW.id)`, which SQLite rejects with `near "||": syntax error`. `wrangler d1 migrations apply` stops at `0134`; `0136`–`0138` never apply.
+2. Project deletion still ends in a cascade: the deletion worker stops at the first short/empty tenant table and then deletes the project row, whose FKs cascade every remaining row on a single-threaded 10 GB D1 database.
+3. The `0130` outbox rebuild fixes rowid reuse for non-empty tables but cannot recover an already-deleted high-water, and it copies/deletes/restores every outbox and ledger row in one migration; its webhook scratch list also loses `claim_token`.
 4. The current `0106` fixed the webhook cascade, but the fix edits an already-authored migration; a database that applied the old file will not run it again.
-5. Several scheduled cleanup queries perform full table scans because their filter columns are not indexed.
+5. The record-fulltext and cleanup-index findings from the earlier snapshot are fixed by `0132_record_search_index.sql` and `0132_cleanup_indexes.sql`/`0137`; those fixes are not reachable until `0134` is corrected.
 
 ## 1. Inventory
 
 | Object | Count | Notes |
 |---|---:|---|
-| Migration files | 116 | `0001` through `0131` |
-| SQL statements | 818 | Split by `sqlite3.complete_statement`, trigger bodies preserved |
-| Application tables | 149 | All 149 `STRICT` |
+| Migration files | 123 | `0001`–`0134`, `0136`–`0138`; two files share number `0132` |
+| SQL statements | 867 | 865 apply; 2 fail at `0134` |
+| Application tables | 151 | All 151 `STRICT` (intended count; `0138` applies after `0134` in a clean set) |
 | FTS5 virtual tables | 13 | `platform_*_search` |
 | FTS shadow tables | 65 | `*_config`, `*_content`, `*_data`, `*_docsize`, `*_idx`; necessarily non-`STRICT` |
-| Total `sqlite_master` tables | 227 | 149 application + 13 virtual + 65 shadow |
+| Total `sqlite_master` tables | 229 | 151 application + 13 virtual + 65 shadow |
 | Views | 21 | |
-| Explicit indexes | 177 | Does not count implicit PK/UNIQUE autoindexes |
-| Triggers | 170 | Spread over 45 tables |
+| Explicit indexes | 190 | Does not count implicit PK/UNIQUE autoindexes |
+| Triggers | 176 created now | 178 intended; the two `0134` triggers fail |
 | Largest SQL statement | 3,419 bytes | `0118_alerts.sql:1`; far below D1's 100 KB limit |
 | Largest column count | 43 | `platform_monitors`; below D1's 100-column limit |
 

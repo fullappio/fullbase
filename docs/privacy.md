@@ -26,7 +26,7 @@ Counts, all static and reproducible from the tree:
 | D1 tables holding credentials or access material | **25** | Appendix B (overlaps the 52) |
 | R2 buckets | 5 | `wrangler.toml` |
 | R2 object families carrying personal data | **6** | §3.2 |
-| Audit/event producers | **153** | 113 `INSERT INTO platform_outbox` in Rust + 40 in migration triggers |
+| Audit/event producers | **153** textual sites | 113 `INSERT INTO platform_outbox` in Rust + 40 in migration triggers; some triggers are re-created, so the live count is lower |
 | Worker log call sites | **95** | `console_log!` / `console_warn!` / `console_error!` |
 | Distinct PII exposure channels | **9** | §4 |
 | Responses using an explicit private helper | 133 | `private_json(...)` call sites |
@@ -284,8 +284,9 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** up to 10 000 characters of the receiver response body, the printable URL (origin +
   path, userinfo stripped but **query kept**), transport error text.
 - **Flow:** `failure_log` (`src/webhooks/delivery.rs:139-156`) is stored in
-  `platform_webhooks.logs` and `platform_webhook_deliveries.error` (`:472-510`), then returned by
-  `GET /v1/webhooks` and `GET /v1/webhooks/{id}` (`src/webhooks.rs:69-84`). A receiver that
+  `platform_webhooks.logs` and mirrored in `platform_webhook_deliveries.error` (`:472-510`);
+  `platform_webhooks.logs` is returned by `GET /v1/webhooks` and `GET /v1/webhooks/{id}`
+  (`src/webhooks.rs:69-84`) and is overwritten only on the next failure. A receiver that
   echoes the request (debug endpoints, error pages) writes the signed event payload — full
   profile and session IP — into the log.
 - **Impact:** a second PII copy, in a table that is not covered by the outbox retention sweep
@@ -374,11 +375,14 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   legacy/identity rows or the owner mapping. The owner table is populated only from
   `platform_legacy_identity_emails` and `platform_identities.provider_email`
   (`migrations/0104_identity_email_ownership.sql:10-31`), and no trigger watches
-  `platform_users.email`.
-- **Impact:** a correction request ("my old address must go") leaves the old address in D1
-  indefinitely, and the stale ownership row prevents another user from using it (a functional
-  privacy issue for reassigned corporate addresses). The `platform_identity_email_conflicts`
-  table additionally has no project FK and survives project deletion.
+  `platform_users.email`. The exposure is therefore concrete for imported users (the legacy
+  table) and for accounts that signed in through an OAuth provider; a native password-only
+  account has no legacy row, and its old address is limited to the seven-day event copies.
+- **Impact:** a correction request ("my old address must go") leaves the imported/provider
+  address in D1 indefinitely, and the stale ownership row prevents another user from using it
+  (a functional privacy issue for reassigned corporate addresses). The
+  `platform_identity_email_conflicts` table additionally has no project FK and survives project
+  deletion.
 - **Fix:** add a trigger on `platform_users.email` that releases the old owner row when no
   identity/legacy row still claims it; delete `platform_legacy_identity_emails` rows on e-mail
   change after the new address is verified; give `platform_identity_email_conflicts` a project
@@ -512,9 +516,9 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Flow:** written at invite creation (`src/teams/memberships/invitation.rs:99-106`); after a
   successful send the code updates `state`/`message_id` but leaves `destination` and `content`
   (`:244-250`). Only membership deletion cascades the row.
-- **Impact:** a confirmed membership keeps the invitee's address (and a sealed capability link)
-  forever; if the instance key leaks, the old link may still be within its acceptance window.
-  Retention F-22 covers the storage angle; this is the PII angle.
+- **Impact:** a confirmed membership keeps the invitee's address forever; the sealed link is
+  no longer accepted once the membership is confirmed, but the address and ciphertext remain
+  readable to a D1/key reader. Retention F-22 covers the storage angle; this is the PII angle.
 - **Fix:** null `content` and clear `destination` (or delete the row) once `state = 'sent'`;
   keep only a hash for idempotency. Expire invite links independently of membership lifetime.
 
@@ -758,8 +762,9 @@ Reviewed and found adequately handled:
 
 ## Appendix A — The 52 personal-data tables
 
-Grouped, one table per name. "Copy" means the table stores a duplicate of data that originates
-elsewhere.
+The family overview in §2.2 is representative; this list is the exact count. A table is included
+when it holds an identifier, contact value, device/network value, or a copy of one. Credential
+tables that also name a user or team are included here as well as in Appendix B.
 
 - **Identity and contact (8):** `platform_users`, `platform_legacy_identity_emails`,
   `platform_identities`, `platform_identity_email_owners`,
