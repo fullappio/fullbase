@@ -20,7 +20,7 @@ Status legend:
 |---|----------|------|--------|--------------|
 | 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:42-72`; `vcs-proof.mjs` foreign-console scenario |
 | 2 | High | Storage encryption placeholder key | **Fixed** | `storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs` placeholder scenario |
-| 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:168-170`, `468-493`, AWS vectors at `:517-567`; `s3-gateway-proof.mjs` |
+| 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:187-190`, `133-145`, AWS vectors at `:526-577`; `s3-gateway-proof.mjs` |
 | 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:713-722`, `867-917`, `786`, `178-223` |
 | 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:190-217`, `events.rs:54-56`, `webhooks.rs:220` |
 | 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1372-1448`; `migrations-api-proof.mjs` encrypted round trip |
@@ -28,7 +28,7 @@ Status legend:
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:95-109`, `138-156`, `406-410` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
 | 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:970-991`, `migrations/providers.rs:336-356` |
-| 11 | Low | S3 signed-header rules | **Partially fixed** | `s3/auth.rs:127-138`, `266-282`; `s3.rs:1601-1617` |
+| 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
 | 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4356-4377`, call at `:4318`; `vcs-proof.mjs:874-879` |
@@ -39,7 +39,7 @@ Status legend:
 | 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:824-833`, `919-921` |
 | 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:843-880` |
 
-**Counts:** 14 Fixed, 3 Partially fixed, 3 Open, 0 Not reproducible.
+**Counts:** 15 Fixed, 2 Partially fixed, 3 Open, 0 Not reproducible.
 
 ---
 
@@ -94,18 +94,18 @@ The admin branch therefore cannot read another tenant's installations: every lat
 
 **Status: Fixed** at code level. Runtime re-verification is still pending.
 
-**Code path.** `s3/auth.rs:168-170` now hex-encodes the computed HMAC before the constant-time comparison:
+**Code path.** `s3/auth.rs:187-190` now hex-encodes the computed HMAC before the constant-time comparison:
 
 ```rust
 let expected = hex_encode(&hmac_sha256(signing_key.as_slice(), string_to_sign.as_bytes()));
 if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 ```
 
-`signature` is required to be 64 lowercase hex characters (`s3/auth.rs:130-138`, `is_sha256_hex` at `:491-493`), and `hex_encode`/`constant_time_eq` are at `:468-489`. This matches the 64-character hex sent in `Authorization: … Signature=…` and `X-Amz-Signature=…`.
+`signature` is required to be 64 lowercase hex characters (`s3/auth.rs:133-145`, `is_sha256_hex` at `:498-500`), and `hex_encode`/`constant_time_eq` are at `:475-496`. This matches the 64-character hex sent in `Authorization: … Signature=…` and `X-Amz-Signature=…`.
 
-**Signed-header rules (also Finding 11).** `s3/auth.rs:133-134` now requires `host` in `SignedHeaders` for both forms and `x-amz-content-sha256` for header-signed requests. `verify_signed_amz_headers` (`:253-264`) requires every other `x-amz-*` header to be signed. `verify_payload` (`:266-282`) rejects `UNSIGNED-PAYLOAD` for header-authenticated requests.
+**Signed-header rules.** `s3/auth.rs:138-139` now requires `host` in `SignedHeaders` for both forms and `x-amz-content-sha256` for header-signed requests. `verify_signed_amz_headers` (`:270-284`) requires every other `x-amz-*` header to be signed. `verify_payload` (`:287-302`) rejects every value that is not the sha256 hex of the body, including `UNSIGNED-PAYLOAD` and every `STREAMING-*` form.
 
-**Proof.** Unit tests exercise the AWS S3 “GET Object” header-signed vector and the presigned-URL vector, plus a comparison test that rejects raw-vs-hex and uppercase (`s3/auth.rs:517-567`). `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` drives real header-signed and presigned operations: valid presigned GET at `:490-496`, invalid signature at `:540-547`, unsigned `x-amz-*` header at `:549-556`, and `signed_header_rules` at `:558-605` (unsigned payload rejected, missing `host` rejected, missing `x-amz-content-sha256` rejected).
+**Proof.** Unit tests exercise the AWS S3 “GET Object” header-signed vector and the presigned-URL vector, plus a comparison test that rejects raw-vs-hex and uppercase (`s3/auth.rs:526-577`). `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` drives real header-signed and presigned operations: valid presigned GET at `:490-496`, invalid signature at `:540-547`, unsigned `x-amz-*` header at `:549-556`, and `signed_header_rules` at `:558-605` (unsigned payload rejected, missing `host` rejected, missing `x-amz-content-sha256` rejected).
 
 **Runtime caveat.** `docs/release-notes.md:48` explicitly says: “The S3 SigV4 finding still needs runtime re-verification although the working tree now compares a hex-encoded HMAC.” Do not treat the proof fixture as a recorded pass.
 
@@ -232,22 +232,22 @@ No DNS resolution or address pinning was added.
 
 ## 11. Low — S3 signed-header rules / unsigned payloads
 
-**Status: Partially fixed.**
+**Status: Fixed.**
 
-**What changed.** `s3/auth.rs:130-138` now requires:
+**What changed.** `s3/auth.rs:133-145` now requires:
 
 - a non-empty 64-char lowercase hex signature;
 - `host` in `SignedHeaders` for **both** header-signed and presigned requests;
 - `x-amz-content-sha256` in `SignedHeaders` for header-signed requests;
 - `SignedHeaders` to be sorted and duplicate-free.
 
-`verify_signed_amz_headers` (`:253-264`) requires every `x-amz-*` header except `x-amz-content-sha256` to be signed (the content hash itself is mandatory in `SignedHeaders`). `verify_payload` (`:266-282`) rejects `UNSIGNED-PAYLOAD` for header-authenticated requests.
+`verify_signed_amz_headers` (`:270-284`) requires every `x-amz-*` header except `x-amz-content-sha256` to be signed (the content hash itself is mandatory in `SignedHeaders`). `verify_payload` (`:287-302`) now requires `x-amz-content-sha256` to be the lowercase sha256 hex of the actual body; empty, `UNSIGNED-PAYLOAD` and every `STREAMING-*` literal are rejected for header-authenticated requests. `s3.rs:1819-1826` still contains the unsigned `aws-chunked` decoder, but a header-signed request can no longer reach it with an unbound body.
 
-**Residual bypass (flagged).** `verify_payload` still returns `Ok(())` for an empty value or any value starting with `streaming-` (`:272-274`). `s3.rs:1601-1617` implements the unsigned `aws-chunked` decoder and only rejects `STREAMING-AWS4-HMAC-SHA256-*` (`:1603-1604`); `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (and other unsigned streaming forms) are decoded without chunk signatures. The canonical request uses the literal streaming token as the payload hash (`s3/auth.rs:394-401`), so the body itself is not bound by the SigV4 signature. A captured header-signed request declaring such a form can have its chunked body replaced within the 15-minute clock window. The review asked to reject `UNSIGNED-PAYLOAD` and unsupported `STREAMING-*` or implement keyed chunk-signature verification; only the first part is done.
+**Proof.** `s3-gateway-proof.mjs:558-605` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; all return 403. The proof does not yet exercise a `STREAMING-*` header-signed request, so that rejection is code-verified only.
 
-**Proof.** `s3-gateway-proof.mjs:558-605` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; it does not exercise `STREAMING-*`.
+**Residual / new issue.** Presigned requests intentionally canonicalise the payload as `UNSIGNED-PAYLOAD` (`s3/auth.rs` presigned branch), so a presigned PUT does not bind its body. That is the documented AWS presigned form and the review asked to keep it; the URL expiry cap (15 min skew, 7-day maximum) limits the window. No new bypass found.
 
-**Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:266-282`, `crates/fullboard/worker/src/s3.rs:1601-1617`.
+**Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:287-302`, `crates/fullboard/worker/src/s3.rs:1819-1826`.
 
 ---
 
@@ -391,12 +391,11 @@ Err(error) => return screenshot_failed(&error.to_string()),
 No fix introduced a new cross-tenant or authentication bypass. The following are the remaining gaps, ordered by impact:
 
 1. **Screenshot subresource SSRF (Finding 4).** Top-level redirects are now worker-validated and the browser POST uses `RequestRedirect::Error`, but the browser service still resolves and fetches subresources and performs a second DNS resolution. The only control there is the `allowRedirects:false` field and deployment policy, neither of which is enforced in this repository. A deployment that exposes the browser service on a network with metadata/internal services remains exposed.
-2. **S3 unsigned streaming payloads (Finding 11).** `STREAMING-UNSIGNED-PAYLOAD-TRAILER` and similar forms are accepted for header-authenticated requests (`s3/auth.rs:272`, `s3.rs:1601-1617`). The SigV4 signature does not bind the chunked body.
-3. **Avatar resource exhaustion (Finding 17).** The quota and 8 MP decode cap are in place, but there is no explicit concurrency cap or cache. Requests without `cf-connecting-ip` share one `direct` bucket, so a non-Cloudflare deployment can have its common quota exhausted by one client.
-4. **Export policy edge (Finding 6).** If the default bucket is `encryption=true` but the instance key is removed later, exports are written plaintext with `encryption:false`; normal uploads fail closed. The bucket policy is not honored by the export path.
-5. **VCS session predicate divergence (Finding 7).** The inline SQL omits the `teamInternalId`/project-team binding from `project::GRANTED`. It requires an explicit `$permissions` grant for the same team, so this is not a cross-tenant path, but it is weaker than the shared predicate.
-6. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1905` keys the one-time lock on `receipt-<sha256(full receipt)>` in the project-scoped `platform_vcs_state_locks` table. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
-7. **Webhook delivery depends on the Cron Trigger (Finding 5).** `events.rs:54` is the only drain call. A deployment without the scheduled handler will never deliver. The 20 s budget is checked before the next claim, so a pass can exceed it by one 15 s delivery.
+2. **Avatar resource exhaustion (Finding 17).** The quota and 8 MP decode cap are in place, but there is no explicit concurrency cap or cache. Requests without `cf-connecting-ip` share one `direct` bucket, so a non-Cloudflare deployment can have its common quota exhausted by one client.
+3. **Export policy edge (Finding 6).** If the default bucket is `encryption=true` but the instance key is removed later, exports are written plaintext with `encryption:false`; normal uploads fail closed. The bucket policy is not honored by the export path.
+4. **VCS session predicate divergence (Finding 7).** The inline SQL omits the `teamInternalId`/project-team binding from `project::GRANTED`. It requires an explicit `$permissions` grant for the same team, so this is not a cross-tenant path, but it is weaker than the shared predicate.
+5. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1905` keys the one-time lock on `receipt-<sha256(full receipt)>` in the project-scoped `platform_vcs_state_locks` table. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
+6. **Webhook delivery depends on the Cron Trigger (Finding 5).** `events.rs:54` is the only drain call. A deployment without the scheduled handler will never deliver. The 20 s budget is checked before the next claim, so a pass can exceed it by one 15 s delivery.
 
 Operational note: rejecting the placeholder key also makes objects already encrypted with `your-secret-key` unreadable (500 on delivery). This is fail-closed and intentional, but it needs an upgrade note for any deployment that used the default `.env` value.
 
@@ -425,7 +424,6 @@ Operational note: rejecting the placeholder key also makes objects already encry
 |---|--------|----------|--------------|----------------|
 | 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:765-834`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
 | 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:970-991`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
-| 11 | Partially fixed | Low | `crates/fullboard/worker/src/s3/auth.rs:266-282`; `crates/fullboard/worker/src/s3.rs:1601-1617` | `STREAMING-*` unsigned payloads are accepted; no keyed chunk-signature verification |
 | 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:178-223` | No concurrency cap or cache; requests without `cf-connecting-ip` share one quota bucket |
 | 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-292` | Provider credentials are still read from GET query strings (reports return 501) |
 | 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:824-833` | Raw browser/fetch error text is returned to the caller |

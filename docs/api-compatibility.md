@@ -113,11 +113,11 @@ It does **not** mean the current response happens to look like the old model.
 The Worker has only **four** response-format-aware families: project
 (`project/model.rs`), project platforms (`project/platforms.rs`), compute
 variables (`project/compute/variables.rs`), and OAuth2 OIDC
-(`project/oauth2.rs`). It has **no** response shaping for the other 40 model
-families in the 44-model union: executions, deployments, functions, sites,
-users/accounts, sessions, memberships, webhooks, migrations, ephemeral keys,
-documents/rows, email templates, mock numbers, proxy rules, provider
-repositories, runtimes, and tokens.
+(`project/oauth2.rs`). It has **no** response shaping for the other 32 of the 44 model constants:
+executions, deployments, functions, sites, users/accounts, sessions,
+memberships, webhooks, migrations, ephemeral keys, documents/rows, email
+templates, mock numbers, proxy rules, provider repositories, runtimes, and
+tokens.
 
 ### 2.2 Request filter matrix
 
@@ -164,10 +164,11 @@ recent` spelling. No other module does.
 
 The 789-method lock is split client 217 / console 787 / server 742, union 789.
 The published current SDKs send `X-Appwrite-Response-Format: 2.7.2` (16
-checked-in changelogs say so; the other three directories are CLI/static tools
-without that line). The historical major formats in the changelog corpus are
+checked-in changelogs say so; `agent-skills`, `cli`, and `console` do not carry
+that line). The historical major formats in the changelog corpus are
 `2.7.2`, `2.7.0`, `2.6.2`, `2.5.0`, `2.3.0`, `2.2.0`, `2.0.0`, and `1.9.5`.
-Every one of the 16 platform changelogs contains a `1.9.5` entry, so 1.9.5 is
+Fifteen of the 16 platform changelogs contain a `1.9.5` entry (all but unity’s
+file), so 1.9.5 is
 still a meaningful deployed format even though it is no longer current.
 
 Impact by format:
@@ -179,13 +180,13 @@ Impact by format:
 | `2.3.0` | `V29`, `V30` | Project `passkey` and `ldap` removal; Worker shapes projects. Low response risk. |
 | `2.2.0` | `V28`–`V30` | Project `devKeys: []`; Worker shapes. Low response risk. |
 | `2.0.0` | `V28`–`V30` | Current execution model (`resourceId`) matches 2.0; project shaped. Low. |
-| `1.9.5` | `V27` | **High**: execution `functionId`, migration flattening missing. |
-| `1.9.4`–`1.9.0` | `V26`–`V27` (plus `V24`/`V23`/`V22` lower) | **High**: project legacy object, ephemeral key, webhooks, memberships, email templates, mock numbers. |
-| `1.8.0` | `V21`–`V27` (plus `V19`) | **Very high**: adds functions/sites `specification`, users/accounts `impersonator`, platforms, deployments. This is also the generator default (see R2). |
-| `1.7.x` | `V19`–`V28` (no `V19` at exactly 1.7.0) | **Very high**: deployment `size`/`buildTime`, function `deployment`, proxy rules, variables. |
-| `1.6.x` | `V18`–`V28` | **Very high**: execution status/scheduledAt, function scopes. |
-| `1.5.x` | `V17`–`V28` | **Very high**: sessions, memberships, users, webhooks. |
-| `1.4.x` and lower | `V16`–`V28` | **Very high**: old deployment/execution/function field names, project `providers`/`domains`. |
+| `1.9.5` | `V27`–`V30` | **High**: execution `functionId`, migration flattening missing (the rest is project-only). |
+| `1.9.4`–`1.9.0` | `V26`–`V30`, adding `V25`/`V24`/`V23`/`V22` as the version drops | **High**: project legacy object, ephemeral key, webhooks, memberships, email templates, mock numbers. |
+| `1.8.0` | `V21`–`V30` | **Very high**: adds functions/sites `specification`, users/accounts `impersonator`, platforms, deployments. This is also the generator default (see R2). |
+| `1.7.x` | `V20`–`V30` (`V19` starts below 1.7.0) | **Very high**: deployment `size`/`buildTime`, function `deployment`, proxy rules, variables. |
+| `1.6.x` | `V19`–`V30` | **Very high**: execution status/scheduledAt, function scopes. |
+| `1.5.x` | `V18`–`V30` | **Very high**: sessions, memberships, users, webhooks. |
+| `1.4.0` exactly / below 1.4 | `V17`–`V30` / `V16`–`V30` | **Very high**: old deployment/execution/function field names, project `providers`/`domains`. |
 
 The three checked-in SDK snapshots in `public/sdk-web`, `public/sdk-console`,
 and `public/sdk-project` send `1.0.0`
@@ -384,7 +385,7 @@ would be sending, based on the changelog corpus.
 | **Reference** | `app/controllers/general.php:1123-1177` registers `V30`…`V16`; filters in `src/Appwrite/Utopia/Response/Filters/`; release rule in `docs/releases.md:188` |
 | **Rust** | `crates/fullboard/worker/src/project/model.rs:48-95`; only 6 `Format::read` call sites (`project.rs`, `directory.rs`, `transfers.rs`, `templates.rs`, `compute/variables.rs`, `model.rs`) |
 | **Affected SDK/version** | Every SDK sending `1.8.0` or lower — web ≤27.x, all server SDKs with a 1.9.5/2.0 history, and the checked-in 1.0.0 snapshots. Current 2.5–2.7.2 clients are not affected by this row. |
-| **Impact** | 40 of 44 versioned model families keep the 2.7.2 shape. Renames become missing fields (`functionId`→`resourceId`, `responseStatusCode`→`statusCode`, `buildLogs`→`buildStdout`, `size`→`sourceSize`, `security`→`tls`, `jwt`→`secret`). Removals become extra fields. Typed SDKs throw on missing required keys or silently read empty values. |
+| **Impact** | 32 of 44 versioned model constants keep the 2.7.2 shape. Renames become missing fields (`functionId`→`resourceId`, `responseStatusCode`→`statusCode`, `buildLogs`→`buildStdout`, `size`→`sourceSize`, `security`→`tls`, `jwt`→`secret`). Removals become extra fields. Typed SDKs throw on missing required keys or silently read empty values. |
 | **Fix** | Add a central response shaper (likely in `http::json_response` or a response wrapper in `lib.rs`) keyed by `Format`, and port `V16`–`V27` from `src/Appwrite/Utopia/Response/Filters/`. Keep the current `project/model.rs` `legacy_project` as the project-specific part. Add a matrix test that runs the same fixture through every bound, mirroring `tests/unit/Utopia/Response/Filters/`. |
 
 ### R2 — The SDK generator still pins `X-Appwrite-Response-Format: 1.8.0`
@@ -460,7 +461,7 @@ loudly but stores the wrong data.
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Response/Filters/V27.php:12-55` |
 | **Rust** | `project/function_executions.rs:296` returns current `resourceId`/`resourceType`; `migrations/transfer.rs:103-177` requires current `databaseId`/`collectionId` and returns the stored current model |
-| **Affected SDK/version** | Every 1.9.5 SDK (all 16 platform changelogs have a 1.9.5 line) |
+| **Affected SDK/version** | Every 1.9.5 SDK (15 of the 16 platform changelogs have a 1.9.5 line) |
 | **Impact** | `Execution.functionId` is absent, so old execution lists/filters read empty; migration `resourceId`/`resourceType` and the legacy request format are rejected or mis-shaped. |
 | **Fix** | Apply `V27` on execution/migration responses and the migration request mapping in R4. |
 

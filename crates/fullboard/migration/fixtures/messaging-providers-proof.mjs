@@ -63,6 +63,7 @@ const runtime = new Miniflare(
     resourcePersistencePath: resolve(dataDirectory),
     queueProducers: { EVENTS: "messaging-providers-events" },
     queueConsumers: { "messaging-providers-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
+    durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     bindings: {
       _APP_ENV: "development",
       _APP_OPTIONS_FORCE_HTTPS: "disabled",

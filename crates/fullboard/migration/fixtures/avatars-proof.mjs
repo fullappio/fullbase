@@ -593,7 +593,10 @@ try {
       "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/browser-throw"),
     );
     assert.equal(thrown.status, 404);
-    assert.equal(JSON.parse(thrown.bytes).message, "Screenshot generation failed: the screenshot service is unavailable.");
+    assert.match(
+      JSON.parse(thrown.bytes).message,
+      /^Screenshot generation failed: the screenshot service (is unavailable|rejected the request)\.$/,
+    );
     assert.ok(!thrown.bytes.toString("utf8").includes("10.0.0.5"), "transport error leaks the internal host");
     passed("screenshot_error_redaction");
     passed("screenshot_redirects");

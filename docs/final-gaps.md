@@ -23,7 +23,7 @@ configuration, scenarios, the RFC or any existing document.
 
 | Category | Items | Meaning |
 |---|---:|---|
-| **(a) True missing code, not previously documented** | **6** | Stubs or missing jobs found in source that no existing report lists as open |
+| **(a) True missing code, not previously documented** | **4** | Stubs or missing jobs found in source that no existing report lists as open |
 | **(b) Documented / intentional limits** | **20** | Open gaps already named by `data-import`, `security-review`, `error-consistency`, the RFC or a module note. The former route-gap item (B1) closed during this review |
 | **(c) Cloud-only surfaces** | **15 services** | No HTTP route exists in this repository's PHP reference; cannot be implemented from it |
 | **(d) Unverified-but-implemented** | **8 areas** | Handlers/proofs exist but no reference A/B run or no registered parity scenario |
@@ -131,36 +131,24 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
 - **Status:** **new residual**, much narrower than the pre-22:56 tree. `e2e-coverage.md`
   risk #8 still says no scenario covers abuse.
 
-### A5 — `deployments/vcs` works for GitHub only; every other provider returns 501
+### Findings closed during this review (kept for traceability)
 
-- **Reference:** `Functions/Http/Deployments/Vcs/Create.php:109-123` loads the
-  installation and calls `VcsFactory::fromInstallation($installation)`; the factory
-  supports GitHub, GitLab, Gitea, Bitbucket, Entire and Origin (the same providers the
-  Rust `vcs.rs` accepts).
-- **Rust:** `crates/fullboard/worker/src/project/compute/remote.rs:196-201` returns
-  **501 `general_service_unavailable`** when `installation.provider != "github"`.
-- **Impact:** `POST /v1/functions/:id/deployments/vcs` and the Sites equivalent fail for
-  every non-GitHub connection, although the routes are counted served by
-  `api-mapping.md` (Functions/Sites "0 missing").
-- **Evidence:** the provider check at `remote.rs:196`; the GitHub-only tarball URL and
-  token path at `remote.rs:211-220`.
-- **Status:** **new**.
+These were open at the start of the audit and were fixed by the concurrent work; they
+are no longer gaps:
 
-### A6 — Migration import/export routes return 202 but execute synchronously
-
-- **Reference:** `Migrations/Http/Migrations/JSON/Imports/Create.php:221-228` enqueues a
-  `MigrationMessage` and returns 202; the `worker-migrations` consumer performs the
-  transfer.
-- **Rust:** `crates/fullboard/worker/src/migrations/transfer.rs:158` and `:274` call
-  `run(env, db, grant, &mut model).await?` **before** returning the 202. `run()` parses
-  the JSON/CSV and writes rows/objects inline.
-- **Impact:** a large import or export blocks the request until it finishes or hits the
-  Worker request/CPU limits; the client has already been told 202, and a retry can
-  duplicate or conflict with the still-running work. The reference's queue separation is
-  lost.
-- **Evidence:** `jobs::create(...)` followed by `run(...)` in the same handler
-  (`transfer.rs:158`, `:274`).
-- **Status:** **new**.
+- **All 851 routes have an arm.** The webhook/team-photo aliases, DocumentsDB/VectorsDB
+  index writes and relationship aliases landed at 22:11-22:31.
+- **SMTP and LDAP test routes** no longer return a false 204; they return 501 while the
+  transport is absent (`project/smtp.rs:282-297`, `project/ldap.rs:338-349`). The
+  underlying A1/A2 gaps remain.
+- **VCS deployments are no longer GitHub-only**: `project/compute/remote.rs` now parses
+  GitHub, GitLab, Gitea, Bitbucket, Entire and Origin (the Entire/Origin archive path
+  still returns 500 for a missing presigned URL).
+- **Migration imports/exports are queued**, not inline: `transfer.rs` only calls
+  `jobs::create`, and `events.rs:132-133` calls `migrations::scheduled` to process
+  claimed jobs.
+- **Security findings** 1, 2, 3, 5, 6 and 17 are fixed in source (§6.2).
+- **Config mismatches** `rows.read`, `documents.read` and `war` are fixed.
 
 ---
 

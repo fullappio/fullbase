@@ -201,6 +201,7 @@ The migration also hard-codes the final definitions of 20 triggers on other tabl
 | M-29 | Deployment-detach trigger scans proxy rules per deployment | `0047_deployment_mutations.sql:4-42`; JSON predicates at `:10-20` | Deleting a function/site with D deployments scans all project proxy rules D times and updates the resource each time; project deletion multiplies it | Promote the deployment identifiers to indexed columns, or delete the dependent rules once per resource instead of per deployment |
 | M-30 | Video cascades emit an outbox event per child row | `0107_videos.sql:184-252` | Deleting one video emits delete events for the video, each rendition and each caption; each event fans out to webhooks and realtime ACL | Suppress outbox emission when the parent is being cascade-deleted, or batch the event with a parent identifier; keep individual events for explicit child deletes |
 | M-31 | Storage cleanup updates the bucket once per file | `0013_storage.sql:74-84` | Deleting a bucket/project with N files performs N `UPDATE`s of the same bucket row and N `storage_gc` inserts | Recompute the bucket total once in the delete path; queue objects in a batched statement |
+| M-32 | Identity-email ownership has no reverse index and retains conflict PII | `0104_identity_email_ownership.sql:6-32`; owner FK to `platform_users` but PK is `(project_id,email)`; `platform_identity_email_conflicts` has no cleanup | Deleting a user scans the owner table to find its rows; the conflict table keeps plaintext emails indefinitely after the operator resolves them | Add `(project_id,user_id)` on `platform_identity_email_owners`; prune or anonymize conflict rows after review; add project FK/cascade if conflict history is not required |
 
 M-21 from an earlier revision (non-`STRICT` `platform_record_relations`) is closed by `0131`; the live table is now `STRICT` with tenant FKs.
 
@@ -209,7 +210,7 @@ M-21 from an earlier revision (non-`STRICT` `platform_record_relations`) is clos
 | ID | Finding | Where | Impact / Fix |
 |---|---|---|---|
 | L-01 | Replay is not idempotent outside Wrangler | `0026`, `0027`, `0029`, `0049` rename/drop/recreate; seed `INSERT`s in `0001`, `0018`, `0019`, `0034`, `0048`, `0057` | Expected under `d1_migrations`, but a custom re-apply/splitter will fail or lose data. Always use `wrangler d1 migrations apply`; add a test that rejects a changed filename for an applied migration |
-| L-02 | Numbering gaps and stale docs | `0102`, `0104`, `0113`, `0115`–`0117`, `0120`–`0129`; `docs/deployment.md` says 112/7 incl `0103` | Harmless for Wrangler because it tracks names. Do not renumber. Confirm remote `d1_migrations` has no rows for missing numbers before a production apply |
+| L-02 | Numbering gaps and stale docs | `0102`, `0113`, `0115`–`0117`, `0120`–`0129`; `docs/deployment.md` says 112/7 incl `0103` | Harmless for Wrangler because it tracks names. Do not renumber. Confirm remote `d1_migrations` has no rows for missing numbers before a production apply |
 | L-03 | FTS shadow storage | All 13 FTS5 tables; 65 shadow tables | Duplicates indexed text on top of the source rows. Fine for small tenants; include in the 10 GB budget and monitor `platform_*_search*` growth |
 | L-04 | Global random object keys are not tenant-prefixed | `0013_storage.sql:11-20`; `storage/files/upload.rs:239` (`fullboard/files/{random}`) | Random keys avoid collisions and authorization always checks `project_id`, but an operator cannot tell the tenant from the object key; a leaked key is a bearer locator. Prefix with the project ID if operations need tenant attribution |
 | L-05 | `platform_event_log` has no cascade | `0005_event_delivery.sql:1-4` | Maintenance deletes it before the outbox, and the FK is `NO ACTION`. Any future outbox delete path must repeat the order. Add `ON DELETE CASCADE` in a rebuild or document the ordering |
@@ -224,12 +225,12 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 | Assumption | Status | Action |
 |---|---|---|
-| `STRICT` tables | Supported; all 146 application tables use it after `0131` | Keep it |
+| `STRICT` tables | Supported; all 149 application tables use it after `0131` | Keep it |
 | FTS5 (`fts5`, `unicode61 remove_diacritics 2`) | Supported by D1 | Safe, but M-01 makes the record-search usage unsafe |
 | JSON functions (`json_valid`, `json_type`, `json_extract`, `json_each`, `json_group_array`) | Supported | Fine; note `json_group_array` order is not guaranteed |
 | Partial and expression indexes | Supported; all expressions here are deterministic (`lower`, `json_extract`, `length`) | Fine. Verify `platform_sessions_provider_subject` and `platform_compute_branch_deployments` on a remote staging DB |
 | `GENERATED ALWAYS ... VIRTUAL` | Supported by SQLite/D1 | Fine, but the generated-column FK in M-12 needs its own index |
-| `ALTER TABLE ... RENAME` rebuilds | Supported; all 799 statements pass with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
+| `ALTER TABLE ... RENAME` rebuilds | Supported; all 818 statements pass with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
 | `unixepoch('subsec')` | Requires SQLite ≥ 3.42; 15 uses in 9 files; local SQLite 3.45.1 | The repository does not pin the D1 SQLite version. Verify on the target D1 before promotion; if unavailable, replace with `CAST(strftime('%s','now') AS INTEGER)*1000` |
 | `WITH ... MATERIALIZED`, window functions, `ON CONFLICT ... WHERE` | Supported by modern SQLite | Fine |
 | `CREATE TABLE ... AS SELECT` (0130 scratch tables) | SQLite core; not called out in the D1 SQL-statements page | Verify on a remote staging database; if D1 rejects it, replace the seven scratch copies with explicit `CREATE TABLE` + `INSERT ... SELECT` |
@@ -290,6 +291,8 @@ The migrations use only features D1 documents as supported. The risks are limits
 | `platform_monitor_usage_metrics` | none in tree | none | **Unbounded** if a writer lands (M-18) |
 | `platform_migrations` | migrations API | none | History grows (M-19) |
 | `platform_project_transfers` | console transfers | claim/delete only | Expired rows remain (M-16) |
+| `platform_identity_email_conflicts` | `0104` conflict scan | none | Plaintext conflict emails persist forever; no PK/FK/project cascade |
+| `platform_project_deletions` | `project/deletions.rs` (currently uncalled) | none | Completed jobs are never pruned; table has no project FK by design |
 | `platform_review_events/findings/usage/learnings` | reviews | none | Review history grows; missing review FK indexes (M-13) |
 | `platform_record_batch`, `platform_record_delete_plan` | record writes/deletes | inline only | Crash leftovers have no timestamp (M-20) |
 | `platform_record_relations` | relation writes | project/collection/record cascade after `0131` | Bounded by its parents; the `0131` migration drops old orphans (M-10) |
@@ -344,5 +347,5 @@ Notes on that list:
 
 - The replay proves SQLite syntax, ordering, FK targets and trigger creation. It does not prove D1 remote behavior, D1's current SQLite version, or Miniflare parity.
 - The local D1 state is at 99 applied migrations, so no route using `0100`–`0131` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
-- The Worker tree is under active edit. `0107`, `0109`, `0111`, `0118`, and the late `0130`/`0131` files changed during this audit; the findings use the 22:39 snapshot. Re-run the parse after any migration edit, especially for line numbers and for the transient `platform_vcs_pkce` issue noted in §3.
+- The Worker and migration trees are under active edit. `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118` and the late `0130`/`0131` files changed during this audit; the findings use the 22:55 snapshot. Re-run the parse after any migration edit, especially for line numbers, the in-place migration drift in M-05, and the transient `platform_vcs_pkce` issue noted in §3.
 - No remote credentials, Cloudflare account, or network were used. No migration, Rust, configuration, RFC, or existing document was modified.

@@ -155,7 +155,9 @@ npx wrangler dev --local --persist-to "$RUN" --port 8787 --no-bundle
 
 `--no-bundle` uses the already built `build/` output and avoids a second
 `worker-build`. If the local Wrangler version still runs the configured build,
-use an ad-hoc Miniflare runner instead; the harness only needs
+use an ad-hoc Miniflare runner instead (the proof headers in
+`crates/fullboard/migration/fixtures/*-proof.mjs` show the options) or the
+runner already used for the campaign; the harness only needs
 `http://127.0.0.1:8787` to answer `/v1/health`, records, storage and messaging.
 
 ### 3.4 Upload the storage objects

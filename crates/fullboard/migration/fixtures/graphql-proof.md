@@ -69,3 +69,35 @@ target/debug/fullboard-migration parity-http http://127.0.0.1:8080 http://127.0.
   same Swoole response; this is not asserted.
 - Debug extensions (`debugMessage`, `trace`) are not emitted; the reference
   only emits them outside production mode.
+## Executable-schema audit proof
+
+`graphql-proof.mjs` boots the built Worker on a fresh D1/R2 state and proves
+the adapter end to end:
+
+- introspection: scalar kinds, inherited model fields (`AttributeString`,
+  `Row`), the `Policies` union, argument aliases (`projectGetOAuth2Provider`),
+  `InputFile!`, `Json`, `Assoc`;
+- variables, named fragments, aliases, `@skip`/`@include`, GET transport and
+  the GET-mutation 405;
+- a resolver error that keeps a successful sibling and reports `path`;
+- a delete returning `204` with an empty body and a download returning the
+  stored bytes and headers;
+- batch shape (one item is an object, many are an array), the batch limit and
+  the empty-query error;
+- an unauthorized field and cross-project isolation;
+- every advertised query and mutation field, called with generated arguments,
+  must never surface the router's `general_route_not_found` detail. A field
+  whose REST route is absent must answer the reference
+  `general_feature_unsupported` message and no payload, and the sweep only
+  accepts that for the audited fields in `docs/console-api-coverage.md`.
+  Landing handlers do not fail the proof; a new missing handler does.
+
+Run it with the same migration command as the manifest proof:
+
+```sh
+rm -rf /tmp/fullboard-graphql-state
+(cd crates/fullboard/worker && CI=1 ./node_modules/.bin/wrangler d1 migrations apply \
+  fullboard-platform-local --local --persist-to /tmp/fullboard-graphql-state)
+node crates/fullboard/migration/fixtures/graphql-proof.mjs \
+  crates/fullboard/worker/build /tmp/fullboard-graphql-state/v3
+```

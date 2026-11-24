@@ -289,7 +289,7 @@ PY
 
 Acceptance: `integrity_check` returns `ok`, the table count is non-zero, the
 `console` project exists, and the `d1_migrations` count matches the migration
-file count in `crates/fullboard/worker/migrations` (118 at this snapshot). If the
+file count in `crates/fullboard/worker/migrations` (121 at this snapshot). If the
 local SQLite build lacks FTS5, the `platform_record_search` virtual table will
 fail; treat that as a verification-tool limitation, not a backup failure, and
 verify the same dump by importing it into a scratch D1 database instead.
@@ -352,7 +352,7 @@ the independent export in §3.2.
 | Constraint | Consequence | Rule |
 |---|---|---|
 | Files are tracked by filename in `d1_migrations` | Renaming or renumbering an applied file makes Wrangler run it again | Never rename an applied migration |
-| Gaps are harmless | Current tree has 118 files and gaps at `0102`, `0113`, `0115`, `0116`, `0117`, `0120`–`0129` | Do not fill gaps by renumbering; add the next number |
+| Gaps are harmless | Current tree has 121 files and gaps at `0102`, `0113`, `0115`, `0116`, `0117`, `0120`–`0129`; `0132` is used twice | Do not fill gaps by renumbering; add the next free number and resolve the duplicate `0132` |
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Prefer expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql:35` drops `platform_email_tokens`; `0049_project_variables.sql:38` drops `platform_compute_variables`; `0026_email_login_tokens.sql:32` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time travel is whole-database | Restoring schema also restores every tenant's data to that point | Use only with an accepted, platform-wide RPO |
@@ -1445,8 +1445,9 @@ been exported for evidence.
    always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
 10. There is no CI deploy workflow; deployment and rollback are manual.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
-    the tree: **118** files through `0133`, `AVATARS` declared, gaps at `0102`,
-    `0113`, `0115`-`0117` and `0120`-`0129`. Re-count before using the appendix.
+    the tree: **121** files through `0135` at 23:00 UTC, `AVATARS` declared, gaps
+    at `0102`, `0113`, `0115`-`0117` and `0120`-`0129`, and a duplicate `0132`.
+    Re-count before using the appendix.
 12. `request_project` defaults to `console` when no project is named; the query
     parameter wins over the header (`src/access.rs:291-301`).
 

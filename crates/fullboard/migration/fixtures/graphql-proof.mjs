@@ -330,12 +330,12 @@ try {
   // Variables, named fragments, aliases and @skip/@include.
   const variables = await graphql(
     `query First { localeListCodes(total: true) { total } }
-     query Chosen($total: Boolean!, $skip: Boolean!) {
+     query Chosen($total: Boolean!, $skip: Boolean!, $show: Boolean!) {
        chosen: localeListCodes(total: $total) { ...Counts ignored: total @skip(if: $skip) }
-       included: localeListCodes(total: false) { ... on LocaleCodeList { total } alias: total @include(if: $skip) }
+       included: localeListCodes(total: false) { ... on LocaleCodeList { total } alias: total @include(if: $show) }
      }
      fragment Counts on LocaleCodeList { total }`,
-    { operationName: "Chosen", variables: { total: false, skip: true } },
+    { operationName: "Chosen", variables: { total: false, skip: true, show: false } },
   );
   assert.equal(variables.status, 200);
   assert.equal(variables.json.data.First, undefined);

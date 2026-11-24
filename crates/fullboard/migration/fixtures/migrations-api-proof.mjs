@@ -167,6 +167,14 @@ const runtime = new Miniflare(
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
+let workerPromise;
+async function tick(times = 1) {
+  const worker = await (workerPromise ??= runtime.getWorker());
+  for (let index = 0; index < times; index += 1) {
+    await worker.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" });
+  }
+}
+
 async function call(method, path, options = {}) {
   const {
     json,
@@ -176,6 +184,7 @@ async function call(method, path, options = {}) {
     projectId = project,
     apiKey = key,
     raw = false,
+    defer = false,
   } = options;
   const headers = { "x-appwrite-project": projectId };
   if (apiKey) {
@@ -198,7 +207,16 @@ async function call(method, path, options = {}) {
     return response;
   }
   const text = await response.text();
-  return text ? JSON.parse(text) : null;
+  const model = text ? JSON.parse(text) : null;
+  if (!defer && method === "PATCH" && path.startsWith("/migrations/") && response.status === 204) {
+    await tick();
+    return null;
+  }
+  if (!defer && method === "POST" && path.startsWith("/migrations/") && response.status === 202 && model?.$id) {
+    await tick();
+    return call("GET", `/migrations/${model.$id}`, { projectId, apiKey });
+  }
+  return model;
 }
 
 let uploadSequence = 0;

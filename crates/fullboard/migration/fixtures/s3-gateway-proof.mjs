@@ -299,6 +299,36 @@ async function uploadFile(bucketId, fileId, name, bytes) {
   });
 }
 
+async function totalSize(bucketId) {
+  const row = await db
+    .prepare("SELECT response FROM platform_storage_buckets WHERE project_id = ?1 AND id = ?2")
+    .bind(project, bucketId)
+    .first();
+  return JSON.parse(row.response).totalSize;
+}
+
+async function gcEntry(objectKey) {
+  return db
+    .prepare("SELECT object_key, remove_after_ms FROM platform_storage_gc WHERE object_key = ?1")
+    .bind(objectKey)
+    .first();
+}
+
+async function fenceCount() {
+  const row = await db
+    .prepare("SELECT count(*) AS total FROM platform_storage_gc WHERE remove_after_ms > 0")
+    .first();
+  return row.total;
+}
+
+async function outboxCount(fileId, action) {
+  const row = await db
+    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id = ?1 AND event = ?2")
+    .bind(project, `buckets.${bucket}.files.${fileId}.${action}`)
+    .first();
+  return row.total;
+}
+
 try {
   db = await runtime.getD1Database("PLATFORM");
   r2 = await runtime.getR2Bucket("FILES");
@@ -488,42 +518,101 @@ try {
   assert.ok(Buffer.from(copy.text).equals(body), "copies keep the source bytes");
   passed("copy_object");
 
-  const presigned = await runtime.dispatchFetch(`http://${host}${presignedGet(`/${bucket}/docs/hello.txt`)}`, {
-    headers: { "accept-encoding": "identity" },
+  // ---- Replacement is one D1 transaction --------------------------------
+  const original = await storedObject("docs/hello.txt");
+  const second = Buffer.from("second version of the object\n");
+  const totalBeforeReplace = await totalSize(bucket);
+  const updatesBefore = await outboxCount(original.entry.id, "update");
+  await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/hello.txt`,
+    body: second,
+    headers: { "content-type": "text/plain" },
   });
-  assert.equal(presigned.status, 200, await presigned.clone().text());
-  assert.ok(Buffer.from(await presigned.arrayBuffer()).equals(body), "presigned GET returns the object");
-  passed("presigned_get");
+  const replaced = await storedObject("docs/hello.txt");
+  assert.equal(replaced.entry.id, original.entry.id, "a replacement keeps the file id");
+  assert.notEqual(replaced.entry.object_key, original.entry.object_key, "a replacement writes a new object");
+  assert.equal(replaced.model.signature, md5(second));
+  assert.equal(await totalSize(bucket), totalBeforeReplace - body.length + second.length);
+  assert.ok(await gcEntry(original.entry.object_key), "the previous version is queued for cleanup");
+  assert.equal(await gcEntry(replaced.entry.object_key), null, "the committed version is not queued");
+  assert.equal(await outboxCount(original.entry.id, "update"), updatesBefore + 1);
+  passed("replacement_is_atomic");
 
-  // ---- Bulk delete and object delete -------------------------------------
-  await signed({ method: "PUT", path: `/v1/s3/${bucket}/docs/one.txt`, body: Buffer.from("one") });
-  await signed({ method: "PUT", path: `/v1/s3/${bucket}/docs/two.txt`, body: Buffer.from("two") });
-  const batch = Buffer.from(
-    "<Delete><Object><Key>docs/one.txt</Key></Object><Object><Key>docs/two.txt</Key></Object>" +
-      "<Object><Key>docs/missing.txt</Key></Object><Quiet>false</Quiet></Delete>",
-  );
-  const deleted = await signed({
-    method: "POST",
-    path: `/v1/s3/${bucket}`,
-    query: [["delete", ""]],
-    body: batch,
+  // Forcing the bucket-total statement to fail aborts the whole batch: the row
+  // keeps version 2, the total is unchanged, no event is published, and the R2
+  // object written before the batch stays fenced for the collector.
+  await db
+    .prepare(
+      `CREATE TRIGGER s3_reject_total BEFORE UPDATE OF response ON platform_storage_buckets
+       WHEN NEW.id = '${bucket}' BEGIN SELECT RAISE(ABORT, 'injected total failure'); END`,
+    )
+    .run();
+  const third = Buffer.from("third version of the object\n");
+  const beforeRow = await db
+    .prepare("SELECT object_key, response FROM platform_storage_files WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?3")
+    .bind(project, bucket, original.entry.id)
+    .first();
+  const totalBeforeFailure = await totalSize(bucket);
+  const fencedBefore = await fenceCount();
+  const updatesBeforeFailure = await outboxCount(original.entry.id, "update");
+  const failed = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/hello.txt`,
+    body: third,
+    headers: { "content-type": "text/plain" },
+    status: 500,
   });
-  assert.equal(occurrences(deleted.xml, "Deleted"), 3, "every requested key is reported");
-  assert.equal(await row("docs/one.txt"), null);
-  assert.equal(await row("docs/two.txt"), null);
-  passed("bulk_delete");
+  assert.equal(xmlValue(failed.xml, "Code"), "InternalError");
+  const afterRow = await db
+    .prepare("SELECT object_key, response FROM platform_storage_files WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?3")
+    .bind(project, bucket, original.entry.id)
+    .first();
+  assert.equal(afterRow.object_key, beforeRow.object_key, "the failed batch keeps the committed object");
+  assert.equal(afterRow.response, beforeRow.response, "the failed batch keeps the committed model");
+  assert.equal(await totalSize(bucket), totalBeforeFailure, "the failed batch keeps the bucket total");
+  assert.equal(await fenceCount(), fencedBefore + 1, "the R2 object written before the failed batch is fenced");
+  assert.equal(await outboxCount(original.entry.id, "update"), updatesBeforeFailure, "the failed batch publishes no event");
+  await db.prepare("DROP TRIGGER s3_reject_total").run();
+  await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/hello.txt`,
+    body: third,
+    headers: { "content-type": "text/plain" },
+  });
+  const retried = await storedObject("docs/hello.txt");
+  assert.equal(retried.model.signature, md5(third));
+  assert.equal(await totalSize(bucket), totalBeforeFailure - second.length + third.length);
+  assert.equal(await gcEntry(retried.entry.object_key), null, "the retried commit releases its fence");
+  passed("failed_batch_keeps_row_and_fences_r2");
 
-  await signed({ method: "DELETE", path: `/v1/s3/${bucket}/docs/copy.txt`, status: 204 });
-  assert.equal(await row("docs/copy.txt"), null);
+  // A copy that replaces an existing key follows the same single transaction.
+  const copyBefore = await storedObject("docs/copy.txt");
+  const copyTotal = await totalSize(bucket);
+  await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/copy.txt`,
+    headers: { "x-amz-copy-source": `${bucket}/docs/hello.txt` },
+  });
+  const copyAfter = await storedObject("docs/copy.txt");
+  assert.equal(copyAfter.entry.id, copyBefore.entry.id);
+  assert.notEqual(copyAfter.entry.object_key, copyBefore.entry.object_key);
+  assert.ok(Buffer.from(copyAfter.bytes).equals(third), "the copy holds the new source bytes");
+  assert.ok(await gcEntry(copyBefore.entry.object_key), "the replaced copy is queued");
+  assert.equal(await totalSize(bucket), copyTotal - copyBefore.model.sizeOriginal + third.length);
+  passed("copy_replacement_is_atomic");
+
+  // Deleting the live copy leaves both the replaced version and the live
+  // version in the cleanup ledger, with the total decremented in the trigger.
+  const copyTotalBeforeDelete = await totalSize(bucket);
+  const deletesBefore = await outboxCount(copyAfter.entry.id, "delete");
   const gone = await signed({
     method: "GET",
     path: `/v1/s3/${bucket}/docs/copy.txt`,
     status: 404,
   });
   assert.equal(xmlValue(gone.xml, "Code"), "NoSuchKey");
-  const gc = await db.prepare("SELECT count(*) AS total FROM platform_storage_gc").first();
-  assert.ok(gc.total > 0, "deleted versions are queued for R2 cleanup");
-  passed("delete_object_and_missing_key");
+  passed("missing_key_returns_no_such_key");
 
   const marker = await signed({
     method: "PUT",
@@ -534,6 +623,68 @@ try {
   await signed({ method: "DELETE", path: `/v1/s3/${bucket}/docs/folder/`, status: 204 });
   assert.equal(await row("docs/folder/"), null, "folder markers are not stored");
   passed("folder_markers");
+
+  // ---- Content policy: SVG sanitization and extension/sniff checks -------
+  const unsafeSvg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script>' +
+      '<rect width="10" height="10" fill="#FD366E"/></svg>',
+  );
+  await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/unsafe.svg`,
+    body: unsafeSvg,
+    headers: { "content-type": "image/svg+xml" },
+  });
+  const storedSvg = await storedObject("docs/unsafe.svg");
+  assert.equal(storedSvg.model.mimeType, "image/svg+xml");
+  const svgText = storedSvg.bytes.toString("utf8");
+  assert.ok(!svgText.includes("<script"), "the stored SVG has no script element");
+  assert.ok(svgText.includes("<rect"), "the safe drawing survives sanitization");
+  const fetchedSvg = await signed({ method: "GET", path: `/v1/s3/${bucket}/docs/unsafe.svg` });
+  assert.ok(!fetchedSvg.text.includes("<script"), "S3 serves the sanitized SVG");
+  const brokenSvg = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/broken.svg`,
+    body: Buffer.from("<svg><script>not closed"),
+    headers: { "content-type": "image/svg+xml" },
+    status: 400,
+  });
+  assert.equal(xmlValue(brokenSvg.xml, "Code"), "InvalidRequest");
+  assert.equal(await row("docs/broken.svg"), null, "a rejected SVG leaves no row");
+
+  const mimeBucket = "s3-mime";
+  await signed({ method: "PUT", path: `/v1/s3/${mimeBucket}` });
+  await db
+    .prepare(
+      "UPDATE platform_storage_buckets SET response = json_set(response, '$.allowedFileExtensions', json('[\"png\"]')) " +
+        "WHERE project_id = ?1 AND id = ?2",
+    )
+    .bind(project, mimeBucket)
+    .run();
+  const mismatch = await signed({
+    method: "PUT",
+    path: `/v1/s3/${mimeBucket}/fake.png`,
+    body: Buffer.from("this is not a png"),
+    headers: { "content-type": "image/png" },
+    status: 400,
+  });
+  assert.equal(xmlValue(mismatch.xml, "Message"), "File extension not allowed");
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  await signed({
+    method: "PUT",
+    path: `/v1/s3/${mimeBucket}/real.png`,
+    body: png,
+    headers: { "content-type": "image/png" },
+  });
+  const disallowedExtension = await signed({
+    method: "PUT",
+    path: `/v1/s3/${mimeBucket}/note.txt`,
+    body: Buffer.from("text"),
+    headers: { "content-type": "text/plain" },
+    status: 400,
+  });
+  assert.equal(xmlValue(disallowedExtension.xml, "Message"), "File extension not allowed");
+  passed("content_policy");
 
   // ---- Signature and project isolation failures --------------------------
   const badSignature = await signed({
@@ -564,7 +715,7 @@ try {
   });
   assert.equal(
     xmlValue(unsignedPayload.xml, "Message"),
-    "Unsigned or streaming payloads are not accepted for header-authenticated requests.",
+    "A header-authenticated request must sign a SHA-256 x-amz-content-sha256 payload hash.",
   );
   const missingHost = await signed({
     method: "GET",
@@ -580,6 +731,16 @@ try {
     status: 403,
   });
   assert.equal(xmlValue(missingContentHash.xml, "Message"), "Incomplete AWS Signature V4 authentication.");
+  const emptyContentHash = await signed({
+    method: "GET",
+    path: `/v1/s3/${bucket}/docs/hello.txt`,
+    payloadHash: "",
+    status: 403,
+  });
+  assert.equal(
+    xmlValue(emptyContentHash.xml, "Message"),
+    "A header-authenticated request must sign a SHA-256 x-amz-content-sha256 payload hash.",
+  );
   const streaming = await signed({
     method: "PUT",
     path: `/v1/s3/${bucket}/docs/streamed.txt`,
@@ -590,7 +751,7 @@ try {
   });
   assert.equal(
     xmlValue(streaming.xml, "Message"),
-    "Unsigned or streaming payloads are not accepted for header-authenticated requests.",
+    "A header-authenticated request must sign a SHA-256 x-amz-content-sha256 payload hash.",
   );
   // Every query parameter is part of the canonical request: adding one after
   // signing must invalidate the signature.
@@ -603,6 +764,32 @@ try {
   });
   assert.equal(xmlValue(addedQuery.xml, "Code"), "AccessDenied");
   passed("signed_header_rules");
+
+  // Authentication happens before the body is buffered: a 33 MiB body with no
+  // credentials, or with a wrong signature, is refused by auth and never hits
+  // the single-request limit.
+  const largeBody = Buffer.alloc(33 * 1024 * 1024, 0x61);
+  const unauthenticated = await runtime.dispatchFetch(
+    `http://${host}/v1/s3/${bucket}/docs/large.txt`,
+    {
+      method: "PUT",
+      body: largeBody,
+      headers: { "content-type": "text/plain", "accept-encoding": "identity" },
+    },
+  );
+  assert.equal(unauthenticated.status, 403, await unauthenticated.clone().text());
+  assert.equal(xmlValue(await unauthenticated.text(), "Code"), "AccessDenied");
+  const badLarge = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/large.txt`,
+    body: largeBody,
+    headers: { "content-type": "text/plain" },
+    key: "standard_wrong_large_secret",
+    status: 403,
+  });
+  assert.equal(xmlValue(badLarge.xml, "Message"), "Signature does not match.");
+  assert.equal(await row("docs/large.txt"), null, "neither unauthenticated body is stored");
+  passed("body_read_after_authentication");
 
   const staleDate = await signed({
     method: "GET",

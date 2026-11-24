@@ -78,6 +78,9 @@ const json = (body, status = 200) =>
 
 let redirectProviderCalls = false;
 let evilRedirectHits = 0;
+let gitlabChallenge = "";
+let gitlabVerifier = "";
+let gitlabPkceValid = false;
 
 function outbound(request) {
   const url = new URL(request.url);
@@ -89,6 +92,50 @@ function outbound(request) {
   }
   if (url.host === "entire.example" && path === "/.well-known/jwks.json") {
     return json({ keys: [{ ...entireJwk, kid: "entire-proof-key", use: "sig", alg: "EdDSA" }] });
+  }
+  if (url.host === "gitlab.example") {
+    if (method === "POST" && path === "/oauth/token") {
+      gitlabVerifier = url.searchParams.get("code_verifier") || "";
+      gitlabPkceValid =
+        gitlabChallenge !== "" &&
+        createHash("sha256").update(gitlabVerifier).digest("base64url") === gitlabChallenge;
+      return json({ access_token: "gloas_proof", refresh_token: "glrefresh_proof", expires_in: 3600 });
+    }
+    if (path === "/api/v4/oauth/userinfo") {
+      return json({ sub: "gl-user-1", preferred_username: "acme", name: "GitLab Proof" });
+    }
+    if (path.startsWith("/api/v4/groups/acme/projects") || path === "/api/v4/projects") {
+      const page = Number(url.searchParams.get("page") || "1");
+      const perPage = Number(url.searchParams.get("per_page") || "20");
+      const repo = (id, name, namespace) => ({
+        id,
+        name,
+        namespace: { path: namespace, full_path: namespace },
+        visibility: "private",
+        default_branch: "main",
+        last_activity_at: "2026-01-02T00:00:00Z",
+      });
+      if (path === "/api/v4/projects") {
+        return new Response("not found", { status: 404 });
+      }
+      if (page === 1) {
+        const items = [repo(9001, "gl-one", "acme")];
+        for (let index = 1; index < perPage; index += 1) {
+          items.push(repo(9100 + index, "foreign-" + index, "other"));
+        }
+        return json(items);
+      }
+      if (page === 2) {
+        return json([repo(9002, "gl-two", "acme"), repo(9003, "gl-three", "acme")]);
+      }
+      return json([]);
+    }
+    if (path.includes("/repository/tree")) {
+      return json([]);
+    }
+    if (path.includes("/languages")) {
+      return json({ Ruby: 100 });
+    }
   }
   if (url.host === "api.github.com") {
     if (redirectProviderCalls && method === "POST" && path === "/app/installations/42/access_tokens") {
@@ -824,6 +871,37 @@ try {
   assert.ok(gitlabLocation.origin === "https://gitlab.example");
   assert.equal(gitlabLocation.searchParams.get("code_challenge_method"), "S256");
   assert.ok((gitlabLocation.searchParams.get("code_challenge") || "").length >= 43);
+  const gitlabState = gitlabLocation.searchParams.get("state");
+  gitlabChallenge = gitlabLocation.searchParams.get("code_challenge");
+  const gitlabCallback = await request(
+    "/vcs/gitlab/callback?code=gl-code&state=" + encodeURIComponent(gitlabState),
+    { ...consoleCaller, parse: false },
+  );
+  assert.equal(gitlabCallback.status, 301);
+  assert.equal(gitlabPkceValid, true, "the token exchange redeems the stored PKCE verifier");
+  const gitlabInstallation = await db
+    .prepare(
+      "SELECT id,access_token FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitlab' AND provider_installation_id='gl-user-1'",
+    )
+    .bind(projectA)
+    .first();
+  assert.ok(gitlabInstallation, "the GitLab callback stores a personal installation");
+  assert.notEqual(gitlabInstallation.access_token, "gloas_proof", "the provider token is sealed at rest");
+  assert.ok(JSON.parse(gitlabInstallation.access_token).version, "the sealed token records its key version");
+  const gitlabRepositories = await request(
+    `/vcs/gitlab/installations/${gitlabInstallation.id}/providerRepositories?type=runtime&queries%5B%5D=` +
+      encodeURIComponent(JSON.stringify({ method: "limit", values: [2] })),
+  );
+  assert.equal(gitlabRepositories.status, 200);
+  assert.equal(gitlabRepositories.body.total, 3, "the total counts every matching namespace project");
+  assert.deepEqual(
+    gitlabRepositories.body.runtimeProviderRepositories.map((repo) => repo.name),
+    ["gl-one", "gl-two"],
+    "namespace filtering happens before the page cut",
+  );
+  assert.ok(gitlabRepositories.body.runtimeProviderRepositories.every((repo) => repo.runtime === "ruby-4.0"));
+  passed("gitlab_repository_pagination_filters_before_slicing");
+
   const crossProviderState = new URL(githubLocation).searchParams.get("state");
   const crossProvider = await request(
     "/vcs/gitlab/callback?code=proof&state=" + encodeURIComponent(crossProviderState),

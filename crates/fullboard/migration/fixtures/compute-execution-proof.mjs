@@ -59,12 +59,42 @@ const runtime = new Miniflare(
       _APP_FUNCTIONS_RUNTIMES: "node-22",
       _APP_SITES_RUNTIMES: "node-22",
       _APP_TEMPLATE_FIXTURE_ORIGIN: "http://template.test",
+      _APP_VCS_FIXTURE_ORIGIN: "http://vcs.test",
+      _APP_VCS_FIXTURE_ACCESS_TOKEN: "synthetic-vcs-token",
       _APP_JOBS_SECRET: "synthetic-jobs-secret",
+      _APP_COMPUTE_LEASE_MS: "400",
+      _APP_COMPUTE_BUILD_FIXTURE_DELAY_MS: "900",
     },
     outboundService(request) {
       const url = new URL(request.url);
       if (url.hostname === "template.test") {
         if (url.pathname === "/acme/templates/tar.gz/main") {
+          return new Response(templateArchive(), { headers: { "content-type": "application/gzip" } });
+        }
+        return new Response("Not found", { status: 404 });
+      }
+      if (url.hostname === "vcs.test") {
+        const path = url.pathname;
+        if (path === "/repositories/555") {
+          return Response.json({ name: "widgets", full_name: "acme/widgets", owner: { login: "acme" } });
+        }
+        if (path === "/api/v4/projects/1001") {
+          return Response.json({
+            name: "gl-repo",
+            path: "gl-repo",
+            path_with_namespace: "acme/gl-repo",
+            namespace: { full_path: "acme" },
+          });
+        }
+        if (path === "/api/v1/repositories/1002") {
+          return Response.json({ name: "gt-repo", owner: { login: "acme" } });
+        }
+        if (
+          path === "/repos/acme/widgets/tarball/main" ||
+          path.includes("/repository/archive.tar.gz") ||
+          path === "/api/v1/repos/acme/gt-repo/archive/main.tar.gz" ||
+          path === "/acme/bb-repo/get/main.tar.gz"
+        ) {
           return new Response(templateArchive(), { headers: { "content-type": "application/gzip" } });
         }
         return new Response("Not found", { status: 404 });
@@ -451,6 +481,7 @@ function jobsSignature(body) {
 try {
   db = await runtime.getD1Database("PLATFORM");
   r2 = await runtime.getR2Bucket("BUILDS");
+  const queue = await runtime.getQueueProducer("EVENTS");
   await seedSchema();
   await db.prepare("DELETE FROM platform_projects WHERE id IN (?,?)").bind(projectA, projectB).run();
   await seedProject(projectA);
@@ -481,6 +512,38 @@ try {
     deploymentSequence: "1",
     resourceSequence: "1",
   });
+
+  const installation = (project, id, provider, providerInstallationId) =>
+    db
+      .prepare(
+        "INSERT INTO platform_vcs_installations(project_id,id,provider,provider_installation_id,organization,personal,access_token,refresh_token,access_token_expiry_ms,review_new_repositories,created_at,updated_at) VALUES(?,?,?,?,?,0,'','',NULL,0,?,?)",
+      )
+      .bind(project, id, provider, providerInstallationId, "acme", stamp, stamp);
+  await db.batch([
+    installation(projectA, "vcs-gh", "github", "555"),
+    installation(projectA, "vcs-gl", "gitlab", "gl-1001"),
+    installation(projectA, "vcs-gt", "gitea", "gt-1002"),
+    installation(projectA, "vcs-bb", "bitbucket", "bb-acme"),
+    installation(projectA, "vcs-entire", "entire", "en-1"),
+    installation(projectA, "vcs-origin", "origin", "or-1"),
+  ]);
+  for (const [resource, installationId, repositoryId] of [
+    ["vcs-github", "vcs-gh", "555"],
+    ["vcs-gitlab", "vcs-gl", "1001"],
+    ["vcs-gitea", "vcs-gt", "1002"],
+    ["vcs-bitbucket", "vcs-bb", "acme/bb-repo"],
+    ["vcs-entire", "vcs-entire", "en-repo"],
+    ["vcs-origin", "vcs-origin", "or-repo"],
+  ]) {
+    await seedResource(projectA, "function", resource, "1", {
+      document: {
+        installationId,
+        providerRepositoryId: repositoryId,
+        providerBranch: "main",
+        providerRootDirectory: "",
+      },
+    });
+  }
 
   for (const [project, resource] of [
     [projectA, "worker-site"],
@@ -868,6 +931,126 @@ try {
   });
   assert.equal(vcs.body.type, "installation_not_found");
   passed("vcs_deployment_requires_installation");
+
+  // --- One archive path per VCS provider ------------------------------------------------
+  for (const [resource, repository, owner] of [
+    ["vcs-github", "widgets", "acme"],
+    ["vcs-gitlab", "gl-repo", "acme"],
+    ["vcs-gitea", "gt-repo", "acme"],
+    ["vcs-bitbucket", "bb-repo", "acme"],
+  ]) {
+    const created = await api(projectA, "POST", `/functions/${resource}/deployments/vcs`, {
+      status: 202,
+      json: { type: "branch", reference: "main" },
+    });
+    assert.equal(created.body.type, "vcs");
+    assert.equal(created.body.providerRepositoryName, repository);
+    assert.equal(created.body.providerRepositoryOwner, owner);
+    assert.equal(created.body.providerBranch, "main");
+    const built = await waitFor(
+      `${resource} deployment build`,
+      async () => (await api(projectA, "GET", `/functions/${resource}/deployments/${created.body.$id}`)).body,
+      (deployment) => ["ready", "failed"].includes(deployment.status),
+      45_000,
+    );
+    assert.equal(built.status, "ready", resource + ": " + built.buildLogs);
+    assert.match(built.buildLogs, /Native Cloudflare build completed\./);
+    const bundle = await db
+      .prepare("SELECT digest FROM platform_compute_worker_bundles WHERE (project_id,deployment_id)=(?,?)")
+      .bind(projectA, created.body.$id)
+      .first();
+    assert.ok(bundle, resource + " published a Worker bundle");
+  }
+  for (const [resource, name] of [
+    ["vcs-entire", "Entire"],
+    ["vcs-origin", "Origin"],
+  ]) {
+    const unsupported = await api(projectA, "POST", `/functions/${resource}/deployments/vcs`, {
+      status: 500,
+      json: { type: "branch", reference: "main" },
+    });
+    assert.equal(unsupported.body.type, "general_server_error");
+    assert.match(unsupported.body.message, new RegExp(`not supported by ${name}$`));
+  }
+  passed("vcs_provider_archives");
+
+  // --- Build lease heartbeat, fencing and late completion --------------------------------
+  const leaseRow = (deployment) => db
+    .prepare("SELECT lease,lease_until_ms,attempts FROM platform_compute_build_intents WHERE (project_id,deployment_id)=(?,?)")
+    .bind(projectA, deployment)
+    .first();
+  const long = await api(projectA, "POST", "/functions/worker-function/deployments/template", {
+    status: 202,
+    json: { repository: "templates", owner: "acme", rootDirectory: "app", type: "branch", reference: "main" },
+  });
+  const firstLease = await waitFor(
+    "initial build lease",
+    () => leaseRow(long.body.$id),
+    (row) => row !== null && row.lease_until_ms > 0,
+  );
+  await wait(250);
+  const renewedLease = await leaseRow(long.body.$id);
+  assert.ok(
+    renewedLease === null || renewedLease.lease_until_ms > firstLease.lease_until_ms,
+    "the heartbeat renews the fixed build lease",
+  );
+  const longBuilt = await waitFor(
+    "long build completion",
+    async () => (await api(projectA, "GET", `/functions/worker-function/deployments/${long.body.$id}`)).body,
+    (deployment) => ["ready", "failed"].includes(deployment.status),
+    45_000,
+  );
+  assert.equal(longBuilt.status, "ready");
+  passed("build_lease_heartbeat");
+
+  const stolen = await api(projectA, "POST", "/functions/worker-function/deployments/template", {
+    status: 202,
+    json: { repository: "templates", owner: "acme", rootDirectory: "app", type: "branch", reference: "main" },
+  });
+  await waitFor(
+    "stolen build claim",
+    () => leaseRow(stolen.body.$id),
+    (row) => row !== null && row.lease_until_ms > 0,
+  );
+  await wait(150);
+  await db
+    .prepare("UPDATE platform_compute_build_intents SET lease='stolen-lease',lease_until_ms=unixepoch('subsec')*1000+600000 WHERE (project_id,deployment_id)=(?,?)")
+    .bind(projectA, stolen.body.$id)
+    .run();
+  await wait(1200);
+  const stillBuilding = await api(projectA, "GET", `/functions/worker-function/deployments/${stolen.body.$id}`);
+  assert.equal(stillBuilding.body.status, "building", "the fenced completion cannot write after a stolen lease");
+  assert.equal((await leaseRow(stolen.body.$id)).attempts, 1);
+  const sequence = await db
+    .prepare("SELECT source_sequence FROM platform_compute_deployments WHERE (project_id,id)=(?,?)")
+    .bind(projectA, stolen.body.$id)
+    .first();
+  await db
+    .prepare("UPDATE platform_compute_build_intents SET lease_until_ms=0 WHERE (project_id,deployment_id)=(?,?)")
+    .bind(projectA, stolen.body.$id)
+    .run();
+  await queue.send({
+    id: "",
+    build: {
+      project_id: projectA,
+      deployment_id: stolen.body.$id,
+      deployment_sequence: sequence.source_sequence,
+    },
+  });
+  const recovered = await waitFor(
+    "stolen lease recovery",
+    async () => (await api(projectA, "GET", `/functions/worker-function/deployments/${stolen.body.$id}`)).body,
+    (deployment) => ["ready", "failed"].includes(deployment.status),
+    45_000,
+  );
+  assert.equal(recovered.status, "ready");
+  assert.match(recovered.buildLogs, /Native Cloudflare build completed\./);
+  const updates = await db
+    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE event=?")
+    .bind(`functions.worker-function.deployments.${stolen.body.$id}.update`)
+    .first();
+  assert.equal(updates.total, 1, "only the live lease publishes the deployment update");
+  passed("build_lease_fences_stolen_and_late_completion");
 
   // --- Jobs-service callback authentication ----------------------------------------------
   const eventBody = JSON.stringify({

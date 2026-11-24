@@ -333,7 +333,10 @@ VALUES('ops-proof','files',${now - 60_000},5);
   // Resource gauges are written once per changed value, then not again.
   const stats = succeed("stats-resources", ["--limit", "10"]);
   assert.ok(stats.projects >= 2, "the console project and the seeded project are aggregated");
-  assert.equal(stats.gaugesWritten, stats.projects * 14);
+  // The user trigger already recorded the current `users` value, so at most
+  // one metric per project is already up to date on the first sweep.
+  assert.ok(stats.gaugesWritten >= stats.projects * 13);
+  assert.ok(stats.gaugesWritten <= stats.projects * 14);
   assert.equal(stats.next, "", "a short page ends the cursor");
   const proof = stats.resources.find((resource) => resource.project === "ops-proof");
   assert.ok(proof, "the seeded project is present");
