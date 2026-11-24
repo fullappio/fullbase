@@ -113,6 +113,7 @@ struct UserRows {
     created_at: Option<i64>,
     preferences: String,
     account_profile: String,
+    alerts_unsubscribed: String,
     memberships: Vec<MembershipRow>,
     sessions: Vec<SessionRow>,
     target_sessions: Vec<(String, String)>,
@@ -207,6 +208,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let id = literal(&user.id);
         let prefs = literal(&rows.preferences);
         let account = literal(&rows.account_profile);
+        let alerts_unsubscribed = literal(&rows.alerts_unsubscribed);
         let credentials = &rows.credentials;
         let email = optional_literal(&credentials.email);
         let hash = optional_literal(&credentials.hash);
@@ -229,7 +231,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         }
         writeln!(
             output,
-            "INSERT INTO platform_users (project_id, id, enabled, password_reset_required, minimum_factors, prefs, account_profile, email, password_hash, password_algorithm, password_options, password_changed_at_ms, password_history, source_sequence) VALUES ({project}, {id}, {enabled}, {reset}, {minimum_factors}, {prefs}, {account}, {email}, {hash}, {algorithm}, {options}, {changed_at}, {history}, {sequence}) ON CONFLICT(project_id, id) DO UPDATE SET enabled = excluded.enabled, password_reset_required = excluded.password_reset_required, minimum_factors = excluded.minimum_factors, prefs = excluded.prefs, account_profile = excluded.account_profile, email = excluded.email, password_hash = excluded.password_hash, password_algorithm = excluded.password_algorithm, password_options = excluded.password_options, password_changed_at_ms = excluded.password_changed_at_ms, password_history = excluded.password_history, source_sequence = coalesce(excluded.source_sequence, platform_users.source_sequence);"
+            "INSERT INTO platform_users (project_id, id, enabled, password_reset_required, minimum_factors, prefs, account_profile, alerts_unsubscribed, email, password_hash, password_algorithm, password_options, password_changed_at_ms, password_history, source_sequence) VALUES ({project}, {id}, {enabled}, {reset}, {minimum_factors}, {prefs}, {account}, {alerts_unsubscribed}, {email}, {hash}, {algorithm}, {options}, {changed_at}, {history}, {sequence}) ON CONFLICT(project_id, id) DO UPDATE SET enabled = excluded.enabled, password_reset_required = excluded.password_reset_required, minimum_factors = excluded.minimum_factors, prefs = excluded.prefs, account_profile = excluded.account_profile, alerts_unsubscribed = excluded.alerts_unsubscribed, email = excluded.email, password_hash = excluded.password_hash, password_algorithm = excluded.password_algorithm, password_options = excluded.password_options, password_changed_at_ms = excluded.password_changed_at_ms, password_history = excluded.password_history, source_sequence = coalesce(excluded.source_sequence, platform_users.source_sequence);"
         )?;
         writeln!(output, "DELETE FROM platform_memberships WHERE project_id = {project} AND user_id = {id};")?;
         for member in &rows.memberships {
@@ -343,6 +345,11 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
     };
     let preferences = serde_json::to_string(&prefs)?;
     let account_profile = serde_json::to_string(&profile(&record.user, prefs, line)?)?;
+    let alerts_unsubscribed = match record.user.fields.get("alertsUnsubscribed") {
+        None | Some(Value::Null) => "[]".to_owned(),
+        Some(Value::Array(items)) if items.iter().all(Value::is_string) => serde_json::to_string(items)?,
+        Some(_) => return Err(format!("user record {line}: alertsUnsubscribed must be a string array").into()),
+    };
     let target_sessions = target_sessions(&record.user, line)?;
     let mut session_ids = BTreeSet::new();
     let mut session_digests = BTreeSet::new();
@@ -407,6 +414,7 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
         created_at,
         preferences,
         account_profile,
+        alerts_unsubscribed,
         memberships,
         sessions,
         target_sessions,
@@ -656,6 +664,18 @@ fn profile(user: &User, prefs: Map<String, Value>, line: usize) -> Result<Value>
         profile["labels"] = labels.clone();
     } else {
         profile["labels"] = Value::from(Vec::<String>::new());
+    }
+    if let Some(photo_id) = user.fields.get("photoId").filter(|value| !value.is_null()) {
+        if !photo_id.is_string() {
+            return Err(format!("user record {line}: invalid photoId").into());
+        }
+        profile["photoId"] = photo_id.clone();
+    }
+    if let Some(photo_size) = user.fields.get("photoSize").filter(|value| !value.is_null()) {
+        if !photo_size.as_u64().is_some_and(|size| size <= i64::MAX as u64) {
+            return Err(format!("user record {line}: invalid photoSize").into());
+        }
+        profile["photoSize"] = photo_size.clone();
     }
     for name in [
         "emailCanonical",

@@ -1,0 +1,4 @@
+{"projectId":"parity-services","event":{"sequence":301,"metric":"network.requests","timeMs":1775001600000,"value":12,"dimensions":{"path":"/v1/users","method":"GET","status":"200"}}}
+{"projectId":"parity-services-other","event":{"sequence":302,"metric":"network.requests","time":"2026-04-01T01:00:00.000+00:00","value":2.5,"dimensions":{"path":"/v1/storage","method":"POST","status":"201"}}}
+{"projectId":"parity-services","gauge":{"sequence":303,"metric":"storage","timeMs":1775001600000,"value":4096,"dimensions":{"resourceId":"videos","resourceType":"bucket"}}}
+{"projectId":"parity-services-other","gauge":{"sequence":304,"metric":"users","time":"2026-04-01T01:00:00.000+00:00","value":3,"dimensions":{}}}
