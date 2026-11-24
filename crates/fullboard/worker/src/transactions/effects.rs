@@ -505,7 +505,8 @@ async fn commit_batch(
                              WHERE substr(p.value,1,length(operation.action)+1)=operation.action || '('))
                      ))) THEN 'unauthorized'
               WHEN EXISTS(SELECT 1 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
-                (SELECT CASE WHEN validation_error='query_invalid' OR validation_error GLOB 'operator_*:*' THEN validation_error
+                (SELECT CASE WHEN validation_error='query_invalid' OR validation_error GLOB 'operator_*:*'
+                          OR validation_error GLOB 'relationship:*' THEN validation_error
                         WHEN numeric_error IS NULL THEN 'invalid:' || validation_error
                         ELSE 'numeric:' || json_array(record_id,json(numeric_error)) END
                  FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL ORDER BY logical_index,position LIMIT 1)
@@ -580,6 +581,9 @@ async fn commit_batch(
         }
         Some(failure) if failure.starts_with("operator_argument:") => {
             http::error(400, "general_bad_request", &failure["operator_argument:".len()..]).map(Some)
+        }
+        Some(failure) if failure.starts_with("relationship:") => {
+            http::error(400, "relationship_value_invalid", &failure["relationship:".len()..]).map(Some)
         }
         Some(failure) if failure.starts_with("operator_unsupported:") => {
             http::error(501, "general_query_unsupported", &failure["operator_unsupported:".len()..]).map(Some)

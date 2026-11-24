@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 use chrono::{SecondsFormat, TimeDelta};
 use serde::Deserialize;
@@ -131,6 +131,31 @@ pub(crate) fn same_unique_values(candidate: &str, existing: &str) -> String {
               CASE WHEN prefix > 0 AND typeof(existing) = 'text' THEN substr(existing, 1, prefix) ELSE existing END
       )"
     )
+}
+
+#[derive(serde::Deserialize)]
+struct IdRow {
+    id: String,
+}
+
+fn relationship_ids(value: Option<&Value>) -> BTreeSet<String> {
+    fn add(value: &Value, ids: &mut BTreeSet<String>) {
+        let id = match value {
+            Value::String(id) => Some(id.as_str()),
+            Value::Object(fields) => fields.get("$id").and_then(Value::as_str),
+            _ => None,
+        };
+        if let Some(id) = id.filter(|id| valid_id(id)) {
+            ids.insert(id.to_owned());
+        }
+    }
+    let mut ids = BTreeSet::new();
+    match value {
+        Some(Value::Array(items)) => items.iter().for_each(|item| add(item, &mut ids)),
+        Some(value) => add(value, &mut ids),
+        None => {}
+    }
+    ids
 }
 
 impl Target<'_> {
@@ -499,7 +524,13 @@ impl Target<'_> {
         if operation != "create" {
             write!(&mut resource, "/{item}/{id}").expect("String writes cannot fail");
         }
-        let payload = serde_json::to_string(&data)?;
+        let mut stored = data.clone();
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            if !attribute.stores_relationship_key() {
+                stored.remove(&attribute.key);
+            }
+        }
+        let payload = serde_json::to_string(&stored)?;
         // Both the record and the event payload must fit a D1 row.
         if payload.len() + project.len() + self.actor.unwrap_or("").len() + event.len() + resource.len() + 256
             > 2_000_000
@@ -580,8 +611,25 @@ impl Target<'_> {
                                     ELSE response END, ?17
                         FROM platform_data_records WHERE {RECORD_KEY} AND ({published})"#))
             .bind_refs(args.iter())?;
-        let results = self.db.batch(vec![check, write, outbox]).await?;
-        let [check, write, _] = results.as_slice() else {
+        let mut statements = vec![check, write, outbox];
+        if change.write_record {
+            let relations = match self.relationship_statements(&data, change.previous, schema, id, &token).await {
+                Ok(relations) => relations,
+                Err(error) => {
+                    worker::console_error!("relationship statements failed: {error}");
+                    return Err(error);
+                }
+            };
+            statements.extend(relations);
+        }
+        let results = match self.db.batch(statements).await {
+            Ok(results) => results,
+            Err(error) => {
+                worker::console_error!("record store batch failed: {error}");
+                return Err(error);
+            }
+        };
+        let (Some(check), Some(write)) = (results.first(), results.get(1)) else {
             return Err(worker::Error::RustError("unexpected record write result count".to_owned()));
         };
         let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
@@ -611,6 +659,95 @@ impl Target<'_> {
             }
         };
         Ok(Some(response))
+    }
+
+    async fn relationship_statements(
+        &self,
+        data: &Map<String, Value>,
+        previous: Option<&Snapshot>,
+        schema: &Schema,
+        id: &str,
+        token: &str,
+    ) -> Result<Vec<worker::d1::D1PreparedStatement>> {
+        let [project, database, collection, _, _] = self.args;
+        let previous: Option<Map<String, Value>> =
+            previous.map(|snapshot| serde_json::from_str(&snapshot.response)).transpose()?;
+        let primary = "EXISTS(SELECT 1 FROM platform_data_records p
+            WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?3 AND p.id=?6 AND p.mutation_token=?7)";
+        let mut statements = Vec::new();
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            if !attribute.two_way {
+                continue;
+            }
+            let (Some(related), Some(two_way_key)) = (&attribute.related_collection, &attribute.two_way_key) else {
+                continue;
+            };
+            let Some(value) = data.get(&attribute.key) else { continue };
+            let old = if attribute.stores_relationship_key() {
+                relationship_ids(previous.as_ref().and_then(|document| document.get(&attribute.key)))
+            } else {
+                let path = format!("$.{}", serde_json::json!(two_way_key));
+                let ids = self
+                    .db
+                    .prepare(
+                        "SELECT id FROM platform_data_records
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3
+                       AND json_extract(response, ?4)=?5",
+                    )
+                    .bind_refs([project, database, related, &path, id].map(D1Type::Text).iter())?
+                    .all()
+                    .await?
+                    .results::<IdRow>()?;
+                ids.into_iter().map(|row| row.id).collect()
+            };
+            let new = relationship_ids(Some(value));
+            let path = format!("$.{}", serde_json::json!(two_way_key));
+            let inverse_array =
+                attribute.relation_type.as_deref() == Some("oneToMany") && attribute.side.as_deref() == Some("child");
+            for related_id in old.difference(&new) {
+                let response = if inverse_array {
+                    "CASE WHEN EXISTS(SELECT 1 FROM json_each(response,?8) WHERE value=?6)
+                       THEN json_set(response,?8,json((SELECT json_group_array(value)
+                            FROM json_each(response,?8) WHERE value<>?6))) ELSE response END"
+                } else {
+                    "CASE WHEN json_extract(response,?8)=?6
+                       THEN json_set(response,?8,json('null')) ELSE response END"
+                };
+                statements.push(
+                    self.db
+                        .prepare(format!(
+                            "UPDATE platform_data_records SET response={response}
+                             WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
+                        ))
+                        .bind_refs(
+                            [project, database, collection, related, related_id, id, token, &path]
+                                .map(D1Type::Text)
+                                .iter(),
+                        )?,
+                );
+            }
+            for related_id in new.difference(&old) {
+                let response = if inverse_array {
+                    "CASE WHEN EXISTS(SELECT 1 FROM json_each(response,?8) WHERE value=?6)
+                       THEN response ELSE json_set(response,?8 || '[#]', ?6) END"
+                } else {
+                    "json_set(response,?8,?6)"
+                };
+                statements.push(
+                    self.db
+                        .prepare(format!(
+                            "UPDATE platform_data_records SET response={response}
+                             WHERE project_id=?1 AND database_id=?2 AND collection_id=?4 AND id=?5 AND {primary}"
+                        ))
+                        .bind_refs(
+                            [project, database, collection, related, related_id, id, token, &path]
+                                .map(D1Type::Text)
+                                .iter(),
+                        )?,
+                );
+            }
+        }
+        Ok(statements)
     }
 
     fn public_record(&self, response: &str, schema: &Schema) -> Result<Map<String, Value>> {

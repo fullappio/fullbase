@@ -97,6 +97,27 @@ fn vector_defaults(dimension: u64, now: &str) -> Vec<Definition> {
     output
 }
 
+pub(crate) fn relationship(
+    key: &str,
+    related: &str,
+    relation_type: &str,
+    two_way: bool,
+    two_way_key: &str,
+    on_delete: &str,
+    side: &str,
+    description: &str,
+    now: &str,
+) -> Definition {
+    let definition = map(json!({
+        "key": key, "type": "relationship", "description": description,
+        "status": "available", "error": "", "required": false, "array": false, "default": null,
+        "relatedCollection": related, "relationType": relation_type,
+        "twoWay": two_way, "twoWayKey": two_way_key, "onDelete": on_delete, "side": side,
+        "$createdAt": now, "$updatedAt": now
+    }));
+    Definition { kind: "attribute", key: key.into(), position: 0, definition, validation: None }
+}
+
 pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) -> Result<Definition, Input> {
     let key = key(entry, "attribute")?;
     let source =

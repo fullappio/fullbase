@@ -22,6 +22,9 @@ impl Target<'_> {
         permissions: Option<Vec<String>>,
         schema: &Schema,
     ) -> Result<Response> {
+        if schema::has_relationship_write(&schema.attributes, &changes) {
+            return unsupported("Relationship writes in deferred transactions have not been ported.");
+        }
         let operators = changes.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
@@ -224,6 +227,7 @@ impl OperatorQuery {
 pub(super) fn operator_error(problem: schema::Problem) -> String {
     match problem {
         schema::Problem::Invalid(message) => message,
+        schema::Problem::Relationship(message) => format!("relationship:{message}"),
         schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),
         schema::Problem::OperatorResultTooLarge => "operator_size:".to_owned(),
         schema::Problem::Unsupported(message) => format!("operator_unsupported:{message}"),

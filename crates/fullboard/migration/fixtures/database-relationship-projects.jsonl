@@ -1,0 +1,1 @@
+{"$id":"parity-relationship","$sequence":5300,"name":"parity-relationship","keys":[{"secret":"standard_synthetic_parity-relationship","scopes":["rows.read","rows.write","tables.read","tables.write","columns.read","columns.write","collections.write","attributes.write"]}]}

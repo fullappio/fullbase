@@ -145,6 +145,9 @@ impl<'a> Route<'a> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
+        if self.operation == Operation::Create && self.attribute_type == Some("relationship") {
+            return self.create_relationship(body, env, &project, &digest, &database, &collection).await;
+        }
         let key = match self.key {
             Some(value) => decode_id(value),
             None => body.get("key").and_then(Value::as_str).filter(|key| valid_id(key)).map(Into::into),
@@ -240,6 +243,171 @@ impl<'a> Route<'a> {
         }
     }
 
+    async fn create_relationship(
+        &self,
+        body: Map<String, Value>,
+        env: &Env,
+        project: &str,
+        digest: &str,
+        database: &str,
+        collection: &str,
+    ) -> Result<Response> {
+        let Some(related) = body
+            .get(if self.tables { "relatedTableId" } else { "relatedCollectionId" })
+            .or_else(|| body.get("relatedCollectionId"))
+            .and_then(Value::as_str)
+            .and_then(|value| valid_id(value).then_some(value))
+        else {
+            return invalid_id(if self.tables { "relatedTableId" } else { "relatedCollectionId" });
+        };
+        let relation_type = body
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|value| matches!(*value, "oneToOne" | "oneToMany" | "manyToOne" | "manyToMany"));
+        let Some(relation_type) = relation_type else {
+            return http::error(400, "general_argument_invalid", "Invalid `type` param");
+        };
+        let two_way = match body.get("twoWay") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                return http::error(400, "general_argument_invalid", "Invalid `twoWay` param: Expected a boolean");
+            }
+        };
+        let key = match body.get("key") {
+            None | Some(Value::Null) => related.to_owned(),
+            Some(Value::String(value)) if valid_id(value) => value.clone(),
+            Some(_) => return invalid_id("key"),
+        };
+        let two_way_key = match body.get("twoWayKey") {
+            None | Some(Value::Null) => collection.to_owned(),
+            Some(Value::String(value)) if valid_id(value) => value.clone(),
+            Some(_) => return invalid_id("twoWayKey"),
+        };
+        let on_delete = match body.get("onDelete") {
+            None | Some(Value::Null) => "restrict".to_owned(),
+            Some(Value::String(value)) if matches!(value.as_str(), "cascade" | "restrict" | "setNull") => value.clone(),
+            Some(_) => {
+                return http::error(400, "general_argument_invalid", "Invalid `onDelete` param");
+            }
+        };
+        let description = match body.get("description") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(value)) if value.chars().count() <= 1024 => value.clone(),
+            Some(_) => return http::error(400, "general_argument_invalid", "Invalid `description` param"),
+        };
+        let db = env.d1("PLATFORM")?;
+        let kind = self.kind.stored();
+        let Some(parent_snapshot) = snapshot(&db, [project, database, collection, kind, &key]).await? else {
+            return database_missing(database);
+        };
+        if parent_snapshot.revision.is_none() {
+            return collection_missing(self.tables, collection);
+        }
+        if parent_snapshot.definition.is_some() {
+            return self.duplicate(&key);
+        }
+        let Some(child_snapshot) = snapshot(&db, [project, database, related, kind, &two_way_key]).await? else {
+            return database_missing(database);
+        };
+        if child_snapshot.revision.is_none() {
+            return collection_missing(self.tables, related);
+        }
+        if child_snapshot.definition.is_some() {
+            return self.duplicate(&two_way_key);
+        }
+        let conflict = db
+            .prepare(
+                "SELECT EXISTS(
+                   SELECT 1 FROM platform_collection_schema
+                   WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
+                     AND json_extract(definition,'$.type')='relationship'
+                     AND lower(json_extract(definition,'$.twoWayKey'))=lower(?4)
+                     AND json_extract(definition,'$.relatedCollection')=?5
+                 ) AS conflict",
+            )
+            .bind_refs([project, database, collection, &two_way_key, related].map(D1Type::Text).iter())?
+            .first::<u8>(Some("conflict"))
+            .await?
+            .unwrap_or(0);
+        if conflict != 0 {
+            return self.duplicate(&two_way_key);
+        }
+        let clock = Date::now();
+        let milliseconds = clock.as_millis().to_string();
+        let now = String::from(JsDate::from(clock).to_iso_string());
+        let scopes = serde_json::to_string(Scope::CollectionsWrite.names())?;
+        let parent_args = [
+            project,
+            database,
+            collection,
+            kind,
+            &key,
+            digest,
+            &scopes,
+            &milliseconds,
+            parent_snapshot.revision.as_deref().expect("checked revision"),
+        ];
+        let parent_route = Route {
+            tables: self.tables,
+            database,
+            collection,
+            kind: Kind::Attribute,
+            operation: Operation::Create,
+            attribute_type: Some("relationship"),
+            key: Some(&key),
+        };
+        let parent = Mutation { db: &db, route: &parent_route, args: parent_args, now: &now };
+        let parent_definition = schema::relationship(
+            &key,
+            related,
+            relation_type,
+            two_way,
+            &two_way_key,
+            &on_delete,
+            "parent",
+            &description,
+            &now,
+        );
+        if !two_way {
+            return parent.create_available(parent_definition).await;
+        }
+        let (parent_insert, token) = parent.available_insert(parent_definition)?;
+        let child_definition =
+            schema::relationship(&two_way_key, collection, relation_type, true, &key, &on_delete, "child", "", &now);
+        let child_payload = serde_json::to_string(&child_definition.definition)?;
+        let child_validation = child_definition.validation.as_ref().map(serde_json::to_string).transpose()?;
+        let child_insert = db
+            .prepare(
+                "INSERT INTO platform_collection_schema
+                   (project_id, database_id, collection_id, kind, key, position, definition, validation, mutation_token)
+                 SELECT ?1, ?2, ?3, 'attribute', ?4,
+                   coalesce((SELECT max(position) FROM platform_collection_schema
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'), -1) + 1,
+                   ?5, ?6, ?7
+                 WHERE EXISTS(SELECT 1 FROM platform_collection_catalog
+                   WHERE project_id=?1 AND database_id=?2 AND id=?3)
+                 ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING",
+            )
+            .bind_refs([project, database, related, &two_way_key, &child_payload].map(D1Type::Text).iter().chain(
+                [child_validation.as_deref().map_or(D1Type::Null, D1Type::Text), D1Type::Text(&token)].iter(),
+            ))?;
+        let event = parent.event("create", &key, &token)?;
+        let results = db.batch(vec![parent_insert, child_insert, event]).await?;
+        let event = results.get(2).ok_or_else(missing_result)?.results::<Event>()?.pop();
+        let Some(event) = event else {
+            return parent.concurrent_change().await;
+        };
+        let mut payload: Value = serde_json::from_str(&event.payload)?;
+        if self.tables
+            && let Some(fields) = payload.as_object_mut()
+            && let Some(related) = fields.remove("relatedCollection")
+        {
+            fields.insert("relatedTable".to_owned(), related);
+        }
+        Ok(http::json_response(&payload)?.with_status(202))
+    }
+
     fn model(&self) -> (&'static str, &'static str, &'static str, &'static str) {
         match (self.tables, self.kind) {
             (false, Kind::Attribute) => ("collections", "attributes", "attribute", "Attribute"),
@@ -332,6 +500,40 @@ impl Mutation<'_> {
                 ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
         ), args)?;
         self.submit(insert, "create", token, env).await
+    }
+
+    fn available_insert(&self, mut definition: schema::Definition) -> Result<(D1PreparedStatement, String)> {
+        definition.definition.insert("status".to_owned(), Value::from("available"));
+        if let Some(validation) = &mut definition.validation {
+            validation.insert("status".to_owned(), Value::from("available"));
+        }
+        let payload = serde_json::to_string(&definition.definition)?;
+        let validation = definition.validation.as_ref().map(serde_json::to_string).transpose()?;
+        let token = identifiers::mutation_token()?;
+        let args =
+            [D1Type::Text(&token), D1Type::Text(&payload), validation.as_deref().map_or(D1Type::Null, D1Type::Text)];
+        let insert = self.bind(format!(
+            r#"INSERT INTO platform_collection_schema
+                (project_id, database_id, collection_id, kind, key, position, definition, validation, mutation_token)
+                SELECT ?1, ?2, ?3, ?4, ?5,
+                    coalesce((SELECT max(position) FROM platform_collection_schema WHERE {ADDRESS} AND kind = ?4), -1) + 1,
+                    ?11, ?12, ?10
+                FROM platform_collection_catalog c JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
+                WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
+        ), args)?;
+        Ok((insert, token))
+    }
+
+    async fn create_available(&self, definition: schema::Definition) -> Result<Response> {
+        let (insert, token) = self.available_insert(definition)?;
+        let event = self.event("create", self.args[4], &token)?;
+        let results = self.db.batch(vec![insert, event]).await?;
+        let event = results.get(1).ok_or_else(missing_result)?.results::<Event>()?.pop();
+        let Some(event) = event else {
+            return self.concurrent_change().await;
+        };
+        Ok(http::json_response(&serde_json::from_str::<Value>(&event.payload)?)?.with_status(202))
     }
 
     async fn delete(&self, env: &Env) -> Result<Response> {

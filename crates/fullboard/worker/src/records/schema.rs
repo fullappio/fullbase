@@ -6,7 +6,10 @@ use serde_json::{Map, Value};
 use worker::{Response, Result};
 
 use super::{numbers, store_relation_ids};
-use crate::{databases::Family, http};
+use crate::{
+    databases::{Family, valid_id},
+    http,
+};
 
 mod operators;
 pub(super) use operators::{
@@ -17,7 +20,7 @@ pub(super) use operators::{
 pub(super) struct Attribute {
     pub key: String,
     #[serde(rename = "type")]
-    kind: String,
+    pub(super) kind: String,
     #[serde(default)]
     array: bool,
     #[serde(default)]
@@ -34,10 +37,24 @@ pub(super) struct Attribute {
     elements: Vec<String>,
     min: Option<Value>,
     max: Option<Value>,
+    #[serde(default, rename = "relatedCollection")]
+    pub(super) related_collection: Option<String>,
+    #[serde(default, rename = "relationType")]
+    pub(super) relation_type: Option<String>,
+    #[serde(default, rename = "twoWay")]
+    pub(super) two_way: bool,
+    #[serde(default, rename = "twoWayKey")]
+    pub(super) two_way_key: Option<String>,
+    #[serde(default)]
+    pub(super) side: Option<String>,
+    #[serde(default, rename = "onDelete")]
+    #[allow(dead_code)]
+    pub(super) on_delete: Option<String>,
 }
 
 pub(super) enum Problem {
     Invalid(String),
+    Relationship(String),
     OperatorSyntax(String),
     OperatorResultTooLarge,
     Unsupported(&'static str),
@@ -51,6 +68,7 @@ impl Problem {
                 &format!("{item}_invalid_structure"),
                 &format!("Invalid document structure: {message}"),
             ),
+            Self::Relationship(message) => http::error(400, "relationship_value_invalid", &message),
             Self::OperatorSyntax(message) => http::error(400, "general_bad_request", &message),
             Self::OperatorResultTooLarge => {
                 http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.")
@@ -108,10 +126,11 @@ pub(super) fn validate_fields(
             }
             return Err(Problem::Invalid(format!("Unknown attribute: \"{key}\"")));
         };
-        if attribute.kind == "relationship" {
-            return Err(Problem::Unsupported("Writes of relationship attributes have not been ported."));
-        }
         let stored_as_null = previous.is_some_and(|document| document.get(key).is_none_or(Value::is_null));
+        if attribute.kind == "relationship" {
+            attribute.validate_relationship(value, stored_as_null)?;
+            continue;
+        }
         attribute.validate(value, stored_as_null)?;
     }
 
@@ -124,6 +143,10 @@ pub(super) fn strip_generated_fields(data: &mut Map<String, Value>) {
     {
         data.remove(field);
     }
+}
+
+pub(super) fn has_relationship_write(attributes: &[Attribute], data: &Map<String, Value>) -> bool {
+    data.keys().any(|key| attributes.iter().any(|attribute| attribute.kind == "relationship" && attribute.key == *key))
 }
 
 pub(super) fn normalize_relationships(attributes: &[Attribute], data: &mut Map<String, Value>) {
@@ -239,6 +262,46 @@ impl Attribute {
         }
     }
 
+    pub(super) fn stores_relationship_key(&self) -> bool {
+        let parent = self.side.as_deref().unwrap_or("parent") == "parent";
+        match self.relation_type.as_deref().unwrap_or("oneToOne") {
+            "oneToOne" => parent || self.two_way,
+            "oneToMany" => !parent,
+            "manyToOne" => parent,
+            "manyToMany" => false,
+            _ => true,
+        }
+    }
+
+    fn validate_relationship(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
+        if !matches!(self.relation_type.as_deref(), Some("oneToOne" | "oneToMany")) {
+            return Err(Problem::Unsupported("Writes of this relationship type have not been ported."));
+        }
+        if value.is_null() {
+            if self.required && !stored_as_null {
+                return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", self.key)));
+            }
+            return Ok(());
+        }
+        if self.stores_relationship_key() {
+            let id = relationship_id(value)?;
+            *value = Value::String(id);
+            return Ok(());
+        }
+        let Some(items) = value.as_array_mut() else {
+            return Err(Problem::Relationship(
+                "Invalid relationship value. Must be either an array of documents or document IDs, array given."
+                    .to_owned(),
+            ));
+        };
+        let mut ids = Vec::with_capacity(items.len());
+        for item in items.iter_mut() {
+            ids.push(Value::String(relationship_id(item)?));
+        }
+        *value = Value::Array(ids);
+        Ok(())
+    }
+
     fn scalar(&self, value: &mut Value, label: &str) -> std::result::Result<(), Problem> {
         // BigInt uses the string wire representation when the client cannot
         // express the whole signed 64-bit range as a JSON number.
@@ -305,6 +368,36 @@ impl Attribute {
     }
 }
 
+fn relationship_id(value: &Value) -> std::result::Result<String, Problem> {
+    match value {
+        Value::String(id) if valid_id(id) => Ok(id.clone()),
+        Value::Object(fields) => {
+            let nested = fields.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "$id"
+                        | "$permissions"
+                        | "$createdAt"
+                        | "$updatedAt"
+                        | "$databaseId"
+                        | "$collectionId"
+                        | "$tableId"
+                        | "$sequence"
+                )
+            });
+            if nested {
+                return Err(Problem::Unsupported("Nested relationship documents have not been ported."));
+            }
+            fields.get("$id").and_then(Value::as_str).filter(|id| valid_id(id)).map(str::to_owned).ok_or_else(|| {
+                Problem::Relationship("Invalid relationship value. Document must have a valid $id.".to_owned())
+            })
+        }
+        _ => Err(Problem::Relationship(
+            "Relationship value must be an object, document ID string, or associative array".to_owned(),
+        )),
+    }
+}
+
 fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
 }
@@ -321,7 +414,9 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
         serde_json::from_value(Value::Object(definition.clone())).map_err(|error| error.to_string())?;
     match attribute.validate(value, false) {
         Ok(()) => Ok(()),
-        Err(Problem::Invalid(message) | Problem::OperatorSyntax(message)) => Err(message),
+        Err(Problem::Invalid(message) | Problem::Relationship(message) | Problem::OperatorSyntax(message)) => {
+            Err(message)
+        }
         Err(Problem::OperatorResultTooLarge) => Err("Record exceeds D1's row size limit.".to_owned()),
         Err(Problem::Unsupported(message)) => Err(message.to_owned()),
     }

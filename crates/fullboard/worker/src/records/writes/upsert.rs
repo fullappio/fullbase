@@ -94,6 +94,10 @@ impl Target<'_> {
         inherit_permissions_at_commit: bool,
         schema: &Schema,
     ) -> Result<Response> {
+        if schema::has_relationship_write(&schema.attributes, data) {
+            return schema::Problem::Unsupported("Relationship writes in deferred transactions have not been ported.")
+                .response(self.item());
+        }
         let operators = data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
