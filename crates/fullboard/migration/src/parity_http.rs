@@ -246,6 +246,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/database-nested-relationships.json"),
         include_str!("../scenarios/database-transaction-relationships.json"),
         include_str!("../scenarios/database-transaction-nested-relationships.json"),
+        include_str!("../scenarios/database-transaction-nested-updates.json"),
         include_str!("../scenarios/database-relationship-deletes.json"),
         include_str!("../scenarios/database-transactions.json"),
         include_str!("../scenarios/database-transaction-mutations.json"),

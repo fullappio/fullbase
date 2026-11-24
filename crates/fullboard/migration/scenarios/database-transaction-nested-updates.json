@@ -1,0 +1,1199 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "tx_nested_update_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "relation-children",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "parent",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "children"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "tx_nested_update_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parent",
+        "/type": "relationship",
+        "/relatedTable": "relation-parents",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_parent_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "parent-nu",
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "data": {
+          "name": "Parent NU",
+          "children": [
+            {
+              "label": "NU A"
+            },
+            {
+              "$id": "nu-b",
+              "label": "NU B"
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-nu",
+        "/name": "Parent NU"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_parent_put_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "parent-nu-put",
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "data": {
+          "name": "Parent NU Put"
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-nu-put",
+        "/name": "Parent NU Put"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_a_lookup",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22label%22%2C%22values%22%3A%5B%22NU%20A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/rows/0/label": "NU A",
+        "/rows/0/parent": "parent-nu"
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$id",
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence"
+      ],
+      "capture_json": {
+        "nu_a": "/rows/0/$id",
+        "nu_a_created": "/rows/0/$createdAt",
+        "nu_a_sequence": "/rows/0/$sequence"
+      }
+    },
+    {
+      "id": "tx_nested_update_parent_before",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent NU",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ],
+      "capture_json": {
+        "parent_nu_created": "/$createdAt",
+        "parent_nu_updated": "/$updatedAt",
+        "parent_nu_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "tx_nested_update_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_update": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_patch_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "children": [
+            {
+              "$id": "",
+              "label": "NU A2",
+              "$permissions": [
+                "read(\"any\")",
+                "update(\"any\")"
+              ]
+            },
+            {
+              "$id": "nu-b",
+              "label": "NU B2"
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_update",
+        "/data/children/0/$id": "nu_a"
+      },
+      "expect_json": {
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/children/0/label": "NU A2",
+        "/children/0/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ],
+        "/children/1/$id": "nu-b",
+        "/children/1/label": "NU B2"
+      },
+      "expect_json_from_capture": {
+        "/children/0/$id": "nu_a",
+        "/$createdAt": "parent_nu_created",
+        "/$updatedAt": "parent_nu_updated",
+        "/$sequence": "parent_nu_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$id"
+      ]
+    },
+    {
+      "id": "tx_nested_update_pending_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu?transactionId={{tx_update}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/children/0/label": "NU A2",
+        "/children/1/$id": "nu-b",
+        "/children/1/label": "NU B2"
+      },
+      "expect_json_from_capture": {
+        "/children/0/$id": "nu_a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$id"
+      ]
+    },
+    {
+      "id": "tx_nested_update_pending_child",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/{{nu_a}}?transactionId={{tx_update}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU A",
+        "/parent": "parent-nu"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_update}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_a_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/{{nu_a}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU A2",
+        "/parent": "parent-nu",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$sequence": "nu_a_sequence",
+        "/$createdAt": "nu_a_created"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_parent_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent NU",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$createdAt": "parent_nu_created",
+        "/$updatedAt": "parent_nu_updated",
+        "/$sequence": "parent_nu_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_upsert_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_upsert": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_upsert_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu-put",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "name": "Parent NU Put",
+          "children": [
+            {
+              "$id": "",
+              "label": "NU A3"
+            },
+            {
+              "$id": "nu-c",
+              "label": "NU C"
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert",
+        "/data/children/0/$id": "nu_a"
+      },
+      "expect_json": {
+        "/name": "Parent NU Put",
+        "/$permissions": [
+          "read(\"any\")"
+        ],
+        "/children/0/label": "NU A3",
+        "/children/1/$id": "nu-c",
+        "/children/1/label": "NU C"
+      },
+      "expect_json_from_capture": {
+        "/children/0/$id": "nu_a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$id"
+      ]
+    },
+    {
+      "id": "tx_nested_update_upsert_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_a_merged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/{{nu_a}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU A3",
+        "/parent": "parent-nu-put",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$sequence": "nu_a_sequence",
+        "/$createdAt": "nu_a_created"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_c_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-c",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU C",
+        "/parent": "parent-nu-put",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_parent_put_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu-put",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent NU Put",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_b_before_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU B2",
+        "/parent": "parent-nu"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ],
+      "capture_json": {
+        "nu_b_updated": "/$updatedAt",
+        "nu_b_sequence": "/$sequence"
+      }
+    },
+    {
+      "id": "tx_nested_update_rollback_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_rollback": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_rollback_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "label": "NU B ROLLBACK"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_rollback"
+      },
+      "expect_json": {
+        "/label": "NU B ROLLBACK",
+        "/parent": "parent-nu"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_rollback}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rollback": true
+      },
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_b_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU B2",
+        "/parent": "parent-nu"
+      },
+      "expect_json_from_capture": {
+        "/$updatedAt": "nu_b_updated",
+        "/$sequence": "nu_b_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_child_extra_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "nu-extra",
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "data": {
+          "label": "NU EXTRA",
+          "parent": "parent-nu"
+        }
+      },
+      "expect_json": {
+        "/$id": "nu-extra",
+        "/label": "NU EXTRA",
+        "/parent": "parent-nu"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_deleted_child_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_deleted_child": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_deleted_child_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "children": [
+            {
+              "$id": "nu-extra",
+              "label": "X"
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_deleted_child"
+      },
+      "expect_json": {
+        "/children/0/$id": "nu-extra",
+        "/children/0/label": "X"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_deleted_child_removed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-extra",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "tx_nested_update_deleted_child_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_deleted_child}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "row_not_found"
+      },
+      "normalize_json_pointers": [
+        "/message"
+      ]
+    },
+    {
+      "id": "tx_nested_update_deleted_child_parent_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent NU",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$createdAt": "parent_nu_created",
+        "/$updatedAt": "parent_nu_updated",
+        "/$sequence": "parent_nu_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_invalid_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_invalid": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_invalid_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "children": [
+            {
+              "$id": "",
+              "label": 123
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_invalid",
+        "/data/children/0/$id": "nu_a"
+      },
+      "expect_json": {
+        "/children/0/label": 123
+      },
+      "expect_json_from_capture": {
+        "/children/0/$id": "nu_a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$id"
+      ]
+    },
+    {
+      "id": "tx_nested_update_invalid_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_invalid}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "tx_nested_update_invalid_parent_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent NU",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$createdAt": "parent_nu_created",
+        "/$updatedAt": "parent_nu_updated",
+        "/$sequence": "parent_nu_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_invalid_child_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/{{nu_a}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU A3",
+        "/parent": "parent-nu-put"
+      },
+      "expect_json_from_capture": {
+        "/$sequence": "nu_a_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_depth_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_depth": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_depth_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 501,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "children": [
+            {
+              "$id": "nu-b",
+              "label": "NU B2",
+              "parent": {
+                "$id": "parent-a",
+                "name": "Parent A"
+              }
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_depth"
+      },
+      "expect_json": {
+        "/type": "general_query_unsupported"
+      }
+    },
+    {
+      "id": "tx_nested_update_depth_bulk_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "bulk-nu",
+            "name": "Bulk NU"
+          }
+        ],
+        "transactionId": null
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_depth"
+      },
+      "expect_json": {
+        "/type": "general_bad_request"
+      }
+    },
+    {
+      "id": "tx_nested_update_depth_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_depth}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rollback": true
+      },
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_noop_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_noop": "/$id"
+      }
+    },
+    {
+      "id": "tx_nested_update_noop_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-nu",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "name": "Parent NU",
+          "children": [
+            {
+              "$id": "nu-b",
+              "label": "NU B2"
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_noop"
+      },
+      "expect_json": {
+        "/name": "Parent NU",
+        "/children/0/$id": "nu-b",
+        "/children/0/label": "NU B2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "tx_nested_update_noop_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_noop}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "tx_nested_update_noop_child_untouched",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/nu-b",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "NU B2",
+        "/parent": "parent-nu",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json_from_capture": {
+        "/$updatedAt": "nu_b_updated",
+        "/$sequence": "nu_b_sequence"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    }
+  ]
+}

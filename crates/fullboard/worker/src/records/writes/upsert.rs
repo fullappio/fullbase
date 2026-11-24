@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 use worker::{Date, Response, Result, d1::D1Database, js_sys::Date as JsDate};
 
 use super::{
-    Change, Schema, Target, schema,
+    Change, Schema, Target, nested, schema,
     staged::{OperatorPatchResult, operator_error},
 };
 use crate::{
@@ -31,7 +31,7 @@ impl Target<'_> {
             let snapshot = self.snapshot(id, &read_grants).await?;
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
             let base_permissions = permissions.clone().unwrap_or_default();
-            let nested = match self.prepare_nested(&mut next, schema, &now, &base_permissions).await {
+            let nested = match self.prepare_nested(&mut next, schema, &now, &base_permissions, true).await {
                 Ok(nested) => nested,
                 Err(problem) => return problem.response(self.item()),
             };
@@ -128,7 +128,17 @@ impl Target<'_> {
             }
             self.stamp_create(&mut view, id, grants.clone());
 
-            let mut next = view.clone();
+            let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            // Nested objects become ids before the parent is validated or merged. The raw view keeps
+            // the objects (with generated ids) for the pending response and the commit patch holds ids.
+            nested::assign_ids(schema, &mut view)?;
+            let mut planned_view = view.clone();
+            let (nested, mut validation_error) =
+                match nested::plan(self, schema, &mut planned_view, &now, &grants).await {
+                    Ok(planned) => planned,
+                    Err(problem) => return problem.response(self.item()),
+                };
+            let mut next = planned_view.clone();
             let mut stage_args = args;
             let action = if previous.is_some() { "update" } else { "create" };
             if previous.is_none() {
@@ -162,16 +172,17 @@ impl Target<'_> {
                     false
                 })
             };
-            let (unchanged, validation_error) = match result {
-                Ok(unchanged) => (unchanged, None),
+            let unchanged = match result {
+                Ok(unchanged) => unchanged,
                 Err(schema::Problem::Invalid(message)) => {
-                    next = view.clone();
-                    (false, Some(message))
+                    next = planned_view.clone();
+                    validation_error = validation_error.or(Some(message));
+                    false
                 }
                 Err(problem) => return problem.response(self.item()),
             };
             // A dependent upsert is rebuilt from the earlier commit effect, not the pending document.
-            let mut input = view.clone();
+            let mut input = planned_view.clone();
             let field_error = if operators {
                 None
             } else {
@@ -183,7 +194,7 @@ impl Target<'_> {
             };
             for key in ["$id", "$databaseId", "$collectionId", "$permissions"] {
                 if key != "$permissions" || !inherit_permissions_at_commit {
-                    input.insert(key.to_owned(), view[key].clone());
+                    input.insert(key.to_owned(), planned_view[key].clone());
                 } else {
                     input.remove(key);
                 }
@@ -213,7 +224,7 @@ impl Target<'_> {
                     patch: (input != view).then_some(&input),
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
                     relations: &relation_actions,
-                    nested: &[],
+                    nested: &nested,
                     special: StagedAction::Upsert {
                         unchanged,
                         operators,

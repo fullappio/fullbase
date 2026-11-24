@@ -7,6 +7,7 @@ use worker::{Response, Result};
 
 use super::{numbers, store_relation_ids};
 use crate::{
+    access::Denial,
     databases::{Family, valid_id},
     http,
 };
@@ -57,6 +58,7 @@ pub(super) enum Problem {
     Relationship(String),
     OperatorSyntax(String),
     OperatorResultTooLarge,
+    Unauthorized,
     Unsupported(&'static str),
 }
 
@@ -73,6 +75,7 @@ impl Problem {
             Self::OperatorResultTooLarge => {
                 http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.")
             }
+            Self::Unauthorized => Denial::Unauthorized.response(),
             Self::Unsupported(message) => http::error(501, "general_query_unsupported", message),
         }
     }
@@ -445,6 +448,7 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
             Err(message)
         }
         Err(Problem::OperatorResultTooLarge) => Err("Record exceeds D1's row size limit.".to_owned()),
+        Err(Problem::Unauthorized) => Err("Unauthorized".to_owned()),
         Err(Problem::Unsupported(message)) => Err(message.to_owned()),
     }
 }

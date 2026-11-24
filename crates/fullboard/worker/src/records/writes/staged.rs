@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
-use worker::{Response, Result, d1::D1Database};
+use worker::{Date, Response, Result, d1::D1Database, js_sys::Date as JsDate};
 
-use super::{Schema, Target, schema};
+use super::{Schema, Target, nested, schema};
 use crate::{
     collections::collection_missing,
     databases::Family,
@@ -29,6 +29,23 @@ impl Target<'_> {
             return self.missing_staged_record(id);
         };
         let mut current: Map<String, Value> = serde_json::from_str(&previous.response)?;
+        let base_permissions = permissions.clone().unwrap_or_else(|| {
+            current
+                .get("$permissions")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default()
+        });
+        let now = String::from(JsDate::from(Date::now()).to_iso_string());
+        // Nested objects become ids before the parent is validated, and they are planned before
+        // validation so a bad child is the error the caller sees. The raw objects (with generated
+        // ids) stay in the pending view and in the response, while the staged payload stores ids.
+        nested::assign_ids(schema, &mut changes)?;
+        let raw = changes.clone();
+        let (nested, nested_error) = match nested::plan(self, schema, &mut changes, &now, &base_permissions).await {
+            Ok(planned) => planned,
+            Err(problem) => return problem.response(self.item()),
+        };
         let mut checked = changes.clone();
         let validation_error = if operators {
             // Appwrite exposes the submitted operator in the pending view and parses it at commit.
@@ -55,30 +72,35 @@ impl Target<'_> {
                 Err(problem) => return problem.response(self.item()),
             }
         };
+        let validation_error = nested_error.or(validation_error);
         if let Some(permissions) = permissions {
             changes.insert("$permissions".to_owned(), Value::from(permissions));
         }
+        let view_changes = nested::view(schema, &raw, &changes);
         let mut preview: Map<String, Value> =
             previous.preview_patch.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
         preview.retain(|field, _| !changes.contains_key(field));
+        current.extend(changes.clone());
+        let full_view = nested::view(schema, &raw, &current);
         let mut view_patch: Option<Map<String, Value>> =
             previous.view_patch.as_deref().map(serde_json::from_str).transpose()?;
+        if view_patch.is_none()
+            && (view_changes != changes || schema::virtual_relationship_write(&schema.attributes, &changes))
+        {
+            view_patch = Some(full_view);
+        }
         let wire = if let Some(patch) = &mut view_patch {
-            patch.extend(changes.clone());
+            patch.extend(view_changes.clone());
             let mut wire: Map<String, Value> =
                 previous.wire.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
-            wire.extend(changes.clone());
+            wire.extend(view_changes);
             Some(wire)
         } else {
             None
         };
-        current.extend(changes.clone());
         let relation_actions = super::relations::plan(self, schema, &changes, &current, id);
         let mut stored = current.clone();
         schema::strip_relationship_fields(&schema.attributes, &mut stored);
-        if view_patch.is_none() && schema::virtual_relationship_write(&schema.attributes, &changes) {
-            view_patch = Some(current.clone());
-        }
         if let Some(rejected) = transactions::stage_write(
             self.db,
             StagedWrite {
@@ -97,7 +119,7 @@ impl Target<'_> {
                     .as_ref()
                     .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
                 relations: &relation_actions,
-                nested: &[],
+                nested: &nested,
                 special: if operators { StagedAction::OperatorPatch } else { StagedAction::Write },
             },
         )
@@ -223,6 +245,7 @@ pub(super) fn operator_error(problem: schema::Problem) -> String {
         schema::Problem::Relationship(message) => format!("relationship:{message}"),
         schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),
         schema::Problem::OperatorResultTooLarge => "operator_size:".to_owned(),
+        schema::Problem::Unauthorized => "unauthorized".to_owned(),
         schema::Problem::Unsupported(message) => format!("operator_unsupported:{message}"),
     }
 }

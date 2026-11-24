@@ -174,6 +174,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
                 "collection": document.collection,
                 "record": document.id,
                 "revision": document.revision,
+                "kind": document.kind,
                 "definition": document.payload,
             })
         })
@@ -318,9 +319,10 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     if !stage.nested.is_empty() {
         statements.push(
             db.prepare(
-                "INSERT INTO platform_transaction_nested_specs(project_id,transaction_id,position,ordinal,operation_index,database_id,collection_id,record_id,schema_revision,definition)
+                "INSERT INTO platform_transaction_nested_specs(project_id,transaction_id,position,ordinal,operation_index,database_id,collection_id,record_id,schema_revision,kind,definition)
                  SELECT o.project_id,o.transaction_id,o.position,json_extract(item.value,'$.ordinal'),coalesce(o.operation_index,o.position),o.database_id,
-                        json_extract(item.value,'$.collection'),json_extract(item.value,'$.record'),json_extract(item.value,'$.revision'),json_extract(item.value,'$.definition')
+                        json_extract(item.value,'$.collection'),json_extract(item.value,'$.record'),json_extract(item.value,'$.revision'),
+                        json_extract(item.value,'$.kind'),json_extract(item.value,'$.definition')
                  FROM platform_transaction_operations o CROSS JOIN json_each(?4) item
                  WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.token=?3",
             )
@@ -493,6 +495,7 @@ async fn commit_batch(
     let unique_pending = same_unique_values("operation.payload", "past.payload");
     let bindings = [args[0], args[1], args[2], token, grants, actor].map(D1Type::Text);
     let delete_effects = deletes::publish(db, args, &token).await?;
+    let (nested_ctes, nested_reasons) = nested::reasons(family);
     let draft_binding = draft.map(|draft| D1Type::Text(&draft.id));
     // A restrict/cascade check must treat a peer deleted at an earlier logical index
     // as already gone: `deleted`/`del_guard`/`del_blocked` run before replay and
@@ -540,7 +543,7 @@ async fn commit_batch(
                       AND prior.record_id=rel.child_id
                       AND (prior.logical_index,prior.position)<(g.logical_index,g.position))
             )
-        ), reason AS MATERIALIZED (
+        ){nested_ctes}, reason AS MATERIALIZED (
             SELECT CASE
               WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
                 OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7
@@ -605,6 +608,7 @@ async fn commit_batch(
                              JOIN json_each(?5) a ON a.value=p.value
                              WHERE substr(p.value,1,length(operation.action)+1)=operation.action || '('))
                      ))) THEN 'unauthorized'
+              {nested_reasons}
               WHEN EXISTS(SELECT 1 FROM del_blocked WHERE block='restrict')
                 THEN (SELECT 'restrict:' || record_id FROM del_blocked WHERE block='restrict'
                       ORDER BY logical_index,position LIMIT 1)
@@ -758,7 +762,8 @@ fn replay(
                     row_number() OVER (PARTITION BY o.database_id,o.collection_id ORDER BY o.position)
                     ELSE r.source_sequence END AS sequence,
                 json_extract(r.response,'$."$createdAt"') AS original_creation,
-                coalesce(json_extract(r.response,'$."$sequence"'),'') AS original_sequence
+                coalesce(json_extract(r.response,'$."$sequence"'),'') AS original_sequence,
+                r.response AS previous_response
             FROM platform_transaction_operations o
             LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
             LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
@@ -769,6 +774,11 @@ fn replay(
         SELECT project_id,database_id,collection_id,record_id,sequence,
             CASE WHEN action='create' THEN json_set(payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},
                 '$."$sequence"',CAST(sequence AS TEXT))
+            WHEN previous_response IS NOT NULL
+              AND (SELECT count(*) FROM json_each(payload))=(SELECT count(*) FROM json_each(previous_response))
+              AND NOT EXISTS(SELECT 1 FROM json_each(payload) changed
+                WHERE json_extract(previous_response,'$.' || json_quote(changed.key)) IS NOT changed.value)
+            THEN previous_response
             ELSE json_set(payload,'$."$createdAt"',original_creation,'$."$updatedAt"',{TIMESTAMP},
                 '$."$sequence"',original_sequence) END, ?4
         FROM staged WHERE 1 ORDER BY position

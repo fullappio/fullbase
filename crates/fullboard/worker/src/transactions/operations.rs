@@ -388,7 +388,7 @@ fn copy_journal(db: &D1Database, scope: [&str; 4], after: u32, gate: &str) -> Re
         ("platform_transaction_relations", "position,ordinal,operation_index,definition", "position"),
         (
             "platform_transaction_nested_specs",
-            "position,ordinal,operation_index,database_id,collection_id,record_id,schema_revision,definition",
+            "position,ordinal,operation_index,database_id,collection_id,record_id,schema_revision,kind,definition",
             "position",
         ),
     ];
