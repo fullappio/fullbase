@@ -52,6 +52,7 @@ d'intégrité des relations (`0131_relation_integrity.sql`).
 | Realtime admin et impersonation | 3/3 candidate-only |
 | Tâches planifiées D1/R2 | 11/11 Miniflare |
 | Runtimes et spécifications | 15/15 Miniflare |
+| Sécurité des modules portés | 14 constats corrigés, 3 partiels, 3 ouverts (`security-verification.md`) |
 
 Depuis cet instantané, l'arbre a aussi reçu le durcissement du cœur HTTP et de l'analyse des
 plages d'envoi, les routes revues/repositories/rapports, les scénarios realtime edge et leur CI,
@@ -151,8 +152,13 @@ l’arbre :
 - SigV4 compare des signatures hexadécimales de même longueur, avec des vecteurs de test
   (`crates/fullboard/worker/src/s3/auth.rs:132,168-169,557`).
 
-Les autres constats de l’audit restent suivis ; la reproduction d’exécution et la campagne
-finale ne sont pas faites, donc la migration n’est pas déclarée terminée.
+Les autres constats de l’audit restent suivis : la vérification statique
+[`security-verification.md`](security-verification.md) classe 14 constats corrigés, 3 partiels
+(capture avatar, en-têtes S3, limite de débit avatar) et 3 ouverts (résolution DNS des sorties,
+identifiants de migration dans les GET, détail d’erreur de capture). La preuve d’exécution reste
+partielle : la preuve Storage couvre 12 scénarios, dont le rejet du placeholder ; SigV4 attend une
+revérification d’exécution ; aucune campagne A/B n’a tourné. La migration n’est pas déclarée
+terminée.
 
 ## Limites connues
 

@@ -296,7 +296,7 @@ checklist.
 
 | Document | Stale claim | Current source |
 |---|---|---|
-| `sdk-api-coverage.md` | 26 normal methods missing; top 25 includes SMTP/LDAP/templates/users MFA/passkeys | All named routes have handlers; the true normal-SDK route gap is **4** index methods (B1). Recompute the lock comparison |
+| `sdk-api-coverage.md` | 26 normal methods missing; top 25 includes SMTP/LDAP/templates/users MFA/passkeys | All named routes have handlers, including the four `documentsDB`/`vectorsDB` index methods. Recompute the lock comparison; no SDK route gap remains at this snapshot |
 | `console-api-coverage.md` | 44 missing call sites; sections A-E | Every route in A-E now has an arm: monitors (`alerts.rs`), VCS PATCH (`vcs.rs`), templates/deployments (`project/compute/{templates,jobs,remote}.rs`), SMTP/LDAP (`project/{smtp,ldap}.rs`), users MFA/passkeys (`account/users/{mfa,passkeys}.rs`), video profiles (`project/videos.rs`) |
 | `console-ui-coverage.md` | Rows 2-12 "blocked" on the same missing routes | Same evidence; only Cloud-only and genuinely missing UI flows remain |
 | `e2e-coverage.md` | `/projects/:id/schedules` CRUD absent; templates/users MFA absent | `project/directory/schedules.rs`, `project/compute/templates.rs`, `account/users/{mfa,passkeys}.rs` exist and are wired |
@@ -304,11 +304,11 @@ checklist.
 | `security-review.md` | Findings 1,2,3,5,6,17 open | Fixed in source (see §6.2); residual is outbound DNS pinning/browser egress (R9) |
 | `data-import.md` | 29 missing importers | 11 service importers + `record-relations-sql` now registered (`main.rs:1378-1388`); residual is avatar/video objects, review chats, `alertsUnsubscribed` |
 | `architecture.md` §3.4 | Webhook delivery not called by Cron | `events.rs:54` calls `webhooks::drain` |
+| `api-mapping.md` | 15 missing routes | All 15 are now implemented: webhooks (`webhooks.rs:99-121`), team photos (`avatars.rs:31-45`), DB indexes and relationship aliases (`catalog_writes/indexes.rs:69-115`) |
 | `migration-status.md` | Registry snapshot 1,510 contracts / 112 discovered | The binary at `target/debug` predates the current tree; `contracts` still reports implemented routes such as `/v1/jobs/event`, `/v1/functions/templates` and `/v1/users/:id/passkeys` as `discovered` |
 
-`api-mapping.md` was accurate at 22:05Z but is already stale: the webhook and team-photo
-aliases landed at 22:11-22:12, leaving only the 6 database routes in B1. Re-run the route
-comparison before using its 15-route table.
+Re-run the route comparison before using any of the stale tables; the source is the
+authority at this snapshot.
 
 ---
 
@@ -384,8 +384,9 @@ Areas checked exhaustively enough to say "no undiscovered code gap" at this snap
    `record-relations-sql` + others); the residual is the object/metadata items in B2,
    not a wholesale missing service domain.
 10. **Database schema/records/transactions.** All canonical schema, record, transaction,
-    relationship, cascade and list-cache routes exist; the missing pieces are the 6
-    alias/namespace arms in B1 and the explicit 501 operators in B10.
+    relationship, cascade and list-cache routes exist, including the DocumentsDB/VectorsDB
+    index writes and relationship aliases (`catalog_writes/indexes.rs:69-115`). The
+    remaining gaps are the explicit 501 operators in B10.
 11. **Storage buckets/files/tokens/push.** All 14 canonical declarations and the file
     token routes exist; the explicit 501s are `zstd`, antivirus and S3 multipart (B11/B12).
 12. **Console APIs.** All previously missing in-scope Console routes now have a handler;
@@ -424,8 +425,9 @@ grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_real
 - The tree changed under this review: HEAD moved from `a2479371` to `6b13f2fa`, the docs
   set grew from 20 to 32 files, and the worker SHA changed several times. The findings
   were stable across those reads, but re-run the commands before using a line number.
-- The 6-route count is a source re-verification of the `api-mapping.md` audit (whose
-  15-route table predates the webhook/photo aliases); it is not a runtime measurement.
+- The "all 851 routes have an arm" result is a source re-verification of the
+  `api-mapping.md` audit (whose 15-route table predates the last three fixes); it is not a
+  runtime measurement.
 - "No remaining code gap found" means no *route-level* gap in the checked areas. It does
   not claim behavioural parity: the 2,970 registered scenarios have not been executed
   against the reference, and the partial behaviours in B3-B21 remain.

@@ -338,7 +338,7 @@ Each real run writes to `--out` (default
 |---|---|
 | `run.json` | Origin, profile, bounds, resources, route mix, thresholds, tenant key digests (never keys), Node/platform/CPU info |
 | `summary.json` | Per-route, per-class and per-tenant counts, percentiles, throughput, error classes, status distribution, warmup, event-loop delay and verdict |
-| `requests.jsonl` | One line per measured request: `seq`, `tenant`, `route`, `class`, `method`, `path`, `status`, `outcome`, `ms`, `bytes`, `errorType`, `at` |
+| `requests.jsonl` | One line per measured request: `run`, `seq`, `phase`, `perfId`, `tenant`, `route`, `class`, `method`, `path`, `status`, `outcome`, `ms`, `bytes`, `errorType`, `at` |
 | `report.md` | Generated human report with the envelope table, throughput, latency, tenant isolation view and limits |
 
 `requests.jsonl` does **not** contain `x-appwrite-key`, cookies, JWTs or request
