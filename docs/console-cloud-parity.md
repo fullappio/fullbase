@@ -85,11 +85,14 @@ grouping used below.
 |---|---:|---:|---|
 | Cloud-only | 20 | 143 | 31.0% of UI sources; all call a Cloud control-plane service |
 | Frontend-only | 5 | 77 | Marketing, docs, debug previews, internal previews, misc |
-| Feature-gated (wired) | 5 | 25 | Subset of the 241 wired sources; off in both profiles or self-hosted |
 | Non-UI handlers | 1 | 50 | 30 `_api/**` plus 20 content/export handlers; no Worker contract |
 | Wired product routes | - | 241 | The usable Console surface; not the subject of this plan |
 | Missing placeholder | - | 1 | `/projects/$projectId/advisor` |
-| **Total** | **31** | **512** | 20 + 5 + 5 UI families, plus the non-UI handler family |
+| **Total** | **31** | **512** | 143 + 77 + 50 + 241 + 1; the 25 feature-gated sources are inside the 241, their 5 families inside the 31 |
+
+The 241 wired sources include the 25 feature-gated sources from the S1-S6
+records: those routes exist and dispatch, but the feature is off in one or both
+profiles. They are counted once, in the 241, not again in the 143.
 
 Of the 1,565 Console API call sites in
 [`console-api-coverage.md`](console-api-coverage.md), 1,011 are served and 554
@@ -298,11 +301,12 @@ hide the organization domain section.
 `settings.billing.tsx`, `settings.compliance.tsx`, `support.tsx`,
 `apps.$appId.support.tsx`, `settings.oauth-apps.tsx`.
 
-**Current behavior on self-hosted.** `billing`, `settings.billing`,
-`support` and `apps.$appId.support` check `features.billing` in
-`beforeLoad`. `settings.compliance` checks `features.compliance`.
-`settings.oauth-apps` checks `isCloudProfile()`. All redirect to the
-organization overview or settings before loaders run. Correct at this HEAD.
+**Current behavior on self-hosted.** `billing`, `settings.billing` and
+`support` check `features.billing` in `beforeLoad`; `settings.compliance`
+checks `features.compliance`; `settings.oauth-apps` checks
+`isCloudProfile()`. All redirect to the organization overview or settings
+before loaders run. `apps.$appId.support` has no own guard; it is protected by
+the `apps` parent's `isCloudProfile()` guard from C3. Correct at this HEAD.
 
 **Correct gate.** Keep the feature checks. `settings.oauth-apps` should keep
 the profile check because it is a Cloud OAuth-app registration surface with no

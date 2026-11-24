@@ -77,6 +77,8 @@ struct InternalKeyClaims {
     #[serde(default)]
     deployment_status_ignored: bool,
     #[serde(default)]
+    hostname_override: bool,
+    #[serde(default)]
     project_check_disabled: bool,
     iat: u64,
     exp: u64,

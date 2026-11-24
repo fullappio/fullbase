@@ -198,8 +198,10 @@ pub(super) async fn upload_part(
             ))
             .into());
         }
-        let etag = existing.etag.clone().unwrap_or(md5);
-        return part_response(&etag);
+        // The S3 ETag is the MD5 of the part bytes, matching the reference and
+        // what SDKs expect to echo back at completion. R2's opaque part ETag is
+        // kept separately for the R2 completion call.
+        return part_response(&md5);
     }
 
     let Some(r2_upload_id) = upload.r2_upload_id.as_deref() else {
@@ -208,7 +210,7 @@ pub(super) async fn upload_part(
     let r2 = session.env.bucket("FILES")?;
     let multipart = r2.resume_multipart_upload(&upload.object_key, r2_upload_id)?;
     let received = multipart.upload_part(part_number as u16, payload).await?;
-    let etag = received.etag();
+    let r2_etag = received.etag();
     session
         .db
         .prepare(
@@ -222,11 +224,11 @@ pub(super) async fn upload_part(
             &D1Type::Integer(size as i32),
             &D1Type::Text(&sha256),
             &D1Type::Text(&md5),
-            &D1Type::Text(&etag),
+            &D1Type::Text(&r2_etag),
         ])?
         .run()
         .await?;
-    part_response(&etag)
+    part_response(&md5)
 }
 
 fn part_response(etag: &str) -> Outcome<Response> {
@@ -262,12 +264,12 @@ pub(super) async fn complete(
             return Err(invalid_request("Multipart parts must be contiguous and start at part 1.").into());
         }
         let part = parts_by_number[number];
+        if !etag_matches(&part.md5, submitted) {
+            return Err(invalid_request(format!("Multipart ETag does not match part {number}.")).into());
+        }
         let Some(stored) = part.etag.as_deref() else {
             return Err(invalid_request(format!("Multipart ETag does not match part {number}.")).into());
         };
-        if !etag_matches(stored, submitted) {
-            return Err(invalid_request(format!("Multipart ETag does not match part {number}.")).into());
-        }
         let Some(bytes) = hex16(&part.md5) else {
             return Err(invalid_request(format!("Multipart ETag does not match part {number}.")).into());
         };
@@ -577,10 +579,7 @@ pub(super) async fn list_parts(
     let upload_id = super::query_value(query, "uploadId", "");
     let upload = find_upload(session, bucket_id, bucket, key, &upload_id).await?;
     let parts = parts(session, &upload.object_key).await?;
-    let parts = parts
-        .iter()
-        .map(|part| (part.number as u16, part.etag.clone().unwrap_or_else(|| part.md5.clone()), part.length as u64))
-        .collect::<Vec<_>>();
+    let parts = parts.iter().map(|part| (part.number as u16, part.md5.clone(), part.length as u64)).collect::<Vec<_>>();
     xml_response(xml::list_parts(bucket_id, key, &upload_id, &parts), 200)
 }
 

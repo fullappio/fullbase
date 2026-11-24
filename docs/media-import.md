@@ -986,26 +986,6 @@ Each row is a hard stop or an explicit warning; none is silently ignored.
 | Reference custom metadata, cache headers, content-disposition | No destination in the port's model; only HTTP content type is written. | Drop with a report entry; reject a manifest that tries to smuggle them. |
 | File-token JWT secrets / presigned URL credentials | Signed with the target instance's keys; historical signatures do not verify after migration. | Not media data; storage tokens are imported with `legacy = 1` by `storage-sql`. Do not attempt to import reference signatures. |
 
-## 9. Top 10 implementation tasks and risks
-
-| # | Task | Files / change | Risk if skipped or done wrong |
-|---|---|---|---|
-| 1 | Register the two commands and usage text | `crates/fullboard/migration/src/main.rs:1364` usage, dispatch table; new `avatars_objects` / `videos_objects` modules | Commands are unreachable; operators keep using ad-hoc uploads with no coverage proof. |
-| 2 | Implement the shared bundle writer | new module; reuse the staging/rename, `bundle.json`, deterministic JSON and 64-hex checks from `site_assets.rs` / `compute_archives.rs` | Two bespoke formats drift; verification cannot compare bundles. |
-| 3 | Implement `avatars-objects` | read the `avatars-sql` stream; blob-root resolution; magic/size/MIME checks; key derivation; one object per owner | A row with missing or undecodable bytes silently falls back to initials — the exact failure B2 describes. |
-| 4 | Implement `videos-objects` | rows + artifacts sidecar; key normalization; family coverage; reject cross-project/device paths | Rows publish while bytes 404, or a malicious path writes outside `videos/{project}/`. |
-| 5 | Build the applier/verifier | `LocalWrangler` reuse; pre-GET digest + timestamp rule; PUT → GET → hash; per-project SQL batch | Blind `PUT` silently regresses a newer timeline/segment with an older export; no proof the object landed. |
-| 6 | Harden the reference exporter contract | external dump script/docs: strip `/storage/videos`, stage `_photos` trees, emit the artifacts sidecar, freeze writes | Host-dependent paths and inconsistent row/byte snapshots make the import unrepeatable. |
-| 7 | Add a D1 proof fixture | `fixtures/*-proof.mjs` style, applying both SQL halves plus object manifests to Miniflare and asserting counts/linkage | The generator passes but FK order, sizes or row coverage are wrong in D1. |
-| 8 | Add an HTTP media proof | extend the `videos-api-proof.mjs` pattern: avatar render vs placeholder, segment range, caption/timeline/thumbnail, source token | Objects exist but the routes still 404 or serve the wrong bytes; no end-to-end gate. |
-| 9 | Prove event suppression and phase order | outbox/delivery queries in the proof; run with `webhooks-sql` last; one batch per project | Eight triggers fan out historical `videos.*` events to imported webhooks — a delivery storm. |
-| 10 | Add stale-object cleanup and a runbook | orphan queries for old avatar IDs and timeline sheets; prefix-scoped delete; document the verification window | R2 grows without bound and old avatars remain served after a re-import. |
-
-Highest-risk items, in order: (1) silent avatar fallback, (2) stale bundle
-overwriting newer video bytes, (3) outbox fan-out during `videos-sql`, (4)
-non-ready renditions that can never be completed because there is no transcoder,
-(5) an export that carries rendition paths but no segment rows.
-
 ## Appendix A — count reconciliation
 
 Tables:
@@ -1067,3 +1047,23 @@ for either.
 | Object path convention in proofs | `crates/fullboard/migration/fixtures/videos-api-proof.mjs:177-178,340-395,544-566` |
 | Reference video path roots and timeline sprite generation | `app/init/constants.php:151-158`; `src/Appwrite/Platform/Modules/Videos/Workers/Videos.php:408-442,928-940,1431-1450` |
 | Reference avatar paths | `src/Appwrite/Platform/Modules/Avatars/Http/Photo/Base.php:34-35`; `.../Teams/Photo/Base.php:25-26` |
+
+## 9. Top 10 implementation tasks and risks
+
+| # | Task | Files / change | Risk if skipped or done wrong |
+|---|---|---|---|
+| 1 | Register the two commands and usage text | `crates/fullboard/migration/src/main.rs:1364` usage, dispatch table; new `avatars_objects` / `videos_objects` modules | Commands are unreachable; operators keep using ad-hoc uploads with no coverage proof. |
+| 2 | Implement the shared bundle writer | new module; reuse the staging/rename, `bundle.json`, deterministic JSON and 64-hex checks from `site_assets.rs` / `compute_archives.rs` | Two bespoke formats drift; verification cannot compare bundles. |
+| 3 | Implement `avatars-objects` | read the `avatars-sql` stream; blob-root resolution; magic/size/MIME checks; key derivation; one object per owner | A row with missing or undecodable bytes silently falls back to initials — the exact failure B2 describes. |
+| 4 | Implement `videos-objects` | rows + artifacts sidecar; key normalization; family coverage; reject cross-project/device paths | Rows publish while bytes 404, or a malicious path writes outside `videos/{project}/`. |
+| 5 | Build the applier/verifier | `LocalWrangler` reuse; pre-GET digest + timestamp rule; PUT → GET → hash; per-project SQL batch | Blind `PUT` silently regresses a newer timeline/segment with an older export; no proof the object landed. |
+| 6 | Harden the reference exporter contract | external dump script/docs: strip `/storage/videos`, stage `_photos` trees, emit the artifacts sidecar, freeze writes | Host-dependent paths and inconsistent row/byte snapshots make the import unrepeatable. |
+| 7 | Add a D1 proof fixture | `fixtures/*-proof.mjs` style, applying both SQL halves plus object manifests to Miniflare and asserting counts/linkage | The generator passes but FK order, sizes or row coverage are wrong in D1. |
+| 8 | Add an HTTP media proof | extend the `videos-api-proof.mjs` pattern: avatar render vs placeholder, segment range, caption/timeline/thumbnail, source token | Objects exist but the routes still 404 or serve the wrong bytes; no end-to-end gate. |
+| 9 | Prove event suppression and phase order | outbox/delivery queries in the proof; run with `webhooks-sql` last; one batch per project | Eight triggers fan out historical `videos.*` events to imported webhooks — a delivery storm. |
+| 10 | Add stale-object cleanup and a runbook | orphan queries for old avatar IDs and timeline sheets; prefix-scoped delete; document the verification window | R2 grows without bound and old avatars remain served after a re-import. |
+
+Highest-risk items, in order: (1) silent avatar fallback, (2) stale bundle
+overwriting newer video bytes, (3) outbox fan-out during `videos-sql`, (4)
+non-ready renditions that can never be completed because there is no transcoder,
+(5) an export that carries rendition paths but no segment rows.
