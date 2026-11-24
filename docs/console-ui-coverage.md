@@ -6,7 +6,7 @@ the migration registry tracks separately from Worker contracts
 (`crates/fullboard/migration/src/main.rs:1202-1203`,
 [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md) line 614).
 
-- **Snapshot:** 2026-11-24T22:00Z, `HEAD b471b11cb444`. Other processes were
+- **Snapshot:** 2026-11-24T22:10Z, `HEAD 9ec63348e2`. Other processes were
   modifying the Worker tree while this audit ran; counts describe this snapshot
   only.
 - **Not run:** Bun is not installed (`bun: not installed`) and
@@ -21,9 +21,11 @@ the migration registry tracks separately from Worker contracts
   (snapshot 2026-11-24T21:16Z) and [`sdk-api-coverage.md`](sdk-api-coverage.md)
   (snapshot 2026-11-24T21:44Z). The Console report counts 967 / 1,011 call sites
   served (44 missing, 554 frontend-only); the SDK report counts 703 / 745
-  published methods served (26 missing, 16 partial, 44 preview-only). The SDK
-  report supersedes the Console report for monitors and VCS external
-  deployments, which are now served.
+  published methods served (26 missing, 16 partial, 44 preview-only). Both
+  predate the current Worker tree: the previous audit gaps for project
+  SMTP/LDAP/video profiles, function/site templates and template/VCS
+  deployments, and users MFA are now dispatched (section 4.2). The current
+  route-by-route mapping is in [`api-mapping.md`](api-mapping.md).
 - **No secrets:** no token, key, cookie or environment value is reproduced.
 
 ## 1. Classification
@@ -42,21 +44,28 @@ Status values used below:
 
 | Status | Meaning | All sources | UI sources (462) |
 |---|---|---:|---:|
-| **wired** | Present, mapped to its page, and its main data/actions call routes the Worker serves (or the route has no API dependency) | 229 | 229 (49.6%) |
-| **blocked** | Present, but a primary flow calls a Worker route that is missing in this snapshot | 9 | 9 (1.9%) |
-| **cloud-only** | Present, but depends on an Appwrite Cloud control-plane API that has no route in this repository's PHP reference, or is intentionally Cloud-only | 147 | 147 (31.8%) |
-| **frontend-only** | Present and served entirely by the Console (marketing, docs, mock/debug screens, local tools) | 76 | 76 (16.5%) |
+| **wired** | Present, mapped to its page, and its main data/actions call routes the Worker serves (or the route has no API dependency) | 241 | 241 (52.2%) |
+| **blocked** | Present, but a primary flow calls a Worker route that is missing in this snapshot | 0 | 0 |
+| **cloud-only** | Present, but depends on an Appwrite Cloud control-plane API that has no route in this repository's PHP reference, or is intentionally Cloud-only | 143 | 143 (31.0%) |
+| **frontend-only** | Present and served entirely by the Console (marketing, docs, mock/debug screens, local tools) | 77 | 77 (16.7%) |
 | **missing** | Route source present but the page is only a placeholder with no implementation | 1 | 1 (0.2%) |
 | **local** | Non-UI route handler (SSR API or content export); no Worker API contract | 50 | 0 |
 | **Total** | | **512** | **462** |
 
-Grouping the requested `frontend-only` and `cloud-only` classes gives **223
-sources (43.5% of all sources, 48.3% of UI sources)**. **No route source is
+Grouping the requested `frontend-only` and `cloud-only` classes gives **220
+sources (43.0% of all sources, 47.6% of UI sources)**. **No route source is
 absent from the fork**: `routeTree.gen.ts` imports all 512 modules and no module
 is orphaned. The `missing` count is the `advisor` placeholder, not a missing
 file. Two navigation targets have no route at all (`/projects/$projectId/logs`
 and `/projects/$projectId/errors`); both are rendered disabled as "soon" and are
 outside the 512-source inventory (see section 4.5).
+
+**No UI route in the in-scope Console surface is blocked by a missing Worker
+route at this HEAD.** The nine routes this audit initially marked blocked
+(matching gaps in the two API audits) were implemented while the audit ran
+(commit `9ec63348e2` and preceding working-tree changes). Cloud-only routes
+remain on absent control-plane APIs and are counted separately. Section 4.2
+keeps the reconciliation so the delta against the published audits is explicit.
 
 ## 2. Inventory and reference mapping
 
@@ -68,15 +77,15 @@ outside the 512-source inventory (see section 4.5).
 | Auth | 16 | 11 | 0 | 5 | 0 | 0 | 0 |
 | Account (incl. impersonation) | 12 | 7 | 0 | 5 | 0 | 0 | 0 |
 | Organization | 48 | 7 | 0 | 41 | 0 | 0 | 0 |
-| Project | 282 | 194 | 9 | 77 | 1 | 1 | 0 |
+| Project | 282 | 206 | 0 | 74 | 1 | 1 | 0 |
 | Agent | 14 | 0 | 0 | 14 | 0 | 0 | 0 |
 | Marketing | 43 | 0 | 0 | 1 | 42 | 0 | 0 |
 | Docs | 8 | 0 | 0 | 0 | 8 | 0 | 0 |
-| Public misc | 33 | 5 | 0 | 4 | 24 | 0 | 0 |
+| Public misc | 33 | 5 | 0 | 3 | 25 | 0 | 0 |
 | Scaffold (`_protected`) | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | SSR API | 30 | 0 | 0 | 0 | 0 | 0 | 30 |
 | Content export | 20 | 0 | 0 | 0 | 0 | 0 | 20 |
-| **Total** | **512** | **229** | **9** | **147** | **76** | **1** | **50** |
+| **Total** | **512** | **241** | **0** | **143** | **77** | **1** | **50** |
 
 Project routes alone are 282 of 512 sources (55.1%). Organization routes are 48
 (9.4%), marketing 43 (8.4%), public misc 33 (6.4%), SSR API 30 (5.9%), content
@@ -119,15 +128,15 @@ tree at this snapshot.
 | Project Auth (users, teams, providers, policies) | 25 | `src/components/pages/projects/$projectId/auth/*` | `Modules/Users`, `Modules/Teams`, `Modules/Project/Http/Project/{Policies,AuthMethods,Protocols,Sessions,Templates}` |
 | Databases (TablesDB, DocumentsDB, VectorsDB) | 45 | `src/components/pages/projects/$projectId/databases/*` | `Modules/Databases` |
 | Dedicated PostgreSQL/MySQL | 49 | `.../databases/{postgres,mysql}/*` | Cloud control plane, no PHP reference |
-| Functions | 29 + 3 blocked | `.../functions/*` | `Modules/Functions`, `Modules/Compute` |
-| Sites | 27 + 2 blocked | `.../sites/*` | `Modules/Sites`, `Modules/Compute`, `Modules/Proxy` |
+| Functions | 32 | `.../functions/*` | `Modules/Functions`, `Modules/Compute` |
+| Sites | 29 | `.../sites/*` | `Modules/Sites`, `Modules/Compute`, `Modules/Proxy` |
 | Storage | 6 | `.../storage/*` | `Modules/Storage` |
 | Messaging | 16 | `.../messaging/*` | `Modules/Messaging` |
 | Realtime | 5 | `.../realtime/*` | Worker `crates/fullboard/worker/src/realtime.rs` |
 | Usage | 6 | `.../usage/*` | `Modules/Usage` |
 | Monitors and alerts | 3 | `.../monitors/*` | `Modules/Alerts`, worker `alerts.rs` |
 | Reviews | 6 | `.../reviews/*` | `Modules/Reviews` |
-| Videos | 14 (1 blocked) | `.../videos/*`, `player.$videoId` | `Modules/Videos` (preview flag) |
+| Videos | 14 | `.../videos/*`, `player.$videoId` | `Modules/Videos` (preview flag) |
 | Project settings and migrations | 13 | `.../settings/*` | `Modules/Project`, `Modules/Webhooks`, `Modules/Migrations`, `Modules/Proxy` |
 | Agent | 29 | `src/components/pages/agent/*`, `.../organizations/$orgId/agent/*` | Cloud-only agent service, no PHP module |
 | Marketing, generator and affiliate link | 43 | `src/components/pages/{home,marketing,blog,pricing,products,...}` | none |
@@ -217,20 +226,24 @@ There are two distinct gates:
 1. **Feature-table gates** use `getActiveProfileFeatures()` or
    `useConsoleProfile()`. 61 route files check a feature or profile directly;
    251 component/lib files do the same.
-2. **Cloud-only gates** use `isCloudProfile()` directly. They cover custom
-   domains, firewall, organization apps/marketplace, organization OAuth apps,
-   dedicated PostgreSQL/MySQL, and are independent of the feature table.
+2. **Cloud-only gates** use `isCloudProfile()` directly. They cover
+   organization custom domains, firewall, organization apps/marketplace,
+   organization OAuth apps, dedicated PostgreSQL/MySQL, and are independent of
+   the feature table.
 
-**Unguarded Cloud-only route groups (7 routes).** These are reachable on a
+**Unguarded Cloud-only route groups (4 routes).** These are reachable on a
 self-hosted profile and call a Cloud API that has no route in this repository:
 
 | Route group | Sources | Why it fails on self-hosted |
 |---|---:|---|
-| `/projects/$projectId/settings/domains` | 3 | The settings View always includes the Custom domains tab (`src/components/pages/projects/$projectId/settings/View.tsx:108-111`); the route has no `isCloudProfile()` guard and calls the `domains` service |
 | `/projects/$projectId/stores` | 3 | No cloud gate; calls the `apps` distribution service; sidebar marks it "soon" but the route is directly addressable |
 | `/domains/continue` | 1 | Domain purchase continuation; no cloud gate, calls domain/billing control-plane routes |
 
-All other Cloud-only groups have a profile or feature guard: organization
+Project custom domains are not in this table: the page reads project proxy
+rules (`project-domains.ts` uses `sdk.forProject().proxy.listRules`), which the
+Worker serves. Only its organization-domain section uses the Cloud `domains`
+service, and the loader catches that failure. All other Cloud-only groups have
+a profile or feature guard: organization
 domains/apps/marketplace (`isCloudProfile`), billing/compliance (`billing`),
 dedicated databases (`isCloudProfile` in the database layout), analytics
 (`analytics`), activity (`activity`), firewall (`isCloudProfile`), backups/PITR/
@@ -347,7 +360,7 @@ through `src/lib/database-route-redirects.ts`.
 
 ## 4. Status detail
 
-### 4.1 Wired routes (229)
+### 4.1 Wired routes (241)
 
 The wired set includes all five shells and the main console product surfaces:
 
@@ -356,7 +369,9 @@ The wired set includes all five shells and the main console product surfaces:
   is wired but its `orgApiKeys` flag is off by default).
 - Project overview, onboarding, API keys, playground/explorer, apps/platforms,
   realtime, usage, storage, messaging, databases, functions, sites, auth,
-  teams, users (except the MFA card), migrations, webhooks, variables.
+  teams, users (including the MFA card), migrations, webhooks, variables, SMTP,
+  LDAP, custom domains (project proxy rules), function/site templates and
+  template/VCS deployments, and video profiles.
 - Auth flows and account recovery, plus public tools: transfer claim, preview
   auth, VCS contributor authorization, video player.
 
@@ -368,7 +383,7 @@ deployment:
 |---|---:|---|
 | Monitors and alerts | 3 | `alerts: false` in both profiles |
 | Reviews | 6 | `reviews: false` in both profiles |
-| Videos | 13 wired + 1 blocked | `videos: false` in both profiles |
+| Videos | 14 | `videos: false` in both profiles |
 | Organization partners | 1 | `orgApiKeys: false` in both profiles |
 | Account notifications | 1 | `browserAlerts: false` in both profiles |
 
@@ -384,24 +399,30 @@ but a documented operation degrades):
 | Avatars | shared components | Project-scoped photo calls can be rejected by `access::require`; verify on a running Worker |
 | Sites/functions deployment | deployments tabs | Activation/duplicate/download/status routes exist; residual build-artifact parity remains |
 
-### 4.2 Blocked routes (9)
+### 4.2 Blocked routes (0 at this HEAD)
 
-All nine are blocked only by gaps already listed in the API audits. None needs
-a new Console-side design.
+`console-api-coverage.md` (sections B-D) and `sdk-api-coverage.md` (normal rows
+1-14 and the preview-only video-profile note) list nine routes as blocked. All
+nine families are dispatched in the current tree, and `docs/api-mapping.md`
+marks them implemented. The Console needs no change; only runtime and
+behavioral proofs remain.
 
-| Route | Reference view | Missing Worker routes | Audit |
+| Route | Previously missing route | Current Worker handler | Remaining caveat |
 |---|---|---|---|
-| `/projects/$projectId/settings/smtp` | `settings/View` (`SMTP` tab) | `PATCH /v1/project/smtp`, `POST /v1/project/smtp/tests` | `console-api-coverage.md` section B; `sdk-api-coverage.md` rows 1-2 |
-| `/projects/$projectId/settings/identity-servers/ldap` | `settings/View` (LDAP tab) | `PATCH /v1/project/ldap`, `POST /v1/project/ldap/tests` | section B; rows 3-4 |
-| `/projects/$projectId/functions/templates` | `functions/templates/View` | `GET /v1/functions/templates`, `GET /v1/functions/templates/:templateId` | section C; rows 5-6 |
-| `/projects/$projectId/functions/create/template/$templateId` | `functions/create/TemplateConfigView` | `GET /v1/functions/templates/:templateId`, `POST /v1/functions/:functionId/deployments/template` | section C; rows 6-7 |
-| `/projects/$projectId/functions/create/repository/$repository` | `functions/create/RepositoryConfigView` | `POST /v1/functions/:functionId/deployments/vcs` | section C; row 8 |
-| `/projects/$projectId/sites/create/templates/$template` | `sites/create/TemplateConfigView` | `GET /v1/sites/templates/:templateId`, `POST /v1/sites/:siteId/deployments/template` | section C; rows 10-11 |
-| `/projects/$projectId/sites/create/repositories/$installationId/$repositoryId` | `sites/create/RepositoryConfigView` | `POST /v1/sites/:siteId/deployments/vcs` | section C; row 12 |
-| `/projects/$projectId/auth/users/$userId` | `auth/users/View` (MFA card) | `PATCH /v1/users/:userId/mfa`, `DELETE /v1/users/:userId/mfa/authenticators/:type` | section D; rows 13-14 |
-| `/projects/$projectId/videos/profiles` | `videos/profiles/View` | project video-profile list/create/update/delete (preview-only) | `sdk-api-coverage.md` preview-only methods and new-gap note |
+| `/projects/$projectId/settings/smtp` | `PATCH /v1/project/smtp`, `POST /v1/project/smtp/tests` | `crates/fullboard/worker/src/project/smtp.rs` via `project.rs:149-151` | The test route contacts a real SMTP server; runtime proof outstanding |
+| `/projects/$projectId/settings/identity-servers/ldap` | `PATCH /v1/project/ldap`, `POST /v1/project/ldap/tests` | `project/ldap.rs` via `project.rs:152-154` | Same, LDAP server required for the test |
+| `/projects/$projectId/functions/templates` | `GET /v1/functions/templates`, `GET /v1/functions/templates/:templateId` | `project/compute/templates.rs` via `compute.rs:63-74` | Catalog is baked from `templates.json`; behavioral proof outstanding |
+| `/projects/$projectId/functions/create/template/$templateId` | `GET /v1/functions/templates/:templateId`, `POST /v1/functions/:functionId/deployments/template` | `compute/templates.rs`, `compute/remote.rs::template` | A connected repository returns 501 because the open-runtimes jobs service is unavailable |
+| `/projects/$projectId/functions/create/repository/$repository` | `POST /v1/functions/:functionId/deployments/vcs` | `compute/remote.rs::vcs` | The build result is not applied: a signed jobs event is acknowledged with 204 only (`docs/api-mapping.md`) |
+| `/projects/$projectId/sites/create/templates/$template` | `GET /v1/sites/templates/:templateId`, `POST /v1/sites/:siteId/deployments/template` | `compute/templates.rs`, `compute/remote.rs::template` | Same connected-repository 501 |
+| `/projects/$projectId/sites/create/repositories/$installationId/$repositoryId` | `POST /v1/sites/:siteId/deployments/vcs` | `compute/remote.rs::vcs` | Same jobs/build-result caveat |
+| `/projects/$projectId/auth/users/$userId` | `PATCH /v1/users/:userId/mfa`, `DELETE /v1/users/:userId/mfa/authenticators/:type` | `account/users/mfa.rs` via `account/users.rs` | Delete accepts `totp` only; email/phone authenticators cannot be removed from this route |
+| `/projects/$projectId/videos/profiles` | project video-profile list/create/update/delete (preview-only) | `project/videos.rs` via `project.rs:155-157` | `videos` feature flag is off in both profiles, so the screen is hidden by default |
 
-### 4.3 Cloud-only routes (147)
+The behavioral gaps in the last column do not remove the routes. They are
+tracked in `docs/api-mapping.md` as partial behavior, not missing dispatch.
+
+### 4.3 Cloud-only routes (143)
 
 | Group | Sources | Gate | Notes |
 |---|---:|---|---|
@@ -416,10 +437,9 @@ a new Console-side design.
 | Organization marketplace | 4 | `isCloudProfile()` | Cloud marketplace |
 | Project firewall | 4 | `isCloudProfile()` | Cloud WAF |
 | Project OAuth2 server | 3 | `isCloudProfile()` inside `canShowProjectOAuth2Server` | No PHP reference for provider-server apps; the index, apps and legacy settings routes all call the RBAC helper |
-| Project custom domains | 3 | **no cloud gate** | `domains` service absent |
 | Project distribution (`stores`) | 3 | **no cloud gate**, sidebar "soon" | `apps` distribution absent |
 | Auth OAuth2 consent/device | 2 | optional auth | OAuth2 provider-server endpoints |
-| Sales and upgrade | 2 | `/upgrade` billing gate; `/sales` no gate | Cloud business flows |
+| Upgrade | 1 | `features.billing` | Cloud billing flow |
 | Education join | 1 | feature/flow | Education program API |
 | Project activity | 1 | `features.activity` | `activities` service is frontend-only |
 | Project agents | 1 | debug + RBAC | Agent service |
@@ -434,7 +454,7 @@ WAF (18), backups (16), affiliates (13), manager (12), activities (3). No PHP
 route exists for them in this repository, so they cannot be implemented from
 this reference.
 
-### 4.4 Frontend-only routes (76)
+### 4.4 Frontend-only routes (77)
 
 | Group | Sources | Notes |
 |---|---:|---|
@@ -446,6 +466,7 @@ this reference.
 | `/app` | 1 | Legacy redirect to `/` |
 | `/init` | 1 | Init event surface; feature-gated |
 | Project Imagine | 1 | Mock data and external images; no API and no navigation link found |
+| Sales | 1 | Local contact-sales wizard; no API, auth-gated |
 
 ### 4.5 Missing routes (1 placeholder plus 2 navigation targets)
 
@@ -475,60 +496,63 @@ have no Worker API contract and are excluded from the UI status counts.
 
 ## 5. Top 20 UI and route gaps by user impact
 
+These are the remaining gaps after the nine previously blocked API families
+were dispatched. Rows 17-19 are Cloud-only surfaces that are unavailable by
+design in a self-hosted deployment; they are listed because they are the
+largest remaining parity gap, not because a Worker route is missing.
+
 | # | Gap | Affected routes / components | Class | Evidence and impact |
 |---:|---|---|---|---|
-| 1 | Custom domains tab is exposed on self-hosted and calls a Cloud API | 3 routes under `settings/domains`; settings View | cloud-only, unguarded | The tab is built unconditionally (`settings/View.tsx:108-111`); no `isCloudProfile()` guard; `domains` has no PHP route. Every self-hosted project can open a broken domains screen |
-| 2 | SMTP settings cannot be saved or tested | `settings/smtp` | blocked | `PATCH /v1/project/smtp` and `POST /v1/project/smtp/tests` are missing (`console-api-coverage.md` B). Transactional email setup is incomplete |
-| 3 | LDAP settings cannot be saved or tested | `settings/identity-servers/ldap` | blocked | Same audit section B; enterprise SSO setup cannot complete |
-| 4 | Functions "deploy from template" fails | `functions/templates`, `functions/create/template/$templateId` | blocked | Template list/get and template deployment routes are missing (C). New-user onboarding loses the template path |
-| 5 | Sites "deploy from template" fails | `sites/create/templates/$template` | blocked | Site template get and template deployment routes are missing (C). Same onboarding impact |
-| 6 | Functions Git/VCS deployment creation fails | `functions/create/repository/$repository`, deployments tab | blocked (partial page) | `POST /v1/functions/:id/deployments/vcs` is missing (C). Git-connected users can configure the repository but not deploy it |
-| 7 | Sites Git/VCS deployment creation fails | `sites/create/repositories/...`, deployments tab | blocked (partial page) | `POST /v1/sites/:id/deployments/vcs` is missing (C) |
-| 8 | Users MFA cannot be required or removed | `auth/users/$userId` | blocked | `PATCH /v1/users/:userId/mfa` and the authenticator delete route are missing (D). Admins cannot enforce MFA |
-| 9 | Create wizards load an empty template gallery | `functions/create`, `sites/create` | wired with partial API | Both entry loaders prefetch a template catalog that 404s (C); manual and Git options remain, but the combined template side is empty |
-| 10 | Users passkeys and MFA recovery codes have no admin UI | no route | missing UI | The SDK audit lists 7 admin routes / 10 methods with no Console caller (`sdk-api-coverage.md` new gaps). Admins cannot inspect or revoke passkeys/recovery codes |
-| 11 | Distribution/Stores is reachable but calls a Cloud distribution API | 3 routes under `stores` | cloud-only, unguarded | Sidebar marks it "soon" (`Sidebar.tsx:239`) but the route has no guard and calls `apps`/distribution hooks |
-| 12 | Project video profiles cannot load or save | `videos/profiles` | blocked | Project video-profile CRUD is preview-only and missing in the Worker; the videos feature is also off by default |
+| 1 | Distribution/Stores is reachable but calls a Cloud distribution API | 3 routes under `stores` | cloud-only, unguarded | Sidebar marks it "soon" (`Sidebar.tsx:239`) but the route has no guard and calls `apps`/distribution hooks |
+| 2 | Domain purchase continuation is reachable on self-hosted | `/domains/continue` | cloud-only, unguarded | No `isCloudProfile()` guard; calls domain checkout control-plane routes |
+| 3 | Users passkeys have no admin UI | no route | missing UI | The Worker now serves `/v1/users/:userId/passkeys*`, but no Console screen lists, edits or revokes them (`docs/api-mapping.md` Users section) |
+| 4 | Users MFA recovery codes have no admin UI | no route | missing UI | The Worker now serves `/v1/users/:userId/mfa/recovery-codes`, but no Console screen reads or regenerates them |
+| 5 | Git/VCS deployments do not apply build results | `functions/$functionId/deployments`, `sites/$siteId/deployments` | wired, behavioral | The deployment is created, but the native build pipeline acknowledges the signed jobs event with 204 and does not apply a remote build result (`docs/api-mapping.md`, Functions partial note) |
+| 6 | Template deployment into a connected repository returns 501 | `functions/create/template/$templateId`, `sites/create/templates/$template` | wired, behavioral | `compute/remote.rs::template` returns 501 when `providerRepositoryId` is set because the open-runtimes jobs service is unavailable |
+| 7 | Storage settings accept codecs/scanners that reject uploads | 6 storage routes | wired, partial API | `zstd` and antivirus return 501 (`docs/sdk-api-coverage.md` partial routes). Users can configure a bucket that cannot receive files |
+| 8 | Database filters expose regex/geo/aggregate operators that return 501 | 45 database table/collection routes | wired, partial API | `Query.regex`, geographic filters, joins and aggregates are unsupported (`database_queries.rs`, `docs/api-mapping.md`) |
+| 9 | Vectors similarity search is not usable | vectors database routes | wired, partial API | Similarity search and vector ordering are not ported (`rfc/migration-rust-cloudflare.md`, `docs/api-mapping.md`) |
+| 10 | Usage charts render empty for metrics without a local source | 6 usage routes | wired, partial API | `usage.rs` returns an empty series instead of an error; ClickHouse-only metrics look like zero usage |
+| 11 | MFA authenticator delete accepts only TOTP | `auth/users/$userId` | wired, behavioral | `account/users/mfa.rs` rejects any type other than `totp`; admins cannot remove an email or phone factor |
+| 12 | Project-scoped avatars can be rejected | shared avatar components | wired, partial API | `avatars/photo.rs` uses `access::require` with account/team scopes; Console project SDK calls may 403. Verify on a running Worker (`docs/sdk-api-coverage.md`) |
 | 13 | Advisor is a placeholder screen | `advisor` | missing | Renders `ComingSoonView`; sidebar item is disabled. No implementation or API |
 | 14 | Imagine is a mock-only, orphaned screen | `imagine` | frontend-only | Uses local mock data and Unsplash images; no route link found in navigation |
-| 15 | Domain purchase continuation is reachable on self-hosted | `/domains/continue` | cloud-only, unguarded | No `isCloudProfile()` guard; calls domain checkout control-plane routes |
-| 16 | Storage settings accept codecs/scanners that reject uploads | bucket settings/upload routes | wired with partial API | `zstd` and antivirus return 501 (`sdk-api-coverage.md` partial routes). Users can configure a bucket that cannot receive files |
-| 17 | Database filters expose regex/aggregate operators that return 501 | database table/collection routes | wired with partial API | `Query.regex`, joins and aggregates are unsupported (`database_queries.rs`); the UI still offers the operators |
-| 18 | Vectors similarity search is not usable | vectors database routes | wired with partial API | Similarity search and vector ordering are not ported (`rfc/migration-rust-cloudflare.md`) |
-| 19 | Usage charts render empty for metrics without a local source | 6 usage routes | wired with partial API | `usage.rs` returns an empty series instead of an error; ClickHouse-only metrics look like zero usage |
-| 20 | Planned project logs/errors routes are absent | `/projects/$projectId/logs`, `/projects/$projectId/errors` | missing route target | Sidebar shows disabled "soon" items with no route source (`Sidebar.tsx:263,282`). Low impact because users cannot click them |
+| 15 | Planned project logs/errors routes are absent | `/projects/$projectId/logs`, `/projects/$projectId/errors` | missing route target | Sidebar shows disabled "soon" items with no route source (`Sidebar.tsx:263,282`). Low impact because users cannot click them |
+| 16 | Debug preview routes are public and unauthenticated | 19 `/debug/*` routes | frontend-only | Mock auth/error/impersonation screens ship in the route tree with no feature gate. They do not call the API, but they are production-reachable |
+| 17 | Dedicated PostgreSQL/MySQL is unavailable on self-hosted | 49 routes under `databases/{postgres,mysql}` | cloud-only by design | The routes are correctly gated by `isCloudProfile()`; a self-hosted user has no dedicated database product |
+| 18 | Organization apps, marketplace and custom domains are unavailable on self-hosted | 23 routes | cloud-only by design | Correctly gated by `isCloudProfile()`; these are Cloud control-plane products, not portable from this reference |
+| 19 | Cloud agent, billing, analytics, activity and WAF are unavailable on self-hosted | 67 routes | cloud-only by design | Feature/profile gated and documented in `console-api-coverage.md`; the Console redirects them on self-hosted rather than failing open |
+| 20 | Custom domains tab mixes project proxy rules with Cloud organization domains | 3 routes under `settings/domains` | wired, partial | Project rules use served proxy APIs; the organization-domain list uses the Cloud `domains` service. The loader catches that failure, so self-hosted shows the project tab with an empty or partial organization section |
 
-Additional surface hygiene finding: 19 `/debug/*` preview routes are public,
-unauthenticated, mock-only screens and are shipped in the generated tree. They
-do not call the API, but they are production-reachable routes with no feature
-gate.
+## 6. Routes that needed only the Worker gaps already listed
 
-## 6. Routes that need only the Worker gaps already listed
+At the audit baseline, these routes needed no Console change: implementing the
+routes already listed in `console-api-coverage.md` and `sdk-api-coverage.md`
+was sufficient. The current Worker dispatches all of them, so the remaining
+item is runtime proof, not UI work.
 
-These routes do not need new Console work. Implementing the routes already
-listed in `console-api-coverage.md` and `sdk-api-coverage.md` is sufficient.
-
-| Route | Missing Worker route(s) | Audit reference |
+| Route | Previously missing Worker route(s) | Current handler |
 |---|---|---|
-| `/projects/$projectId/settings/smtp` | `PATCH /v1/project/smtp`; `POST /v1/project/smtp/tests` | console B; sdk rows 1-2 |
-| `/projects/$projectId/settings/identity-servers/ldap` | `PATCH /v1/project/ldap`; `POST /v1/project/ldap/tests` | console B; sdk rows 3-4 |
-| `/projects/$projectId/functions/templates` | `GET /v1/functions/templates`; `GET /v1/functions/templates/:templateId` | console C; sdk rows 5-6 |
-| `/projects/$projectId/functions/create/template/$templateId` | `GET /v1/functions/templates/:templateId`; `POST /v1/functions/:functionId/deployments/template` | console C; sdk rows 6-7 |
-| `/projects/$projectId/functions/create/repository/$repository` | `POST /v1/functions/:functionId/deployments/vcs` | console C; sdk row 8 |
-| `/projects/$projectId/functions/$functionId/deployments` (partial) | `POST /v1/functions/:functionId/deployments/vcs` and `.../template` | console C; sdk rows 7-8 |
-| `/projects/$projectId/functions/create` (partial) | `GET /v1/functions/templates` for the quick-start panel | console C; sdk rows 5-6 |
-| `/projects/$projectId/sites/create` (partial) | `GET /v1/sites/templates` for the gallery | console C; sdk rows 9-10 |
-| `/projects/$projectId/sites/create/templates/$template` | `GET /v1/sites/templates/:templateId`; `POST /v1/sites/:siteId/deployments/template` | console C; sdk rows 10-11 |
-| `/projects/$projectId/sites/create/repositories/$installationId/$repositoryId` | `POST /v1/sites/:siteId/deployments/vcs` | console C; sdk row 12 |
-| `/projects/$projectId/sites/$siteId/deployments` (partial) | `POST /v1/sites/:siteId/deployments/vcs` and `.../template` | console C; sdk rows 11-12 |
-| `/projects/$projectId/auth/users/$userId` | `PATCH /v1/users/:userId/mfa`; `DELETE /v1/users/:userId/mfa/authenticators/:type` | console D; sdk rows 13-14 |
-| `/projects/$projectId/videos/profiles` | Project video-profile list/create/update/delete | sdk preview-only + new-gap note |
+| `/projects/$projectId/settings/smtp` | `PATCH /v1/project/smtp`; `POST /v1/project/smtp/tests` | `project/smtp.rs` |
+| `/projects/$projectId/settings/identity-servers/ldap` | `PATCH /v1/project/ldap`; `POST /v1/project/ldap/tests` | `project/ldap.rs` |
+| `/projects/$projectId/functions/templates` | `GET /v1/functions/templates`; `GET /v1/functions/templates/:templateId` | `project/compute/templates.rs` |
+| `/projects/$projectId/functions/create/template/$templateId` | `GET /v1/functions/templates/:templateId`; `POST /v1/functions/:functionId/deployments/template` | `compute/templates.rs`, `compute/remote.rs::template` |
+| `/projects/$projectId/functions/create/repository/$repository` | `POST /v1/functions/:functionId/deployments/vcs` | `compute/remote.rs::vcs` |
+| `/projects/$projectId/functions/$functionId/deployments` (partial) | `POST /v1/functions/:functionId/deployments/vcs` and `.../template` | `compute/remote.rs` |
+| `/projects/$projectId/sites/create/templates/$template` | `GET /v1/sites/templates/:templateId`; `POST /v1/sites/:siteId/deployments/template` | `compute/templates.rs`, `compute/remote.rs::template` |
+| `/projects/$projectId/sites/create/repositories/$installationId/$repositoryId` | `POST /v1/sites/:siteId/deployments/vcs` | `compute/remote.rs::vcs` |
+| `/projects/$projectId/sites/$siteId/deployments` (partial) | `POST /v1/sites/:siteId/deployments/vcs` and `.../template` | `compute/remote.rs` |
+| `/projects/$projectId/auth/users/$userId` | `PATCH /v1/users/:userId/mfa`; `DELETE /v1/users/:userId/mfa/authenticators/:type` | `account/users/mfa.rs` |
+| `/projects/$projectId/videos/profiles` | Project video-profile list/create/update/delete | `project/videos.rs` |
 
-The `sdk-api-coverage.md` report also adds admin routes with no Console caller:
+The Worker also now serves the admin routes that had no Console caller:
 `/v1/users/:userId/mfa/recovery-codes` (GET/PATCH/PUT) and
-`/v1/users/:userId/passkeys*` (GET/PATCH/DELETE). Those need a Worker route and
-a new Console screen; they are not blocked routes today because no screen
-exists.
+`/v1/users/:userId/passkeys*` (GET/PATCH/DELETE). Only the Console screens are
+missing for those two features.
+
+No UI route in the in-scope Console surface currently depends on a Worker
+route that is absent from this tree. Cloud-only routes still depend on absent
+control-plane APIs (section 4.3).
 
 ## 7. Re-check
 
@@ -549,6 +573,8 @@ grep -rl "console-rbac-loader" apps/console/src/routes | wc -l
 
 # API-gap cross-check
 grep -rn "smtp\\|ldap\\|templates\\|deployments/vcs" docs/console-api-coverage.md docs/sdk-api-coverage.md
+grep -rn "smtp\\|ldap\\|videos/profiles\\|users/:userId/mfa" docs/api-mapping.md
+grep -rn "smtp::Route\\|ldap::Route\\|videos::Route\\|mfa::Operation\\|deployments/template" crates/fullboard/worker/src
 ```
 
 The Console was not built or run. A UI runtime pass requires Bun, dependency
@@ -674,7 +700,7 @@ wired 7, blocked 0, cloud-only 41, frontend-only 0, missing 0, local 0.
 
 ### A.5 Project (282)
 
-wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
+wired 206, blocked 0, cloud-only 74, frontend-only 1, missing 1, local 0.
 
 | Route source | Feature | Status | Reference |
 |---|---|---|---|
@@ -715,7 +741,7 @@ wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
 | `_public/projects.$projectId.auth.users.$userId.memberships.tsx` | project/auth/users | W | `projects/$projectId/auth/users/View.tsx` |
 | `_public/projects.$projectId.auth.users.$userId.sessions.tsx` | project/auth/users | W | `projects/$projectId/auth/users/View.tsx` |
 | `_public/projects.$projectId.auth.users.$userId.targets.tsx` | project/auth/users | W | `projects/$projectId/auth/users/View.tsx` |
-| `_public/projects.$projectId.auth.users.$userId.tsx` | project/auth/users | B | `projects/$projectId/auth/users/View.tsx` |
+| `_public/projects.$projectId.auth.users.$userId.tsx` | project/auth/users | W | `projects/$projectId/auth/users/View.tsx` |
 | `_public/projects.$projectId.auth.users.index.tsx` | project/auth | W | - |
 | `_public/projects.$projectId.databases.$databaseId.tsx` | project/databases | W | - |
 | `_public/projects.$projectId.databases.$dbKind.$databaseId.$tableId.tsx` | project/databases | W | - |
@@ -846,12 +872,12 @@ wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
 | `_public/projects.$projectId.functions.create.deploying.tsx` | project/functions | W | `projects/$projectId/functions/create/DeployingView.tsx` |
 | `_public/projects.$projectId.functions.create.index.tsx` | project/functions | W | `projects/$projectId/functions/create/CreateFunctionView.tsx` |
 | `_public/projects.$projectId.functions.create.manual.tsx` | project/functions | W | `projects/$projectId/functions/create/ManualCreateView.tsx` |
-| `_public/projects.$projectId.functions.create.repository.$repository.tsx` | project/functions/deploy | B | `projects/$projectId/functions/create/RepositoryConfigView.tsx` |
-| `_public/projects.$projectId.functions.create.template.$templateId.tsx` | project/functions/templates | B | `projects/$projectId/functions/create/TemplateConfigView.tsx` |
+| `_public/projects.$projectId.functions.create.repository.$repository.tsx` | project/functions/deploy | W | `projects/$projectId/functions/create/RepositoryConfigView.tsx` |
+| `_public/projects.$projectId.functions.create.template.$templateId.tsx` | project/functions/templates | W | `projects/$projectId/functions/create/TemplateConfigView.tsx` |
 | `_public/projects.$projectId.functions.create.tsx` | project/functions | W | `projects/$projectId/functions/create/WizardContext.tsx` |
 | `_public/projects.$projectId.functions.editor.tsx` | project/functions | W | `projects/$projectId/functions/editor/View.tsx` |
 | `_public/projects.$projectId.functions.index.tsx` | project/functions | W | `projects/$projectId/functions/View.tsx` |
-| `_public/projects.$projectId.functions.templates.tsx` | project/functions/templates | B | `projects/$projectId/functions/templates/View.tsx` |
+| `_public/projects.$projectId.functions.templates.tsx` | project/functions/templates | W | `projects/$projectId/functions/templates/View.tsx` |
 | `_public/projects.$projectId.functions.tsx` | project/functions | W | `projects/$projectId/functions/View.tsx` |
 | `_public/projects.$projectId.imagine.tsx` | project/imagine | F | `projects/$projectId/imagine/View.tsx` |
 | `_public/projects.$projectId.index.tsx` | project/other | W | - |
@@ -888,17 +914,17 @@ wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
 | `_public/projects.$projectId.reviews.performance.tsx` | project/reviews | W | `projects/$projectId/reviews/View.tsx` |
 | `_public/projects.$projectId.reviews.repositories.tsx` | project/reviews | W | `projects/$projectId/reviews/View.tsx` |
 | `_public/projects.$projectId.reviews.tsx` | project/reviews | W | - |
-| `_public/projects.$projectId.settings.domains.add.tsx` | project/settings/domains | C† | `projects/$projectId/settings/domains/AddDomainWizard.tsx` |
-| `_public/projects.$projectId.settings.domains.index.tsx` | project/settings/domains | C† | `projects/$projectId/settings/View.tsx` |
-| `_public/projects.$projectId.settings.domains.tsx` | project/settings/domains | C† | - |
+| `_public/projects.$projectId.settings.domains.add.tsx` | project/settings/domains | W | `projects/$projectId/settings/domains/AddDomainWizard.tsx` |
+| `_public/projects.$projectId.settings.domains.index.tsx` | project/settings/domains | W | `projects/$projectId/settings/View.tsx` |
+| `_public/projects.$projectId.settings.domains.tsx` | project/settings/domains | W | - |
 | `_public/projects.$projectId.settings.firewall.tsx` | project/firewall | C | `projects/$projectId/settings/View.tsx` |
-| `_public/projects.$projectId.settings.identity-servers.ldap.tsx` | project/settings/ldap | B | `projects/$projectId/settings/View.tsx` |
+| `_public/projects.$projectId.settings.identity-servers.ldap.tsx` | project/settings/ldap | W | `projects/$projectId/settings/View.tsx` |
 | `_public/projects.$projectId.settings.identity-servers.tsx` | project/settings | W | - |
 | `_public/projects.$projectId.settings.index.tsx` | project/settings | W | `projects/$projectId/settings/View.tsx` |
 | `_public/projects.$projectId.settings.migrations.import.tsx` | project/settings | W | `projects/$projectId/settings/migrations/ImportWizardView.tsx` |
 | `_public/projects.$projectId.settings.migrations.index.tsx` | project/settings | W | `projects/$projectId/settings/View.tsx` |
 | `_public/projects.$projectId.settings.migrations.tsx` | project/settings | W | - |
-| `_public/projects.$projectId.settings.smtp.tsx` | project/settings/smtp | B | `projects/$projectId/settings/View.tsx` |
+| `_public/projects.$projectId.settings.smtp.tsx` | project/settings/smtp | W | `projects/$projectId/settings/View.tsx` |
 | `_public/projects.$projectId.settings.tsx` | project/settings | W | - |
 | `_public/projects.$projectId.settings.variables.tsx` | project/settings | W | `projects/$projectId/settings/View.tsx` |
 | `_public/projects.$projectId.settings.webhooks.tsx` | project/settings | W | `projects/$projectId/settings/View.tsx` |
@@ -927,8 +953,8 @@ wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
 | `_public/projects.$projectId.sites.create.finish.tsx` | project/sites | W | - |
 | `_public/projects.$projectId.sites.create.index.tsx` | project/sites | W | `projects/$projectId/sites/create/CreateSiteView.tsx` |
 | `_public/projects.$projectId.sites.create.manual.tsx` | project/sites | W | `projects/$projectId/sites/create/ManualUploadView.tsx` |
-| `_public/projects.$projectId.sites.create.repositories.$installationId.$repositoryId.tsx` | project/sites/deploy | B | `projects/$projectId/sites/create/RepositoryConfigView.tsx` |
-| `_public/projects.$projectId.sites.create.templates.$template.tsx` | project/sites/templates | B | `projects/$projectId/sites/create/TemplateConfigView.tsx` |
+| `_public/projects.$projectId.sites.create.repositories.$installationId.$repositoryId.tsx` | project/sites/deploy | W | `projects/$projectId/sites/create/RepositoryConfigView.tsx` |
+| `_public/projects.$projectId.sites.create.templates.$template.tsx` | project/sites/templates | W | `projects/$projectId/sites/create/TemplateConfigView.tsx` |
 | `_public/projects.$projectId.sites.create.tsx` | project/sites | W | `projects/$projectId/sites/create/WizardContext.tsx` |
 | `_public/projects.$projectId.sites.index.tsx` | project/sites | W | `projects/$projectId/sites/View.tsx` |
 | `_public/projects.$projectId.storage.$bucketId.index.tsx` | project/storage | W | `projects/$projectId/storage/$bucketId/View.tsx` |
@@ -958,7 +984,7 @@ wired 194, blocked 9, cloud-only 77, frontend-only 1, missing 1, local 0.
 | `_public/projects.$projectId.videos.$videoId.timeline.tsx` | project/videos | W | `projects/$projectId/videos/$videoId/timeline/View.tsx` |
 | `_public/projects.$projectId.videos.$videoId.tsx` | project/videos | W | `projects/$projectId/videos/Layout.tsx` |
 | `_public/projects.$projectId.videos.index.tsx` | project/videos | W | `projects/$projectId/videos/View.tsx` |
-| `_public/projects.$projectId.videos.profiles.tsx` | project/videos | B | `projects/$projectId/videos/profiles/View.tsx` |
+| `_public/projects.$projectId.videos.profiles.tsx` | project/videos | W | `projects/$projectId/videos/profiles/View.tsx` |
 | `_public/projects.$projectId.videos.tsx` | project/videos | W | `projects/$projectId/videos/_components/player/VideoInspectorContext.tsx` |
 
 ### A.6 Agent (14)
@@ -1049,7 +1075,7 @@ wired 0, blocked 0, cloud-only 0, frontend-only 8, missing 0, local 0.
 
 ### A.9 Public misc (33)
 
-wired 5, blocked 0, cloud-only 4, frontend-only 24, missing 0, local 0.
+wired 5, blocked 0, cloud-only 3, frontend-only 25, missing 0, local 0.
 
 | Route source | Feature | Status | Reference |
 |---|---|---|---|
@@ -1081,7 +1107,7 @@ wired 5, blocked 0, cloud-only 4, frontend-only 24, missing 0, local 0.
 | `_public/init.tsx` | init | F | - |
 | `_public/marketplace.$appId.tsx` | organization/marketplace | C | - |
 | `_public/reset.tsx` | auth | W | - |
-| `_public/sales.tsx` | billing | C | `sales/SalesWizardFullscreen.tsx` |
+| `_public/sales.tsx` | billing | F | `sales/SalesWizardFullscreen.tsx` |
 | `_public/upgrade.tsx` | billing | C | `organizations/$orgId/billing/ChangePlanWizardFullscreen.tsx` |
 | `domains.continue.tsx` | organization/domains | C† | - |
 | `player.$videoId.tsx` | project/videos | W | `player/View.tsx` |

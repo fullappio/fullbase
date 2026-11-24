@@ -72,7 +72,7 @@ tests went with it.
 
 | PHP class | Registration | PHP-visible surface | Tests |
 |---|---|---|---|
-| `Utopia\DSN\DSN` | `#[php_class]`, `Clone` ([`dsn.rs:26-31`](../crates/extension/src/dsn.rs)) | `__construct(string)`, static `from(...)`, `getScheme/User/Password/Host/Port/Path/Query/Param`, `__toString`; 8 protected properties | **No dedicated test or parity corpus.** Indirect only: [`NatsBrokerDsnTest.php`](../packages/queue/tests/NatsBrokerDsnTest.php) and [`E2E/RedisClusterDsnTest.php`](../packages/queue/tests/E2E/RedisClusterDsnTest.php), which resolve the Packagist `utopia-php/dsn` unless the run is linked against this monorepo |
+| `Utopia\DSN\DSN` | `#[php_class]`, `Clone` ([`dsn.rs:26-31`](../crates/extension/src/dsn.rs)) | `__construct(string)`, static `from(...)`, `getScheme/User/Password/Host/Port/Path/Query/Param`, `__toString`; 8 protected properties | **No dedicated test or parity corpus.** Indirect use: [`NatsBrokerDsnTest.php`](../packages/queue/tests/NatsBrokerDsnTest.php), [`E2E/RedisClusterDsnTest.php`](../packages/queue/tests/E2E/RedisClusterDsnTest.php) and app unit/e2e suites; the queue tests resolve the Packagist `utopia-php/dsn` unless the run is linked against this monorepo |
 
 ### 2.3 Domains — crate `utopia-domains`
 
@@ -115,7 +115,7 @@ removed.
 
 Languages are one Rust state per process (thread-local), cleared by `request_shutdown`;
 `Locale::$exceptions` remains a real PHP static property
-([`locale.rs:645-654`](../crates/extension/src/locale.rs)). The protected static `$language`
+([`locale.rs:655-660`](../crates/extension/src/locale.rs)). The protected static `$language`
 property of the removed PHP class is **not** declared.
 
 ### 2.6 User-Agent — crate `utopia-user-agent`
@@ -142,8 +142,8 @@ Rust sources: [`mod.rs`](../crates/extension/src/validators/mod.rs) (base),
 
 The base `Utopia\Validator\Validator` is built by `ClassBuilder` with the seven `TYPE_*`
 constants and four abstract methods ([`mod.rs:28-85`](../crates/extension/src/validators/mod.rs)).
-The 31 leaves are built by `leaf::build` and extend it. All classes are listed here because each
-has its own test contract.
+The 31 leaves are built by `leaf::build` and extend it. All classes are listed so the mapping to
+the package tests is explicit.
 
 | PHP class | Rust source | Package test |
 |---|---|---|
@@ -303,13 +303,13 @@ the validators' promoted typed properties, `PHPass::$itoa64` and `Hash::$options
    ([`auth/hashes.rs:236`](../crates/extension/src/auth/hashes.rs)). The method is declared in the
    subclass, so PHP's `ArgumentCountError` would name `Utopia\Auth\Hashes\Argon2::verify` or
    `…\Bcrypt::verify`. The message text differs; behavior does not.
-8. **Hand-built methods are internal functions.** Their typed parameters are parsed with Zend's
-   internal-function helpers (`str_arg`, `long_arg`, `bool_arg` in
-   [`classes/engine.rs:516-591`](../crates/extension/src/classes/engine.rs)), which are weak-mode;
-   the `scalar_arg`/`caller_strict` path and `Hash::setOptions()`'s integer-key check compensate
-   in specific places. A call from a `declare(strict_types=1)` file that passes a wrong scalar to
-   a hand-built method may therefore coerce where the removed userland class raised `TypeError`.
-   No test matrix covers caller strictness. **Runtime verification needed.**
+8. **`Canvas`/`Font` native parameter types are weaker than the stub.** `Canvas::__construct`
+   takes `&Zval` and `Option<&ZendObject>`; `apply`, `draw` and `encode` take `&ZendObject`
+   ([`canvas.rs:169-239`](../crates/extension/src/canvas.rs)). Reflection therefore reports
+   `mixed`/`object`, not `string|Blank`/`Transform`/`Path|Text`/`Format`, and a wrong object raises
+   the binding's `InvalidArgumentException` (asserted in
+   [`tests/canvas.php`](../crates/extension/tests/canvas.php)) where a PHP parameter type would
+   raise `TypeError`. This is intentional and tested, but not in the README.
 
 ## 4. User-visible behavior differences
 
@@ -348,7 +348,7 @@ class here.
 - `ScryptModified::generateDerivedKey` and `Email::$domainInstance` signature/type differences
   (§3.3.3, §3.3.4).
 - `Argon2`/`Bcrypt` `verify` argument-count message (§3.3.7).
-- The caller-`strict_types` caveat for hand-built methods (§3.3.8).
+- `Canvas`/`Font` reflection arginfo versus the stub (§3.3.8).
 
 ## 5. Build and test requirements
 
@@ -484,7 +484,7 @@ stubs, tests and the README; they are not measurements.
 | 1 | No runtime parity run on this machine | All parity claims, including the README's known-difference lists, are unverified here | §6; `docs/unit-test-coverage.md:390-391` |
 | 2 | DSN has no corpus/package test and likely misses `Stringable` | `instanceof Stringable`/reflection differences; regressions in a class used by queue, storage and messaging DSN parsing go untested in the extension job | §2.2, §3.3.1; [`tests/run.sh:16-30,39-43`](../crates/extension/tests/run.sh) |
 | 3 | Domain/Email serialization and getter-only properties | `serialize()`/`unserialize()` and subclass writes differ from the removed PHP classes; documented only for DSN/Canvas | §3.3.2, §3.3.5 |
-| 4 | Hand-built methods are internal functions | Caller `strict_types` and reflection (`isInternal`, file/line) can differ for all 43 hand-built classes; only partly compensated | §3.3.8; [`engine.rs:516-591`](../crates/extension/src/classes/engine.rs) |
+| 4 | Reflection/arginfo differences | Every extension class is internal; `Canvas`/`Font` arginfo is weaker than the stubs; getter-backed protected properties are read-only | §3.3.2, §3.3.8; `ReflectionClass::isInternal()` |
 | 5 | `ScryptModified::generateDerivedKey` untyped parameter | Reflective misuse is accepted instead of raising the stub's `TypeError` | §3.3.3 |
 | 6 | Latent switchable-library pipeline | No `enabled()` call exists; `_APP_EXTENSION_LIBRARIES`, the corpus requirement and the multi-library diff never execute | §1, §5.3 |
 | 7 | Stub drift | Domain stub triplicated; UserAgent private props, Email removed members, `Email::$domainInstance` type and the `Utopia\Validator` alias differ from runtime | §3.2, §3.3.4 |

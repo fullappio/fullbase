@@ -6,17 +6,38 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24 |
+| Audited on | 2026-11-24 (refreshed 22:40 UTC) |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `9b6c9ee31c`, working tree under active edit (~120 changed files); line numbers verified at 2026-11-24 21:28 UTC |
+| Commit | `72430d61a0`, working tree under active edit; line numbers and counts verified at 2026-11-24 22:40 UTC |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
-| Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`). No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |
+| Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`) + `cargo check -p fullboard-worker`. No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |
 
 Citations are repository-root-relative (`crates/fullboard/worker/...`); commands
 that need the Worker directory say `cd crates/fullboard/worker` explicitly. Line
 numbers are a snapshot of the working tree at audit time; the tree was being
 edited during the audit, so re-grep the symbol if a line has moved.
+
+### Verification status at this refresh
+
+| Check | State | Evidence |
+|---|---|---|
+| Worker type-check | **Pass** — `cargo +1.99.1 check --offline -p fullboard-worker` exits 0 | run against this tree at 2026-11-24 22:40 UTC |
+| Final build and proof suite | **Running** — the `worker-build` release bundle and the local proof scripts are in flight; no frozen-candidate result exists yet | `rfc/migration-rust-cloudflare.md` §3 |
+| Proofs already recorded | 17 batches (listed below) | RFC, “Statut consolidé au 24 novembre 2026” |
+| A/B parity and remote deployment | **Not run** — no PHP/Composer/Docker and no Cloudflare credentials | [§16](#16-external-blockers) |
+
+Proven and recorded in the RFC/status document (do not list these as pending):
+cascade and one-way relations 115/115; list cache 15/15; relation delete 32/32,
+relation update 17/17, one-way 53/53, select expansion 32/32; two-level nesting
+28/28; encrypted attributes 7/7; deferred/batch encryption 47/47;
+linked-collection delete 23/23; storage upload policy 10 checks; messaging
+delivery 7 checks; GraphQL 22/22; storage compression 11 checks; messaging
+recipient order (Miniflare); spatial attributes/indexes 28/28; realtime
+admin/impersonation 3/3 candidate-only.
+
+Still pending: the section 3 final campaign (frozen candidate, A/B comparison,
+load, restore) and every remote step in [§16](#16-external-blockers).
 
 ---
 

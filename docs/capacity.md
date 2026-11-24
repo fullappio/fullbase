@@ -3,7 +3,8 @@
 **Status.** Read-only analysis of the Cloudflare target in
 [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md) and
 [`docs/architecture.md`](architecture.md), written 2026-11-24. It does not
-change code, configuration, migrations or another document. No commit was made.
+change code, configuration, migrations or another document. This analysis made
+no commit.
 
 **No remote account or production metrics were used.** This workspace has no
 Cloudflare account credentials, no `wrangler whoami`, and no production D1, R2,
@@ -338,9 +339,9 @@ pulses; they exclude MQTT alarms. See §6 for the billing-unit model.
 **The large profile is at the wall.** 8.8 GB leaves ~1.2 GB. At 100,000
 events/day the outbox sweep can remove only 72,000/day (§4.2), so the outbox
 grows by ~28,000 rows/day, or ~22 MB/day at 0.8 KB/row. Headroom is exhausted in
-roughly **55 days** without a traffic change. A 20-million-pageview site in the
-same tenant adds another ~6 GB of retained `platform_site_logs` and exceeds
-10 GB immediately (est.).
+roughly **55 days** without a traffic change. Doubling the site to 20 million
+pageviews adds ~3 GB more (to ~6 GB of retained `platform_site_logs`) and
+exceeds 10 GB immediately (est.).
 
 **The practical record ceiling is lower than the records-only one.** Records-only
 capacity is ~4.2 million medium documents, but the large profile's request logs
