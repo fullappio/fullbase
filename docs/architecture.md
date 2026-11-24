@@ -13,8 +13,8 @@ shape. It does not restate the reference API or the migration contract registry.
 objects, Durable Objects own realtime connections, a single Queue carries deferred work,
 and a one-minute Cron trigger performs recovery, cleanup and scheduled work. Event-emitting
 mutations write their outbox row in the same D1 batch; the outbox is the event feed for
-realtime and the input to function events, webhook delivery and audit. There is no
-per-project database, bucket, queue or Worker.
+realtime and the source of function events, the webhook ledger and audit metadata. There
+is no per-project database, bucket, queue or Worker.
 
 ---
 
@@ -149,7 +149,7 @@ synthetic request; see §4.
 Every module begins with one of two patterns:
 
 - `access::require` / `access::require_project` for the project API. This loads the
-  `platform_projects` row, checks API and service enablement for the session/guest path,
+  `platform_projects` row, checks API and service enablement for non-key credentials,
   resolves a standard key, JWT or session, checks scopes, and checks account state
   (blocked, password reset, MFA factors). The project-key branch returns before the
   service/protocol checks; see R3 in §8.
@@ -333,8 +333,9 @@ project is a second row, not a second database.
   Cron collectors remove objects in batches of at most 100.
 
 There is **no database row-level security**. Isolation is the `project_id` predicate in
-every statement plus the SQL authorization predicate (`project::GRANTED`) or a
-module-specific grant. That makes the SQL itself the security boundary (see §7.1).
+every tenant-scoped statement plus the SQL authorization predicate (`project::GRANTED`)
+or a module-specific grant. That makes the SQL itself the security boundary (see §6.1 and
+R2 in §8).
 
 ### 5.2 Schema conventions
 
@@ -370,11 +371,11 @@ tables**, with **162 trigger definitions**. Conventions:
 - There are no down migrations. Additive changes are applied before the code deploy;
   destructive changes must follow an expand/contract sequence.
 - The local Miniflare database in this working tree has **99 applied migrations** (last
-  `0099_list_cache.sql`), so 14 files are pending locally. The checked-in deployment audit
-  describes an earlier 112-file snapshot; the directory is the source of truth.
+  `0099_list_cache.sql`), so 14 files are pending locally. The deployment audit describes
+  an earlier 112-file inventory; the directory is the source of truth.
 - Applying migrations before the Worker serves traffic is mandatory: routes and the Cron
-  handler assume the current schema, and the first Cron tick will fail loudly if
-  `0119_worker_jobs.sql` is missing.
+  handler assume the current schema. If `0119_worker_jobs.sql` is missing, the scheduler
+  logs failures on every tick until the migration is applied.
 
 ### 5.4 R2 buckets
 
@@ -387,9 +388,9 @@ tables**, with **162 trigger definitions**. Conventions:
 | `AVATARS` | User/team photos; `AVATARS` is optional and falls back to `FILES` | `_photos/{userId}/{photoId}`, `_photos_teams/{teamId}/{photoId}` |
 
 R2 is not partitioned per tenant. The D1 row is the authorization record; object keys are
-opaque or content-addressed. Deletion is always via the GC ledgers, never by trusting a
-client-supplied key. Build objects are verified by SHA-256 and length before a Dynamic
-Worker is loaded.
+opaque or content-addressed. Bulk deletion goes through the GC ledgers, never through a
+client-supplied key; avatar replacement also deletes its previous object directly. Build
+objects are verified by SHA-256 and length before a Dynamic Worker is loaded.
 
 ### 5.5 Durable Objects
 
@@ -429,8 +430,8 @@ build, function-job or delivery-plan sweeps, not by a dead-letter queue.
 
 ### 5.7 Cache
 
-There is no CDN cache and no Workers KV cache for API responses. The only application cache
-is `platform_list_cache`:
+The Worker uses neither the Cache API nor Workers KV for API responses. The only
+application cache is the D1-backed `platform_list_cache`:
 
 - one row per list response half (`documents` or `total`);
 - the key hashes project, database, collection, family, caller roles, caller privilege,
@@ -449,9 +450,10 @@ Health `GET /v1/health/cache` exercises this table, not an edge cache.
 There are three distinct encryption paths, all keyed from the same instance secret family
 `_APP_OPENSSL_KEY_V{version}`:
 
-1. **JWT signing** — HS256 with the current key, accepting the current and older versions
-   between `_APP_OPENSSL_KEY_OLDEST` and current. A token is capped at one hour, with a
-   60-second clock skew, `nbf` support and a strict `alg`/`kid` check.
+1. **JWT signing** — HS256 with the current key, accepting the current key plus every
+   configured version from `_APP_OPENSSL_KEY_OLDEST` upward while the secret exists. A
+   token is capped at one hour, with a 60-second clock skew, `nbf` support and a strict
+   `alg`/`kid` check.
 2. **Sealed secrets** — `auth_secrets::seal/open` uses AES-256-GCM with a JSON envelope
    (`version`, `nonce`, `data`). Associated data binds the ciphertext to project, user,
    purpose and record, so a sealed row cannot be transplanted to another tenant or
@@ -500,8 +502,8 @@ The project is the isolation unit:
   project header.
 - Session cookies are named `a_session_{project}` and contain `{id, secret}`; the secret
   is stored as a SHA-256 digest and the session row is project-scoped.
-- Every row read or written includes `project_id`; composite foreign keys cascade on
-  project deletion.
+- Every tenant-scoped row read or written includes `project_id`; composite foreign keys
+  cascade on project deletion.
 - Cross-project access exists only through the `console` project's membership model,
   never through a project credential.
 
@@ -561,8 +563,9 @@ Impersonation is a console/admin feature, not a second login:
   keeps the console membership roles it was opened with; if the target, membership, team
   or role set changes, the socket closes. A non-admin impersonated socket uses the target
   user's roles and subscriber ID, and cannot re-authenticate while impersonating.
-- A forged or unauthorized impersonation header is ignored rather than trusted; a blocked
-  target returns 403, an unknown target or one from another project returns 401.
+- A header on a caller that is not an impersonator is not trusted: read paths ignore it,
+  while targeted mutations are refused. A blocked target returns 403, an unknown target or
+  one from another project returns 401.
 
 ### 6.5 Functions and Sites runtime boundary
 
@@ -640,6 +643,10 @@ Outbound fetches are the higher-risk direction:
 - The PHP extension is not part of the Cloudflare deployment. It exists so the PHP
   reference can run the Rust implementations of selected Utopia libraries; CI builds it
   and runs its parity corpus.
+- Build pins: Rust 1.99.1 in the Worker build command, `worker-build` 0.8.7, Wrangler
+  4.166.0, compatibility date `2026-11-19`, flag `enable_ctx_exports`; the workspace MSRV
+  is 1.97. `entry.mjs` wraps the generated `build/worker/shim.mjs`, exports `AppwriteApi`
+  and `RuntimeGateway`, and re-exports the `Realtime` / `MqttBroker` Durable Objects.
 
 ### 7.2 Build-time generation
 
@@ -707,21 +714,24 @@ the behavioural gate.
 
 ## 8. Architectural risks
 
+Evidence paths in this table are relative to `crates/fullboard/worker` unless prefixed
+with `docs/`.
+
 | # | Risk | Why it matters | Evidence |
 |---|---|---|---|
 | R1 | One D1 database and one schema for every tenant | A hot tenant, a large record table, a runaway outbox or a schema change affects all projects; D1 capacity and write latency are platform-wide | `wrangler.toml`; `migrations/0001_platform.sql`; `docs/deployment.md` §4 |
 | R2 | Authorization is hand-written SQL, not row-level security | A missing `project_id` or `GRANTED` predicate is a cross-tenant read/write; the boundary depends on every module and subquery | `project.rs` `GRANTED`; `access.rs`; per-module SQL |
-| R3 | Project-key branch returns before API/service enablement checks | A standard key can reach a service a session cannot when the module does not re-check `rest_enabled`/`services`; the reference checks these for all credentials | `access.rs` key branch before `service_enabled` / protocol checks |
+| R3 | Project-key branch returns before API/service enablement checks | A standard key can reach a service a session cannot when the module does not re-check `rest_enabled`/`services`; this is a policy inconsistency unless every key-facing route re-checks the project flags | `access.rs` key branch before `service_enabled` / protocol checks |
 | R4 | Webhook drain has no queue or Cron call | Webhook deliveries stay pending until an authenticated `/v1/webhooks` request, so a project with no webhook API traffic never delivers | `webhooks/delivery.rs`; `webhooks.rs` interim drain |
 | R5 | Queue has no DLQ and no explicit max retries | A poisonous message is dropped after default retries; recovery depends on the one-minute Cron and the outbox/ledger, so delivery can lag and a failed Cron leaves work stuck | `wrangler.toml` queue block; `events.rs`; `workers/ledger.rs` |
 | R6 | One instance key family protects JWT, sealed secrets and storage | Key loss or a rotation mistake makes tokens, MFA/OAuth secrets and encrypted objects unreadable across every tenant; the checked-in `.env` key is a rejected placeholder | `auth_secrets.rs`; `jwt.rs`; `storage/files/encryption.rs`; `docs/deployment.md` §12 |
-| R7 | Dynamic Workers and `enable_ctx_exports` are beta surfaces | Without the loader every Function/Site returns 501; egress confinement depends on the `entry.mjs` gateway wrapper and the adapter's compatibility date | `entry.mjs`; `compute_runtime.rs`; `compute_runtime/gateway.rs`; `wrangler.toml` |
-| R8 | Custom-hostname ownership depends on the claim metadata flag | With `APP_PROXY_CLAIM_METADATA` disabled, `owns()` is always false: an existing Cloudflare hostname is treated as occupied and deletion refuses to proceed | `project/proxy/edge.rs`; `project/proxy/jobs.rs`; `0037_proxy_hostname_ownership.sql` |
+| R7 | Dynamic Workers and `enable_ctx_exports` are beta surfaces | Without the loader, Function/Site execution cannot load a bundle and fails; egress confinement depends on the `entry.mjs` gateway wrapper and the adapter's compatibility date | `entry.mjs`; `compute_runtime.rs`; `compute_runtime/gateway.rs`; `wrangler.toml` |
+| R8 | Custom-hostname ownership depends on the claim metadata flag | With `APP_PROXY_CLAIM_METADATA` disabled, `owns()` is always false: an existing Cloudflare hostname with no stored provider id is treated as occupied, and interrupted-create cleanup refuses to delete it | `project/proxy/edge.rs`; `project/proxy/jobs.rs`; `0037_proxy_hostname_ownership.sql` |
 | R9 | Outbound URL checks cannot pin DNS at connect time | Avatar, webhook, SMTP and migration endpoints validate public hosts, but Workers resolves and connects in one step; DNS rebinding remains a residual SSRF path | `avatars/generated.rs` module note; `webhooks/url.rs`; `migrations/providers.rs` |
 | R10 | Build and deploy are coupled to the PHP reference tree and local config | `build.rs` parses PHP config, the deploy config still names local resources, the local D1 is 14 migrations behind, and CI does not build the Worker; a deployment can ship stale code or fail on a missing table | `build.rs`; `wrangler.toml`; `.github/workflows/ci.yml`; `.wrangler` state |
 | R11 | Whole objects and archives are buffered in memory | Uploads, image transforms, builds and downloads load bytes into the isolate; a large file or archive can hit CPU/memory limits even within the nominal request size | `storage/files/upload.rs`; `compute_builds.rs`; `avatars/photo.rs` |
 | R12 | The Worker is a modular monolith with no per-service isolation | A route bug, a CPU-heavy image request or a Durable Object hot project shares the Worker and its secrets with every tenant; there is no separate service to fail over | `lib.rs`; `wrangler.toml`; `docs/deployment.md` |
-| R13 | Console UI, MQTT TCP ingress and observability are outside this Worker | The Worker serves console APIs/redirects but not the Bun UI; TCP MQTT needs Spectrum; failures are only in `platform_worker_jobs` and `wrangler tail` | `console/redirects.rs`; `mqtt/tcp.rs`; `docs/deployment.md` §10, §16 |
+| R13 | Console UI, MQTT TCP ingress and observability are outside this Worker | The Worker serves console APIs/redirects but not the Bun UI; TCP MQTT needs Spectrum; failures are only in Worker logs, `platform_worker_jobs` and `wrangler tail` | `console/redirects.rs`; `mqtt/tcp.rs`; `docs/deployment.md` §10, §16 |
 
 Risks R1–R6 are architectural and should be addressed before treating the deployment as
 multi-tenant production. R7–R13 are deployment, operational or product gaps that the

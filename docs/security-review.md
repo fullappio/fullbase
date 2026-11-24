@@ -107,7 +107,9 @@ The sibling secret paths reject the shipped value:
 
 Storage encryption alone accepts it. The repository's default `.env` contains `_APP_OPENSSL_KEY_V1=your-secret-key` (line 4). A deployment that keeps the default and enables bucket encryption therefore derives a publicly known AES-256 master key.
 
-**Exploit path / impact:** Anyone who obtains an encrypted R2 object or backup (provider support, misconfigured bucket, leaked object key, or another application with R2 access) can unwrap the per-file key with the public placeholder. This defeats the encryption-at-rest guarantee without needing the instance secret. It is not an API-level cross-tenant read by itself, hence High rather than Critical.
+**Exploit path:** Anyone who obtains an encrypted R2 object or backup (provider support, misconfigured bucket, leaked object key, or another application with R2 access) can unwrap the per-file key with the public placeholder.
+
+**Impact:** This defeats the encryption-at-rest guarantee without needing the instance secret. It is not an API-level cross-tenant read by itself, hence High rather than Critical.
 
 **Fix:** Reject empty values **and** the placeholder in `master_key_for`, exactly as `auth_secrets::instance_key` does. Fail closed with the existing `encryption_key_missing` response. Add a unit test that `master_key` returns `None` for `your-secret-key`. Consider also enforcing a minimum key length/entropy at startup.
 
@@ -161,6 +163,8 @@ or hex-encode `expected` and compare lowercase hex. Add an AWS-published SigV4 t
 4. The worker returns the rendered screenshot to the caller, disclosing internal page content; GET-only internal state changes are also possible.
 
 The same class of issue exists for any internal endpoint reachable from the browser service. The comment at `:638-640` says the browser service “owns the destination policy”; that policy is not enforced in this repository and must be treated as an external trust boundary.
+
+**Impact:** Internal-service response disclosure through screenshots, GET-based internal state changes, and access to cloud metadata or control-plane endpoints reachable from the browser service's network position.
 
 **Fix:** Have the browser service enforce a destination allowlist/private-IP block on every request and redirect, or replace this proxy with a service that validates each hop. At minimum, block private/link-local/metadata ranges, disable redirects unless re-validated, and rate-limit the public screenshot route. Document the browser service's egress policy as a deployment requirement.
 
@@ -265,7 +269,7 @@ Query-string credentials (for example `https://example/hook?token=...`) remain i
 
 **Fix:** Set `RequestRedirect::Error` (or manual with explicit same-origin validation) on all provider API and token-exchange requests. Add a test that a provider redirect is not followed. Also require `exp`/`iat` on all provider JWTs and receipts; see the receipt note below.
 
-**Related low-severity note:** `verify_receipt` accepts a receipt without `exp` (`vcs.rs:2170-2179`) and binds the one-time lock to `state.project_id`, so an unexpired-but-expired-less receipt can be replayed once per project if it is captured. The Entire event JWT itself correctly rejects missing `exp` (`vcs.rs:4133`). Require `exp` on receipts and bind the receipt lock to the provider and project.
+**Related low-severity note:** `verify_receipt` accepts a receipt without `exp` (`vcs.rs:2170-2179`) and binds the one-time lock to `state.project_id`, so a captured receipt without an expiry can be replayed once in each project. The Entire event JWT itself correctly rejects a missing `exp` (`vcs.rs:4133`). Require `exp` on receipts and bind the receipt lock to the provider and project.
 
 ---
 
@@ -473,6 +477,15 @@ The provider report endpoints take `key`, `serviceAccount`, `password`, etc. fro
 
 ---
 
+## Verification notes / residual risk
+
+- **Runtime is pending.** No `cargo test`, deployment, HTTP request, S3 client, OAuth flow, or external provider was exercised. The S3 verifier and the VCS cross-tenant path are the two items that most need a disposable-environment reproduction.
+- **Reference comparison is behavioural.** The PHP reference was read for the webhook signing algorithm, masking rules, `GRANTED` predicate, and provider flows; no reference runtime was executed.
+- **Deployment assumptions matter** for the screenshot/browser SSRF, DNS rebinding, Cloudflare private-IP blocking, and the `_APP_BROWSER_HOST` network position. These should be validated against the actual Wrangler/runtime egress policy.
+- **Not deeply reviewed:** the outbox fan-out trigger in `migrations/0106_webhooks.sql` beyond its project scoping, SQL provider transfers (database import), the browser service itself, CORS/session cookie policy, realtime, and functions/sites consumers of VCS jobs. No destructive tests or external calls were made.
+
+---
+
 ## Prioritized top 10
 
 1. **Fix VCS `mode=admin` authorization (Finding 1).** Use `project::GRANTED`/`authorize_named` with the console proof and the required VCS scope; add a foreign-console-user E2E test. This is the only confirmed cross-tenant compromise found.
@@ -504,12 +517,3 @@ Lower-priority follow-ups: migration IPv4-mapped host parsing (#12), VCS OAuth r
 - **Reviews/reports:** admin routes use `GRANTED`; service routes require a non-empty `_APP_REVIEWS_SECRET` compared in constant time; repository/review/report/insight SQL is project-scoped; repository tokens are not minted or returned in this deployment.
 - **Access/scopes/permissions:** scope names are allowlisted; project keys are digest-looked up and expiry-checked; API keys cannot claim `account`/`targets`; JWT verification requires HS256, no `kid`, validates `exp`/`iat`/`nbf` and caps lifetime; legacy JWTs require the session-owner table; role parsing rejects unknown actions/roles. No direct scope escalation was found outside the VCS authorization omissions.
 - **Error bodies:** structured JSON/XML, no stack traces or secret values in the reviewed handlers; runtime 500s remain generic in production. The exceptions are listed under Finding #19 and the webhook log issue #8.
-
----
-
-## Verification notes / residual risk
-
-- **Runtime is pending.** No `cargo test`, deployment, HTTP request, S3 client, OAuth flow, or external provider was exercised. The S3 verifier and the VCS cross-tenant path are the two items that most need a disposable-environment reproduction.
-- **Reference comparison is behavioural.** The PHP reference was read for the webhook signing algorithm, masking rules, `GRANTED` predicate, and provider flows; no reference runtime was executed.
-- **Deployment assumptions matter** for the screenshot/browser SSRF, DNS rebinding, Cloudflare private-IP blocking, and the `_APP_BROWSER_HOST` network position. These should be validated against the actual Wrangler/runtime egress policy.
-- **Not deeply reviewed:** the outbox fan-out trigger in `migrations/0106_webhooks.sql` beyond its project scoping, SQL provider transfers (database import), the browser service itself, CORS/session cookie policy, realtime, and functions/sites consumers of VCS jobs. No destructive tests or external calls were made.

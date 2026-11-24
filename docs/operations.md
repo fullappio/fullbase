@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, not the PHP/self-hosted stack |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | Working tree at 2026-11-24 21:55 UTC, HEAD `487a0514ccda`, under active edit |
+| Snapshot | Working tree at 2026-11-24, HEAD `e75cfa24ae` at final check, under active edit |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tooling assumed | Wrangler 4.166.0 (`crates/fullboard/worker/package.json:5`), worker-build 0.8.7, Rust 1.99.1 |
 | Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. None was executed for this document. |
@@ -36,7 +36,7 @@ fullboard-avatars-local                fullboard-avatars
 
 The stable binding names are `PLATFORM`, `FILES`, `FUNCTIONS`, `SITES`,
 `BUILDS`, `AVATARS`, `COMPUTE_LOADER`, `AUTH_EMAIL`, `EVENTS`, `REALTIME` and
-`MQTT` (`crates/fullboard/worker/wrangler.toml:16-74`). Use the binding where
+`MQTT` (`crates/fullboard/worker/wrangler.toml:16-76`). Use the binding where
 Wrangler accepts it; use the database/bucket/queue name where it does not.
 
 Run Wrangler from the Worker directory so it finds `wrangler.toml`,
@@ -256,7 +256,7 @@ Upload and retention are external:
 ```sh
 aws s3 cp "/tmp/fullboard-backup/fullboard-platform-${STAMP}.sql.age" \
   "s3://<backup-bucket>/d1/${STAMP}/fullboard-platform.sql.age" \
-  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" --region auto
 ```
 
 Suggested policy: hourly time travel is the short-horizon recovery; one logical
@@ -339,7 +339,9 @@ known tenant read matches the restore point. Record the new bookmark returned by
 
 Wrangler exposes only `migrations create`, `list` and `apply`; there is **no
 down/rollback command** (`wrangler d1 migrations --help`, Wrangler 4.166.0).
-D1 migrations are forward-only.
+D1 migrations are forward-only. `apply` captures a D1 backup before applying
+(the Wrangler help says so); that is an extra safety net, not a replacement for
+the independent export in §3.2.
 
 | Constraint | Consequence | Rule |
 |---|---|---|
@@ -348,7 +350,7 @@ D1 migrations are forward-only.
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Prefer expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql:35` drops `platform_email_tokens`; `0049_project_variables.sql:38` drops `platform_compute_variables`; `0026_email_login_tokens.sql:32` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time travel is whole-database | Restoring schema also restores every tenant's data to that point | Use only with an accepted, platform-wide RPO |
-| A failed apply may leave earlier files applied | The failed file is not necessarily recorded | Inspect `d1_migrations` and the error before retrying; do not delete rows to “clean up” |
+| A failed apply rolls back that file | Wrangler's help states the failed migration is rolled back and the previous successful migration remains applied | Still inspect `d1_migrations` and the error before retrying; do not delete rows to “clean up” |
 
 Decision tree:
 
@@ -499,7 +501,7 @@ aws s3api copy-object \
   --key "fullboard/files/<key>" \
   --copy-source "fullboard-backups/files/<date>/fullboard/files/<key>" \
   --metadata-directive COPY \
-  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" --region auto
 ```
 
 **Do not use `wrangler r2 object put` for an encrypted object.** Its options
@@ -527,11 +529,11 @@ npx wrangler r2 object get fullboard-files-local/fullboard/files/<key> \
 aws s3api head-object \
   --bucket fullboard-files-local \
   --key "fullboard/files/<key>" \
-  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" --region auto
 
 # [external] inventory comparison: object count vs ready file rows
 aws s3 ls "s3://fullboard-files-local/fullboard/files/" --recursive --summarize \
-  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com" --region auto
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT count(*) AS ready_files FROM platform_storage_files WHERE state='ready';" --yes
 ```
@@ -622,7 +624,7 @@ The next cron tick publishes it. Watch `wrangler tail` and the outbox row.
 local-only and intentionally excludes events and messaging:
 
 ```sh
-# [repo] local D1 only; Engine always passes --local (src/ops.rs:189-205)
+# [repo] local D1 only; Engine always passes --local (crates/fullboard/migration/src/ops.rs:189-205)
 cargo +1.99.1 run --locked --offline -p fullboard-migration -- \
   queue-retry ./crates/fullboard/worker/node_modules/.bin/wrangler \
   crates/fullboard/worker/wrangler.toml \
@@ -631,13 +633,13 @@ cargo +1.99.1 run --locked --offline -p fullboard-migration -- \
 ```
 
 `queue-retry` resets `platform_webhook_deliveries` and `platform_vcs_jobs` to
-`pending`; it refuses events and messaging (`src/ops.rs:487-540`). There is no
+`pending`; it refuses events and messaging (`crates/fullboard/migration/src/ops.rs:487-540`). There is no
 remote mode. For remote webhook/VCS retry, run the equivalent UPDATE through
-`wrangler d1 execute`, with the same reset columns shown in `src/ops.rs`.
+`wrangler d1 execute`, with the same reset columns shown in `crates/fullboard/migration/src/ops.rs`.
 
 **Messaging.** Do not replay a `message_plan` by resetting rows blindly. The
 source comment is explicit: messaging retries would send duplicate mail
-(`src/ops.rs:520-530`). Re-drive via the normal API or wait for
+(`crates/fullboard/migration/src/ops.rs:520-530`). Re-drive via the normal API or wait for
 `dispatch::announce`.
 
 ### 5.5 Backlog containment
@@ -867,7 +869,9 @@ that names it has been rewritten.
 2. Set `_APP_OPENSSL_KEY_CURRENT=2` in the deployment's `[vars]` (or as a
    secret if that is how this deployment stores it) and deploy. Do **not** set
    it before V2 exists: `Keys::current` fails and new JWTs cannot be issued
-   (`src/jwt.rs:16-21`).
+   (`src/jwt.rs:16-21`). Never set `_APP_OPENSSL_KEY_OLDEST` above the highest
+   `_APP_OPENSSL_KEY_V{n}` that exists; `Keys::accepted` starts at `OLDEST` and
+   stops at the first missing version, so that state rejects every JWT.
 3. Keep `_APP_OPENSSL_KEY_V1` and `_APP_OPENSSL_KEY_OLDEST=1`. Existing JWTs
    verify with V1; new JWTs sign with V2. Sealed values and storage objects
    record their own version and still open with V1.
@@ -1405,7 +1409,7 @@ been exported for evidence.
 8. `AVATARS` is declared but not probed by `/v1/health/storage`.
 9. The `fullboard-migration` operator commands (`doctor`, `queue-count-*`,
    `queue-retry`, `maintenance`, `stats-resources`, `usage-setup`, `vars`)
-   always pass `--local` (`src/ops.rs:189-205`); there is no remote mode.
+   always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
 10. There is no CI deploy workflow; deployment and rollback are manual.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) records 112
     files and an undeclared `AVATARS`; the current tree has **113** files,
@@ -1484,7 +1488,7 @@ present them as production remediation. For production, use the equivalent
 | Secrets and rotation | `crates/fullboard/worker/src/auth_secrets.rs`, `jwt.rs`, `storage/files/encryption.rs`, `docs/deployment.md` §12 |
 | Storage GC | `crates/fullboard/worker/src/storage/gc.rs`, `migrations/0013_storage.sql` |
 | Webhook drain and retry | `crates/fullboard/worker/src/webhooks.rs:222-227`, `webhooks/delivery.rs:165-190,434-470` |
-| Project export/import | `crates/fullboard/worker/src/migrations.rs`, `migrations/transfer.rs`, `migrations/jobs.rs` |
+| Project export/import | `crates/fullboard/worker/src/migrations.rs`, `src/migrations/transfer.rs`, `src/migrations/jobs.rs` |
 | Operator CLI | `crates/fullboard/migration/src/ops.rs` |
 | Tenant isolation contracts | `crates/fullboard/migration/scenarios/` |
 | Local reproduction | `docs/deployment.md` §14 |
