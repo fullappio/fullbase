@@ -1,0 +1,127 @@
+# Documentation index — Rust/Cloudflare migration
+
+Entry point for the migration and operations documents. Each linked file is an audit,
+plan or runbook written against the working tree on 2026-11-24; most state their own
+snapshot commit. Counts and line numbers move with the tree, so treat the cited code and
+proofs as authoritative over any prose here.
+
+There is no separate docs build: these are plain Markdown files read from the repository.
+
+## Start here
+
+For a new contributor, read in this order:
+
+1. [Migration status](migration-status.md) — what is actually done, what is in flight,
+   and which external blockers stop the rest. Start with the registry table.
+2. [Architecture](architecture.md) — the system that runs on Cloudflare: one Worker, D1,
+   R2, Durable Objects, one Queue, one Cron trigger, and the request pipeline.
+3. [Deployment](deployment.md) — why the tracked configuration is local-only, and the
+   exact provisioning and secret steps that a real deployment needs.
+4. [Local campaign](local-campaign.md) — how to run the candidate-side proofs locally
+   before trusting any status line.
+5. [Security review](security-review.md) — the open findings (VCS authorization, storage
+   key placeholder, S3 SigV4) and their runtime-verification status. Read before changing
+   auth, storage encryption or VCS code.
+
+After that, use [API mapping](api-mapping.md) to find an endpoint's handler, and the
+coverage reports below to see how much of a surface is served.
+
+## Source of truth
+
+When documents disagree, use this order:
+
+1. **The RFC** — [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md)
+   holds the delivery decision, the pinned reference commit
+   (`f5ceb0b92ad128b13f81110b85f63d044d426654`), the build and proof commands, and the
+   final A/B campaign plan (§3). Its §2 is chronological: an older paragraph that says a
+   capability "reste à porter" is superseded by a later paragraph describing it.
+2. **The contract registry** — generated, not hand-written. `fullboard-migration contracts`
+   writes `target/migration/contracts.jsonl` and `fullboard-migration files` writes
+   `target/migration/files.jsonl`; the contract tables live in
+   [`crates/fullboard/migration/src/services.rs`](../crates/fullboard/migration/src/services.rs)
+   and its sibling modules. Regenerate it instead of editing a count by hand.
+3. **The proofs** — `crates/fullboard/migration/scenarios/*.json` are scenarios, and
+   `crates/fullboard/migration/fixtures/*-proof.*` are the evidence that a lot passed.
+   A status in a report or in the RFC is a claim; the proof artifact is what backs it.
+   A scenario absent from `parity_http::append_scenario_ids()` or
+   `parity_realtime::scenario_ids()` is candidate-only.
+4. **The PHP reference** — `src/`, `app/` and `apps/console` at the pinned commit define
+   the behaviour to match. They are not executed by the Cloudflare deployment.
+
+## Migration and architecture
+
+| Document | Purpose | Read when |
+|---|---|---|
+| [rfc/migration-rust-cloudflare.md](../rfc/migration-rust-cloudflare.md) | Delivery decision and chronological migration record: target, reference commit, per-lot proofs, final campaign plan. Mostly French. | You need the intent, constraints or proof commands behind a port. |
+| [migration-status.md](migration-status.md) | Current snapshot: 1,510 registry contracts by state, committed lots with proofs, in-flight work, external blockers, known limits. | You need the honest state of the migration in one page. |
+| [architecture.md](architecture.md) | Runtime architecture of the Cloudflare target: Worker entry and request lifecycle, D1/R2/Durable Objects/Queue/Cron roles, module layout, trust boundaries. | You are orienting yourself or tracing a request end to end. |
+| [data-model.md](data-model.md) | D1 schema and persistence reference: 113 migrations, 145 logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. | You touch a migration, a table or a cascade. |
+
+## API and surface coverage
+
+| Document | Purpose | Read when |
+|---|---|---|
+| [api-mapping.md](api-mapping.md) | Static map of every reference HTTP action under `src/Appwrite/Platform/Modules` to its Rust module and route table. | You need the handler for an endpoint, or the dispatch order. |
+| [console-api-coverage.md](console-api-coverage.md) | Audit of `apps/console` API call sites against Worker routes (967/1,011 sites served at snapshot). | A Console screen fails and you need to know whether the route exists. |
+| [console-ui-coverage.md](console-ui-coverage.md) | Audit of the 512 Console frontend route sources against reference pages and Worker APIs; static, Console not built. | You work on Console pages, redirects or SSR handlers. |
+| [sdk-api-coverage.md](sdk-api-coverage.md) | Audit of the published SDK surface (789 locked methods) against Worker routes: served, partial, missing. | You change an SDK-visible route or a `label('sdk', …)`. |
+| [e2e-coverage.md](e2e-coverage.md) | Maps reference E2E suites to migration scenarios, separating registered scenarios from candidate-only ones and fixtures. | You need to know which reference behaviour has a scenario at all. |
+| [config-coverage.md](config-coverage.md) | What each `app/config` catalogue feeds in the Worker, how `config-coverage-proof.mjs` verifies it, and the remaining gaps. | You add or regenerate a catalogue, scope list or runtime descriptor. |
+| [unit-test-coverage.md](unit-test-coverage.md) | Maps `tests/unit` areas to the Rust unit tests that exist, with covered/partial/missing/proof-only status. | You add a Rust unit test or judge whether a reference case is covered. |
+| [extension.md](extension.md) | Audit of the `utopia` PHP extension in `crates/extension`: 48 registered classes mapped to Rust crates, stubs and tests. | You change an extension class, stub or validator leaf. |
+
+## Security and correctness
+
+| Document | Purpose | Read when |
+|---|---|---|
+| [security-review.md](security-review.md) | Static security review of newly ported modules, with severity table; critical VCS authorization and high storage-key/S3 findings are not yet runtime-verified. | You touch auth, VCS, S3, storage encryption, avatars, webhooks or migrations. |
+| [error-consistency.md](error-consistency.md) | Compares status, `code`, `type`, `message` and the error envelope across REST, GraphQL, realtime, MQTT and S3. | You add an error path or an SDK-visible error contract. |
+
+## Operations, capacity and performance
+
+| Document | Purpose | Read when |
+|---|---|---|
+| [deployment.md](deployment.md) | Read-only readiness audit of `wrangler.toml`: bindings, migration state, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. | You prepare, deploy or explain the deployment gap. |
+| [operations.md](operations.md) | Target-state on-call runbook: command conventions, service map, SLOs and alerts, D1/R2/Queue/DO recovery, key rotation, incident runbook. | You are on call, or writing a recovery or rotation procedure. |
+| [observability.md](observability.md) | Documents the Workers Logs, trace events and queue retry/DLQ settings added to the Worker config, superseding the earlier state in operations §10 and deployment F17/F18. | You need to know what is actually logged or retried today. |
+| [capacity.md](capacity.md) | Capacity and cost model from published Cloudflare limits plus local measurements; every figure marked platform, measured or estimate. | You plan limits, quotas or spend for a real deployment. |
+| [performance.md](performance.md) | Local performance and resilience test plan with hard gates, diagnostic envelopes and blocked scenarios; plan only, no results claimed. | You run or extend the local performance gates. |
+
+## Bring-up and proof execution
+
+| Document | Purpose | Read when |
+|---|---|---|
+| [data-import.md](data-import.md) | Inventory of what the `fullboard-migration` importers load into D1 versus what the migrations created; 100 tables have no importer. Proposals only, not implemented. | You import reference data or need the missing-importer list. |
+| [local-campaign.md](local-campaign.md) | How `run-local-campaign.sh` discovers and runs the candidate-side proofs in isolated local state, and how that differs from the final A/B campaign. | You want to reproduce the proof results locally. |
+
+## Pending documents
+
+These documents were requested for this index but have no file in the tree as of
+2026-11-24. Nothing is linked, so no link can 404. The wording below only restates the
+topic implied by the requested title; it is not a summary of content.
+
+| Pending document | Topic |
+|---|---|
+| `http-security.md` | HTTP-layer security posture of the Worker (headers, CORS, origin checks). |
+| `upload-security.md` | Upload path hardening for Storage and compute artifacts. |
+| `sql-safety.md` | Safe SQL construction and query review rules for D1. |
+| `pagination.md` | List cursors, offsets and pagination contracts. |
+| `concurrency.md` | Concurrent writes, retries and transaction conflict behaviour. |
+| `migration-lint.md` | Linting rules for D1 migration files. |
+| `retention.md` | Data retention, pruning and deletion guarantees. |
+| `final-gaps.md` | Consolidated list of remaining gaps before the final campaign. |
+| `realtime-protocol.md` | Realtime and MQTT wire protocol description. |
+| `dependencies.md` | Dependency inventory, pinning and update policy. |
+| `test-run.md` | How to run the test and proof suites. |
+| `ci.md` | CI workflows and gates. |
+| `api-compatibility.md` | API compatibility policy for clients. |
+
+To promote an entry: add the file, replace the pending row with a link in the right
+section, and verify the link resolves before committing.
+
+## Outside this index
+
+Repository-wide guidance that predates the migration lives in
+[`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md),
+[`docs/releases.md`](releases.md) and [`rfc/monorepo.md`](../rfc/monorepo.md). They are
+not part of the migration set and are not maintained by it.

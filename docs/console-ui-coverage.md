@@ -6,7 +6,7 @@ the migration registry tracks separately from Worker contracts
 (`crates/fullboard/migration/src/main.rs:1202-1203`,
 [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md) line 614).
 
-- **Snapshot:** 2026-11-24T22:00Z, `HEAD 4383b08c6f1f`. Other processes were
+- **Snapshot:** 2026-11-24T22:00Z, `HEAD b471b11cb444`. Other processes were
   modifying the Worker tree while this audit ran; counts describe this snapshot
   only.
 - **Not run:** Bun is not installed (`bun: not installed`) and
@@ -19,8 +19,11 @@ the migration registry tracks separately from Worker contracts
   and `docs/deployment.md` line 64.
 - **API baselines:** [`console-api-coverage.md`](console-api-coverage.md)
   (snapshot 2026-11-24T21:16Z) and [`sdk-api-coverage.md`](sdk-api-coverage.md)
-  (snapshot 2026-11-24T21:44Z). The SDK report supersedes the Console report for
-  monitors and VCS external deployments, which are now served.
+  (snapshot 2026-11-24T21:44Z). The Console report counts 967 / 1,011 call sites
+  served (44 missing, 554 frontend-only); the SDK report counts 703 / 745
+  published methods served (26 missing, 16 partial, 44 preview-only). The SDK
+  report supersedes the Console report for monitors and VCS external
+  deployments, which are now served.
 - **No secrets:** no token, key, cookie or environment value is reproduced.
 
 ## 1. Classification
@@ -127,7 +130,7 @@ tree at this snapshot.
 | Videos | 14 (1 blocked) | `.../videos/*`, `player.$videoId` | `Modules/Videos` (preview flag) |
 | Project settings and migrations | 13 | `.../settings/*` | `Modules/Project`, `Modules/Webhooks`, `Modules/Migrations`, `Modules/Proxy` |
 | Agent | 29 | `src/components/pages/agent/*`, `.../organizations/$orgId/agent/*` | Cloud-only agent service, no PHP module |
-| Marketing and generator | 43 | `src/components/pages/{home,marketing,blog,pricing,products,...}` | none |
+| Marketing, generator and affiliate link | 43 | `src/components/pages/{home,marketing,blog,pricing,products,...}` | none |
 | Docs | 8 | `src/components/pages/docs/*`, `src/content/docs/*` | none |
 | SSR API | 30 | `apps/console/server.ts`, `src/routes/_api/*` | Console server only |
 | Content exports | 20 | SEO/prerender and CLI handlers | Console server only |
@@ -313,8 +316,9 @@ through `src/lib/database-route-redirects.ts`.
   stale chunk, access and generic failures and is translated through `useT`.
 - 7 routes define `notFoundComponent`: account, project layout, app detail,
   docs layout and the three docs reference routes.
-- 19 marketing routes call `notFound()` for missing blog posts, changelog
-  entries, integrations, authors, threads, products or init tickets.
+- 14 routes call `notFound()` (11 marketing, 3 docs) for missing blog posts,
+  changelog entries, integrations, authors, threads, products, init tickets or
+  reference pages.
 - 3 table/document routes set `pendingComponent` (`tables/$tableId/rows`,
   `tables/$tableId/documents`, `collections/$collectionId/documents`). This is
   the only pending UI in the route tree; the rest rely on the fullscreen loader
@@ -482,7 +486,7 @@ have no Worker API contract and are excluded from the UI status counts.
 | 7 | Sites Git/VCS deployment creation fails | `sites/create/repositories/...`, deployments tab | blocked (partial page) | `POST /v1/sites/:id/deployments/vcs` is missing (C) |
 | 8 | Users MFA cannot be required or removed | `auth/users/$userId` | blocked | `PATCH /v1/users/:userId/mfa` and the authenticator delete route are missing (D). Admins cannot enforce MFA |
 | 9 | Create wizards load an empty template gallery | `functions/create`, `sites/create` | wired with partial API | Both entry loaders prefetch a template catalog that 404s (C); manual and Git options remain, but the combined template side is empty |
-| 10 | Users passkeys and MFA recovery codes have no admin UI | no route | missing UI | The SDK audit lists 7 admin methods/routes with no Console caller (`sdk-api-coverage.md` new gaps). Admins cannot inspect or revoke passkeys/recovery codes |
+| 10 | Users passkeys and MFA recovery codes have no admin UI | no route | missing UI | The SDK audit lists 7 admin routes / 10 methods with no Console caller (`sdk-api-coverage.md` new gaps). Admins cannot inspect or revoke passkeys/recovery codes |
 | 11 | Distribution/Stores is reachable but calls a Cloud distribution API | 3 routes under `stores` | cloud-only, unguarded | Sidebar marks it "soon" (`Sidebar.tsx:239`) but the route has no guard and calls `apps`/distribution hooks |
 | 12 | Project video profiles cannot load or save | `videos/profiles` | blocked | Project video-profile CRUD is preview-only and missing in the Worker; the videos feature is also off by default |
 | 13 | Advisor is a placeholder screen | `advisor` | missing | Renders `ComingSoonView`; sidebar item is disabled. No implementation or API |

@@ -35,7 +35,7 @@ convention used by the cited Cloudflare pricing pages).
 | CPU per HTTP invocation | 30 s default, 5 min max on Workers Paid | One Worker serves API, queue consumer, Cron, WebSockets and builds. A normal API request is cheap; a build, image transform or archive import is not. [CF] |
 | Memory per isolate | 128 MB, including Wasm | Uploads, image previews, builds and downloaded archives are buffered whole ([R11](architecture.md#8-architectural-risks)). A 32 MiB build source plus 40 MiB expanded tree is already ~56% of the isolate. [CF] |
 | Subrequests per invocation | 10,000 paid / 50 free | D1 calls, R2 calls and Queue sends count. A list page with relations can approach 1,000 D1 queries (see §4.5). [CF] |
-| Simultaneous outgoing connections | 6 | One batch of up to 20 queue messages, each doing D1 work, is serialized by these six slots. [CF] |
+| Simultaneous outgoing connections | 6 | The queue consumer processes its batch sequentially; each message's D1 work shares these six slots. [CF] |
 | Worker size | 64 MiB uncompressed | Bundle measured at 17,677,085 B raw / 5,734,840 B gzip in [`docs/deployment.md`](deployment.md); under the limit. [CF] |
 | Startup time | 1 s | A cold isolate must parse the 17.7 MiB bundle. [CF] |
 | Request body | Plan-dependent: 100 MB Free/Pro, 200 MB Business, up to 5 GB Enterprise | File uploads are capped at 20 MB single / 5 MB multipart part in code, below the plan limit. [CF] |
@@ -61,7 +61,7 @@ Sources: <https://developers.cloudflare.com/workers/platform/limits/>,
 | Compound-select terms | 5 | The union views stay at 2–3 terms. [CF] |
 | Query duration | 30 s | A plan/recipient cascade or project delete that touches millions of rows can hit this. [CF] |
 | Query result | 50 MB | Page limit is 5,000 rows, so a 10 KB document would already return 50 MB. [CF] |
-| Throughput model | One database is single-threaded: max ≈ 1 / query duration queries per second (1 ms → ~1,000 q/s; 100 ms → ~10 q/s) | Every API request performs at least two D1 queries (project + handler or credential), so the practical request ceiling is below the query ceiling. [CF] |
+| Throughput model | One database is single-threaded: max ≈ 1 / query duration queries per second (1 ms → ~1,000 q/s; 100 ms → ~10 q/s) | A normal project API request performs at least two D1 queries (project + handler or credential), so the practical request ceiling is below the query ceiling. [CF] |
 
 Sources: <https://developers.cloudflare.com/d1/platform/limits/>,
 <https://developers.cloudflare.com/d1/platform/pricing/>.
@@ -231,7 +231,7 @@ For planning, the D1 footprint of a tenant is:
 ```
 D1 bytes ≈ 2.56 MB baseline
          + Σ record rows      (JSON + 250–800 B overhead, measured)
-         + Σ FTS rows         (~0.16–0.8 × indexed text; 160 B for a 10-term row)
+         + Σ FTS rows         (~160 B per 10-term row; text-dependent)
          + Σ 7-day outbox     (events/day × 7 × ~0.54–2.1 KB)
          + Σ list cache       (~0.44 KB per cached page + documents JSON)
          + Σ site/function logs (retained 14 days; ~0.64 KB per site request)
@@ -314,7 +314,7 @@ roughly **55 days** without a traffic change. A 20-million-pageview site in the
 same tenant adds another ~6 GB of retained `platform_site_logs` and exceeds
 10 GB immediately (est.).
 
-**The 10 GB ceiling is not reachable by "adding records" alone.** Records-only
+**The practical record ceiling is lower than the records-only one.** Records-only
 capacity is ~4.2 million medium documents, but the large profile's request logs
 and outbox consume 3.9 GB before records. Practical ceiling for that workload is
 ~2.2 million records (est.).
@@ -363,10 +363,10 @@ table for every project/database/collection (`0009_data_records.sql`);
 
 **Impact.** A hot tenant's writes, a large list count, a record backfill or a
 project delete all serialize on the same database. At a 5 ms average query, the
-whole platform is capped near 200 queries/s; because every request performs at
-least two D1 queries, the request ceiling is roughly **50–100 requests/s**
-before queueing and overload (est.). A 30 s project delete that cascades
-millions of rows blocks or times out other tenants.
+whole platform is capped near 200 queries/s; because a normal project API
+request performs at least two D1 queries, the request ceiling is roughly
+**50–100 requests/s** before queueing and overload (est.). A 30 s project delete
+that cascades millions of rows blocks or times out other tenants.
 
 **Early signal.** D1 `overloaded` errors, p95 query latency, database size
 crossing 7 GB.
@@ -502,7 +502,7 @@ avoid re-sending rows already in flight (a claimed/lease column).
 recipients per queue message** (`dispatch.rs:16`,
 `dispatch/recipients.rs:9`). MQTT native delivery is 12 recipients per wake
 (`dispatch/mqtt.rs:13`). `announce` runs three 32-row queries per tick
-(`dispatch.rs:32,45,57`). Plans are pruned at 500/hour = 12,000 plans/day
+(`dispatch.rs:45,57,79`). Plans are pruned at 500/hour = 12,000 plans/day
 (`workers/maintenance.rs:80-98`).
 
 **Evidence.** Recipients are one row each in
@@ -533,11 +533,11 @@ default / 5 min max, memory 128 MB. [CF]
 parsed in memory; the output is written back to R2. There is no disk. A large
 archive plus JSON/stack can approach the isolate limit ([R11](architecture.md#8-architectural-risks)).
 
-**Impact.** A 30 s build consumes 30,000 CPU ms. **1,000 builds/month at 30 s
-each consumes the entire 30 million CPU-ms monthly allowance** (est.). A burst
-of 100 builds is 3 million CPU ms, and the queue consumer concurrency (250) is
-not the constraint; CPU and memory are. A failed build retries after a 120 s
-lease (`LEASE_MS`) and can repeat the CPU cost.
+**Impact.** An assumed 30 s build consumes 30,000 CPU ms. **1,000 builds/month
+at an assumed 30 s each consumes the entire 30 million CPU-ms monthly
+allowance** (est.). A burst of 100 builds is 3 million CPU ms, and the queue
+consumer concurrency (250) is not the constraint; CPU and memory are. A failed
+build retries after a 120 s lease (`LEASE_MS`) and can repeat the CPU cost.
 
 **Early signal.** Build lease age > 5 min, build queue depth, build failure
 rate, CPU time per build.
@@ -586,8 +586,8 @@ concurrency and provider rate limit.
 
 ### 4.11 Durable Object alarms and MQTT shards are shared cost centers
 
-**Limit. [CF]** One DO per project for realtime; 16 global MQTT shards; 2,048
-WebSocket sockets per shard/object; ~1,000 req/s per object.
+**Limit. [CF]/[E]** One DO per project for realtime; 16 global MQTT shards; 2,048
+WebSocket sockets per shard/object (code cap); ~1,000 req/s per object.
 
 **Evidence.** Realtime sets a 15 s alarm (`realtime.rs:32`) and pulses every
 200 ms while a backlog exists (`realtime.rs:646`). MQTT sets a 3 s maintenance
@@ -596,13 +596,14 @@ alarm (`mqtt.rs:27`) and accepts up to 2,048 WebSocket sockets per shard
 
 **Impact.** 5,760 realtime alarms/day per active project = 172,800/month.
 Six active projects consume the 1 million included DO requests before any user
-event (est.). One MQTT shard at 2,048 sockets has 28,800 alarms/day; all 16
-shards is 460,800/day (13.8 million/month). A hot MQTT tenant can occupy a
-shard shared with other tenants; a hot realtime project hits its own 2,048 cap
-and returns "Too many open connections" (`realtime.rs:384`).
+event (est.). Each active MQTT shard has 28,800 alarms/day (one every 3 s); all
+16 shards is 460,800/day (13.8 million/month). MQTT connections are spread
+randomly across the 16 shared shards, so a hot tenant consumes capacity across
+all of them rather than owning one; a hot realtime project hits its own 2,048
+cap and returns "Too many open connections" (`realtime.rs:384`).
 
 **Early signal.** DO request/error rate, realtime connections per project,
-`platform_mqtt_connections` per shard/project, alarm duration.
+`platform_mqtt_connections` per project, alarm duration.
 
 **Direction.** Longer idle alarm interval, hibernation-friendly event delivery,
 per-project MQTT sharding or connection quotas.
@@ -626,7 +627,7 @@ per-project MQTT sharding or connection quotas.
 There are 160 triggers and 171 explicit indexes. A record insert fires the
 sequence trigger, FTS triggers, realtime ACL trigger and outbox trigger, and
 maintains the primary key plus the order index. D1 counts each changed row,
-including trigger changes (`src/workers/mod.rs` note in
+including trigger changes (`crates/fullboard/worker/src/workers/mod.rs` note in
 [`docs/data-model.md`](data-model.md#53-triggers)). The measured 604 B row for a
 353 B document includes the table and its indexes; the write count is higher
 than one. Plan **4–12 rows written per record mutation** (est.), not one.
@@ -643,7 +644,7 @@ than one. Plan **4–12 rows written per record mutation** (est.), not one.
 | Cron | one trigger, ~45 tasks | One slow sweep delays every other sweep in the same tick |
 
 There is no per-tenant CPU, memory, row or operation quota in the Worker. The
-only per-tenant hard cap is the realtime connection count.
+only per-tenant capacity cap is the realtime connection count.
 
 ---
 
@@ -666,13 +667,13 @@ only per-tenant hard cap is the realtime connection count.
 | Delivery ledgers | `platform_messaging_delivery_plans`, `_recipients`, `platform_webhook_deliveries` | Fan-out progress and backlog |
 
 The repository has no `[observability]` block, no alert configuration and no
-metric export (`wrangler.toml:1-76`; [`docs/operations.md` §10.4](operations.md#104-known-blind-spots)).
+metric export (`wrangler.toml:1-74`; [`docs/operations.md` §10.4](operations.md#104-known-blind-spots)).
 `platform_worker_jobs` is the only durable record of a Cron failure. [E]
 
 ### 5.2 Queries to run
 
-**D1 size attribution** (approximate; add 30–50% for indexes/FTS and use
-`wrangler d1 info` for the real size):
+**D1 size attribution** (approximate; add 50–100% for indexes, FTS and page
+overhead, and use `wrangler d1 info` for the real size):
 
 ```sql
 SELECT 'platform_data_records' AS table_name, count(*) AS rows,
@@ -814,7 +815,7 @@ Rates below are the published list prices retrieved on 2026-11-24, for the
 Workers Paid plan unless noted. They are cited, not invented, and are not a
 quote: verify them before using them in a budget. [CF]
 
-| Product | Billable unit | Included (paid) | Published list rate |
+| Product | Billable unit | Included / free allowance | Published list rate |
 |---|---|---:|---|
 | Workers | Requests | 10 M/month | $0.30 per additional million |
 | Workers | CPU time | 30 M CPU-ms/month | $0.02 per additional million CPU-ms |
@@ -831,7 +832,7 @@ quote: verify them before using them in a budget. [CF]
 | Durable Objects | SQL rows read/written | 25 B / 50 M per month | Same as D1 |
 | Durable Objects | SQL storage | 5 GB-month | $0.20 per GB-month |
 | Email | Sends | Account-specific daily quota | No fixed public unit rate retrieved |
-| Worker Loaders | Dynamic Worker usage | Billed as Workers usage | No separate published rate page retrieved |
+| Worker Loaders | Dynamic Worker usage | Not separately modelled | No separate published rate page retrieved |
 
 The Workers Paid plan has a $5/month minimum. R2 egress is free. Queue
 operations are counted per 64 KB written/read/deleted; a normal message is three
@@ -864,21 +865,21 @@ All values **[E]**. These are quantities, not dollars.
 | Email sends / month | 5,000 | 50,000 | 500,000 |
 
 Queue operations assume `events/day × 30 × 3`; messaging wakes and builds add
-to this. DO requests assume 5,760 alarms/project/month plus pulses, excluding
-MQTT. D1 writes assume every mutation writes 8 rows; a batch with relations or
-triggers can be higher.
+to this. DO requests assume 5,760 alarms/project/day (172,800/month) plus pulses,
+excluding MQTT. D1 writes assume every mutation writes 8 rows; a batch with
+relations or triggers can be higher.
 
 ### 6.3 What dominates the bill
 
-1. **Builds.** At 30 s CPU each, 1,000 builds/month = 30,000,000 CPU-ms, which
-   is the entire included Workers CPU allowance. A 60 s build doubles it. This
-   is the largest controllable CPU line and the one most likely to produce a
-   surprise invoice.
-2. **Durable Object alarms.** 5,760 alarms/month/project is 172,800 requests.
-   Six active realtime projects consume the 1 M included DO requests before any
-   user event. MQTT adds 28,800 alarms/day per active shard.
-3. **Static site traffic.** 10 M pageviews = 10 M R2 Class B + 10 M D1 log
-   writes + 10 M D1 asset lookups, and ~3 GB of retained D1 logs. It is the
+1. **Builds.** At an assumed 30 s CPU each, 1,000 builds/month = 30,000,000
+   CPU-ms, which is the entire included Workers CPU allowance. A 60 s build
+   doubles it. This is the largest controllable CPU line and the one most likely
+   to produce a surprise invoice.
+2. **Durable Object alarms.** 5,760 alarms/day/project is 172,800 requests per
+   month. Six active realtime projects consume the 1 M included DO requests
+   before any user event. MQTT adds 28,800 alarms/day per active shard.
+3. **Static site traffic.** 10 M pageviews = 10 M R2 Class B + ~30 M D1
+   statements (domain + asset + log), and ~3 GB of retained D1 logs. It is the
    most expensive per-pageview request path in the system.
 4. **Outbox events.** 10,000 events/day = 900,000 queue operations/month,
    almost the entire included 1 M. 100,000/day = 9 M operations, 9× included.
@@ -898,7 +899,7 @@ D1           = max(0, rows_read  - 25B) × $0.001/M
              + max(0, storage_gb - 5) × $0.75
              + max(0, databases - 100,000) × $0.10
 
-R2           = storage_gb × $0.015
+R2           = max(0, storage_gb - 10) × $0.015
              + max(0, class_a - 1M) × $4.50/M
              + max(0, class_b - 10M) × $0.36/M
 

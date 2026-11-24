@@ -37,6 +37,10 @@ harness supplies its own `x-perf-id`, records it beside every result, and
 matches it to D1 rows by the application id returned in the response
 (`docs/operations.md` §7.6).
 
+The sizing and cost estimates that motivate these profiles live in
+[`docs/capacity.md`](capacity.md). They are estimates, not measurements; this
+document is the test plan that would confirm or refute them.
+
 ---
 
 ## 1. System under test
@@ -51,11 +55,11 @@ the D1 id is a placeholder, and there is no route or custom domain
 | Binding | Type | Local resource | Code use |
 |---|---|---|---|
 | `PLATFORM` | D1 | `fullboard-platform-local` | every authenticated request, all catalog/data/ledger tables |
-| `FILES` | K2 | `fullboard-files-local` | Storage objects, avatars fallback |
-| `FUNCTIONS` | K2 | `fullboard-functions-local` | function execution input, bundles |
-| `SITES` | K2 | `fullboard-sites-local` | static site assets |
-| `BUILDS` | K2 | `fullboard-builds-local` | build archives and artifacts |
-| `AVATARS` | K2 | `fullboard-avatars-local` | generated/uploaded avatars |
+| `FILES` | R2 | `fullboard-files-local` | Storage objects, avatars fallback |
+| `FUNCTIONS` | R2 | `fullboard-functions-local` | function execution input, bundles |
+| `SITES` | R2 | `fullboard-sites-local` | static site assets |
+| `BUILDS` | R2 | `fullboard-builds-local` | build archives and artifacts |
+| `AVATARS` | R2 | `fullboard-avatars-local` | generated/uploaded avatars |
 | `COMPUTE_LOADER` | Worker Loader | local dynamic worker | function/site execution |
 | `AUTH_EMAIL` | Send Email | local email binding | transactional mail |
 | `EVENTS` | Queue producer/consumer | `fullboard-events-local` | outbox, builds, function wakes, messaging plans |
@@ -246,8 +250,8 @@ Tenant ids use a deterministic prefix (`perf-nominal-a`, `perf-peak-a`,
 Each tenant has:
 
 - one standard project key with all read/write scopes for setup and load;
-- one read-only key (`documents.read`, `files.read`, `messages.read`,
-  `executions.read`) for read paths;
+- one read-only key (`documents.read`/`rows.read`, `files.read`,
+  `messages.read`, `executions.read`) for read paths;
 - 1–5 users with precomputed password hashes from the `users-sql` fixture path;
 - one bucket with a 20,000,000 B `maximumFileSize`;
 - one function and one deployment (JavaScript bundle) for execution load;
@@ -524,7 +528,7 @@ The seed must also insert:
 - one function/deployment per compute tenant and one messaging topic/provider.
 
 The `health-proof.mjs` `seed()` function is the minimal reference for the
-`platform_projects`/key/users shape (`crates/fullboard/migration/fixtures/health-proof.mjs:155-220`).
+`platform_projects`/key/users shape (`crates/fullboard/migration/fixtures/health-proof.mjs:94-146`).
 For a 100,000-record tenant, use direct `db.batch()` inserts or a generated SQL
 file; do not send 100,000 HTTP creates.
 
@@ -666,7 +670,7 @@ observations:
 ```sh
 npx autocannon -c 64 -d 60 \
   -H "x-appwrite-project=perf-nominal-a" \
-  -H "x-appwrite-key=standard_synthetic_perf_perf-nominal-a" \
+  -H "x-appwrite-key=standard_synthetic_perf-nominal-a" \
   "http://127.0.0.1:8787/v1/account"
 ```
 
