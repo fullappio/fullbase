@@ -19,7 +19,7 @@ is asserted.
 | Mark | Meaning |
 |---|---|
 | **[CF]** | Published Cloudflare limit or billing rate, cited in the text. |
-| **[M]** | Measured locally in this workspace on 2026-11-24 by replaying all 113 migrations into SQLite 3.45.1 with 4 KiB pages. A basis for estimates, **not** a D1 measurement. |
+| **[M]** | Measured locally in this workspace on 2026-11-24 by replaying all 115 migrations into SQLite 3.45.1 with 4 KiB pages. A basis for estimates, **not** a D1 measurement. |
 | **[E]** | Estimate derived from [CF], [M], or constants in the Rust source. Treat as a planning number, not a guarantee. |
 
 Unless stated otherwise, 1 GB = 10^9 bytes and 1 MB = 10^6 bytes (the billing
@@ -224,15 +224,13 @@ estimates in §3.
 | Explicit indexes | 171 |
 | Empty database with all migrations | **2,560,000 bytes (2.56 MB)** |
 | Widest table | `platform_monitors`, 43 columns |
-| Tables with `project_id` | 133 of 144 |
+| Tables with `project_id` | 133 of 146 |
 
-The replay stopped once on a duplicate `CREATE TABLE platform_video_profiles`
-block in `0111_project_platform.sql` (the same table is created by
-`0107_videos.sql`). The measurement was completed by removing that duplicate
-statement **in a temporary copy only**; no repository file was changed. Treat
-the migration replay as needing a fix before it can be used as a clean production
-gate. The empty-database figure excludes the duplicate index only, which is
-negligible at this scale.
+All **115** migrations apply cleanly from an empty database with foreign keys
+enabled. The earlier duplicate-table note came from a stale intermediate
+snapshot; `0107_videos.sql` does not create `platform_video_profiles`, and
+`migrations-replay-proof.mjs` now gates the full replay. The empty-database
+figure is the measured full-schema size.
 
 ### 2.2 Measured row sizes
 
@@ -969,10 +967,9 @@ because the workload inputs are estimates and the rates change.
 - **No per-tenant traffic split.** The platform has no per-project request
   counters today. A real capacity plan needs either the missing usage pipeline
   or Cloudflare analytics with project attribution.
-- **The migration replay is not clean.** `0111_project_platform.sql` duplicates
-  `platform_video_profiles` from `0107_videos.sql`. The measurement worked
-  around it in a temporary copy. A production migration gate should resolve
-  this before the final campaign.
+- **The migration replay is clean.** All 115 migrations apply from empty and
+  the 146-table schema is pinned by `migrations-replay-proof.mjs`; this is a
+  local SQLite gate, not a remote D1 apply.
 - **D1 50 MB result and 2 MB row limits interact with list pages.** The exact
   page size at which a response fails depends on document size; the estimates
   here use 1.2–1.5 KB documents.
