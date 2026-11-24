@@ -51,16 +51,17 @@ unchanged cannot work.
 
 | Area | State | Evidence |
 |---|---|---|
-| Wrangler schema | Pass — `deploy --dry-run` lists 13 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-70` |
-| D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:16-20` |
-| D1 migrations content | Pass — 112 files, 54 use triggers, 84 use `STRICT` (both D1-supported) | `migrations/` |
-| Local D1 state | **Stale** — 99 of 112 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
-| Queue producer + consumer | Declared, local name, no DLQ | `crates/fullboard/worker/wrangler.toml:47-54` |
-| R2 buckets | 4 declared with local names; a 5th (`AVATARS`) is referenced but undeclared | `crates/fullboard/worker/wrangler.toml:22-36`, `crates/fullboard/worker/src/avatars/photo.rs:385` |
-| Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:56-70`, `crates/fullboard/worker/src/lib.rs:69-70` |
-| Cron | Declared (`* * * * *`); handler runs ~45 tasks per tick | `crates/fullboard/worker/wrangler.toml:41-42`, `crates/fullboard/worker/src/events.rs:34-182` |
-| Send Email | Declared; no sender address configured, sending not provisioned | `crates/fullboard/worker/wrangler.toml:44-45`, `crates/fullboard/worker/src/email.rs:10` |
-| Worker Loader (Dynamic Workers) | Declared; beta feature, account allowlist | `crates/fullboard/worker/wrangler.toml:38-39`, `crates/fullboard/worker/src/compute_runtime.rs:334` |
+| Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-95` |
+| D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
+| D1 migrations content | Pass — 115 files, 56 use triggers, 86 use `STRICT` (both D1-supported) | `migrations/` |
+| Local D1 state | **Stale** — 99 of 115 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
+| Queue producer + consumer | Declared with `max_retries = 5` and a local dead-letter queue name | `crates/fullboard/worker/wrangler.toml:69-80` |
+| R2 buckets | 5 declared with local names, including `AVATARS` | `crates/fullboard/worker/wrangler.toml:40-58` |
+| Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:82-95`, `crates/fullboard/worker/src/lib.rs:69-70` |
+| Cron | Declared (`* * * * *`); handler runs ~45 tasks per tick | `crates/fullboard/worker/wrangler.toml:63-64`, `crates/fullboard/worker/src/events.rs:34-182` |
+| Send Email | Declared; no sender address configured, sending not provisioned | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:10` |
+| Worker Loader (Dynamic Workers) | Declared; beta feature, account allowlist | `crates/fullboard/worker/wrangler.toml:60-61`, `crates/fullboard/worker/src/compute_runtime.rs:334` |
+| Observability | Declared — Workers Logs + trace events, 10% head sampling, query strings redacted; persistence requires Workers Paid | `crates/fullboard/worker/wrangler.toml:16-32`, [`docs/observability.md`](observability.md) |
 | Environment variables | 3 declared; 115 distinct names are read by the code | `crates/fullboard/worker/wrangler.toml:11-14`, [§11](#11-environment-variables) |
 | Secrets | None declared; `_APP_OPENSSL_KEY_V1` is mandatory for auth, storage encryption and signing | `crates/fullboard/worker/src/auth_secrets.rs:31-37`, `crates/fullboard/worker/src/jwt.rs:88-91` |
 | Ingress | **None** — `workers_dev = false`, `preview_urls = false`, no `routes`/`custom_domains` | `crates/fullboard/worker/wrangler.toml:5-6` |
@@ -72,9 +73,9 @@ unchanged cannot work.
 | # | Blocker | Where |
 |---|---|---|
 | B1 | No ingress: dev URL disabled, preview URLs disabled, no route or custom domain | `crates/fullboard/worker/wrangler.toml:5-6` |
-| B2 | D1 `database_id` is `00000000-0000-0000-0000-000000000000` and the database name ends in `-local` | `crates/fullboard/worker/wrangler.toml:18-19` |
-| B3 | Queue `fullboard-events-local` does not exist in any account | `crates/fullboard/worker/wrangler.toml:47-54` |
-| B4 | R2 buckets `fullboard-{files,functions,sites,builds}-local` do not exist | `crates/fullboard/worker/wrangler.toml:22-36` |
+| B2 | D1 `database_id` is `00000000-0000-0000-0000-000000000000` and the database name ends in `-local` | `crates/fullboard/worker/wrangler.toml:36-37` |
+| B3 | Queues `fullboard-events-local` and `fullboard-events-dlq-local` do not exist in any account | `crates/fullboard/worker/wrangler.toml:69-80` |
+| B4 | R2 buckets `fullboard-{files,functions,sites,builds,avatars}-local` do not exist | `crates/fullboard/worker/wrangler.toml:40-58` |
 | B5 | `_APP_OPENSSL_KEY_V1` is not configured anywhere; the value in the tracked `.env` is the literal placeholder the code rejects | `crates/fullboard/worker/src/auth_secrets.rs:35`, `crates/fullboard/worker/src/jwt.rs:16,34`, `.env` |
 | B6 | `AUTH_EMAIL_FROM` is not configured, so every mail path returns 503 / skips delivery | `crates/fullboard/worker/src/email.rs:10`, `crates/fullboard/worker/src/account/email_tokens.rs:147-149` |
 | B7 | `_APP_DOMAIN` / `_APP_CONSOLE_URL` are not configured, so browser origins are denied and console redirects fall back to `localhost` | `crates/fullboard/worker/src/origin.rs:150-188`, `crates/fullboard/worker/src/cors.rs:38-61` |
@@ -83,17 +84,24 @@ unchanged cannot work.
 ### Runtime feature gaps (deploy succeeds, feature unavailable)
 
 - **Console UI** — the Worker only redirects console paths to `_APP_CONSOLE_URL`; it serves no console bundle (`crates/fullboard/worker/src/console/redirects.rs:28-60`). The Bun/TanStack app in `apps/console` is not built (Bun absent).
-- **Dynamic Workers / Functions & Sites execution** — requires the `worker_loaders` beta (`crates/fullboard/worker/wrangler.toml:38-39`). Without it every deployment returns 501 (`crates/fullboard/worker/src/compute_runtime.rs:334-337`, `crates/fullboard/worker/src/compute_runtime.rs:215-220`).
-- **Email Sending** — requires Cloudflare Email Service enabled on the zone plus a verified sender on the `from` domain (`crates/fullboard/worker/wrangler.toml:44-45`).
+- **Dynamic Workers / Functions & Sites execution** — requires the `worker_loaders` beta (`crates/fullboard/worker/wrangler.toml:60-61`). Without it every deployment returns 501 (`crates/fullboard/worker/src/compute_runtime.rs:334-337`, `crates/fullboard/worker/src/compute_runtime.rs:215-220`).
+- **Email Sending** — requires Cloudflare Email Service enabled on the zone plus a verified sender on the `from` domain (`crates/fullboard/worker/wrangler.toml:66-67`).
 - **MQTT over TCP** — `#[event(connect)]` has no production ingress; TLS 8883 needs Spectrum or equivalent (`crates/fullboard/worker/src/lib.rs:65-68`, `crates/fullboard/worker/src/mqtt/tcp.rs:19-35`). WebSocket MQTT (`/v1/mqtt`) works through the normal fetch route.
 - **Optional integrations** — VCS, reviews, notifications tracking, screenshots, custom hostnames and SMS each need their own secrets/hosts; they fail closed with explicit errors ([§12](#12-secrets)).
 
 ### Operational gaps (not deploy-blocking)
 
-- No `[observability]` block: no Workers Logs, cron failures are only in `platform_worker_jobs` and `wrangler tail`.
-- No dead-letter queue and no `max_retries` on the consumer (`crates/fullboard/worker/wrangler.toml:51-54`); the outbox/recovery cron is the safety net.
-- Migration numbering has 7 gaps (see [§4](#4-d1-and-migrations)); harmless for Wrangler, worth confirming no remote state references them.
-- Production config has no `[env.production]` section, so `wrangler deploy` ships the local resource names.
+- `[observability]` is declared, but persisted logs/traces are a Workers Paid
+  feature and there is still no alerting or external log destination
+  (`crates/fullboard/worker/wrangler.toml:16-32`).
+- The consumer declares `max_retries = 5` and `dead_letter_queue =
+  "fullboard-events-dlq-local"`, but neither queue exists; create both before
+  deploying. The outbox/recovery cron remains the authoritative safety net.
+- Migration numbering has 16 gaps (see [§4](#4-d1-and-migrations)); harmless for
+  Wrangler, worth confirming no remote state references them.
+- Production config has no `[env.production]` section, so `wrangler deploy` ships
+  the local resource names. Queue blocks do not inherit into an environment
+  section; repeat them with production names (see `docs/observability.md`).
 
 ---
 
@@ -103,31 +111,42 @@ unchanged cannot work.
 
 | Binding | Type | Declared | Referenced by (Rust) | Migration / tag | Production note |
 |---|---|---|---|---|---|
-| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:17-20` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 112 files, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply all 112 migrations **before** the first request. Single database for every tenant. |
-| `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:23-24` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
-| `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:27-28` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
-| `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:31-32` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
-| `BUILDS` | R2 | `crates/fullboard/worker/wrangler.toml:35-36` | `crates/fullboard/worker/src/compute_builds/artifacts.rs:229`, `crates/fullboard/worker/src/compute_runtime.rs:224`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Build artifacts and the immutable Worker bundles loaded at runtime. |
-| `COMPUTE_LOADER` | Worker Loader (Dynamic Workers) | `crates/fullboard/worker/wrangler.toml:38-39` | `crates/fullboard/worker/src/compute_runtime.rs:334-337` | — | Beta; needs account allowlist. Loads bundles with `compatibilityDate = "2026-11-19"` and optional `nodejs_compat` / `python_workers` flags (`crates/fullboard/worker/src/compute_runtime.rs:317-329,334-337`). |
-| `AUTH_EMAIL` | Send Email | `crates/fullboard/worker/wrangler.toml:44-45` | `crates/fullboard/worker/src/email.rs:38-43` (via `Reflect`, not a typed binding) | — | Requires Email Sending + verified sender; `AUTH_EMAIL_FROM` must be set or the binding is never called. Binding is **unrestricted** in the dry-run output. |
-| `EVENTS` | Queue producer | `crates/fullboard/worker/wrangler.toml:48-49` | `crates/fullboard/worker/src/events.rs:195,207,211,235,245,274` | — | Create the queue before deploy. |
-| `EVENTS` | Queue consumer | `crates/fullboard/worker/wrangler.toml:48-54` (`max_batch_size = 20`, `max_batch_timeout = 5`) | `crates/fullboard/worker/src/events.rs:274-389` | — | Same queue as the producer. Default 3 retries, no DLQ: a message that keeps failing is dropped and recovered by the cron (outbox, builds, function jobs, messaging plans). |
-| `REALTIME` | Durable Object | `crates/fullboard/worker/wrangler.toml:57-58` | `crates/fullboard/worker/src/realtime.rs:236,246` (stub), `crates/fullboard/worker/src/lib.rs:70`, `crates/fullboard/worker/src/health.rs:216-227` | `realtime-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:57-62`) | Applied by `wrangler deploy`. Class name is part of the storage identity: never rename it; add a new tag + class instead. One object per project id (`id_from_name`). |
-| `MQTT` | Durable Object | `crates/fullboard/worker/wrangler.toml:65-66` | `crates/fullboard/worker/src/mqtt.rs:91`, `crates/fullboard/worker/src/lib.rs:69` | `mqtt-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:65-70`) | Same rules as `REALTIME`. 16 shards per project are derived in code, not configured. |
-| cron | Trigger | `crates/fullboard/worker/wrangler.toml:41-42`, `* * * * *` | `crates/fullboard/worker/src/events.rs:34-182` | — | Runs every minute on deploy. Paid plan; ~45 tasks, most gated by `platform_worker_jobs` intervals. |
+| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 115 files, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply all 115 migrations **before** the first request. Single database for every tenant. |
+| `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:40-42` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
+| `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:44-46` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
+| `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:48-50` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
+| `BUILDS` | R2 | `crates/fullboard/worker/wrangler.toml:52-54` | `crates/fullboard/worker/src/compute_builds/artifacts.rs:229`, `crates/fullboard/worker/src/compute_runtime.rs:224`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Build artifacts and the immutable Worker bundles loaded at runtime. |
+| `AVATARS` | R2 | `crates/fullboard/worker/wrangler.toml:56-58` | `crates/fullboard/worker/src/avatars/photo.rs:383-386` | — | Dedicated avatar bucket; code falls back to `FILES` when the binding is absent. Not probed by `/v1/health/storage` (`crates/fullboard/worker/src/health.rs:36`). |
+| `COMPUTE_LOADER` | Worker Loader (Dynamic Workers) | `crates/fullboard/worker/wrangler.toml:60-61` | `crates/fullboard/worker/src/compute_runtime.rs:334-337` | — | Beta; needs account allowlist. Loads bundles with `compatibilityDate = "2026-11-19"` and optional `nodejs_compat` / `python_workers` flags (`crates/fullboard/worker/src/compute_runtime.rs:317-329,334-337`). |
+| `AUTH_EMAIL` | Send Email | `crates/fullboard/worker/wrangler.toml:66-67` | `crates/fullboard/worker/src/email.rs:38-43` (via `Reflect`, not a typed binding) | — | Requires Email Sending + verified sender; `AUTH_EMAIL_FROM` must be set or the binding is never called. Binding is **unrestricted** in the dry-run output. |
+| `EVENTS` | Queue producer | `crates/fullboard/worker/wrangler.toml:69-71` | `crates/fullboard/worker/src/events.rs:195,207,211,235,245,274` | — | Create the queue before deploy. |
+| `EVENTS` | Queue consumer | `crates/fullboard/worker/wrangler.toml:73-80` (`max_batch_size = 20`, `max_batch_timeout = 5`, `max_retries = 5`, `dead_letter_queue = "fullboard-events-dlq-local"`) | `crates/fullboard/worker/src/events.rs:274-389` | — | Same queue as the producer. A failing message is retried five times, then moved to the DLQ; the outbox/cron recovery remains authoritative. Create both queues. |
+| `REALTIME` | Durable Object | `crates/fullboard/worker/wrangler.toml:82-84` | `crates/fullboard/worker/src/realtime.rs:236,246` (stub), `crates/fullboard/worker/src/lib.rs:70`, `crates/fullboard/worker/src/health.rs:216-227` | `realtime-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:86-88`) | Applied by `wrangler deploy`. Class name is part of the storage identity: never rename it; add a new tag + class instead. One object per project id (`id_from_name`). |
+| `MQTT` | Durable Object | `crates/fullboard/worker/wrangler.toml:90-92` | `crates/fullboard/worker/src/mqtt.rs:91`, `crates/fullboard/worker/src/lib.rs:69` | `mqtt-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:94-95`) | Same rules as `REALTIME`. 16 shards per project are derived in code, not configured. |
+| cron | Trigger | `crates/fullboard/worker/wrangler.toml:63-64`, `* * * * *` | `crates/fullboard/worker/src/events.rs:34-182` | — | Runs every minute on deploy. Paid plan; ~45 tasks, most gated by `platform_worker_jobs` intervals. |
 | `Fullboard` (default), `AppwriteApi`, `RuntimeGateway` | Worker entrypoints (module exports) | `main = "entry.mjs"` (`crates/fullboard/worker/wrangler.toml:2`), classes at `crates/fullboard/worker/entry.mjs:6,16,18` | `crates/fullboard/worker/entry.mjs:9-11,22` | — | `AppwriteApi`/`RuntimeGateway` are reachable only through `ctx.exports`; they require `enable_ctx_exports`. |
 
 ### 2.2 Referenced but not declared
 
 | Name | Type | Referenced by | Behaviour today | Recommendation |
 |---|---|---|---|---|
-| `AVATARS` | R2 bucket | `crates/fullboard/worker/src/avatars/photo.rs:383-386` | `env.bucket("AVATARS")`, falling back to `env.bucket("FILES")` — photos silently land in `FILES` under the same keys | Either declare the bucket or accept the fallback deliberately. Health probes do not include it (`crates/fullboard/worker/src/health.rs:36`). |
 | `APPWRITE_RUNTIME_GATEWAY` | Derived env property (JavaScript) | `crates/fullboard/worker/entry.mjs:9-12`, read at `crates/fullboard/worker/src/compute_runtime.rs:250` | Injected on an `Object.create(env)` copy; returns `ctx.exports.RuntimeGateway({origin, project})`, used as the Dynamic Worker's `globalOutbound` (`crates/fullboard/worker/src/compute_runtime.rs:250-251,329`) | Not a Wrangler binding. It exists only because `crates/fullboard/worker/entry.mjs` wraps the generated Rust entrypoint; do not delete the wrapper. |
 
 No other binding family is used. The code never calls `env.kv`, `env.ai`,
 `env.analytics_engine`, `env.hyperdrive`, `env.rate_limiter`,
 `env.service`/`env.fetcher` or `env.secret_store`; the only `env.*` accessors
 are `var`, `secret`, `d1`, `bucket`, `durable_object` and `queue`.
+
+### 2.3 Observability and queue-policy settings
+
+| Setting | Value | Where | Note |
+|---|---|---|---|
+| `[observability] enabled` | `true` | `crates/fullboard/worker/wrangler.toml:20-22` | Turns on Workers Logs. |
+| `redact_query_string` | `true` | `crates/fullboard/worker/wrangler.toml:22` | Strips OAuth `code`/`state` and other query values from logs/traces. |
+| `[observability.logs]` | `enabled`, `invocation_logs`, `persist` all `true` | `crates/fullboard/worker/wrangler.toml:24-27` | Retention requires a Workers Paid plan; `wrangler tail` stays live-only. |
+| `[observability.traces]` | `enabled = true`, `head_sampling_rate = 0.1`, `persist = true` | `crates/fullboard/worker/wrangler.toml:29-32` | 10% of invocations are traced. No application spans/OTel. |
+| `max_retries` | `5` | `crates/fullboard/worker/wrangler.toml:79` | Per-message retries before the body moves to the DLQ. |
+| `dead_letter_queue` | `fullboard-events-dlq-local` | `crates/fullboard/worker/wrangler.toml:80` | Local name; create `fullboard-events-dlq` before a production deploy. No consumer or alarm is attached to it. |
 
 ---
 
@@ -147,7 +166,7 @@ are `var`, `secret`, `d1`, `bucket`, `durable_object` and `queue`.
 | Wrangler | `4.166.0` | `crates/fullboard/worker/package.json:5` | `npm ci` before any command. |
 | Cargo profile | `worker` = release + `strip = "none"` | `Cargo.toml:108-110` | Required by wasm-bindgen; do not strip. |
 | Network during build | `CARGO_NET_OFFLINE=true`, `--locked` | `crates/fullboard/worker/wrangler.toml:9` | The deploy machine needs a warm Cargo cache and an up-to-date `Cargo.lock`. |
-| Bundle size | 17,677,085 B raw, **5,734,840 B gzip** (`build/index_bg.wasm`, 2026-11-24 20:49) | measured | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. |
+| Bundle size | 17,677,085 B raw, **5,734,840 B gzip** (`build/index_bg.wasm`, 2026-11-24 20:49) | measured | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. Persisted Workers Logs/traces also require Paid. |
 | Build inputs outside the crate | PHP config and sources parsed by `crates/fullboard/worker/build.rs` | `crates/fullboard/worker/build.rs:11-18,32-35`; `crates/fullboard/worker/build/compute.rs:10,73,75`; `crates/fullboard/worker/build/console.rs:15,38`; `crates/fullboard/worker/build/graphql.rs:592-600` | The build must run inside the full repository: `app/config/{events,frameworks}.php`, `app/config/template-runtimes.php`, `app/config/scopes/{project,organization}.php`, `app/config/sdks.php`, `app/config/locale/translations/*.json`, `packages/auth/src/Proofs/Phrase.php`, `src/Appwrite/Utopia/Response.php`, `src/Appwrite/Utopia/Response/Model`, `src/Appwrite/Platform/Modules`, `app/controllers`, `app/init/models.php`, `crates/fullboard/runtime_catalog.jsonl`. |
 
 `build/` is git-ignored (`crates/fullboard/worker/.gitignore:1`), so the deploy
@@ -157,24 +176,25 @@ machine must build; nothing is committed to upload.
 
 ## 4. D1 and migrations
 
-- Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:16-20`).
-- 112 migration files, `0001_platform.sql` … `0119_worker_jobs.sql`.
-- Numbering gaps: **0102, 0103, 0104, 0113, 0115, 0116, 0117**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
-- Content uses D1-supported features: `STRICT` tables in 84 files, `CREATE TRIGGER` in 54 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
+- Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:34-38`).
+- 115 migration files, `0001_platform.sql` … `0131_relation_integrity.sql`.
+- Numbering gaps: **0102, 0104, 0113, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
+- Content uses D1-supported features: `STRICT` tables in 86 files, `CREATE TRIGGER` in 56 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs:104-117`).
-- The local database is **13 migrations behind**:
+- The newest files are the service/ledger batches: `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then the outbox and relation-integrity repairs `0130_outbox_autoincrement.sql` and `0131_relation_integrity.sql`.
+- The local database is **16 migrations behind**:
 
   | Local state | Value |
   |---|---|
   | Applied | 99 (`d1_migrations` last row `0099_list_cache.sql`) |
-  | Pending | `0100`, `0101`, `0105`–`0112`, `0114`, `0118`, `0119` |
+  | Pending | `0100`, `0101`, `0103`, `0105`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131` |
   | Observed | 167 tables, 165 of them `platform_*` |
 
-  Until these are applied, routes for messaging metrics, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts and the whole cron matrix fail with `no such table`, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
+  Until these are applied, routes for messaging metrics, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, the worker-job matrix and the relation-integrity constraints fail with `no such table` or keep the pre-0131 permissive behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
 
 **Production:** create the database, put the real `database_id` in the config,
 then `wrangler d1 migrations apply PLATFORM --remote`. No remote state exists
-for this deployment, so the first apply runs all 112 files.
+for this deployment, so the first apply runs all 115 files.
 
 Capacity note: one database serves every project and tenant; D1's per-database
 limit applies to the whole platform, including `platform_data_records`,
@@ -186,8 +206,9 @@ limit applies to the whole platform, including `platform_data_records`,
 
 | Setting | Value | Where |
 |---|---|---|
-| Producer binding | `EVENTS` → `fullboard-events-local` | `crates/fullboard/worker/wrangler.toml:47-49` |
-| Consumer | `fullboard-events-local`, `max_batch_size = 20`, `max_batch_timeout = 5` | `crates/fullboard/worker/wrangler.toml:51-54` |
+| Producer binding | `EVENTS` → `fullboard-events-local` | `crates/fullboard/worker/wrangler.toml:69-71` |
+| Consumer | `fullboard-events-local`, `max_batch_size = 20`, `max_batch_timeout = 5` | `crates/fullboard/worker/wrangler.toml:73-76` |
+| Retry policy | `max_retries = 5`; exhausted bodies go to `fullboard-events-dlq-local` | `crates/fullboard/worker/wrangler.toml:79-80` |
 | Handler | `#[event(queue)] consume` | `crates/fullboard/worker/src/events.rs:279-389` |
 | Message body | `Delivery { id, schema, function_project, function_schedule, build, message_plan }` | `crates/fullboard/worker/src/events.rs:19-32` |
 
@@ -198,7 +219,10 @@ delayed function schedule (`:235`), messaging plans (`:245`), project outbox
 
 Notes:
 
-- The consumer retries a message on any handler error (`message.retry()` in every branch). With no `max_retries`/`dead_letter_queue`, Cloudflare's default retry count applies and the message is then discarded; the outbox and the recovery cron re-publish it (`crates/fullboard/worker/src/events.rs:248-277`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs:120-175`).
+- The consumer retries a message on any handler error (`message.retry()` in every branch). After five failed attempts Cloudflare moves the body to
+  `fullboard-events-dlq-local`; neither the DLQ nor its consumer exists yet, so
+  create it before deploying. The outbox and the recovery cron remain the
+  authoritative re-publish path (`crates/fullboard/worker/src/events.rs:248-277`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs:120-175`).
 - Delays stay inside the queue limit: schedules are planned 60 s ahead (`crates/fullboard/worker/src/project/function_executions/recurring.rs:12,123-125`) and messaging wakes use a one-cron window (`crates/fullboard/worker/src/messaging/dispatch.rs:40-46`).
 - `max_batch_size = 20` × one D1 batch per message is well inside the subrequest budget; keep it small if D1 latency rises.
 
@@ -212,11 +236,12 @@ Notes:
 | `FUNCTIONS` | `fullboard-functions-local` | Function build inputs (`crates/fullboard/worker/src/project/function_executions/jobs.rs:82`) |
 | `SITES` | `fullboard-sites-local` | Static site assets (`crates/fullboard/worker/src/static_sites/delivery.rs:50`) |
 | `BUILDS` | `fullboard-builds-local` | Build artifacts and Dynamic Worker bundles (`crates/fullboard/worker/src/compute_builds/artifacts.rs:229`, `crates/fullboard/worker/src/compute_runtime.rs:224`) |
-| `AVATARS` | **not declared** | Optional dedicated photo bucket; falls back to `FILES` |
+| `AVATARS` | `fullboard-avatars-local` | Dedicated avatar photos; falls back to `FILES` when the binding is absent |
 
-`GET /v1/health/storage` writes, reads and deletes a probe object in **all
-four** declared buckets (`crates/fullboard/worker/src/health.rs:36,119-152`); a missing bucket makes the
-route fail, so all four must exist with write permission.
+`GET /v1/health/storage` writes, reads and deletes a probe object in **the four
+original** buckets, not `AVATARS` (`crates/fullboard/worker/src/health.rs:36,119-152`); a missing
+bucket makes the route fail, so all four must exist with write permission. An
+avatar-bucket failure is not visible on that route.
 
 Deletion is done with `delete_multiple` in batches of at most 100 keys
 (`crates/fullboard/worker/src/compute_builds/objects.rs:53-73`, `crates/fullboard/worker/src/storage/gc.rs:19-51`), matching R2's
@@ -226,7 +251,7 @@ batch limit.
 
 ## 7. Email
 
-- Binding `AUTH_EMAIL` (`crates/fullboard/worker/wrangler.toml:44-45`), resolved by name through `Reflect` because workers-rs has no typed wrapper for the send-email message shape used here (`crates/fullboard/worker/src/email.rs:38-43`).
+- Binding `AUTH_EMAIL` (`crates/fullboard/worker/wrangler.toml:66-67`), resolved by name through `Reflect` because workers-rs has no typed wrapper for the send-email message shape used here (`crates/fullboard/worker/src/email.rs:38-43`).
 - Sender comes **only** from `AUTH_EMAIL_FROM` (`crates/fullboard/worker/src/email.rs:9-12`). If it is empty, `Mailer::new` returns `None`, the `/v1/account/recovery`, verification and email-token routes answer `503 general_smtp_disabled` (`crates/fullboard/worker/src/account/email_tokens.rs:147-149`), and the cron mail senders skip their pending rows (`crates/fullboard/worker/src/workers/mail.rs:1-40`).
 - Delivery state is durable per producer table (`platform_account_tokens.delivery_state`, `platform_mfa_challenges.delivery_state`, `platform_team_invite_mail.state`), with `pending`/`sending`/`uncertain`/`sent`/`failed`; only explicit rejections are retried (`crates/fullboard/worker/src/email.rs:69-89`).
 - A custom `OTP-Token` header is set when an OTP and origin are supplied (`crates/fullboard/worker/src/email.rs:58-63`). Confirm Cloudflare Email Sending accepts this header on the target zone.
@@ -236,7 +261,7 @@ batch limit.
 
 ## 8. Worker Loaders (Dynamic Workers)
 
-- `[[worker_loaders]] binding = "COMPUTE_LOADER"` (`crates/fullboard/worker/wrangler.toml:38-39`); used at `crates/fullboard/worker/src/compute_runtime.rs:334-337` to `load()` a bundle and `getEntrypoint().fetch()` it.
+- `[[worker_loaders]] binding = "COMPUTE_LOADER"` (`crates/fullboard/worker/wrangler.toml:60-61`); used at `crates/fullboard/worker/src/compute_runtime.rs:334-337` to `load()` a bundle and `getEntrypoint().fetch()` it.
 - Loaded code receives `compatibilityDate = "2026-11-19"`, optional `nodejs_compat`/`python_workers`, the bundle's modules, its decrypted variables as `env`, and `globalOutbound` = the `RuntimeGateway` entrypoint (`crates/fullboard/worker/src/compute_runtime.rs:317-335`, `crates/fullboard/worker/entry.mjs:18-23`). Egress from user code is therefore confined to the loopback gateway, which rejects non-instance origins and admin mode (`crates/fullboard/worker/src/compute_runtime/gateway.rs`).
 - Bundles are read from `BUILDS` and verified by SHA-256 and byte length before loading (`crates/fullboard/worker/src/compute_runtime.rs:200-226`).
 - Missing binding or missing beta access surfaces as a 501 for every Functions/Sites deployment (`crates/fullboard/worker/src/compute_runtime.rs:215-220`), not as a deploy error — so this must be checked explicitly after deploy.
@@ -267,7 +292,7 @@ batch limit.
 
 ## 10. Cron
 
-- `[triggers] crons = ["* * * * *"]` (`crates/fullboard/worker/wrangler.toml:41-42`) → `#[event(scheduled)]` in `crates/fullboard/worker/src/events.rs:34-182`.
+- `[triggers] crons = ["* * * * *"]` (`crates/fullboard/worker/wrangler.toml:63-64`) → `#[event(scheduled)]` in `crates/fullboard/worker/src/events.rs:34-182`.
 - One tick performs: presence/transaction/operator/list-cache pruning, event
   publication, messaging dispatch and push-ledger pruning, MQTT pruning, schema
   jobs, storage and build GC, target/attempt/device/passkey/OAuth2 pruning,
@@ -545,27 +570,27 @@ removing an old version makes those objects unreadable.
 | # | Finding | Evidence | Severity |
 |---|---|---|---|
 | F1 | No production ingress: `workers_dev = false`, `preview_urls = false`, no `routes`/`custom_domains`. The Worker cannot be reached after deploy. | `crates/fullboard/worker/wrangler.toml:5-6`; dry-run shows no route | Blocker |
-| F2 | D1 uses a zero UUID and a `-local` database name. | `crates/fullboard/worker/wrangler.toml:18-19` | Blocker |
-| F3 | Queue name is local-only. Cloudflare rejects a deploy whose queue does not exist. | `crates/fullboard/worker/wrangler.toml:49,52` | Blocker |
-| F4 | Four R2 bucket names are local-only. | `crates/fullboard/worker/wrangler.toml:24,28,32,36` | Blocker |
-| F5 | `AVATARS` is referenced but never declared; photos silently land in `FILES`. | `crates/fullboard/worker/src/avatars/photo.rs:381-385` | Gap |
-| F6 | Only 3 of 115 read variables are declared. No `[env.production]`, so a plain `wrangler deploy` ships the local vars. | `crates/fullboard/worker/wrangler.toml:11-14` | Blocker |
-| F7 | No secret is referenced in the repository; nothing tells an operator that `_APP_OPENSSL_KEY_V1` is mandatory. | `crates/fullboard/worker/wrangler.toml:1-70` | Blocker |
-| F8 | `AUTH_EMAIL_FROM` missing; send-email binding declared but unusable. | `crates/fullboard/worker/wrangler.toml:44-45`, `crates/fullboard/worker/src/email.rs:10` | Blocker |
+| F2 | D1 uses a zero UUID and a `-local` database name. | `crates/fullboard/worker/wrangler.toml:36-37` | Blocker |
+| F3 | Queue names are local-only (`fullboard-events-local`, `fullboard-events-dlq-local`). Cloudflare rejects a deploy whose queue does not exist. | `crates/fullboard/worker/wrangler.toml:71,74,80` | Blocker |
+| F4 | Five R2 bucket names are local-only. | `crates/fullboard/worker/wrangler.toml:42,46,50,54,58` | Blocker |
+| F5 | **Resolved** — `AVATARS` is declared; `/v1/health/storage` still probes only the four original buckets, so an avatar-bucket failure is invisible on that route. | `crates/fullboard/worker/wrangler.toml:56-58`, `crates/fullboard/worker/src/health.rs:36` | Ops |
+| F6 | Only 3 of 115 read variables are declared. No `[env.production]`, so a plain `wrangler deploy` ships the local vars and queue names. | `crates/fullboard/worker/wrangler.toml:11-14` | Blocker |
+| F7 | No secret is referenced in the repository; nothing tells an operator that `_APP_OPENSSL_KEY_V1` is mandatory. | `crates/fullboard/worker/wrangler.toml:1-95` | Blocker |
+| F8 | `AUTH_EMAIL_FROM` missing; send-email binding declared but unusable. | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:10` | Blocker |
 | F9 | Compatibility date is duplicated in Rust for Dynamic Workers. | `crates/fullboard/worker/wrangler.toml:3` vs `crates/fullboard/worker/src/compute_runtime.rs:325` | Correctness |
 | F10 | `_APP_ENV`/`APP_ENV` split: mocks read `_APP_ENV`, webhook URL rules read `APP_ENV`. Setting only one gives inconsistent dev detection. | `crates/fullboard/worker/src/mock.rs:100`, `crates/fullboard/worker/src/webhooks/url.rs:16` | Correctness |
 | F11 | `APP_PROXY_*` variables break the `_APP_` prefix convention used by every other setting. | `crates/fullboard/worker/src/project/proxy/edge.rs:50-93` | Naming |
 | F12 | `_APP_AUTOGRAVITY_HOST` is dead: it exists only in an error message; auto-gravity returns 400. | `crates/fullboard/worker/src/storage/files/preview.rs:152-156` | Stale name |
 | F13 | `_APP_DOMAIN_ENABLED`, `_APP_REVIEWS_ENABLED`, `_APP_VCS_ENABLED`, `_APP_VCS_PROVIDERS*`, `_APP_DB_ADAPTER` are response keys, not inputs. | `crates/fullboard/worker/src/console.rs:222-232` | Stale name |
-| F14 | Local D1 is 13 migrations behind; the cron and recent routes fail until applied. | local `d1_migrations` = 99 rows | Ops |
+| F14 | Local D1 is 16 migrations behind; the cron, recent routes and the 0131 integrity constraints are not active until applied. | local `d1_migrations` = 99 rows | Ops |
 | F15 | Build artifacts predate 93 source files (bundle 20:49, sources 21:20); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
 | F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore:1-3`, root `.gitignore`, `git ls-files .env` | Security hygiene |
-| F17 | No `[observability]`; no Workers Logs and no cron alerting. | `crates/fullboard/worker/wrangler.toml:1-70` | Ops |
-| F18 | No DLQ / `max_retries` on the consumer; failures rely on the outbox recovery. | `crates/fullboard/worker/wrangler.toml:51-54` | Resilience |
+| F17 | **Resolved in config** — `[observability]` enables Workers Logs and traces (10% sampling, query strings redacted); persistence requires Workers Paid and there is still no alerting or external destination. | `crates/fullboard/worker/wrangler.toml:16-32` | Ops |
+| F18 | **Configured** — `max_retries = 5` and a DLQ name; both queues must be created before deploy, and the outbox remains the authoritative recovery. | `crates/fullboard/worker/wrangler.toml:73-80` | Resilience |
 | F19 | `[[send_email]]` has no sender/destination restrictions; the dry-run prints "unrestricted". | dry-run output | Hardening |
 | F20 | Console UI is not hosted by this Worker; `apps/console` is not built. | `crates/fullboard/worker/src/console/redirects.rs:28-60` | Product gap |
 | F21 | MQTT TCP `connect` handler has no ingress configuration. | `crates/fullboard/worker/src/lib.rs:65-68`, `crates/fullboard/worker/src/mqtt/tcp.rs:19-35` | Product gap |
-| F22 | Migration numbering has 7 gaps; harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
+| F22 | Migration numbering has 16 gaps; harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
 
 ---
 
@@ -612,7 +637,7 @@ _APP_OPTIONS_FORCE_HTTPS=disabled
 request host is `localhost`/`127.0.0.1`, CORS allows the loopback host
 (`crates/fullboard/worker/src/origin.rs:150-162`).
 
-### 14.3 Apply local migrations (13 pending at audit time)
+### 14.3 Apply local migrations (16 pending at audit time)
 
 ```sh
 cd crates/fullboard/worker
@@ -669,7 +694,7 @@ ln -s "$PWD/entry.mjs" "$PWD/build" "$PWD/migrations" "$PWD/node_modules" "$W/"
 This validates the TOML schema and prints the binding table
 ([§2.1](#21-declared-bindings)), but it does **not** contact Cloudflare,
 so it cannot validate `database_id` or resource existence. This audit used
-exactly this method and obtained the 13-binding table quoted above.
+exactly this method and obtained the 14-binding table quoted above.
 
 ---
 
@@ -698,8 +723,9 @@ npx wrangler r2 bucket create fullboard-files
 npx wrangler r2 bucket create fullboard-functions
 npx wrangler r2 bucket create fullboard-sites
 npx wrangler r2 bucket create fullboard-builds
-npx wrangler r2 bucket create fullboard-avatars    # optional; omit to use FILES
+npx wrangler r2 bucket create fullboard-avatars
 npx wrangler queues create fullboard-events
+npx wrangler queues create fullboard-events-dlq
 ```
 
 Also, outside Wrangler:
@@ -716,11 +742,14 @@ Because the file currently contains local names and a placeholder id, the
 deploy is blocked until these are replaced — preferably by adding an
 `[env.production]` section and deploying with `--env production`, so local dev
 keeps working (`[build]` and the Durable Object `[[migrations]]` stay top-level;
-everything else is inherited):
+`[vars]` and `[observability]` inherit, but queue blocks do **not** and must be
+repeated):
 
 - `[[d1_databases]].database_id` → real UUID; `database_name` → `fullboard-platform`
-- R2 `bucket_name` values → the four (or five) production buckets
-- `[[queues.producers]].queue` and `[[queues.consumers]].queue` → `fullboard-events`
+- R2 `bucket_name` values → the five production buckets (`files`, `functions`,
+  `sites`, `builds`, `avatars`)
+- `[[queues.producers]].queue` and `[[queues.consumers]].queue` → `fullboard-events`;
+  `dead_letter_queue` → `fullboard-events-dlq`
 - `routes`/`custom_domains` for the API host, e.g.
   `routes = [{ pattern = "api.example.com", custom_domain = true }]`
 - `[vars]`: `APP_LOCALE`, `APP_STORAGE_*`, `_APP_DOMAIN`, `_APP_CONSOLE_URL`,

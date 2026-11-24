@@ -23,6 +23,7 @@ mod proxy_edge_proof;
 mod records;
 mod rules;
 mod runtime_contracts;
+mod services;
 mod site_assets;
 mod site_logs;
 #[path = "../../site_paths.rs"]
@@ -1349,7 +1350,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|avatars-sql|vcs-sql|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -1371,8 +1372,20 @@ fn main() -> Result<()> {
         "databases-sql" => Some(databases::write_sql as fn(_, _) -> _),
         "collections-sql" => Some(collections::write_sql as fn(_, _) -> _),
         "records-sql" => Some(records::write_sql as fn(_, _) -> _),
+        "record-relations-sql" => Some(records::write_relations_sql as fn(_, _) -> _),
         "storage-sql" => Some(storage::write_sql as fn(_, _) -> _),
         "storage-objects" => Some(storage::write_objects as fn(_, _) -> _),
+        "webhooks-sql" => Some(services::write_webhooks_sql as fn(_, _) -> _),
+        "videos-sql" => Some(services::write_videos_sql as fn(_, _) -> _),
+        "migrations-sql" | "migration-jobs-sql" => Some(services::write_migrations_sql as fn(_, _) -> _),
+        "reviews-sql" => Some(services::write_reviews_sql as fn(_, _) -> _),
+        "reports-sql" => Some(services::write_reports_sql as fn(_, _) -> _),
+        "notifications-sql" => Some(services::write_notifications_sql as fn(_, _) -> _),
+        "usage-sql" => Some(services::write_usage_sql as fn(_, _) -> _),
+        "alerts-sql" | "monitors-sql" => Some(services::write_alerts_sql as fn(_, _) -> _),
+        "schedules-sql" => Some(services::write_schedules_sql as fn(_, _) -> _),
+        "avatars-sql" => Some(services::write_avatars_sql as fn(_, _) -> _),
+        "vcs-sql" => Some(services::write_vcs_sql as fn(_, _) -> _),
         "files" | "contracts" => None,
         _ => return Err(USAGE.into()),
     };

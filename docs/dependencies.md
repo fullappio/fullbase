@@ -142,8 +142,10 @@ and the migration CLI is **host-only** (it also shells out to `git` at
 Checked and clean in `crates/fullboard/worker/src`: no `std::thread`, no
 `std::fs`, no `std::process`, no `SystemTime::now`/`Instant::now`; time comes
 from `worker::Date::now()` (e.g. `src/access.rs:482`, `src/account.rs:313`).
-`std::net` appears only as `IpAddr`/`Ipv4Addr` parsing, which is pure.
-`std::env` is not used; configuration comes from `worker::Env`.
+The code documents the constraint itself at `src/observability.rs:94-98`
+(`Instant` is unavailable in the Workers runtime; the `Timer` takes epoch
+milliseconds instead). `std::net` appears only as `IpAddr`/`Ipv4Addr` parsing,
+which is pure. `std::env` is not used; configuration comes from `worker::Env`.
 
 ### 2.4 Randomness on wasm
 
@@ -224,7 +226,8 @@ clearest cost: two SHA-256 implementations compiled into the same module because
   `pem-rfc7468` 0.7/1.0, `r-efi` 5/6, `rand` 0.8/0.9/0.10,
   `rand_chacha` 0.3/0.9, `thiserror` 1/2, `tungstenite` 0.24/0.30.
 - Migration (12) and extension (13) repeat the RustCrypto split; the extension
-  also has `thiserror` 1/2 (via `ext-php-rs`) and two `miniz_oxide`.
+  also has `thiserror` 1/2 (the 1.x through `ext-php-rs`'s `skeptic` build
+  dependency) and two `miniz_oxide`.
 - `tungstenite` 0.24 (migration, `=0.24.0`) vs `0.30` (worker,
   `tokio-tungstenite =0.30.0`) mean two WebSocket stacks, two `sha1`
   generations and two `rand` generations in the workspace. They are separate
@@ -468,9 +471,11 @@ and `tree-sitter-php` are all used by the worker `build.rs`; `cc` is used by
 
 ## 9. Fix plan (ordered, none applied)
 
-1. **Add a wasm CI job**: `cargo +1.99.1 build -p fullboard-worker --target
-   wasm32-unknown-unknown --profile worker --locked`, and fail on a size budget.
-   This is the only check that covers the deployed artifact.
+1. **Add a wasm CI job**: `RUSTUP_TOOLCHAIN=1.99.1 worker-build --profile worker
+   --out-dir build -- --locked`, then assert the gzip size stays under a budget.
+   This is the only check that covers the deployed artifact (the `worker-build`
+   step also runs `wasm-bindgen` and `wasm-opt`, which a plain `cargo build`
+   does not).
 2. **Pin one toolchain** in `rust-toolchain.toml` (1.99.1) and use it for CI,
    Docker and `wrangler.toml`, or raise the MSRV and pin CI to 1.99.1. Keep the
    lockstep with `worker-build 0.8.7`.
@@ -491,10 +496,10 @@ and `tree-sitter-php` are all used by the worker `build.rs`; `cc` is used by
 7. **Reduce duplicates**: one AES generation in `utopia-auth`, `sha1`/`sha2`
    0.11 in the worker, `icu_normalizer`/`icu_properties` removal, shared pins in
    `[workspace.dependencies]`.
-8. **Decide on `ravif` in the Worker**: it is the largest single code
-   contributor. If AVIF output is required, keep it and budget for it; if it can
-   be delegated (e.g. encode AVIF elsewhere), removing it removes `rav1e`,
-   `av-scenechange` and `rayon` from the wasm graph at once.
+8. **Decide on `ravif` in the Worker**: it is one of the largest code
+   contributors (with `async-graphql`). If AVIF output is required, keep it and
+   budget for it; if it can be delegated (e.g. encode AVIF elsewhere), removing
+   it removes `rav1e`, `av-scenechange` and `rayon` from the wasm graph at once.
 9. **Keep the lock hygiene**: the 62 unbuilt entries (OpenSSL etc.) are
    inevitable with the current `ext-php-rs` Windows build deps, but the
    scanner ignore list should say so.
@@ -506,10 +511,10 @@ and `tree-sitter-php` are all used by the worker `build.rs`; `cc` is used by
 | # | Risk | Evidence | Impact | Fix |
 |---|---|---|---|---|
 | 1 | The deployed wasm target is never built in CI | No workflow mentions `wasm32`, `worker-build`, `wrangler` or `fullboard-worker`; CI is host-only (`ci.yml:572-574`) | A native-only crate, a wasm-hostile feature or a `getrandom` backend regression reaches deploy before anyone sees it | Wasm build + size-budget job |
-| 2 | Bundle is 5.73 MB gzip / 17.68 MB after `wasm-opt -O` | `build/index_bg.wasm`; raw cargo output is 21.0 MB; `docs/deployment.md:129` | Workers Paid is mandatory; little headroom under 10 MiB; `-O` is the conservative level and 1.02 MB is a `name` section that `--strip` would remove | Tune `wasm-opt` args; audit data assets |
+| 2 | Bundle is 5.73 MB gzip / 17.68 MB after `wasm-opt -O` | `build/index_bg.wasm`; the newer intermediate module is 21.0 MB; `docs/deployment.md:129` | Workers Paid is mandatory; little headroom under 10 MiB; `-O` is the conservative level and 1.02 MB is a `name` section that `--strip` would remove | Tune `wasm-opt` args; audit data assets |
 | 3 | `rayon`/`rayon-core` are compiled into the wasm graph | `utopia-image` `ravif` → `rav1e` → `av-scenechange` (unconditional rayon) | Any future call into rayon panics (no threads on wasm); contradicts the "No `rayon`" comment at `Cargo.toml:78` | Assert the path stays disabled, or drop `ravif` (§9.8) |
 | 4 | Three Rust versions in play, no `rust-toolchain.toml` | 1.99.1 deploy (`wrangler.toml:9`), 1.97.1 CI/Docker (`ci.yml:458`, `Dockerfile:58`), MSRV 1.97 (`Cargo.toml:23`), local 1.95.0 | What CI checks is not what deploys; code size and lints can differ | One pinned toolchain file |
-| 5 | `getrandom` wasm backend lives in the consumer, not the library | `utopia-auth` has `getrandom.workspace` without `wasm_js`; only the worker's edge enables it (`worker/Cargo.toml:20`) | `cargo build -p utopia-auth --target wasm32` fails; the 0.4 backend depends on an unused `getrandom_04` shim | Add a `wasm` feature to `utopia-auth`; comment the shim |
+| 5 | `getrandom` wasm backend lives in the consumer, not the library | `utopia-auth` has `getrandom.workspace` without `wasm_js`; only the worker's edge enables it (`worker/Cargo.toml:20`) | `cargo build -p utopia-auth --target wasm32` fails; the 0.4 backend depends on an unused `getrandom_04` shim | Add a `wasm` feature to `utopia-auth`; keep the shim's comment |
 | 6 | Four Utopia crates cannot compile for wasm but are not marked | `utopia-locale`, `utopia-validators`, `utopia-dsn`, `utopia-user-agent` depend on `php-std` unconditionally | A plausible reuse ("locale in the worker") fails to build on PCRE2/rustix rather than at review time | Document + CI guard |
 | 7 | `fullboard-worker` and `fullboard-migration` declare no licence | `cargo metadata` → `license=None` for both | SBOM/redistribution reports `NOASSERTION` | `license.workspace = true` |
 | 8 | No root `LICENSE` although `README.md:306` links it and `Cargo.toml:24` declares BSD-3-Clause | `git ls-files` has no root licence | Broken legal entry point for the whole Rust tree | Restore the file |

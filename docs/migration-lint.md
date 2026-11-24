@@ -5,9 +5,9 @@ Read-only audit. No migration, Rust source, configuration, RFC, or existing docu
 | | |
 |---|---|
 | Scope | All SQL under `crates/fullboard/worker/migrations/`; cross-checks against `crates/fullboard/worker/src/**` and `src/workers/**` |
-| Migration snapshot | 2026-11-24T22:25:20Z, 113 files, aggregate SHA-256 of the sorted per-file hashes `bea6c624f9238bacac671b9b5d9249ff40b96e4df4d2ec0bf52a61afcb23eb10` |
-| Repository snapshot | HEAD `b3bee21fba` plus the working tree; `0107`, `0109`, `0111` and `0118` were edited while this audit was running and were re-snapshotted |
-| Verification | All 709 statements replayed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`: zero errors. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the final schema |
+| Migration snapshot | 2026-11-24T22:39:30Z, 115 files, aggregate SHA-256 of the sorted per-file hashes `9dc8e0ed4e6e532f68b926600f43258f1138ae3460edbfba2f46abb87076f387` |
+| Repository snapshot | HEAD `b3bee21fba` plus the working tree; `0107`, `0109`, `0111`, `0118`, `0130` and `0131` were edited/added while this audit was running and were re-snapshotted |
+| Verification | All 799 statements replayed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`: zero errors. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the final schema |
 | Not executed | Any remote D1/Miniflare deployment, any migration application, any write. The local `.wrangler` D1 database is at `0099_list_cache.sql` (99 rows), not at this snapshot |
 | Audience | Migration author / on-call operator. Line numbers are a snapshot; prefer the cited object name when a file moves |
 
@@ -19,7 +19,7 @@ The most important problems:
 
 1. The record full-text table cannot delete by its tenant/record keys; every record write scans the whole FTS table and every collection deletion is quadratic in the number of records.
 2. Deleting a project is one synchronous `DELETE` that fans out through many per-row triggers on a single-threaded 10 GB D1 database.
-3. The outbox rowid is reused after cleanup, so a realtime cursor can silently miss events.
+3. The `0130` outbox rebuild fixes rowid reuse for non-empty tables but cannot recover an already-deleted high-water mark, and it copies/deletes/restores every outbox and delivery row in one migration.
 4. Pending webhook deliveries are cascade-deleted with the outbox after 7 days even though the delivery code advertises a 30-day pending retention.
 5. Several scheduled cleanup queries perform full table scans because their filter columns are not indexed.
 
@@ -27,14 +27,14 @@ The most important problems:
 
 | Object | Count | Notes |
 |---|---:|---|
-| Migration files | 113 | `0001` through `0119` |
-| SQL statements | 709 | Split by `sqlite3.complete_statement`, trigger bodies preserved |
-| Application tables | 146 | 145 `STRICT`, 1 non-strict (`platform_record_relations`) |
+| Migration files | 115 | `0001` through `0131` |
+| SQL statements | 799 | Split by `sqlite3.complete_statement`, trigger bodies preserved |
+| Application tables | 146 | All 146 `STRICT` |
 | FTS5 virtual tables | 13 | `platform_*_search` |
 | FTS shadow tables | 65 | `*_config`, `*_content`, `*_data`, `*_docsize`, `*_idx`; necessarily non-`STRICT` |
 | Total `sqlite_master` tables | 224 | 146 application + 13 virtual + 65 shadow |
 | Views | 21 | |
-| Explicit indexes | 173 | Does not count implicit PK/UNIQUE autoindexes |
+| Explicit indexes | 175 | Does not count implicit PK/UNIQUE autoindexes |
 | Triggers | 160 | Spread over 43 tables |
 | Largest SQL statement | 3,419 bytes | `0118_alerts.sql:1`; far below D1's 100 KB limit |
 | Largest column count | 43 | `platform_monitors`; below D1's 100-column limit |
@@ -46,14 +46,15 @@ Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules
 - **Duplicates:** none. `0001` … `0119` contains no duplicate number.
 - **Gaps:** `0102`, `0104`, `0113`, `0115`, `0116`, `0117` are missing. `git log --diff-filter=D -- 'crates/fullboard/worker/migrations/*.sql'` returns no deleted file, so these are authoring gaps, not removed history. Wrangler tracks applied files by filename; do not renumber.
 - **Documentation drift:** `docs/deployment.md` still says 112 files and seven gaps including `0103`. The current tree has 113 files and six gaps (`0103` exists). This is not a migration defect and no existing document was edited here.
-- **Stale local state:** `.wrangler/state/v3/d1/.../*.sqlite` has 99 applied migrations, newest `0099_list_cache.sql`; 14 current files are not applied locally. Routes using later tables will fail until `wrangler d1 migrations apply` runs. `docs/deployment.md` already describes this class of drift.
+- **Stale local state:** `.wrangler/state/v3/d1/.../*.sqlite` has 99 applied migrations, newest `0099_list_cache.sql`; 16 current files are not applied locally. Routes using later tables will fail until `wrangler d1 migrations apply` runs. `docs/deployment.md` already describes this class of drift.
 - **Current collisions:** none. The final schema has no duplicate table, view, index, or trigger name; no trigger points at a missing relation.
-- **Redefinitions:** 20 object names are defined more than once. All are intentional replacements preceded by `DROP`/`DROP VIEW` or by a table rebuild: `0025`→`0026`→`0027` email/account tokens, `0028` contact trigger, `0030` session trigger, `0036`/`0037` proxy hostname objects, `0046`/`0051` function-job triggers, `0048`/`0049` compute variables, `0066`/`0067`/`0101` messaging targets view, `0069`/`0100` messaging triggers, `0074`/`0076`/`0097` realtime ACL trigger. This is safe when applied once in order, but fragile under any replay mechanism that re-executes files or statements without the Wrangler ledger.
+- **Redefinitions:** 41 object names are defined more than once. All are intentional replacements preceded by `DROP`/`DROP VIEW` or by a table rebuild: `0025`→`0026`→`0027` email/account tokens, `0028` contact trigger, `0030` session trigger, `0036`/`0037` proxy hostname objects, `0046`/`0051` function-job triggers, `0048`/`0049` compute variables, `0066`/`0067`/`0101` messaging targets view, `0069`/`0100` messaging triggers, `0074`/`0076`/`0097` realtime ACL trigger, and the 26 outbox-writing triggers plus three outbox indexes that `0130` drops and recreates. This is safe when applied once in order, but fragile under any replay mechanism that re-executes files or statements without the Wrangler ledger.
 
 ## 3. Migration ordering and Rust usage
 
-- **No forward table references.** Every table/view referenced by a migration is created earlier in the same or an earlier file. All 709 statements execute in order against a fresh database.
+- **No forward table references.** Every table/view referenced by a migration is created earlier in the same or an earlier file. All 799 statements execute in order against a fresh database.
 - **No missing static table/column after the current set.** 883 static SQL literals extracted from the Worker were prepared against the final schema. The 13 prepare failures are CTE names (`marker`, `inputs`, `chosen`, `job`) or dynamic format fragments, not missing schema objects.
+- **Late fixes landed during the audit.** `0130_outbox_autoincrement.sql` addresses M-04/M-05's outbox cursor and rebuilds the outbox; `0131_relation_integrity.sql` addresses M-10/M-21 by rebuilding `platform_record_relations` with tenant/collection/record FKs and `STRICT`. Both are evaluated in the findings below rather than being assumed correct because they target known bugs.
 - **One transient gap during the audit.** `platform_vcs_pkce` was briefly absent from `0112_vcs.sql` while that file was being edited; the current snapshot includes it at `0112_vcs.sql:79`. Deployments using an earlier revision of `0112` will fail VCS PKCE authorization. Recheck the applied file hash before promoting.
 - **`platform_video_profiles` moved between migrations.** `0107_videos.sql` creates renditions with `profile_id` (`0107:53-80`) but the profile table is now created later in `0111_project_platform.sql:44-57`. There is no FK, so this applies. It is a logical/module-boundary smell: a future FK cannot be added in `0107`, and the video schema is split across two unrelated migrations.
 - **Tables with no producer in this Worker.** `platform_notifications`, `platform_usage_events`, `platform_monitor_usage_metrics` and `platform_monitor_probe_signals` are read by the Worker but no `INSERT` exists under `crates/fullboard/worker/src`. They can only be populated by imports/another process today. This is a completeness issue, not a migration failure, but it makes the alert/usage features silently empty and leaves retention ownership undefined.

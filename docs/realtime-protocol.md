@@ -63,7 +63,7 @@ The material divergences are concentrated in five areas:
 | `crates/fullboard/worker/src/mqtt/tcp.rs` | 127 | raw TCP transport |
 | `crates/fullboard/worker/src/mqtt/tcp/websocket.rs` | 89 | WebSocket upgrade over the TCP socket |
 
-The realtime surface is 6 files and 2,281 lines; the MQTT surface is 6 files and 1,645 lines;
+The realtime surface is 3 files and 2,281 lines; the MQTT surface is 6 files and 1,645 lines;
 the entry points are `crates/fullboard/worker/src/lib.rs:66-68` (`connect`) and
 `crates/fullboard/worker/src/lib.rs:81-89` (fetch).
 
@@ -307,8 +307,9 @@ Severity is protocol/user impact, not exploitability alone. `[D]` items are depl
 | RT-20 | Low | `realtime/protocol.rs:87-94` restricts channels to ASCII `[A-Za-z0-9._\-:*]`, max 512 bytes → `Messaging/Adapter/Realtime.php:821-854` accepts any string | A custom channel containing `/`, `$`, a space/Unicode character, or a very long name. | The candidate rejects a channel the reference would accept. Appwrite-defined channels pass, but custom integrations can break at the handshake/subscribe. | Either document the channel grammar or relax it to the reference's string validation; keep the 512-byte cap only as a separate abuse limit. |
 | RT-21 | Low | `realtime.rs:646`, `:688` (alarm every 15 s) → reference checks expiry on every send and every message (`Event/Handler.php:653-666`, `app/realtime.php:1352-1361`) | A session/JWT expires while a connection is idle or subscribed to a quiet channel. | Candidate detects expiry at the next alarm or delivery, up to 15 s later; a message before then is checked, so the window is bounded. Reference checks on every message/send, so expiry is immediate at the next interaction. | Acceptable polling trade-off; document it. If exact behavior matters, check expiry in `websocket_message` before dispatch (the candidate already checks the viewer, but only when a message arrives). |
 | RT-22 | Medium | `realtime/protocol.rs:301-318` (`compare()` returns `None` for mixed JSON types) → `src/Appwrite/Utopia/Database/RuntimeQuery.php:249-279` (PHP's `<`, `<=`, `>`, `>=` coerce numeric strings and numbers) | A client filters a numeric-looking string attribute (`"10"`) with `greaterThan(9)`, or a numeric attribute with a numeric string (`"9"`), or compares a boolean/number mix. Candidate treats the pair as incomparable and does not match; reference's PHP comparison returns true for the numeric pair. | Query-filtered subscriptions can miss events the reference delivers. `equal`/`notEqual` are strict in both, so the gap is limited to ordering comparisons and mixed scalar types. | Implement PHP-compatible scalar coercion for ordering comparisons (numeric strings, int/float, bool) or reject mixed-type queries explicitly; add a matrix test using string and numeric attributes. |
-| RT-23 | Low | `realtime.rs:672-685` sends the event before `ws.serialize_attachment(&socket)` advances `socket.after` | The DO isolate is evicted or fails between `ws.send` and the attachment write (or `store.set_alarm` is lost). | The next delivery run sees the old `after` and re-sends the same outbox row. The event frame has no event ID, so a client cannot deduplicate. The reference has no replay, so this is candidate-only at-least-once behavior. | Accept at-least-once and document it, or include the outbox ID in the event frame (additive field) so SDKs can dedupe. Persisting `after` before sending would convert the duplicate to a loss and is worse. |
+| RT-23 | Low | `realtime.rs:672-685` sends the event before `ws.serialize_attachment(&socket)` advances `socket.after` | The DO isolate is evicted or fails between `ws.send` and the attachment write. | The next delivery run sees the old `after` and re-sends the same outbox row. The event frame has no event ID, so a client cannot deduplicate. The reference has no replay, so this is candidate-only at-least-once behavior. | Accept at-least-once and document it, or include the outbox ID in the event frame (additive field) so SDKs can dedupe. Persisting `after` before sending would convert the duplicate to a loss and is worse. |
 | RT-24 | Medium | `realtime.rs:387-390` → `Error::invalid` (1003) for a bad URL query; `app/realtime.php:1103-1113` catches `QueryException` and throws `REALTIME_POLICY_VIOLATION` (1008) | URL subscription with an unsupported query method, invalid select, empty logical query, or over-limit nesting. | Candidate sends error code 1003 and closes 1003; reference sends 1008 and closes 1008. The candidate proof pins 1003 as candidate-only, but the exact error frame and close code still differ from the reference. | Decide the URL-query error class. For parity, map URL `Query::parse` failures to 1008 `Invalid query: ...`; keep in-band `subscribe` query errors at 1003 (reference's Subscribe handler uses `REALTIME_MESSAGE_FORMAT_INVALID`). |
+| RT-25 | Low | Candidate has no `x-appwrite-user` handling; `app/init/realtime/connection.php:286-315` implements console account API keys | A console client connects with `x-appwrite-key` + `x-appwrite-user` (account key) instead of a console session. | The reference authenticates the console account; the candidate ignores the account key and either refuses or treats the connection as a guest/standard-key admin connection depending on `mode`. | Implement the console-only account-key path, or reject it explicitly with a documented error rather than silently falling through. |
 
 ### 4.2 MQTT findings
 
@@ -333,6 +334,9 @@ Severity is protocol/user impact, not exploitability alone. `[D]` items are depl
 | MQ-17 | Low | `mqtt.rs:285-384` has no PUBLISH/PING rate limit; only CONNECT (`:420`) and SUBSCRIBE (`:309`) consume `platform_mqtt_rates` | A client floods QoS 0 PUBLISH or PINGREQ packets. | Each packet is parsed and (for PUBLISH) validated, consuming CPU/DB session work on the DO/TCP path without a per-user budget. The reference also does not rate-limit these packets. | Add a per-user packet budget or close on excessive PUBLISH; at minimum count PINGREQ and PUBLISH toward the existing bucket. |
 | MQ-18 | Low | `mqtt.rs:28` (`CONNECT_GRACE_MS = 45_000`) → reference `Server.php:29` (`CONNECT_GRACE = 30`) | A client opens a socket and never sends CONNECT. | The candidate holds the socket and DO/connection slot for 45 s instead of 30 s; with connection limits this is a small resource-exhaustion difference. | Align to 30 s or make it configurable. |
 | MQ-19 | Low | `mqtt/auth.rs:109-116` deletes the cursor in the CONNECT batch when `clean` is true → reference `src/Appwrite/Mqtt/Handler.php:844-847` purges inside `replayBacklog()` when a subscription is actually granted | A client reconnects with `cleanStart=true`, does not send SUBSCRIBE (or fails before it), then disconnects; another client later resumes with the same Client Identifier and `cleanStart=false`. | The previous persistent cursor is erased at CONNECT even though no new clean session was established, so the later client loses its offline replay window. Reference keeps the cursor until the clean session subscribes. | Purge only when the clean session's first granted SUBSCRIBE succeeds (or when CONNECT is followed by a successful subscription), not in the CONNECT admission batch. |
+
+`MQ-03` is intentionally absent: the CONNECT-property concern was withdrawn after checking the
+MQTT 5 property applicability. The candidate accepts exactly the CONNECT set; see §6.
 
 ### 4.3 Cross-cutting and deployment findings
 
@@ -369,8 +373,8 @@ Ordered by expected user-visible impact, not by table order.
    every 3.1.1 client receives CONNACK 5.
 8. **MQ-02 — inbound MQTT PUBLISH is accepted and discarded.** No PUBACK/PUBREC/routing; standard
    publishers retry or stall.
-9. **MQ-03 — legal MQTT 5 CONNECT properties 0x28–0x2A are rejected.** Strict clients are
-   disconnected with 0x82.
+9. **RT-22 — mixed-type ordering queries miss events.** PHP's loose ordering comparison and the
+   candidate's strict JSON type comparison disagree for numeric strings and mixed scalars.
 10. **MQ-08 — MQTT revocation is polled, not event-driven.** Idle connections can outlive a
     deleted session by up to ~30 s; subscribed ones by ~3 s.
 11. **MQ-09 — MQTT live delivery is a 3 s poll.** The reference pushes from pub/sub immediately.
@@ -397,7 +401,8 @@ Also material, but outside the top 20: `RT-14` (membership privacy self exemptio
 (impersonation by email/phone), `RT-16` (error text), `RT-17` (timestamp form), `RT-18` (guest IP
 fallback), `RT-19` (Referer origin), `RT-20` (channel grammar), `RT-21` (15 s expiry polling),
 `RT-22` (mixed-type ordering comparisons), `RT-23` (send-before-cursor duplicate window),
-`RT-24` (URL-query error code 1003 vs 1008), `MQ-10` (WS subprotocol inconsistency), `MQ-11`
+`RT-24` (URL-query error code 1003 vs 1008), `RT-25` (console account key),
+`MQ-10` (WS subprotocol inconsistency), `MQ-11`
 (negative PUBACK ignored), `MQ-12` (topic recreation drops an active filter), `MQ-13` (oversize
 reason code), `MQ-14` (missing capability advertisement), `MQ-15` (password without username),
 `MQ-16` (AUTH method change), `MQ-17` (no PUBLISH/PING budget), `MQ-18` (45 s CONNECT grace),
@@ -461,6 +466,11 @@ documented deployment choice rather than a protocol defect.
 - **CONNECT/CONNACK for MQTT 5.** The project user property, Authentication Method/Data,
   Authentication Method echo, Server Keep Alive property and refusal reason strings match the
   reference shape. A 3.1.1 failure is encoded as return code 5.
+- **CONNECT property applicability.** The candidate accepts exactly the MQTT 5 CONNECT set
+  (`0x11`, `0x15`, `0x16`, `0x17`, `0x19`, `0x21`, `0x22`, `0x26`, `0x27`) and rejects
+  CONNACK-only properties (`0x12`, `0x13`, `0x1A`, `0x1C`, `0x24`, `0x25`, `0x28`–`0x2A`). The
+  reference's generic property parser accepts the latter in CONNECT; the candidate is the
+  spec-correct side of that difference.
 - **Keep-alive.** A client value of 0 becomes 1,200 s; a v5 value above 1,200 is capped and
   advertised through Server Keep Alive; v3.1.1 keeps the client's value. The 1.5× reap
   multiplier matches the reference E2E (`testKeepAliveReapsSilentClient`,

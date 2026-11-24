@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | Scope | `crates/fullboard/worker` (D1 `PLATFORM`, R2 `FILES`/`FUNCTIONS`/`SITES`/`BUILDS`/`AVATARS`, queue and Cron), plus `crates/fullboard/migration/src/ops.rs` operator commands |
-| Branch | Working tree of `2026-11-24`; read-only analysis, no code, migration or config change |
+| Branch | Working tree at `2026-11-24`; read-only analysis, no code, migration or config change |
 | Method | Schema rebuilt from all migrations in a scratch SQLite database, then cross-checked against every `DELETE`, `prune`, `collect_garbage` and Cron call in `src/` |
 | Audience | Operator, reviewer, privacy owner |
-| Related | [`docs/data-model.md`](data-model.md) §7 (schema-level retention matrix), [`docs/operations.md`](operations.md) §3 (backup and time travel), [`docs/deployment.md`](deployment.md) §11.7 |
+| Related | [`docs/data-model.md`](data-model.md) §7 (schema-level retention matrix), [`docs/operations.md`](operations.md) §3 (backup and time travel), [`docs/backup-restore.md`](backup-restore.md) (local snapshot harness), [`docs/deployment.md`](deployment.md) §11.7 |
 
 This document audits **what is kept, for how long, by what, and what is never removed**. It
 does not replace the schema reference in `docs/data-model.md`; it adds the enforcement view:
@@ -383,17 +383,19 @@ not the event journal.
   then lets the 7-day sweep remove the rows. There is no forensic record that a project was
   deleted.
 - **D1 time travel and logical backups** hold pre-deletion rows outside the Worker
-  (`docs/operations.md` §3). An erasure claim is false until those copies age out; this
-  document assumes the operator's backup retention is the outer bound.
+  (`docs/operations.md` §3; the local snapshot harness is `docs/backup-restore.md`). An erasure
+  claim is false until those copies age out; this document assumes the operator's backup
+  retention is the outer bound.
 
 ### 5.4 Secrets at rest
 
 Credentials, provider tokens, SMTP passwords, webhook secrets, project keys, TOTP seeds and
 identity credentials are sealed with the instance key (`auth_secrets::seal`) before storage;
 the session route strips `secret`, `providerAccessToken` and `providerRefreshToken` on read.
-This audit found no plaintext credential column, but the sealed ciphertext inherits the row's
-retention: a `platform_vcs_installations` token or `platform_webhooks.secret` lives until the
-row is deleted, with no rotation-driven expiry.
+No password, API key or provider token is stored in clear, with one exception: the VCS PKCE
+verifier (`platform_vcs_pkce.verifier`, see F-11). Sealed ciphertext otherwise inherits the
+row's retention: a `platform_vcs_installations` token or `platform_webhooks.secret` lives until
+the row is deleted, with no rotation-driven expiry.
 
 ## 6. Deletion paths that leave data behind
 
