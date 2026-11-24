@@ -177,7 +177,7 @@ machine must build; nothing is committed to upload.
 ## 4. D1 and migrations
 
 - Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:34-38`).
-- 123 migration files counted at 23:10 UTC, `0001_platform.sql` … `0138_worker_schedules.sql`. The tree was still adding and renumbering migrations during this refresh; run `ls migrations | wc -l` and `ls migrations | sort | tail -1` before provisioning.
+- 123 migration files counted at 23:24 UTC, `0001_platform.sql` … `0138_worker_schedules.sql`. The tree was still adding and renumbering migrations during this refresh; run `ls migrations | wc -l` and `ls migrations | sort | tail -1` before provisioning.
 - Numbering gaps: **0102, 0113, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
 - Content uses D1-supported features: `STRICT` tables in 89 files, `CREATE TRIGGER` in 60 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs:104-117`).

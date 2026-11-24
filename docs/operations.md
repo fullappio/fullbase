@@ -1445,7 +1445,7 @@ been exported for evidence.
    always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
 10. There is no CI deploy workflow; deployment and rollback are manual.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
-    the tree: **123** files through `0138` at 23:10 UTC, `AVATARS` declared, gaps
+    the tree: **123** files through `0138` at 23:24 UTC, `AVATARS` declared, gaps
     at `0102`, `0113`, `0115`-`0117` and `0120`-`0129`. Re-count before using the
     appendix.
 12. `request_project` defaults to `console` when no project is named; the query
