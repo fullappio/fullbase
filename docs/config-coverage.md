@@ -36,9 +36,9 @@ skipping when the outputs are missing.
 
 | Catalogue entry | Reference value | Worker consumer | Impact | Status |
 |---|---|---|---|---|
-| `project.php` `rows.read` | Scope listed between `indexes.write` and `rows.write` (117 project scopes) | `crates/fullboard/worker/src/project/keys/scopes.rs:2` (`PROJECT_SCOPES`, 115 entries) | Project key create/update and key import reject a scope the Console offers; a key made in the Console with `rows.read` cannot be created through the API | Open |
-| `project.php` `documents.read` | Scope listed between `attributes.write` and `documents.write`, marked `deprecated` but still published | same `PROJECT_SCOPES` | Same rejection for legacy keys and imports that carry the deprecated scope | Open |
-| `storage/formats.php` `extensions.war` | `application/java-archive` | `crates/fullboard/worker/src/s3.rs:54` (`FORMATS`, 10 entries, `[(&str, &str); 10]`) | An S3 PUT of a `.war` whose sniffed type is ambiguous (`application/zip`) keeps the zip type instead of `application/java-archive` | Open |
+| `project.php` `rows.read` | Scope listed between `indexes.write` and `rows.write` (117 project scopes) | `crates/fullboard/worker/src/project/keys/scopes.rs:2` (`PROJECT_SCOPES`) | Project key create/update and key import reject a scope the Console offers; a key made in the Console with `rows.read` cannot be created through the API | Fixed in `scopes.rs` |
+| `project.php` `documents.read` | Scope listed between `attributes.write` and `documents.write`, marked `deprecated` but still published | same `PROJECT_SCOPES` | Same rejection for legacy keys and imports that carry the deprecated scope | Fixed in `scopes.rs` |
+| `storage/formats.php` `extensions.war` | `application/java-archive` | `crates/fullboard/worker/src/s3.rs` (`FORMATS`) | An S3 PUT of a `.war` whose sniffed type is ambiguous (`application/zip`) keeps the zip type instead of `application/java-archive` | Fixed in `s3.rs` |
 | `locale/translations/*.json` `emails.invitation.*` | 8 strings in the English catalogue, translated per locale | `crates/fullboard/worker/build.rs` filter → `geo-translations.json` → `src/locale.rs` | The Console template preview for `invitation` fell back to English for every non-English locale | Fixed in `build.rs` |
 | `locale/translations/*.json` `emails.sessionAlert.*` | 10 strings in the English catalogue, translated per locale | same | Same fallback for `sessionAlert` | Fixed in `build.rs` |
 | OAuth2 provider parameter key order | Response model order `$id, name, example, hint` | `crates/fullboard/worker/build/console/oauth.rs` → `console-oauth2-providers.json` | Parameters declared as a PHP array serialize alphabetically (`$id, example, hint, name`) for providers such as Apple; JSON objects are unordered for clients, so this only matters to byte-for-byte response tests | Noted |
@@ -95,20 +95,20 @@ English for those two templates.
 `emails.<published template>.*` string and fails when a translation file
 defines a key that the generated subset drops.
 
-## Open mismatches
+## Mismatches found and fixed
 
-These are real differences in Worker modules owned outside this pass. The proof
-keeps failing until they are fixed; the reference values are in the named
-files.
+The proof flagged the first three entries below. They are real differences in
+Worker modules owned outside this pass; the owning modules restored the
+reference values, so the proof now passes. The reference values are in the
+named files.
 
 ### Project key scopes: `rows.read` and `documents.read` are rejected
 
 - Reference: `app/config/scopes/project.php` lists 117 scopes, including
   `rows.read` and `documents.read`.
-- Worker: `crates/fullboard/worker/src/project/keys/scopes.rs:2` lists 115.
-  `rows.read` is absent between `indexes.write` (line 38) and `rows.write`
-  (line 39); `documents.read` is absent between `attributes.write` (line 44)
-  and `documents.write` (line 45).
+- Worker before the fix: `crates/fullboard/worker/src/project/keys/scopes.rs:2`
+  listed 115; `rows.read` was absent between `indexes.write` and `rows.write`,
+  `documents.read` between `attributes.write` and `documents.write`.
 - Impact: `POST/PUT /v1/project/keys`, key import, the compute resource `scopes`
   field and the ephemeral runtime key filter (`project/keys/ephemeral.rs`, which
   silently drops scopes absent from `PROJECT_SCOPES`) reject or discard a scope
@@ -117,20 +117,21 @@ files.
   `rows.read` or `documents.read` cannot be created or re-imported through the
   API, and a function granted those scopes runs without them. `rows.read` is not
   deprecated in the reference.
-- Fix: insert both entries in their reference position in `PROJECT_SCOPES`.
+- Fix applied: both entries are restored in their reference position in
+  `PROJECT_SCOPES`.
 
 ### S3 extension map: `war` is missing
 
 - Reference: `app/config/storage/formats.php` `extensions` has 11 entries,
   including `'war' => 'application/java-archive'`.
-- Worker: `crates/fullboard/worker/src/s3.rs:54` declares `FORMATS` with 10
-  entries (the array type is `[(&str, &str); 10]`); `war` is absent while
-  `xpi` is present.
+- Worker before the fix: `crates/fullboard/worker/src/s3.rs:54` declared
+  `FORMATS` with 10 entries (the array type was `[(&str, &str); 10]`); `war`
+  was absent while `xpi` was present.
 - Impact: `POST /v1/s3` with an ambiguous sniffed type (for example
   `application/zip`) and a `.war` file name does not map to
   `application/java-archive`, so the uploaded object keeps the ambiguous type.
-- Fix: add `("war", "application/java-archive")` and change the array length to
-  `11`.
+- Fix applied: `("war", "application/java-archive")` is present and the array
+  length is `11`.
 
 ## Deliberately outside the proof
 
@@ -160,11 +161,9 @@ files.
 ## Last run
 
 ```
-config coverage: 29 checks, 2 failed
-  FAIL scopes project key validator  ... missing ["rows.read","documents.read"]
-  FAIL storage formats               ... missing ["war"]
+config coverage: 29 checks, 0 failed
 ```
 
-The 27 other checks pass or are informational, including the regenerated `geo-translations.json`,
-which now contains the invitation and session-alert strings the Console
-template preview renders (8 and 10 strings in the English catalogue).
+All checks pass, including the regenerated `geo-translations.json`, which now
+contains the invitation and session-alert strings the Console template preview
+renders (8 and 10 strings in the English catalogue).

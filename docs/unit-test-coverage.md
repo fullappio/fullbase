@@ -1,0 +1,405 @@
+# Unit-test coverage: reference `tests/unit` → Rust crates
+
+**Status: read-only static audit, 2026-11-24.** This report maps the reference PHP unit
+suite under `tests/unit/` to the Rust unit tests that actually exist in
+`crates/utopia/**`, `crates/support/php-std/**` and the testable helper modules of
+`crates/fullboard/worker/**`. It is a path/feature map, not a line-coverage claim, and
+nothing here was executed. No Rust file, test, configuration, scenario, or RFC was
+modified to produce it; this document is the only added file.
+
+The working tree was under active edit during the audit (see `docs/deployment.md`, which
+records the same condition), so counts are a snapshot. Re-grep the cited paths if a
+symbol has moved.
+
+## How coverage is defined here
+
+A reference area is **unit-covered** only when a Rust test was found (a `#[cfg(test)]`
+module or a file under `tests/`) and its assertions exercise the same contract as the
+cited reference class. Otherwise it is marked one of:
+
+| Status | Meaning |
+|---|---|
+| **Covered** | A Rust unit test covers the reference area's behavior; the test path is cited. |
+| **Partial** | At least one Rust unit test covers part of the area; named reference cases remain without a Rust test. |
+| **Missing** | The Rust implementation exists (or was located) but no Rust unit test was found in the module. |
+| **Proof only** | No Rust unit test; a migration scenario or proof artifact covers part of the behavior. This is still a unit-test gap. |
+| **N/A** | No Rust counterpart was located, or the reference tests PHP-only infrastructure (installer, Docker/Swoole, SDK generator, external tools) or a layer replaced by D1/Workers/Miniflare. |
+
+**Counts.** `tests/unit` method counts come from
+`grep -rhoE 'function test[A-Za-z0-9_]+' tests/unit --include='*.php'`; Rust counts come
+from `grep -rhE '^\s*#\[(tokio::)?test\]'` over each crate. PHPUnit data providers count
+as one method even though they run many cases (for example
+`tests/unit/Databases/NestedPermissionsTest.php` has one test method and 37 provider
+cases). Doctests are not counted. The figures therefore understate executed cases and
+are not a coverage percentage.
+
+**Reference context.** `tests/unit` is the PHP server suite. The Utopia crates'
+primary PHP contracts are `packages/<name>/tests`, run against the extension by
+`crates/extension/tests/run.sh`; a reference area that has no `tests/unit` class is not
+automatically a Rust gap. Where the contract lives in `packages/`, the table says so.
+Conversely, a reference class under `tests/unit` can test a PHP library that the Worker
+replaces with D1, Workers APIs or Miniflare; those are marked N/A rather than missing.
+
+## Summary counts
+
+| Metric | Count |
+|---|---:|
+| Reference directories under `tests/unit/` | 52 |
+| PHP files under `tests/unit/` | 336 |
+| Test classes (`*Test.php`, including fakes/helpers in the same tree) | 289 |
+| Reference test methods | 2,000 |
+| Rust packages in scope | 11 (`utopia-*` ×8, `php-std`, `fullboard-worker`, `fullboard-migration`) |
+| Rust packages with at least one test | 10 |
+| Rust test functions | 295 |
+| Rust files containing tests | 81 |
+| Worker source files / files with tests | 258 / 7 |
+| Worker source lines / test functions | 96,805 / 19 |
+| Reference areas by status: covered / partial / missing / proof-only / N/A | 3 / 8 / 27 / 1 / 13 |
+| Reference methods in those areas: covered / partial / missing / proof-only / N/A | 9 / 1,114 / 704 / 26 / 147 |
+
+The headline is uneven: the Utopia libraries and `php-std` have dense unit suites, while
+the Worker, which carries almost all server behavior, has 19 test functions in 7 of its
+258 source files. Most Worker behavior is covered, if at all, by scenario manifests and
+Miniflare/D1 proofs; those are not unit tests and, per `docs/e2e-coverage.md`, the final
+A/B campaign has not run.
+
+### Rust tests by crate
+
+| Crate | Rust source files | Test files | Test functions |
+|---|---:|---:|---:|
+| `crates/utopia/auth` | 11 | 11 | 59 |
+| `crates/utopia/domains` | 3 | 1 | 4 |
+| `crates/utopia/dsn` | 1 | 1 | 3 |
+| `crates/utopia/emails` | 8 | 4 | 14 |
+| `crates/utopia/image` | 18 | 8 | 27 |
+| `crates/utopia/locale` | 2 | 2 | 13 |
+| `crates/utopia/user-agent` | 14 | 6 | 22 |
+| `crates/utopia/validators` | 9 | 8 | 38 |
+| `crates/support/php-std` | 50 | 33 | 96 |
+| `crates/fullboard/worker` | 258 | 7 | 19 |
+| `crates/fullboard/migration` | 41 | 0 | 0 |
+
+## 1. Reference inventory
+
+The reference suite is concentrated in a few clusters:
+
+| Cluster | Methods | Notes |
+|---|---:|---|
+| `tests/unit/Utopia/` | 419 | PHP Utopia internals: Database 236, Response 91, Request 57, Messaging 15, Fetch 11, Cache 9. |
+| `tests/unit/Platform/` | 338 | Installer 176, S3 41, Workers 69, Compute 15, Databases 9, Proxy 9, Videos 6, Functions 6, Permission 2, Tasks 5. |
+| `tests/unit/Auth/` | 201 | OAuth2 62, Validator 50, OIDC 27, LDAP 17, EncryptionKey 17, Key 14, JobsSecret 6, OTP 4, Passkey 4. |
+| `tests/unit/Mqtt/` | 93 | Session authorization, revocation, replay, limits, unsubscribe. |
+| `tests/unit/Vcs/` | 90 | State, installation tokens, delivery claims, factory, webhooks. |
+| `tests/unit/Messaging/` | 71 | Channel union, permissions, limits, query conversion. |
+| `tests/unit/Network/` | 60 | DNS, origin, public host/URL, CORS, trusted proxies, fingerprint. |
+| `tests/unit/General/` | 26 | Config catalogues, scopes, PHP extensions, OAuth provider profiles. |
+
+The remaining 40 directories are smaller: 1–48 methods each. The 52-row table in §2
+lists every one.
+
+## 2. Every reference area: status and Rust counterpart
+
+The three large split areas (`Auth`, `Platform`, `Utopia`) are expanded in §3.1–§3.3.
+All paths are repository-relative.
+
+| Reference area (`tests/unit/…`) | Methods | Status | Rust counterpart / evidence |
+|---|---:|---|---|
+| `Abuse` | 10 | Missing | `crates/fullboard/worker/src/account/abuse.rs` implements the limits; no `#[cfg(test)]`. No scenario covers abuse. |
+| `Advisor` | 18 | Missing | `/v1/reports` lives in `crates/fullboard/worker/src/reviews.rs` and `reviews/report.rs`; no unit test. `docs/e2e-coverage.md` marks Advisor not covered. |
+| `Alert` | 25 | Partial | `crates/fullboard/worker/src/console/alerts.rs:303` has 2 tests (`only_usage_allows_type_wide_opt_out`, `form_fields_decode_php_style`). Comparator/meter/evaluator (`worker/src/alerts.rs`) have no tests. |
+| `Appwrite` | 20 | Missing | `crates/fullboard/worker/src/messaging/dispatch/mqtt.rs` and `notifications.rs`; no unit tests. Messaging has scenarios/proofs, MQTT has proofs only. |
+| `Auth` | 201 | Partial | See §3.1. |
+| `Autogravity` | 10 | N/A | The service is not migrated: `crates/fullboard/worker/src/storage/files/preview.rs` returns an explicit error when `_APP_AUTOGRAVITY_HOST` is absent. No Rust client to test. |
+| `AvatarPhotos` | 18 | Missing | `crates/fullboard/worker/src/avatars/generated.rs`, `avatars/photo.rs`; no unit test. `docs/e2e-coverage.md` marks Avatars not covered. |
+| `Bus` | 3 | N/A | The in-process bus is replaced by the D1 outbox (`crates/fullboard/worker/src/events.rs`, `platform_outbox` tables). No direct unit contract remained. |
+| `Certificates` | 4 | Missing | `crates/fullboard/worker/src/workers/certificates.rs`; no unit test. |
+| `Database` | 13 | Missing | `crates/fullboard/worker/src/databases.rs`; the PHP factory/provisioning is replaced by D1. No unit test. |
+| `Databases` | 29 | Missing | `crates/fullboard/worker/src/records.rs` and `records/writes/**`; no unit test. Database scenarios cover records, transactions, relationships and schema (`docs/e2e-coverage.md` §4.1). |
+| `Deletes` | 8 | Missing | `crates/fullboard/worker/src/workers/deletes.rs`; no unit test. `database-collection-deletes` / `database-schema-deletes` scenarios. |
+| `Deployment` | 46 | Missing | `crates/fullboard/worker/src/compute_builds/**`, `project/compute/**`; no unit test. `deployment-*` and `native-build-*` scenarios/proofs. |
+| `Detector` | 6 | Covered | `crates/utopia/user-agent` has 22 tests, including `tests/reference.rs` browser/platform/bot vectors and `tests/user_agent.rs`. |
+| `Docker` | 28 | N/A | PHP Docker Compose generator (`app/config` + Docker controllers); the Worker is deployed by Wrangler, not generated. |
+| `Event` | 48 | Partial | `crates/fullboard/worker/src/webhooks/catalogue.rs:436` has 3 tests for event names/variants; `webhooks/delivery.rs:511` has 1 HMAC test. `events.rs`, redelivery and queue-message shape have no unit tests; `webhooks-proof.mjs` covers delivery only. |
+| `Execution` | 22 | Missing | `crates/fullboard/worker/src/project/function_executions/**`; no unit test. `function-executions` / `function-async` scenarios. |
+| `Executor` | 4 | N/A | The Open Runtimes HTTP client is replaced by Cloudflare Worker Loader (`crates/fullboard/worker/src/compute_runtime.rs`). |
+| `Exiftool` | 5 | N/A | The external `exiftool` client is not migrated; image metadata handling is in `storage/files/upload.rs` and its proof. |
+| `Filter` | 4 | Missing | No Rust `BranchDomain` filter was located; branch handling is in `crates/fullboard/worker/src/project/proxy/mutation.rs`. No unit test. |
+| `Functions` | 3 | Missing | `crates/fullboard/worker/src/compute_builds/**` and function execution modules; no unit test. `function-*` scenarios. |
+| `General` | 26 | Proof only | Catalogues are checked by `crates/fullboard/migration/fixtures/config-coverage-proof.mjs` and documented in `docs/config-coverage.md`; there are no Rust unit tests for them. |
+| `Geo` | 1 | N/A | MaxMind GeoIP lookup is not in the Worker; `crates/fullboard/worker/src/locale.rs` only serves locale data. |
+| `GraphQL` | 7 | Missing | `crates/fullboard/worker/src/graphql.rs`, `graphql/**`; no unit test. `graphql.json` scenario and `graphql-proof.md`. |
+| `Installer` | 4 | N/A | PHP installer (`app/views/installer`, runtime state/config); the Worker does not ship it. |
+| `Locale` | 2 | Covered | `crates/utopia/locale` has 13 tests, including `tests/app_catalogs.rs` English fallback over `app/config/locale/translations`. |
+| `Locking` | 19 | Missing | `crates/fullboard/worker/src/transactions/**`; no unit test. `database-transaction-*` scenarios. |
+| `Logs` | 15 | N/A | The ClickHouse logs adapter is not migrated; `crates/fullboard/worker/src/project/site_logs.rs` covers site build logs only. |
+| `Maintenance` | 21 | Missing | `crates/fullboard/worker/src/workers/maintenance.rs`; no unit test. `worker-scheduler-proof.mjs`. |
+| `Messaging` | 71 | Missing | `crates/fullboard/worker/src/messaging/**`; no unit test. `messaging-*` scenarios and `messaging-dispatch-proof.mjs` / `messaging-target-sequence-proof.mjs`. |
+| `Migration` | 38 | Missing | `crates/fullboard/worker/src/migrations/**`; no unit test. `migrations-api.json` scenario; `docs/migration-status.md` tracks it. |
+| `Mqtt` | 93 | Missing | `crates/fullboard/worker/src/mqtt/**`; no unit test. `docs/e2e-coverage.md` marks MQTT proof only (`presences-mqtt-proof.mjs`, `messaging-dispatch-proof.mjs`). |
+| `Network` | 60 | Partial | `crates/utopia/validators/src/network.rs:240` has 3 tests (phone, hostname, URL ASCII encoding). `worker/src/origin.rs`, `cors.rs`, DNS/SSRF/hostname checks have no unit tests. |
+| `OpenSSL` | 1 | N/A | The PHP OpenSSL wrapper is replaced by Rust crates (`aes`, `hmac`, `sha2`, `utopia-auth`); no PHP-level unit remains. |
+| `Platform` | 338 | Partial | See §3.3. |
+| `Presences` | 31 | Missing | `crates/fullboard/worker/src/presences.rs`; no unit test. `presences.json` scenario and `presences-mqtt-proof.mjs`. |
+| `Realtime` | 47 | Missing | `crates/fullboard/worker/src/realtime/protocol.rs`, `realtime/delivery.rs`; no unit test. `realtime-*` scenarios; `docs/e2e-coverage.md` says limits/console tail are absent. |
+| `Reference` | 5 | N/A | `Appwrite\Reference\Renderer` generates docs/reference material; no Worker counterpart. |
+| `SDK` | 52 | N/A | PHP SDK generator (`src/Appwrite/SDK`, `app/config/sdks.php`); the Worker does not generate SDKs. |
+| `SMTP` | 14 | Missing | `crates/fullboard/worker/src/messaging/providers/smtp.rs`; no unit test. `messaging-providers.json` and `messaging-provider` proof. |
+| `Schedule` | 10 | Missing | `crates/fullboard/worker/src/workers/maintenance.rs`, `project/directory/schedules.rs`; no unit test. `function-recurring.json`, `worker-scheduler-proof.mjs`. |
+| `Screenshots` | 6 | N/A | The external screenshot client is not migrated. |
+| `Security` | 13 | N/A | The PHP security probe/catalogue tooling is not Worker code; the reference E2E security suite is separate (`tests/e2e/Security`). |
+| `Task` | 2 | Missing | `crates/fullboard/worker/src/project/compute/cron.rs` and the schedule evaluator; no unit test. `worker-scheduler-proof.mjs`. |
+| `Template` | 8 | Partial | `crates/fullboard/worker/src/console/templates.rs:178` has 3 tests (`escapes_like_php`, placeholder rendering). `console.rs:252` covers query-string encoding; no test for all template branches. |
+| `Transformation` | 1 | Covered | `crates/utopia/image` has 27 tests (transform primitives, JPEG source, draw, budget) and `packages/image/tests` runs on the extension. |
+| `URL` | 15 | Partial | `crates/support/php-std/src/url.rs:389` has 2 `parse_url` tests; there is no Rust counterpart to the Appwrite URL unparse/resolveLocation helpers. |
+| `Usage` | 36 | Missing | `crates/fullboard/worker/src/usage.rs`; no unit test. `docs/e2e-coverage.md` marks Usage not covered. |
+| `Utopia` | 419 | Partial | See §3.2. |
+| `Vcs` | 90 | Missing | `crates/fullboard/worker/src/vcs.rs` (4,741 lines); no unit test. `docs/e2e-coverage.md` marks all four VCS services not covered. |
+| `Video` | 17 | Missing | `crates/fullboard/worker/src/videos/**`; no unit test. `docs/e2e-coverage.md` marks Videos not covered. |
+| `Workers` | 13 | Missing | `crates/fullboard/worker/src/workers/**`; no unit test. `worker-scheduler-proof.mjs` covers maintenance scheduling only. |
+
+## 3. Split areas in detail
+
+### 3.1 `tests/unit/Auth/` (201 methods)
+
+| Reference subarea | Methods | Status | Rust evidence / gap |
+|---|---:|---|---|
+| `Auth/Validator/PasswordTest`, `PasswordStrengthTest`, `PasswordDictionaryTest`, `PersonalDataTest` | 11 | Covered | `crates/utopia/auth/src/password.rs:220` — 9 tests: byte length, strength classes/messages, dictionary, personal data, history, minimum. |
+| `Auth/Validator/PhoneTest` | 3 | Covered | `crates/utopia/validators/src/network.rs:240` — `phone`/`phone_normalize`, including `%2B` recovery. |
+| `Auth/Validator/EmailWhitelistTest` | 2 | Missing | Whitelist policy is in `crates/fullboard/worker/src/account/authenticate.rs` (`whitelisted_email`); no unit test. |
+| `Auth/Validator/PasswordPwned*` | 34 | Missing | No pwned-password client in `utopia-auth`; policy is in `worker/src/account/password_change.rs` / `account/policy.rs`; no unit test. |
+| `Auth/OTPTokenTest` | 4 | Covered | `crates/utopia/auth/src/otp.rs:156` — 4 tests (headers, origin canonicalization, refusals, `addcslashes` quoting). |
+| `Auth/JobsSecretTest` | 6 | Covered | `crates/utopia/auth/src/jobs.rs:58` — 4 tests (HMAC-SHA256 vectors, long keys, constant-time verify, insecure replacement). |
+| `Auth/OAuth2/PKCETest` | 8 | Covered | `crates/utopia/auth/src/pkce.rs:49` — 4 tests (RFC 7636 vectors, generated verifiers, validation, size). |
+| `Auth/OAuth2/*` providers | 54 | Missing | `crates/fullboard/worker/src/account/oauth2/**`; no unit tests. `oauth2-*` scenarios cover start/callback/login. |
+| `Auth/OIDC/*` | 27 | Missing | `crates/fullboard/worker/src/account/authenticate/native_oidc/**`, `oidc_mock.rs`; no unit tests. `native-oidc` scenario. |
+| `Auth/Passkey/*` | 4 | Missing | `crates/fullboard/worker/src/account/passkeys/**` (`cbor.rs`, `webauthn.rs`, registration/signin); no unit tests. `passkeys` scenario. |
+| `Auth/EncryptionKeyTest` | 17 | Partial | `crates/utopia/auth/src/secrets.rs:153` — 11 envelope/known-answer/tamper tests. The version lifecycle (`CURRENT`, `OLDEST`, accepted keys) is in `crates/fullboard/worker/src/auth_secrets.rs` (current version only) and `vcs.rs` (`accepted_instance_keys`); no unit test covers it. |
+| `Auth/KeyTest` | 14 | Missing | `crates/fullboard/worker/src/project/keys.rs`, `jwt.rs`; no unit tests. `project-keys` scenario. |
+| `Auth/LDAP/ClientTest` | 17 | Missing | `crates/fullboard/worker/src/account/ldap.rs`; no unit test. |
+
+Overall `Auth` is **partial**: the password/OTP/jobs/PKCE/envelope core is well tested;
+the provider, OIDC, passkey, LDAP, project-key and key-rotation surfaces are not.
+
+### 3.2 `tests/unit/Utopia/` (419 methods)
+
+| Reference subarea | Methods | Status | Rust evidence / gap |
+|---|---:|---|---|
+| `Utopia/Database/Validator/**` | 34 | Partial | `crates/utopia/validators/src/key.rs:161` (4 ID tests) and `query.rs:1497` (11 query-rule tests) cover the ID and query validators. `AttributesTest`, `IndexesTest`, `FolderTest` have no direct Rust unit; schema validation lives in `crates/fullboard/worker/src/records/schema.rs`. |
+| `Utopia/Database/Query/RuntimeQueryTest.php` | 75 | Missing | `crates/fullboard/worker/src/database_queries.rs` compiles filters to SQL; there is no in-memory `RuntimeQuery` equivalent and no unit test for the filter/select matrix. |
+| `Utopia/Database/Hook/**` | 85 | Missing | `crates/fullboard/worker/src/records/writes/**`, `schema_writes.rs`, `transactions/**`; no unit tests. Joins, public IDs, nested relationships and usage hooks are only scenario-covered. |
+| `Utopia/Database/Documents/**` | 36 | Missing | `crates/fullboard/worker/src/databases.rs`, `project.rs`, `account/users/**`; no unit tests for the User/Project document helpers. |
+| `Utopia/Database/AttributeTest.php` | 6 | Missing | Attribute type resolution is in `crates/fullboard/worker/src/records/schema.rs`; no unit test. |
+| `Utopia/Response/**` | 91 | Missing | `crates/fullboard/worker/src/http.rs` and response models; no unit tests. |
+| `Utopia/Request/**` | 57 | Missing | `crates/fullboard/worker/src/http.rs`, `origin.rs`, `cors.rs`; no unit tests. |
+| `Utopia/Messaging/**` | 15 | Missing | `crates/fullboard/worker/src/messaging/**`; no unit tests. |
+| `Utopia/Fetch/**` | 11 | N/A | The PHP HTTP client is replaced by the Workers `fetch` API; no PHP-level unit remains. |
+| `Utopia/Cache/**` | 9 | Missing | The Worker uses a D1-backed list cache (`crates/fullboard/worker/src/records/cache.rs`); no unit test. |
+
+### 3.3 `tests/unit/Platform/` (338 methods)
+
+| Reference subarea | Methods | Status | Rust evidence / gap |
+|---|---:|---|---|
+| `Platform/Modules/Installer/**` | 176 | N/A | PHP installer runtime/state/view; the Worker has no installer. |
+| `Platform/Workers/**` | 69 | Missing | `crates/fullboard/worker/src/workers/**` (`deletes`, `database`, `mail`, `certificates`, `maintenance`, `ledger`, `stats`); no unit tests. `worker-scheduler-proof.mjs` covers the maintenance scheduler. |
+| `Platform/Modules/S3/**` | 41 | Partial | `crates/fullboard/worker/src/s3.rs:1697` has 6 tests (path/query parsing, ranges, integer casts, content type, format catalogue). `s3/auth.rs`, `s3/xml.rs` and chunked/multipart request handling have no tests (§4.1). |
+| `Platform/Modules/Compute/**` | 15 | Missing | `crates/fullboard/worker/src/compute_builds/**`, `project/compute/**`; no unit tests. `compute-*` scenarios. |
+| `Platform/Modules/Databases/**` | 9 | Partial | 8 tests cover the PHP connection pool, which D1 replaces (N/A); `IndexesListTest` maps to `crates/fullboard/worker/src/catalog_page.rs` / `collections.rs`, which have no unit test. |
+| `Platform/Modules/Proxy/**` | 9 | Missing | `crates/fullboard/worker/src/project/proxy/**`; no unit test. `proxy-*` scenarios cover lifecycle/edge. |
+| `Platform/Modules/Functions/**` | 6 | Missing | `crates/fullboard/worker/src/project/function_executions/**`; no unit test. `function-*` scenarios. |
+| `Platform/Modules/Videos/**` | 6 | Missing | `crates/fullboard/worker/src/videos/**`; no unit test. `docs/e2e-coverage.md` marks Videos not covered. |
+| `Platform/PermissionTest.php` | 2 | Missing | `crates/fullboard/worker/src/access.rs`, `permissions.rs`; no unit tests. |
+| `Platform/Tasks/EncryptionTest.php`, `Tasks/ScheduleTest.php` | 5 | Partial | File encryption is in `crates/fullboard/worker/src/storage/files/encryption.rs` (no unit test); the schedule task maps to `workers/maintenance.rs` (no unit test). |
+
+### 3.4 Worker helper modules
+
+**Modules with tests (19 functions):**
+
+| Module | Tests | Reference anchor |
+|---|---:|---|
+| `crates/fullboard/worker/src/console.rs:252` | 2 | `Template/TemplateTest` (query parsing), Console E2E |
+| `crates/fullboard/worker/src/console/alerts.rs:303` | 2 | `Alert/UnsubscribeTest` (opt-out/form subset) |
+| `crates/fullboard/worker/src/console/templates.rs:178` | 3 | `Template/TemplateTest` (escape/placeholder rendering) |
+| `crates/fullboard/worker/src/embeddings.rs:446` | 2 | No direct `tests/unit` class; vector payload validation |
+| `crates/fullboard/worker/src/s3.rs:1697` | 6 | `Platform/Modules/S3/**` (parsing/format subset) |
+| `crates/fullboard/worker/src/webhooks/catalogue.rs:436` | 3 | `Event/Validator/EventValidatorTest` |
+| `crates/fullboard/worker/src/webhooks/delivery.rs:511` | 1 | `Event/RedeliveryTest` (signature only) |
+
+**High-value helper modules with no tests:**
+
+| Module | Reference that should anchor a test | Why it matters |
+|---|---|---|
+| `crates/fullboard/worker/src/mqtt/auth.rs`, `mqtt/subscriptions.rs`, `mqtt/packet.rs` | `tests/unit/Mqtt/SubscribeAuthorizationTest.php`, `RevokeTest.php`, `ReplayExpiryTest.php`, `LimitsTest.php`, `UnsubscribeTest.php` | Cross-tenant subscription, revocation and parser safety |
+| `crates/fullboard/worker/src/realtime/protocol.rs`, `realtime/delivery.rs` | `tests/unit/Realtime/Message/Validators/*`, `tests/unit/Messaging/MessagingTest.php` | Channel/permission union, subscription limits, query filters |
+| `crates/fullboard/worker/src/s3/auth.rs`, `s3/xml.rs` | `tests/unit/Platform/Modules/S3/Auth/SignatureV4Test.php`, `Responses/S3XmlTest.php`, `Requests/AwsChunkedTest.php` | S3 auth bypass, replay, XML escaping |
+| `crates/fullboard/worker/src/project/keys.rs`, `jwt.rs`, `auth_secrets.rs` | `tests/unit/Auth/KeyTest.php`, `EncryptionKeyTest.php` | Scope escalation, key rotation |
+| `crates/fullboard/worker/src/access.rs`, `permissions.rs` | `tests/unit/Platform/PermissionTest.php`, `tests/unit/Databases/NestedPermissionsTest.php` | Role parsing and authorization |
+| `crates/fullboard/worker/src/vcs.rs` | `tests/unit/Vcs/StateTest.php`, `InstallationTokensTest.php`, `DeliveryClaimsTest.php` | Forged state/receipts, token handling |
+| `crates/fullboard/worker/src/database_queries.rs` | `tests/unit/Utopia/Database/Query/RuntimeQueryTest.php` | Filter/select correctness |
+| `crates/fullboard/worker/src/records/numbers.rs`, `records/schema/operators.rs` | Numeric/operator cases in `tests/unit/Utopia/Database/Hook/**` | Arithmetic and operator replay |
+| `crates/fullboard/worker/src/webhooks/url.rs` | `tests/unit/Network/Validators/PublicHostnameTest.php`, `PublicURLTest.php` | Webhook SSRF |
+| `crates/fullboard/worker/src/storage/files/compression.rs`, `upload.rs`, `multipart.rs`, `encryption.rs` | Storage proofs (`storage-upload-policy-proof.mjs`, `storage-compression-proof.mjs`, `storage-encryption-proof.mjs`) | Stored XSS, decompression, chunk ordering, encryption |
+| `crates/fullboard/worker/src/transactions/effects.rs` | `tests/unit/Databases/TransactionStateTest.php`, `tests/unit/Locking/**` | Lost updates, rollback correctness |
+| `crates/fullboard/worker/src/usage.rs` | `tests/unit/Usage/**` | Billing/metering |
+| `crates/fullboard/worker/src/compute_builds/archive.rs` | `tests/unit/Deployment/DetectionTest.php`, `RootDirectoryTest.php` | Archive path traversal and root detection |
+| `crates/fullboard/worker/src/avatars/generated.rs` | `tests/unit/AvatarPhotos/**` | Avatar rendering/SSRF |
+| `crates/fullboard/worker/src/presences.rs` | `tests/unit/Presences/StateTest.php` | Presence lease/expiry |
+| `crates/fullboard/worker/src/upload_range.rs` | Storage multipart E2E (`StorageBase.php`) | Chunk range parsing |
+| `crates/fullboard/worker/src/graphql/limits.rs` | GraphQL E2E (`tests/e2e/Services/GraphQL`) | Query depth/complexity limits |
+| `crates/fullboard/worker/src/workers/ledger.rs`, `workers/stats.rs` | `tests/unit/Platform/Workers/**`, `tests/unit/Usage/**` | Job ledger and stats |
+
+## 4. Missing tests ranked by risk
+
+Risk categories follow `docs/e2e-coverage.md`: **A** auth/account takeover, **P**
+permissions/tenant isolation, **D** data loss/corruption, **R** realtime, **B**
+billing/metering. Severity is a judgement from the reference assertions and the absence
+of both unit and scenario coverage, not a measured defect.
+
+| # | Missing unit test | Reference evidence | Rust gap | Risk | Compensating coverage |
+|---:|---|---|---|---|---|
+| 1 | S3 Signature V4: signed/unsigned headers, presigned expiry, payload hash, HEAD-as-GET replay, scope check; AWS chunked framing; S3 XML | `tests/unit/Platform/Modules/S3/Auth/SignatureV4Test.php` (17), `Requests/AwsChunkedTest.php` (11), `Responses/S3XmlTest.php` (9), `Requests/CompleteMultipartUploadTest.php` (4) | `crates/fullboard/worker/src/s3/auth.rs`, `s3/xml.rs` — no `#[cfg(test)]`. `s3.rs:1697` tests only parsing/format. | A / P / High | No `/s3` scenario. `docs/e2e-coverage.md` §4.1 Storage: most S3 surface has no scenario. |
+| 2 | MQTT subscriber authorization, revocation, replay expiry, cursor and per-user limits | `tests/unit/Mqtt/SubscribeAuthorizationTest.php` (8), `RevokeTest.php` (17), `ReplayExpiryTest.php` (12), `LimitsTest.php` (12), `ReplayCursorTest.php` (19), `UnsubscribeTest.php` (7) | `crates/fullboard/worker/src/mqtt/auth.rs`, `mqtt/subscriptions.rs`, `mqtt/packet.rs` — no tests. | A / R / High | Proof only: `presences-mqtt-proof.mjs`, `messaging-dispatch-proof.mjs`; no parity manifest (`docs/e2e-coverage.md` §4.2). |
+| 3 | Realtime channel union, permission prefixes, subscription/query limits, action filters | `tests/unit/Realtime/Message/Validators/SubscribePayloadTest.php` (2), `UnsubscribePayloadTest.php` (1), `tests/unit/Messaging/MessagingTest.php` (61), `Realtime/EventTailRegistryTest.php` (30) | `crates/fullboard/worker/src/realtime/protocol.rs`, `realtime/delivery.rs` — no tests. | P / R / High | Realtime scenarios partial; limits and console tail absent (`docs/e2e-coverage.md` §4.1). |
+| 4 | VCS state signature/expiry, installation-token refresh/clear, delivery claims, webhook verification | `tests/unit/Vcs/StateTest.php` (10), `InstallationTokensTest.php` (18), `DeliveryClaimsTest.php` (10), `FactoryTest.php` (16), `RepositoryWebhooksTest.php` (6) | `crates/fullboard/worker/src/vcs.rs` — `State::verify`, `accepted_instance_keys`, `hmac_hex`, `constant_time_eq`, `verify_webhook` have no unit tests. | A / P / High | Not covered: no `/v1/vcs` scenario (`docs/e2e-coverage.md` §4.3). |
+| 5 | Role/permission parsing, nested-document permissions, collection/document ACLs | `tests/unit/Platform/PermissionTest.php` (2), `tests/unit/Databases/NestedPermissionsTest.php` (1 method / 37 provider cases), `tests/unit/Utopia/Database/Validator/**` (34) | `crates/fullboard/worker/src/access.rs`, `permissions.rs` — no tests. | P / High | Database scenarios exercise some permission outcomes; no role/nested matrix. |
+| 6 | Project key decode/scope/expiry, ephemeral-key binding, encryption key `CURRENT`/`OLDEST` rotation | `tests/unit/Auth/KeyTest.php` (14), `Auth/EncryptionKeyTest.php` (17) | `crates/fullboard/worker/src/project/keys.rs`, `jwt.rs`, `auth_secrets.rs` — no tests; `utopia-auth/secrets.rs` covers only the envelope. | A / P / High | `project-keys` scenario; no rotation/oldest-key scenario. |
+| 7 | OIDC id-token/JWKS validation, OAuth provider parameter/state handling, passkey ceremony, breached-password policy | `tests/unit/Auth/OIDC/**` (27), `Auth/OAuth2/**` (54 providers), `Auth/Passkey/**` (4), `Auth/Validator/PasswordPwned*` (34) | `crates/fullboard/worker/src/account/authenticate/native_oidc/**`, `account/oauth2/**`, `account/passkeys/**`, `account/password_change.rs` — no tests. | A / High | Account scenarios partial; OIDC/OAuth/passkey manifests exist; MFA lifecycle and abuse absent (`docs/e2e-coverage.md` §4.1). |
+| 8 | Query runtime filter/select matrix, joins, public-ID metadata, nested writes, transactions | `tests/unit/Utopia/Database/Query/RuntimeQueryTest.php` (75), `Utopia/Database/Hook/**` (85), `Databases/TransactionStateTest.php` (28), `Databases/NestedPermissionsTest.php` | `crates/fullboard/worker/src/database_queries.rs`, `records/writes/**`, `transactions/effects.rs` — no tests. | P / D / High | 768 registered database scenarios; joins, aggregations and dotted-path queries absent (`docs/e2e-coverage.md` §4.1). |
+| 9 | Webhook URL public-host/SSRF rules and delivery retry/pause behavior | `tests/unit/Network/Validators/PublicHostnameTest.php` (8), `PublicURLTest.php` (3), `tests/unit/Event/RedeliveryTest.php` (8) | `crates/fullboard/worker/src/webhooks/url.rs` — no tests; `delivery.rs` has only the HMAC signature test. | P / D / High | `webhooks-proof.mjs` delivery only; URL validation and retries not proofed. |
+| 10 | Storage upload policy (SVG strip, metadata strip), gzip compression, multipart/range assembly, encryption, file-token JWT | No direct `tests/unit` Storage directory; reference E2E `tests/e2e/Services/Storage/**` (90) plus proofs | `crates/fullboard/worker/src/storage/files/upload.rs`, `compression.rs`, `multipart.rs`, `encryption.rs`, `storage/tokens/jwt.rs` — no tests. | D / P / High | `storage-upload-policy-proof.mjs`, `storage-compression-proof.mjs` (candidate), `storage-encryption-proof.mjs`; S3/chunked/ACL matrix unproven. |
+| 11 | Build archive extraction/path normalization/root detection and artifact retention | `tests/unit/Deployment/DetectionTest.php` (4), `RootDirectoryTest.php` (3), `AdmitTest.php` (7), `RetentionTest.php` (6); `Functions/Workers/BuildsTest.php` (1) | `crates/fullboard/worker/src/compute_builds/archive.rs` (`decode`, `normalize`, `select`), `objects.rs`, `output.rs` — no tests. | D / High | `deployment-*` / `native-build-*` scenarios and proofs; no traversal unit. |
+| 12 | Usage series/attribution/operations and video metering | `tests/unit/Usage/OperationsTest.php` (10), `VideoTest.php` (11), `ConcurrencyTest.php` (7), `ConnectionTest.php` (3), `ContextTest.php` (5) | `crates/fullboard/worker/src/usage.rs` — no tests. | B / High | Not covered: no `/v1/usage` scenario (`docs/e2e-coverage.md` §4.3). |
+
+### Also notable, outside the top 12
+
+- **Alerts evaluation** — `tests/unit/Alert/ComparatorTest.php` (9), `MeterTest.php` (12),
+  `UnsubscribeTest.php` (4) have only 2 helper tests in
+  `crates/fullboard/worker/src/console/alerts.rs`; `worker/src/alerts.rs` is untested and
+  the E2E Alerts service has no scenario.
+- **Avatars** — `tests/unit/AvatarPhotos/**` (18) vs no tests in
+  `worker/src/avatars/**`; `docs/e2e-coverage.md` marks Avatars not covered.
+- **Migrations** — `tests/unit/Migration/**` (38) vs no tests in
+  `worker/src/migrations/**`; the E2E Migrations service has no scenario.
+- **Advisor** — `tests/unit/Advisor/**` (18) vs no tests in `worker/src/reviews*`;
+  `/v1/reports` has no scenario.
+- **Notifications** — `tests/unit/Platform/Workers/NotificationsTest.php` (28) vs no
+  tests in `worker/src/notifications.rs`; no `/v1/notifications` scenario.
+- **Videos** — `tests/unit/Video/**` (17) vs no tests in `worker/src/videos/**`; the E2E
+  Videos service has no scenario.
+- **Maintenance/Workers** — `tests/unit/Maintenance/**` (21),
+  `tests/unit/Platform/Workers/**` (69) vs no tests in `worker/src/workers/**`;
+  `worker-scheduler-proof.mjs` is the only compensation.
+- **General config** — `tests/unit/General/` (26) is proof-only via
+  `config-coverage-proof.mjs`; note the `rows.read`/`documents.read` scope mismatch and
+  the `war` MIME entry already recorded as open in `docs/config-coverage.md`.
+
+## 5. What is already well covered
+
+These are library-level unit suites, not Worker request-path tests:
+
+- `crates/utopia/auth` — 59 tests: RFC 7914 scrypt, PECL scrypt outputs/failures,
+  phpBB/portable phpass, Firebase AES-CTR scrypt, RFC 6238 TOTP (six digits), OTP token
+  headers/origins, HMAC-SHA256 job secrets with constant-time verification and insecure
+  replacement, RFC 7636 PKCE, password dictionary/strength/personal-data/history, and
+  AES-GCM database envelopes with known-answer/tamper/empty-key cases
+  (`crates/utopia/auth/src/**`).
+- `crates/utopia/validators` — 38 tests: query method/arity/attribute/value rules,
+  logical queries, pagination/cursors, keys/custom IDs/project IDs/compound UIDs, roles
+  and permissions, JSON, text/identifiers/labels, integer/range/port/color, phone,
+  hostname and URL ASCII encoding (`crates/utopia/validators/src/**`).
+- `crates/utopia/locale` — 13 tests plus the app-catalogue fallback test: placeholder
+  `str_replace` equivalence, missing-key modes, exceptions, JSON shapes, empty-text
+  fallback (`crates/utopia/locale/src/lib.rs`, `tests/app_catalogs.rs`).
+- `crates/utopia/user-agent` — 22 tests plus full browser/platform/bot reference corpora
+  (`crates/utopia/user-agent/tests/reference.rs`, `tests/user_agent.rs`).
+- `crates/utopia/emails` — 14 tests plus canonical/provider/free-disposable vectors
+  (`crates/utopia/emails/tests/reference.rs`).
+- `crates/utopia/image` — 27 tests: colour parsing, draw/preview primitives, JPEG source
+  metadata, animation/budget limits (`crates/utopia/image/src/**`, `tests/*.rs`).
+- `crates/support/php-std` — 96 tests across 33 files: PHP value juggling/comparison,
+  arrays, strings/multibyte, numbers, JSON, serialize/igbinary, sorting, PCRE, filter,
+  URL/RFC 3986, datetime, YAML, CSV, glob, system/random/argon2
+  (`crates/support/php-std/src/**`).
+- `crates/fullboard/worker` — 19 tests: S3 path/query/range/content-type/format parsing
+  (`s3.rs:1697`), webhook event-name validation and HMAC-SHA1 signing
+  (`webhooks/catalogue.rs:436`, `webhooks/delivery.rs:511`), console query/template
+  escaping (`console.rs:252`, `console/templates.rs:178`), alert opt-out/form decoding
+  (`console/alerts.rs:303`), and embedding payload validation (`embeddings.rs:446`).
+
+## 6. Exact test commands
+
+The workspace requires Rust 1.97 or newer (`Cargo.toml:23`); the installed default here
+is 1.95.0, so every command below pins the worker's documented toolchain, 1.99.1
+(`crates/fullboard/worker/wrangler.toml:9`). In CI the same commands run inside the
+extension build image (`.github/workflows/ci.yml:574`).
+
+| Crate | Command | Tests |
+|---|---|---:|
+| `utopia-auth` | `cargo +1.99.1 test -p utopia-auth` | 59 |
+| `utopia-domains` | `cargo +1.99.1 test -p utopia-domains` | 4 |
+| `utopia-dsn` | `cargo +1.99.1 test -p utopia-dsn` | 3 |
+| `utopia-emails` | `cargo +1.99.1 test -p utopia-emails` | 14 |
+| `utopia-image` | `cargo +1.99.1 test -p utopia-image` | 27 |
+| `utopia-image` (all codecs) | `cargo +1.99.1 test -p utopia-image --all-features` | 27; needs libheif/libwebp |
+| `utopia-locale` | `cargo +1.99.1 test -p utopia-locale` | 13 |
+| `utopia-user-agent` | `cargo +1.99.1 test -p utopia-user-agent` | 22 |
+| `utopia-validators` | `cargo +1.99.1 test -p utopia-validators` | 38 |
+| `php-std` | `cargo +1.99.1 test -p php-std` | 96 |
+| `fullboard-worker` | `cargo +1.99.1 test -p fullboard-worker` | 19 (host-side helper tests) |
+| `fullboard-migration` | `cargo +1.99.1 test -p fullboard-migration` | 0 |
+| whole workspace (CI) | `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | 295 |
+
+Notes:
+
+- The extension crate is excluded from the workspace test because it is a PHP `cdylib`;
+  its PHP parity corpus is `crates/extension/tests/run.sh` (not a Rust unit suite).
+- `fullboard-worker` tests are pure host-side helpers. The Worker itself is a `cdylib`
+  built for `wasm32-unknown-unknown`; its build check is
+  `cargo +1.99.1 check -p fullboard-worker --target wasm32-unknown-unknown` (or
+  `worker-build` via Wrangler, `crates/fullboard/worker/wrangler.toml:9`).
+- `fullboard-migration` has no `#[test]`; the migration contracts are exercised by
+  `parity-http` and `parity-realtime`, for example
+  `target/debug/fullboard-migration parity-http <reference> <worker> crates/fullboard/migration/scenarios/<manifest>.json`
+  (see `rfc/migration-rust-cloudflare.md:515`). Those are scenario comparisons, not unit
+  tests.
+- `utopia-image`'s default features enable `ravif`; `--all-features` adds `libwebp` and
+  `libheif` and requires the system libraries. The README command is the default-feature
+  one (`crates/utopia/image/README.md:81`).
+- `utopia-locale`'s `tests/app_catalogs.rs` skips itself when the checkout's
+  `app/config/locale/translations` directory is absent (`crates/utopia/locale/tests/app_catalogs.rs:13-16`).
+
+## 7. How the counts were produced
+
+```bash
+# 52 reference directories, 336 PHP files, 2,000 test methods
+find tests/unit -mindepth 1 -maxdepth 1 -type d | wc -l
+find tests/unit -name '*.php' | wc -l
+grep -rhoE 'function test[A-Za-z0-9_]+' tests/unit --include='*.php' | wc -l
+
+# 295 Rust test functions in 81 files
+grep -rhE '^\s*#\[(tokio::)?test\]' \
+  crates/utopia crates/support/php-std crates/fullboard/worker \
+  --include='*.rs' | wc -l
+grep -rlE '^\s*#\[(tokio::)?test\]' \
+  crates/utopia crates/support/php-std crates/fullboard/worker \
+  --include='*.rs' | wc -l
+
+# Worker concentration
+grep -rl '#\[cfg(test)\]' crates/fullboard/worker/src --include='*.rs' | wc -l
+find crates/fullboard/worker/src -name '*.rs' | wc -l
+find crates/fullboard/worker/src -name '*.rs' -exec cat {} + | wc -l
+```
+
+Limits of this audit:
+
+- These are grep counts, not coverage instrumentation. A Rust test can exist and be weak;
+  a missing test can be compensated by a scenario. Conversely, a passing scenario does
+  not make a unit test exist.
+- Data providers and loops inside a single Rust test make executed cases larger than the
+  function counts.
+- The mapping is by module/domain and named behavior, not an automatic trace from each
+  PHP assertion to a Rust assertion. When a Rust test name is broader than a reference
+  class (for example one matrix test covering four PHP methods), the area is marked
+  covered only where the matrix visibly includes those cases.
+- `docs/e2e-coverage.md` and `docs/migration-status.md` record that the final A/B
+  campaign has not run; the scenario/proof citations in this report are artifacts, not
+  measured parity results.

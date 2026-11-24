@@ -180,6 +180,8 @@ if let Err(error) = drain(env, Some(&project)).await { ... }
 
 The module comment acknowledges this is an interim hook. There is also no retention/pruning for `pending` rows when no request arrives (`prune` only removes delivered/failed/skipped rows), so payloads can accumulate.
 
+**Exploit path:** A holder of a `webhooks.read` key (or a console session) repeatedly calls `GET /v1/webhooks` while 50 deliveries are due; each call blocks on up to 50 × 15 s of outbound fetches, and a webhook target that stalls can hold the API request open until the Worker timeout.
+
 **Impact:** Availability/DoS of the webhooks API, request latency, duplicate work after lease expiry, and unbounded retention of event payloads.
 
 **Fix:** Remove `drain` from the request path. Invoke it from the scheduler/queue consumer (the one-line hook already documented in `delivery.rs:13-15`), process a small bounded batch per invocation with a per-delivery timeout budget, and add a retention job for pending rows. If a request-triggered drain must remain as a fallback, only claim one batch with a total time budget and never block the response.
@@ -199,6 +201,8 @@ env.bucket("FILES")?.put(&key, bytes.to_vec())...
 The stored file model then claims `"encryption": true` (`transfer.rs:1388`), and the default bucket created by `ensure_default_bucket` also declares `"encryption": true` (`transfer.rs:1424`). No file key is created, no envelope is stored in R2 custom metadata, and `sizeActual` is the plaintext length. Storage delivery trusts the object's R2 metadata, not the model (`delivery.rs:49-57`), so it serves the bytes as plaintext. The data is therefore unencrypted at rest despite the bucket/file flag.
 
 The same inconsistency affects imports: `import` reads the object directly (`transfer.rs:589`) without opening an envelope, so an encrypted file uploaded through the normal storage path cannot be parsed as a migration import.
+
+**Exploit path:** A caller with `migrations.read` exports a collection; the export is written to the project's default bucket as plaintext. Anyone who can read the underlying R2 object/backup, or who obtains the project key/file access later, reads the collection without decrypting it, despite the bucket and model claiming encryption.
 
 **Impact:** Confidentiality-at-rest failure for exported collections (which can contain all project data), and a functional import failure for encrypted uploads. R2's own at-rest encryption may reduce the practical exposure, but the platform's advertised bucket policy is not applied.
 
@@ -220,6 +224,8 @@ WHERE m.project_id = ?1 AND m.user_id = ?2 AND m.confirmed = 1
 
 It does not consult the target project's `$permissions`, while `project::GRANTED` (`project.rs:61-68`) requires the matching `read("team:<teamId>/<role>")` grant. A project whose metadata restricts a role (for example a developer role without the project read grant) still permits VCS installation listing, repository reads, and writes through this path. The console-admin branch has the stronger issue in Finding 1, but the session branch has the same omission at lower impact.
 
+**Exploit path:** A user who remains a confirmed `developer` in the team but whose role is removed from the project metadata `$permissions` calls `/v1/vcs/...?project=<project>` with their project session cookie; the role check passes even though other project APIs using `GRANTED` deny the same user.
+
 **Impact:** A member whose role is present but whose project permissions deny access can still use VCS endpoints within that project; this is an intra-tenant authorization bypass, not cross-tenant.
 
 **Fix:** Use `project::GRANTED` for both console and session modes, passing `vcs.read`/`vcs.write`, and reuse the same predicate in the key branch for consistency.
@@ -238,6 +244,8 @@ url.set_password(None);
 ```
 
 Query-string credentials (for example `https://example/hook?token=...`) remain in the stored log. `failure_log` also stores `error.to_string()` for transport failures (`:151-153`), which may include the destination URL or other internal detail. The log is returned by `GET /v1/webhooks` and `/v1/webhooks/{id}` to any caller with `webhooks.read` (`webhooks.rs:67-84`, `:571`).
+
+**Exploit path:** A project administrator configures a webhook with a query-string token; a project viewer/key holder with only `webhooks.read` lists the webhook and reads the token, or triggers a transport failure whose error text contains the URL. The leaked token can then be used against the receiver.
 
 **Impact:** A webhook URL token or a transport error containing sensitive endpoint data is exposed to project readers (and potentially to audit/UI surfaces) even though the signing secret and basic-auth password are masked.
 
@@ -261,6 +269,8 @@ if claims["exp"].as_i64().is_none_or(|exp| now_ms() / 1000 >= exp + 300) {
 
 Separately, `send()` creates a `RequestInit` without setting `RequestRedirect`, so provider API requests use the default `Follow`. Provider requests carry `Authorization: Bearer <installation/OAuth token>` (`vcs.rs:971-982`). A provider endpoint (particularly a self-hosted Gitea/GitLab endpoint or a compromised/malicious provider) that redirects can cause the token to be sent to the redirect target, depending on the runtime's redirect credential handling.
 
+**Exploit path:** A captured Entire bearer token whose claims lack `exp` remains usable; replaying it with a fresh `x-entire-delivery` value creates new jobs where no unique delivery key exists. Separately, a provider endpoint controlled by an attacker (or a compromised self-hosted endpoint) returns a redirect to an attacker host to capture the `Authorization` header.
+
 **Impact:** Replay of a captured Entire token (until delivery-id deduplication or provider key rotation) and possible token disclosure to a redirect target. Both are conditional on external provider behavior but are avoidable.
 
 **Fix:** Require `exp`, `iat`, and (when present) `nbf`; enforce a maximum token lifetime and reject tokens more than a small skew in the future. Set `RequestRedirect::Error` (or manual with explicit same-origin validation) on all provider API requests. Add a test that an Entire token without `exp` is rejected.
@@ -272,6 +282,8 @@ Separately, `send()` creates a `RequestInit` without setting `RequestRedirect`, 
 **Files:** `crates/fullboard/worker/src/webhooks/url.rs:44-76`, `crates/fullboard/worker/src/webhooks/delivery.rs:259-273`, `crates/fullboard/worker/src/avatars/generated.rs:787-802`, `:841-853`, `crates/fullboard/worker/src/migrations/providers.rs:333-359`
 
 Webhook and avatar URLs are validated by hostname syntax/public-suffix checks. They do not resolve DNS and do not pin the resolved address. A hostname that resolves to `127.0.0.1`, `169.254.169.254`, a Docker service name, or an RFC1918 address at connect time will pass validation if the initial labels look public. `avatars/generated.rs:785-786` explicitly acknowledges that the Workers runtime does not let the worker pin the DNS answer.
+
+**Exploit path:** An attacker registers or controls a public hostname whose DNS answer is a private/metadata address at the moment the worker fetches it, then submits it as an avatar URL (public) or a webhook URL (project admin). The syntactic check passes; the actual connection goes wherever DNS points.
 
 **Impact:** SSRF to internal services or cloud metadata if the Worker runtime/browser service allows such egress. Cloudflare Workers generally block private-IP fetch destinations, so this is **conditional** there; self-hosted/Workers-for-Platforms or proxied runtimes may differ. The webhook path is authenticated and project-admin controlled; the avatar image/favicon paths are public and therefore the more attractive target. The screenshot path is already covered separately in Finding 4.
 
@@ -373,7 +385,13 @@ The SVG sanitizer is an allowlist and appears sound on review (no `script`, `sty
 
 **File:** `crates/fullboard/worker/src/avatars/generated.rs:33-38`, `:841-895`
 
-`/v1/avatars/image`, `/favicon`, and `/screenshot` are public, accept arbitrary public URLs, follow up to five redirects, fetch up to 10 MB, and then decode/transform the image. There is no rate limit or per-tenant quota in this module. An attacker can use the deployment as an open image proxy and consume CPU/memory. The reference has the same feature, but the port should add a platform rate-limit/abuse control.
+`/v1/avatars/image`, `/favicon`, and `/screenshot` are public, accept arbitrary public URLs, follow up to five redirects, fetch up to 10 MB, and then decode/transform the image. There is no rate limit or per-tenant quota in this module.
+
+**Exploit path:** An attacker scripts repeated requests with large or expensive images and redirects, using the deployment as an open image proxy and consuming CPU/memory.
+
+**Impact:** Resource exhaustion and abuse of the platform's egress IP reputation; no data access by itself.
+
+**Fix:** Add a platform rate-limit/abuse control, cap concurrent decode work, and consider caching/allowlisting known providers. The reference has the same feature, but the port should enforce a quota.
 
 ---
 
@@ -381,7 +399,13 @@ The SVG sanitizer is an allowlist and appears sound on review (no `script`, `sty
 
 **Files:** `crates/fullboard/worker/src/migrations/providers.rs:220-290`
 
-The provider report endpoints take `key`, `serviceAccount`, `password`, etc. from the query string. This mirrors the reference GET API, but query strings are routinely captured by proxies, access logs, and browser history. If these routes are ever enabled, prefer POST bodies or one-time tokens and redact query values from logs.
+The provider report endpoints take `key`, `serviceAccount`, `password`, etc. from the query string. This mirrors the reference GET API, but query strings are routinely captured by proxies, access logs, and browser history.
+
+**Exploit path:** A credential present in a report URL is recorded by an upstream proxy, CDN access log, or browser history and later read by someone with access to those logs.
+
+**Impact:** Disclosure of source-provider credentials (Appwrite API key, Supabase password, Firebase service account) beyond the intended request.
+
+**Fix:** If these routes are ever enabled, prefer POST bodies or one-time tokens and redact query values from logs.
 
 ---
 
@@ -389,7 +413,13 @@ The provider report endpoints take `key`, `serviceAccount`, `password`, etc. fro
 
 **File:** `crates/fullboard/worker/src/avatars/generated.rs:693-695`, `:730-732`
 
-`screenshot_failed(&error.to_string())` returns the browser-service/fetch error text to the caller. It is not a stack trace, but it can disclose internal hostnames, DNS failures, or service configuration. Return a fixed `avatar_remote_url_failed` message and log the detail server-side.
+`screenshot_failed(&error.to_string())` returns the browser-service/fetch error text to the caller. It is not a stack trace, but it can disclose internal hostnames, DNS failures, or service configuration.
+
+**Exploit path:** Call `/v1/avatars/screenshot` with an unreachable/blocked URL and read the returned error text; repeat to probe whether internal names resolve or which service answered.
+
+**Impact:** Internal configuration/network reconnaissance; low confidentiality impact.
+
+**Fix:** Return a fixed `avatar_remote_url_failed` message and log the detail server-side.
 
 ---
 
@@ -397,7 +427,13 @@ The provider report endpoints take `key`, `serviceAccount`, `password`, etc. fro
 
 **File:** `crates/fullboard/worker/src/migrations/transfer.rs:589-591`, `:721-736`
 
-`read_object` buffers the full R2 object, then `import` checks `IMPORT_LIMIT`. A file larger than 20 MB (up to the storage bucket limit) is fully materialized before rejection. Check `object.size()`/`Content-Length` first and stream with a cap.
+`read_object` buffers the full R2 object, then `import` checks `IMPORT_LIMIT`. A file larger than 20 MB (up to the storage bucket limit) is fully materialized before rejection.
+
+**Exploit path:** A caller with `migrations.write` uploads a near-bucket-limit JSON/CSV file and starts an import; the Worker allocates the entire object before rejecting it.
+
+**Impact:** Memory exhaustion / failed migration and Worker instability; authenticated and project-scoped.
+
+**Fix:** Check `object.size()`/`Content-Length` first and stream with a cap.
 
 ---
 

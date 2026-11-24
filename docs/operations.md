@@ -101,7 +101,7 @@ is enforced by `project_id` predicates and composite keys in SQL.
    recovery path.
 4. **The cron trigger** — one tick drives most maintenance. A silent cron
    failure is not visible to Cloudflare because the handler catches every task
-   error (§8.1).
+   error (§7.1).
 
 ## 2. SLOs, health signals and alert thresholds
 
@@ -405,8 +405,9 @@ There is **no object-versioning path in this deployment**:
 
 - The Worker never overwrites a key for a new upload; it mints a new
   `object_key` and inserts a new `platform_storage_files` row.
-- R2 lifecycle/lock rules are not declared in `wrangler.toml`, and no code reads
-  an object version.
+- R2 lifecycle/lock rules are not declared in `wrangler.toml`. No code reads an
+  R2 object version; the only version it reads is the encryption key version in
+  the object's custom metadata.
 - A lost or overwritten object is recovered from an external backup, not from a
   Cloudflare version history.
 
@@ -429,8 +430,9 @@ npx wrangler r2 bucket lock list fullboard-files-local
 Pass criteria: no lifecycle rule expires or transitions the object prefixes the
 Worker depends on (`fullboard/files/`, `compute-source/`, build/site prefixes)
 unless the same retention is intentional in D1. A lifecycle expiry bypasses
-`platform_storage_gc` and leaves D1 rows pointing at missing objects; downloads
-then fail with a storage 500.
+`platform_storage_gc` and leaves D1 rows pointing at missing objects; a download
+then returns `404 storage_file_not_found` (`src/storage.rs:159-161`), or a 500
+if the object is still present but cannot be decrypted.
 
 Bucket lock is also external state. A lock that covers live objects prevents
 `platform_storage_gc` from deleting them; the cron logs
@@ -768,7 +770,14 @@ npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT name, (CAST(unixepoch('subsec')*1000 AS INTEGER)-last_success_ms)/60000 AS stale_min
    FROM platform_worker_jobs
    WHERE last_success_ms IS NOT NULL
-     AND CAST(unixepoch('subsec')*1000 AS INTEGER)-last_success_ms > 2*3600*1000;" --yes
+     AND CAST(unixepoch('subsec')*1000 AS INTEGER)-last_success_ms >
+       CASE
+         WHEN name IN ('deletes.sessions','deletes.file_tokens','database.transactions',
+                       'maintenance.outbox','maintenance.refresh_nonces','stats.resources')
+           THEN 20*60*1000
+         WHEN name = 'mail.backlog' THEN 48*60*60*1000
+         ELSE 2*60*60*1000
+       END;" --yes
 
 # outbox backlog (the queue's real depth signal)
 npx wrangler d1 execute PLATFORM --remote --command \
@@ -836,10 +845,11 @@ The code supports multiple versions, but **no re-seal or re-encrypt job exists**
 Adding a new key is safe; removing an old key is safe only after every value
 that names it has been rewritten.
 
-1. Generate and store the new key in the password manager. Do not echo it into
-   shell history:
+1. Generate the new key (`openssl rand -base64 48` or the password manager's
+   generator), store it in the password manager, then load it without echoing it
+   into shell history:
    ```sh
-   # [external] read without echo; paste from the password manager
+   # [external] read without echo; paste the value from the password manager
    read -r -s NEW_KEY
    printf '%s' "$NEW_KEY" | npx wrangler secret put _APP_OPENSSL_KEY_V2
    unset NEW_KEY
@@ -946,7 +956,8 @@ manual. Before deploying:
 # [repo]
 cd crates/fullboard/worker
 
-# 1. No source is newer than the built wasm (docs/deployment.md F15)
+# 1. The build exists and no source is newer than the built wasm (docs/deployment.md F15)
+test -f build/index_bg.wasm
 test -z "$(find src -name '*.rs' -newer build/index_bg.wasm -print -quit)"
 
 # 2. Bundle size: under the paid 10 MiB limit; over the free 3 MiB limit
@@ -974,6 +985,8 @@ Also confirm:
 
 ```sh
 # [external] from crates/fullboard/worker, with production credentials
+# This order is for additive migrations. For a destructive cleanup, deploy the
+# compatible code first and apply that migration afterwards (expand/contract).
 npx wrangler d1 migrations list PLATFORM --remote
 npx wrangler d1 migrations apply PLATFORM --remote --force
 npx wrangler deploy
@@ -1121,8 +1134,10 @@ root cause analysis. The D1 ledgers (`platform_worker_jobs`,
 
 ### 11.1 Isolation model
 
-- **D1:** one database; every tenant table has `project_id` in its primary key
-  or a foreign key. There is no row-level security; every query must filter.
+- **D1:** one database. Every tenant-scoped table carries `project_id`; most
+  composite-key tables also enforce it with a foreign key, while some ledgers
+  (for example `platform_outbox` and `platform_event_log`) carry it without an
+  FK. There is no row-level security; every query must filter.
   `platform_projects` is the tenant registry and seeds only `console`
   (`migrations/0001_platform.sql:1-7`).
 - **R2:** one bucket per resource type; object keys are random and not
@@ -1143,7 +1158,8 @@ root cause analysis. The D1 ledgers (`platform_worker_jobs`,
 
 ### 11.2 SQL invariants (read-only)
 
-Run against a replica/scratch restore first; these are aggregate scans.
+Run against a scratch restore first; these are aggregate scans and the project
+has no read replica.
 
 ```sql
 -- Every row belongs to a real project.
@@ -1282,7 +1298,7 @@ staging smoke, not as a remote command.
 |---|---|---|
 | Every route 500, `/v1/health/version` still 200 | D1 or Worker dispatch | `/v1/health/db`; `wrangler d1 info`; `d1 insights`; check last deploy; rollback code if correlated |
 | `/v1/health/db` 500 | D1 | Check Cloudflare D1 status, database size/state; do not restore until evidence is captured; if D1 is down, wait for the platform, there is no local fallback |
-| `/v1/health/storage` 500 | R2 | Check all five buckets; check lifecycle/lock rules; check GC errors in tail; restore missing objects (§4.5) |
+| `/v1/health/storage` 500 | R2 | Check the four probed buckets and `AVATARS` separately; check lifecycle/lock rules; check GC errors in tail; restore missing objects (§4.5) |
 | Storage reads 404 but health passes | R2 object missing or D1 row missing | Check `platform_storage_files.object_key`; `wrangler r2 object get`; restore bytes + metadata or row + bytes (§4.5) |
 | `/v1/health/cache` 500 | D1 list cache | Check D1; the cache is not a separate service |
 | `/v1/health/pubsub` 500 | `REALTIME` DO | Check DO errors in tail; clients reconnect; no DO export exists |
