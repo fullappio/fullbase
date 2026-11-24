@@ -257,7 +257,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   `monitor.update` events (`:1872-1892`), which reach webhooks, functions and realtime.
 - **Impact:** projects use monitors to check authenticated endpoints; the credential then lives
   in D1 in clear and is disclosed to every webhook/function subscribed to monitor events.
-  Anyone with `monitors.read` (or `usage.read` via the console) can retrieve it.
+  Anyone with `monitors.read`, or a console member in admin mode, can retrieve it.
 - **Fix:** seal `headers` and `body` like webhook credentials; return header *names* with
   masked values, and never include either in the event projection. Add a redaction test for
   `Authorization` in monitor payloads.
