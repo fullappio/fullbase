@@ -58,13 +58,13 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   on success.
 - **Rust:** `crates/fullboard/worker/src/account/ldap.rs:33-43` returns **424
   `user_ldap_directory_error`** whenever hosts/baseDn are configured, and **501** when
-  they are not. `crates/fullboard/worker/src/project/ldap.rs:337-352` validates the
+  they are not. `crates/fullboard/worker/src/project/ldap.rs:338-354` validates the
   request shape, writes an audit row and returns **204** without any network call.
 - **Impact:** enterprise directory sign-in is impossible, and the Console's "test LDAP"
   button reports success for a directory that was never contacted. The route is marked
   `implemented` in `api-mapping.md`, so a route-level audit does not catch it.
 - **Evidence:** the two comments "The worker runtime has no LDAP transport"
-  (`project/ldap.rs:337`) and the unconditional 424 (`account/ldap.rs:36-41`).
+  (`project/ldap.rs:338`) and the unconditional 424 (`account/ldap.rs:36-41`).
 - **Status:** **new**. `api-mapping.md` says the route is implemented; no report states
   that the transport is a stub. `e2e-coverage.md` only notes that the LDAP suites have no
   scenario.
@@ -74,7 +74,7 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
 - **Reference:** `Project/Http/Project/SMTP/Tests/Create.php:140-215` enqueues a mail
   with the supplied/configured SMTP host, port, credentials and sender; the mail worker
   reports a delivery error when the server refuses.
-- **Rust:** `crates/fullboard/worker/src/project/smtp.rs:304-321` sends through the
+- **Rust:** `crates/fullboard/worker/src/project/smtp.rs:282-300` sends through the
   default `AUTH_EMAIL` binding, **discards the result** (`let _ = mailer.send(...)`) and
   returns 204. `crates/fullboard/worker/src/email.rs:10-37` builds every message from
   `AUTH_EMAIL_FROM`/`AUTH_EMAIL` only; the project `smtp` object is never read for
@@ -84,7 +84,7 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   `api-mapping.md`, `sdk-api-coverage.md` and `console-api-coverage.md` previously
   listed as missing and now count as served.
 - **Evidence:** the comment "The worker runtime has no SMTP transport" and the ignored
-  `send` result (`project/smtp.rs:304-310`); `Mailer` construction only from
+  `send` result (`project/smtp.rs:282-287`); `Mailer` construction only from
   `AUTH_EMAIL` (`email.rs:10-37`).
 - **Status:** **new**.
 
@@ -151,15 +151,15 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
 - **Reference:** `Migrations/Http/Migrations/JSON/Imports/Create.php:221-228` enqueues a
   `MigrationMessage` and returns 202; the `worker-migrations` consumer performs the
   transfer.
-- **Rust:** `crates/fullboard/worker/src/migrations/transfer.rs:157-159` and `:273-275`
-  call `run(env, db, grant, &mut model).await?` **before** returning the 202. `run()`
-  parses the JSON/CSV and writes rows/objects inline.
+- **Rust:** `crates/fullboard/worker/src/migrations/transfer.rs:158` and `:274` call
+  `run(env, db, grant, &mut model).await?` **before** returning the 202. `run()` parses
+  the JSON/CSV and writes rows/objects inline.
 - **Impact:** a large import or export blocks the request until it finishes or hits the
   Worker request/CPU limits; the client has already been told 202, and a retry can
   duplicate or conflict with the still-running work. The reference's queue separation is
   lost.
 - **Evidence:** `jobs::create(...)` followed by `run(...)` in the same handler
-  (`transfer.rs:157-159`, `:273-275`).
+  (`transfer.rs:158`, `:274`).
 - **Status:** **new**.
 
 ---

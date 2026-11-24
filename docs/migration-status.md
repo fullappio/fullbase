@@ -22,6 +22,20 @@ Les modules de service cartographiés pendant la vague en cours (avatars, webhoo
 migrations, revues, notifications, usage, VCS, S3, alertes, mock) sont comptés partiels tant que
 leur preuve de lot n'a pas été exécutée.
 
+## Schéma D1
+
+`crates/fullboard/worker/migrations` compte **115 fichiers**, de `0001_platform.sql` à
+`0131_relation_integrity.sql`. Les numéros `0102`, `0104`, `0113`, `0115`–`0117` et
+`0120`–`0129` ne sont pas utilisés ; Wrangler suit les fichiers par nom et ignore ces
+trous.
+
+La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 16 en attente**
+(`0100`, `0101`, `0103`, `0105`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131`). Les
+dernières migrations couvrent les services (notifications/usage, plateforme projet, VCS,
+console admin, alertes), le registre des tâches planifiées (`0119_worker_jobs.sql`),
+l'identifiant monotone de l'outbox (`0130_outbox_autoincrement.sql`) et les contraintes
+d'intégrité des relations (`0131_relation_integrity.sql`).
+
 ## Lots déjà commités
 
 | Domaine | Preuve |
@@ -38,6 +52,29 @@ leur preuve de lot n'a pas été exécutée.
 | Realtime admin et impersonation | 3/3 candidate-only |
 | Tâches planifiées D1/R2 | 11/11 Miniflare |
 | Runtimes et spécifications | 15/15 Miniflare |
+
+Depuis cet instantané, l'arbre a aussi reçu le durcissement du cœur HTTP et de l'analyse des
+plages d'envoi, les routes revues/repositories/rapports, les scénarios realtime edge et leur CI,
+les sondes de santé D1/R2/Durable Object, la configuration Workers Logs/traces et file de rebut,
+ainsi que le runner de campagne locale. Ces lots sont présents dans le code ; seuls ceux du
+tableau ci-dessus ont une preuve de lot enregistrée.
+
+## Vérification
+
+- La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
+  passe sur l'instantané de référence.
+- La construction finale (`worker-build`) et la suite de preuves locales sont en cours
+  d'exécution ; aucun résultat de campagne sur candidat gelé n'est enregistré ici.
+- Preuves déjà acquises et consignées dans le RFC (tableau « Statut consolidé ») : cascade et
+  relations one-way 115/115 ; cache de listes 15/15 ; suppression de relation 32/32, mise à
+  jour 17/17, one-way 53/53, expansion en lecture 32/32 ; imbrication deux niveaux 28/28 ;
+  attributs chiffrés 7/7 ; chiffrement différé et par lot 47/47 ; suppression de collection
+  liée 23/23 ; politique d'envoi Storage 10 preuves ; livraison Messaging 7 preuves ; GraphQL
+  22/22 ; compression Storage 11 preuves ; ordre des destinataires Messaging (Miniflare) ;
+  attributs spatiaux et index 28/28 ; realtime admin et impersonation 3/3 candidate-only.
+- Non prouvé à ce stade : la campagne finale de la section 3 du RFC (candidat gelé, parité
+  A/B, charge, restauration), le déploiement Cloudflare et le bundle console. Ces éléments ne
+  doivent pas être présentés comme exécutés.
 
 ## Vague en cours
 
@@ -91,10 +128,10 @@ Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne l
 ## Blocages externes
 
 - **Parité A/B** : PHP, Composer, les bases et Docker ne sont pas installés sur cette machine. Les
-  scénarios croisés ne peuvent pas être exécutés ; les preuves candidate-only, D1 et Miniflare sont
-  la limite vérifiable ici.
+  scénarios croisés ne peuvent pas être exécutés et la campagne A/B n'a pas été lancée ; les
+  preuves candidate-only, D1 et Miniflare sont la limite vérifiable ici.
 - **Déploiement Cloudflare** : les identifiants et les ressources distantes sont absents. La
-  publication et la campagne sur le réseau réel ne peuvent pas être exécutées.
+  publication et la campagne sur le réseau réel n'ont pas été exécutées.
 - **Console** : `apps/console` est le projet Bun/TanStack de référence. Bun n'est pas installé et
   les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Le Worker sert
   les redirections et les API console.
@@ -104,8 +141,18 @@ Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne l
 L’audit statique [`security-review.md`](security-review.md) a confirmé une faille critique
 d’autorisation VCS en mode admin (tout compte console pouvait atteindre les installations d’un
 autre projet), une clé de chiffrement Storage qui acceptait le placeholder livré, et une
-vérification SigV4 S3 qui rejetait toute signature valide. Les correctifs sont en cours dans les
-modules concernés ; tant qu’ils ne sont pas prouvés, la migration n’est pas déclarée terminée.
+vérification SigV4 S3 qui rejetait toute signature valide. Ces trois défauts sont corrigés dans
+l’arbre :
+
+- le mode admin VCS vérifie désormais `project::GRANTED` avant toute lecture ou écriture
+  (`crates/fullboard/worker/src/vcs.rs:435-480`) ;
+- le chiffrement Storage rejette `your-secret-key` comme le fait déjà `auth_secrets.rs:35`
+  (`crates/fullboard/worker/src/storage/files/encryption.rs:103`) ;
+- SigV4 compare des signatures hexadécimales de même longueur, avec des vecteurs de test
+  (`crates/fullboard/worker/src/s3/auth.rs:132,168-169,557`).
+
+Les autres constats de l’audit restent suivis ; la reproduction d’exécution et la campagne
+finale ne sont pas faites, donc la migration n’est pas déclarée terminée.
 
 ## Limites connues
 
@@ -116,5 +163,7 @@ modules concernés ; tant qu’ils ne sont pas prouvés, la migration n’est pa
   l'expiration est signalée, l'émission n'est pas inventée.
 - Les certificats, domaines, files Cloudflare, la console frontend et la parité A/B exigent des
   ressources ou des identifiants absents de cette machine.
+- Workers Logs/traces et la file de rebut sont déclarés dans `wrangler.toml`, mais la persistance
+  exige un plan payant et les files n'existent pas encore ; voir [`observability.md`](observability.md).
 - Le déploiement `wrangler.toml` reste une configuration locale (noms `-local`, identifiant D1
   factice, aucune route d'entrée) ; voir [`deployment.md`](deployment.md).

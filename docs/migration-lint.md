@@ -43,9 +43,9 @@ Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules
 
 ## 2. Numbering, naming and collisions
 
-- **Duplicates:** none. `0001` … `0119` contains no duplicate number.
+- **Duplicates:** none. `0001` … `0131` contains no duplicate number.
 - **Gaps:** `0102`, `0104`, `0113`, `0115`, `0116`, `0117` are missing. `git log --diff-filter=D -- 'crates/fullboard/worker/migrations/*.sql'` returns no deleted file, so these are authoring gaps, not removed history. Wrangler tracks applied files by filename; do not renumber.
-- **Documentation drift:** `docs/deployment.md` still says 112 files and seven gaps including `0103`. The current tree has 113 files and six gaps (`0103` exists). This is not a migration defect and no existing document was edited here.
+- **Documentation drift:** `docs/deployment.md` still says 112 files and seven gaps including `0103`. The current tree has 115 files and six gaps (`0103` exists). This is not a migration defect and no existing document was edited here.
 - **Stale local state:** `.wrangler/state/v3/d1/.../*.sqlite` has 99 applied migrations, newest `0099_list_cache.sql`; 16 current files are not applied locally. Routes using later tables will fail until `wrangler d1 migrations apply` runs. `docs/deployment.md` already describes this class of drift.
 - **Current collisions:** none. The final schema has no duplicate table, view, index, or trigger name; no trigger points at a missing relation.
 - **Redefinitions:** 41 object names are defined more than once. All are intentional replacements preceded by `DROP`/`DROP VIEW` or by a table rebuild: `0025`→`0026`→`0027` email/account tokens, `0028` contact trigger, `0030` session trigger, `0036`/`0037` proxy hostname objects, `0046`/`0051` function-job triggers, `0048`/`0049` compute variables, `0066`/`0067`/`0101` messaging targets view, `0069`/`0100` messaging triggers, `0074`/`0076`/`0097` realtime ACL trigger, and the 26 outbox-writing triggers plus three outbox indexes that `0130` drops and recreates. This is safe when applied once in order, but fragile under any replay mechanism that re-executes files or statements without the Wrangler ledger.
@@ -216,7 +216,7 @@ M-21 from an earlier revision (non-`STRICT` `platform_record_relations`) is clos
 | L-06 | OIDC JWKS cache entries are never pruned | `0060_oidc_native.sql:1-7` | Cache keyed by URL; stale provider URLs survive project deletion. Small; add a TTL/prune when touching the OIDC task |
 | L-07 | Sequence trigger inserts omit column lists | `0109_reviews.sql:265-380`, `0118_alerts.sql:115-140`, `0021_teams.sql:44-52` | `INSERT INTO ... VALUES` depends on column order. Add explicit column lists so a later `ALTER` cannot silently reorder |
 | L-08 | Outbox payload and migration response share the 2 MB row limit | `0004:10`, `0108:18`, `0106:44` | A near-limit document duplicated into the outbox/webhook delivery can exceed D1's 2,000,000-byte row limit. Validate the document size against the remaining budget or store a reference |
-| L-09 | `platform_record_relations` and scratch tables use `IF NOT EXISTS` while peers do not | `0093:1,15`; `0098:5,16` | Inconsistent idempotency. Harmless under a ledger, but it hides a wrong pre-existing schema instead of failing |
+| L-09 | `platform_record_relations` and scratch tables use `IF NOT EXISTS` while peers do not | `0093:1,15`; `0098:5,16`; `0131:17` | Inconsistent idempotency. Harmless under a ledger, but it hides a wrong pre-existing schema instead of failing |
 
 ## 5. D1 compatibility and platform assumptions
 
@@ -229,7 +229,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | JSON functions (`json_valid`, `json_type`, `json_extract`, `json_each`, `json_group_array`) | Supported | Fine; note `json_group_array` order is not guaranteed |
 | Partial and expression indexes | Supported; all expressions here are deterministic (`lower`, `json_extract`, `length`) | Fine. Verify `platform_sessions_provider_subject` and `platform_compute_branch_deployments` on a remote staging DB |
 | `GENERATED ALWAYS ... VIRTUAL` | Supported by SQLite/D1 | Fine, but the generated-column FK in M-12 needs its own index |
-| `ALTER TABLE ... RENAME` rebuilds | Supported; all 709 statements pass with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
+| `ALTER TABLE ... RENAME` rebuilds | Supported; all 799 statements pass with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
 | `unixepoch('subsec')` | Requires SQLite ≥ 3.42; 15 uses in 9 files; local SQLite 3.45.1 | The repository does not pin the D1 SQLite version. Verify on the target D1 before promotion; if unavailable, replace with `CAST(strftime('%s','now') AS INTEGER)*1000` |
 | `WITH ... MATERIALIZED`, window functions, `ON CONFLICT ... WHERE` | Supported by modern SQLite | Fine |
 | `PRAGMA`, `VACUUM`, `ATTACH`, savepoints | Not used | Fine |

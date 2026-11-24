@@ -259,7 +259,7 @@ tree.
 |---|---|---|---|
 | **S** | Use any console account to reach another tenant's admin API. | `console_proof` proves only a console session; every project-scoped admin route must then call `project::GRANTED`, which joins the console session to the target project's `teamId`, confirmed membership, role and `$permissions` read grant (`project.rs:42-72`). VCS previously skipped this (R1). | R1 |
 | **T** | Use a project role that the project metadata removed from `$permissions`. | `GRANTED` checks `read("team:<teamId>/<role>")`; the VCS session branch now carries the same predicate (R5). A module that hand-writes a role check instead can drift. | R5 |
-| **T** | Use migrations/reviews admin routes for a project whose service is disabled. | VCS re-checks `rest_enabled` and `services.vcs` (`vcs.rs` `disabled_response`); migrations and reviews call `GRANTED` but do not re-check the service flag (R6). | R6 |
+| **T** | Use an admin-mode route for a project whose service is disabled. | VCS re-checks `rest_enabled` and `services.vcs` (`vcs.rs` `disabled_response`); migrations branches to `console_proof` + `GRANTED` before `require_project`, so `mode=admin` skips the service/protocol gate (R6). Reviews calls `require_project` first and is therefore gated. | R6 |
 | **I** | Enumerate foreign projects by response differences. | VCS returns `project_not_found` for a foreign console account, matching an absent project (`vcs.rs` authorize); `GRANTED` returns no row. Other admin routes should follow the same shape. | — |
 | **R** | Perform a destructive admin action without an attributable record. | `platform_outbox.actor_id`/`audit_event` records the actor for event-emitting mutations; retention is short. | R19 |
 | **E** | Impersonate a user or another tenant's administrator. | Impersonation requires `impersonator: true`; targeted mutations are read-only; realtime re-resolves the target and closes on role change (`architecture.md` §6.4; `realtime.rs`). | R7 |
@@ -398,7 +398,7 @@ Status legend:
 | ID | Risk | Status | Evidence and reasoning |
 |---|---|---|---|
 | R5 | A confirmed project member whose role was removed from `$permissions` still uses VCS. | **Fixed / unverified** | The session branch now carries the same `$permissions` `read("team:<teamId>/<role>")` predicate as `GRANTED` (`vcs.rs:480-500`), not just a role-name list. Review Finding 7. |
-| R6 | A console developer uses migrations for a project whose `migrations` service or REST API is disabled. | **Open (low)** | `migrations::Grant::authenticate` calls `GRANTED` but never checks `rest_enabled` or `services.migrations` (`migrations.rs:142-190`); VCS does (`vcs.rs:522-530`). `reviews` has the same shape but no `reviews` service flag. A console owner can re-enable the service, so the impact is a policy bypass for a non-owner role, not a tenant escape. |
+| R6 | A console developer uses **admin-mode** migrations for a project whose `migrations` service or REST API is disabled. | **Open (low)** | `migrations::Grant::authenticate` branches on `admin_mode` first and returns after `GRANTED`, so it never checks `rest_enabled` or `services.migrations` (`migrations.rs:142-190`); the non-admin branch goes through `require_project`, which does check. VCS re-checks in both branches (`vcs.rs:522-530`). A console owner can re-enable the service, so the impact is a policy bypass for a non-owner role, not a tenant escape. |
 | R7 | A non-impersonator supplies `X-Appwrite-Impersonate-User-*` and reads another user's data. | **Mitigated / unverified** | `impersonator: true` is required; targeted mutations are refused with `user_impersonation_read_only`; server-side reads redact credentials; realtime re-resolves and closes on change (`architecture.md` §6.4). No dedicated proof script named for impersonation. |
 | R8 | A Function/Site uses its ephemeral key outside its scopes, or reaches admin/project routes. | **Mitigated / unverified** | The grant is signed, scoped, project-bound and not admin-capable; `access.rs` rejects `account`/`targets` for keys; `RuntimeGateway` rejects `/v1/projects*`, admin mode, `CONNECT`, `Upgrade` and project mismatch (`compute_runtime/gateway.rs`). Covered by `compute-execution-proof.mjs` `runtime_gateway_denials`/`runtime_project_isolation`. |
 
@@ -526,7 +526,7 @@ does not pre-empt that evidence.
 | ID | Gap | Severity | Why it is open | Next action |
 |---|---|---|---|---|
 | G1 | Guest-reachable record/file/function writes have no abuse or rate control (R24). | **Medium** (availability, cost) | `access.rs` admits guests for `DocumentsWrite`, `RowsWrite`, `FilesWrite`, `ExecutionsWrite`; `records`, `storage` and `compute` never reserve an abuse counter. The PHP reference enforces an `abuse` label for these scopes. | Add a project/IP fixed-window reservation on guest-write paths, or require an edge rate-limit rule before exposing such a project. Add a proof scenario that a guest write is throttled. |
-| G2 | Migrations admin routes ignore the project's `migrations` service flag and `rest_enabled` (R6). | **Low** (intra-tenant policy) | `migrations::Grant::authenticate` calls `GRANTED` only; VCS has `disabled_response`. | Reuse the VCS `disabled_response` pattern; add a negative test with a developer role and a disabled service. |
+| G2 | Admin-mode migrations routes ignore the project's `migrations` service flag and `rest_enabled` (R6). | **Low** (intra-tenant policy) | `migrations::Grant::authenticate` returns after `GRANTED` when `admin_mode` is set; VCS has `disabled_response` in both branches. | Reuse the VCS `disabled_response` pattern; add a negative test with a developer role, `mode=admin`, and a disabled service. |
 | G3 | Screenshot failures return internal fetch/browser detail (R20). | **Low** (information disclosure) | `screenshot_failed(&error.to_string())` and the status string reach the caller. | Return a fixed `avatar_remote_url_failed` message; log the detail. |
 | G6 | The S3 gateway buffers the request body before authenticating it (R33). | **High** (availability) | `s3.rs` reads `request.bytes()` before `session.authenticate()`; there is no `Content-Length` or stream cap. | Authenticate the headers first where possible, then stream the body with a hard cap; add a headerless-large-body proof. See `upload-security.md` #1. |
 | G7 | The S3/upload content policy is bypassed or applied after storage: S3 skips SVG sanitization, SVG detection reads 2 KB, multipart chunks are plaintext until finalize, and `_APP_STORAGE_LIMIT` is ignored (R34). | **High/Medium** (integrity, confidentiality, cost) | `upload-security.md` #2, #3, #9, #11; the storage path has the sanitizer, the S3 path only checks the extension; multipart writes chunks before the key check; the 30 MB default is hard-coded. | One shared `validateContent()` for storage and S3; validate the whole SVG; check the key before the first chunk; read the configured limit. |
@@ -600,8 +600,8 @@ run for this document.
 | I8 | No secret is written to a log or error body. | `webhooks/delivery.rs:98-160`; `http.rs:56-72`; `wrangler.toml` `redact_query_string` | `webhooks-proof.mjs` `transport_error_redacted`, `secrets_not_logged`; screenshot exception R20 | **Exception:** R20 |
 | I9 | Every webhook delivery is signed over `url + body` with the sealed secret; the secret is not returned on list/get. | `webhooks/delivery.rs:108-129`; `webhooks.rs` | `webhooks-proof.mjs` signature/rotation tests | Holds; no timestamp (R21) |
 | I10 | Every VCS provider webhook is signature-verified before a D1 write; a cross-project event is refused. | `vcs.rs` provider verifiers; `vcs-proof.mjs` | `vcs-proof.mjs` GitHub/GitLab/Gitea/Bitbucket/Origin/Entire; `webhook_cross_project_isolation` | Holds |
-| I11 | S3 SigV4 compares the correct representation, requires `host` and a payload hash, enforces key scopes/expiry, and caps presigned validity. | `s3/auth.rs:133`, `:163`, `:268-309` | `s3-gateway-proof.mjs` create/put/get/range/head/list | Holds by inspection; proof is local |
-| I12 | Encrypted storage uses a per-file key, segmented AES-256-GCM with AAD, and fails closed on a missing/placeholder instance key. | `storage/files/encryption.rs:95-105`, `:160-180` | `storage-encryption-proof.mjs` `placeholder_key_rejected`, `encrypted_ranges_are_plaintext`, `policy_change_keeps_old_objects` | Holds |
+| I11 | S3 SigV4 compares the correct representation, requires `host` and a payload hash, enforces key scopes/expiry, and caps presigned validity. | `s3/auth.rs:133`, `:163`, `:268-309` | `s3-gateway-proof.mjs` create/put/get/range/head/list | **Partial:** signature rules hold; the body is read before authentication (R33) |
+| I12 | Encrypted storage uses a per-file key, segmented AES-256-GCM with AAD, and fails closed on a missing/placeholder instance key. | `storage/files/encryption.rs:95-105`, `:160-180` | `storage-encryption-proof.mjs` `placeholder_key_rejected`, `encrypted_ranges_are_plaintext`, `policy_change_keeps_old_objects` | **Partial:** final object encrypted; multipart chunks precede the key check (R34) |
 | I13 | File access is authorized by bucket/file ACL or a valid, unexpired, unrevoked, project-bound token; the token secret is never persisted in clear. | `storage/files/delivery.rs`; `storage/tokens.rs` | `storage-acl-proof.mjs`; `storage-tokens-proof.mjs` | Holds |
 | I14 | Function/Site code runs with a scoped env, sanitized headers/cookies, an ephemeral key and a gateway that denies admin/projects/other-project/CONNECT/Upgrade. | `compute_runtime.rs:269-310`; `compute_runtime/gateway.rs` | `compute-execution-proof.mjs` `runtime_gateway_denials`, `runtime_project_isolation` | Holds |
 | I15 | Every outbound fetch targets a public destination; redirects are revalidated or refused; bodies/time are bounded. | `avatars/generated.rs` `public_url`; `webhooks/url.rs`; `migrations/providers.rs` `public_host`; `vcs.rs:1016` | `avatars-proof.mjs` redirect/private-IP cases; `webhooks-proof.mjs`; `migrations-api-proof.mjs` | Holds; DNS pinning residual (R10) |
@@ -613,8 +613,8 @@ run for this document.
 | I21 | A project's disabled service/protocol is refused on every route, including admin and key paths. | `access.rs` `project_enabled`; VCS `disabled_response`; **missing** in migrations | `access-proof.mjs` service/protocol scenarios; no admin-migrations test | **Partial** (R6) |
 | I22 | Security-relevant admin actions are attributable after the fact. | `platform_outbox.actor_id`/`audit_event` with seven-day retention | No immutable audit test; retention is a cron | **Partial** (R19) |
 
-**Invariant counts:** 22 invariants — 17 hold by inspection or local proof, 3 are partial
-(I8 exception, I21, I22), 1 is unverified (I19), and 1 does not hold (I20).
+**Invariant counts:** 22 invariants — 15 hold by inspection or local proof, 5 are partial
+(I8, I11, I12, I21, I22), 1 is unverified (I19), and 1 does not hold (I20).
 
 ---
 
@@ -634,6 +634,9 @@ Everything in this list is a claim this document makes from source, not from exe
 - Any build/compile claim. The working tree changed during the review and was not compiled
   to completion.
 - Any capacity, cost or SLO number.
+- The upload/S3 details in R33–R34 are taken from [`docs/upload-security.md`](upload-security.md);
+  only the S3 body-before-auth ordering and the missing `_APP_STORAGE_LIMIT` read were
+  independently re-checked here.
 
 ### 10.2 Local checks that should be run against the frozen commit
 
@@ -664,6 +667,8 @@ node crates/fullboard/migration/fixtures/s3-gateway-proof.mjs build /tmp/fb-s3
 node crates/fullboard/migration/fixtures/storage-acl-proof.mjs build /tmp/fb-acl
 node crates/fullboard/migration/fixtures/storage-tokens-proof.mjs build /tmp/fb-tokens
 node crates/fullboard/migration/fixtures/storage-encryption-proof.mjs build /tmp/fb-enc
+node crates/fullboard/migration/fixtures/storage-upload-policy-proof.mjs build /tmp/fb-upload
+node crates/fullboard/migration/fixtures/storage-compression-proof.mjs build /tmp/fb-compress
 node crates/fullboard/migration/fixtures/avatars-proof.mjs build /tmp/fb-avatars
 node crates/fullboard/migration/fixtures/origin-proof.mjs build /tmp/fb-origin
 node crates/fullboard/migration/fixtures/migrations-api-proof.mjs build /tmp/fb-migrations

@@ -32,7 +32,7 @@ compiles for wasm32 and for host-side tests.
 | `UNKNOWN_REQUEST_ID` | `&str = "req_unknown"` | Fallback when no safe id exists and generation fails |
 | `request_id` | `fn(Option<&str>, Option<&str>) -> String` | Reads `X-Request-Id`, then `CF-Ray`, else generates one |
 | `incoming_request_id` | `fn(Option<&str>, Option<&str>) -> Option<String>` | Read-only variant, returns `None` when both are invalid |
-| `is_safe_request_id` | `fn(&str) -> bool` | 8–128 bytes, ASCII alphanumeric plus `- _ . :` |
+| `is_safe_request_id` | `fn(&str) -> bool` | 1–128 bytes, ASCII alphanumeric plus `- _ . :` |
 | `is_safe_cf_ray` | `fn(&str) -> bool` | 16 hex digits, `-`, 3 uppercase alphanumeric colo characters |
 | `new_request_id` | `fn() -> String` | `req_` plus 32 hex characters from `getrandom` |
 | `Timer::start` | `const fn(u64) -> Timer` | Records `worker::Date::now().as_millis()` |
@@ -114,10 +114,7 @@ pub async fn fetch(mut request: Request, env: Env, context: Context) -> Result<R
         request.headers().get(observability::REQUEST_ID_HEADER).ok().flatten().as_deref(),
         request.headers().get(observability::CF_RAY_HEADER).ok().flatten().as_deref(),
     );
-    let internal_error = || {
-        http::log_server_error(&route, method, 500, &request_id, timer, observability::ErrorCategory::Internal);
-        error(500, "general_server_error", "An internal server error occurred.")
-    };
+    let internal_error = || error(500, "general_server_error", "An internal server error occurred.");
     // ... existing proxy, MQTT, OPTIONS and realtime branches ...
 ```
 
@@ -126,9 +123,10 @@ malformed or absent header as "not supplied" instead of failing the request.
 The two temporary `String`s live until the end of the `let request_id` statement;
 `request_id()` returns an owned `String`.
 
-The closure owns only `route`, `method`, `request_id` and the `Copy` timer, not
-a borrow of `request`, so the later `dispatch(&mut request, …)` call is
-unaffected. Every existing `internal_error()` call site now logs its 500.
+The `internal_error` closure stays unchanged. Logging happens once at the end of
+the response path (§3.2), so a dispatched 500 converted by `or_else` is not
+logged twice. Early branches that `return internal_error()` skip that end, as
+noted in §3.3.
 
 ### 3.2 Log and expose the id on the normal return
 
@@ -157,11 +155,11 @@ helper does not delete `x-request-id`.
 
 ### 3.3 Optional: cover every early return with one wrapper
 
-The minimal patch above covers the dispatched response and every
-`internal_error()` call, but four early branches return before line 118 without
-the response header (proxy host, MQTT, CORS preflight, realtime upgrade), and a
-5xx returned by the proxy path is not logged. If `fetch` is being restructured
-anyway, rename the current body to an inner function and wrap it:
+The minimal patch above logs the response that reaches the end of `fetch`:
+dispatched 5xx and a CORS-inspection 500. It does not log the four early
+branches (proxy host, MQTT, CORS preflight, realtime upgrade), and it does not
+set the response header on them. If `fetch` is being restructured anyway, rename
+the current body to an inner function and wrap it:
 
 ```rust
 #[event(fetch)]
