@@ -140,7 +140,8 @@ pub(super) async fn advance(db: &D1Database, wake: &Wake) -> Result<bool> {
          FROM platform_messaging_delivery_plans p
          JOIN platform_messaging_messages m
            ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
-         WHERE {INSTANCE} AND p.phase NOT IN ('ready','failed') AND m.status='processing'"
+         WHERE (p.project_id,p.message_id,p.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+           AND p.phase NOT IN ('ready','failed') AND m.status='processing'"
         ))
         .bind_refs(args.iter())?
         .first::<Plan>(None)

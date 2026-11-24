@@ -830,23 +830,24 @@ error screen.
 
 ### 6.6 Doc deltas at this HEAD
 
-Two rows in `console-ui-coverage.md` are stale and should be corrected the next
-time that document is refreshed. This file does not edit it.
+Four rows in `console-ui-coverage.md` are stale or incomplete and should be
+corrected the next time that document is refreshed. This file does not edit it.
 
 | Audit claim | Current HEAD | Evidence |
 |---|---|---|
 | `/projects/$projectId/stores` has no cloud gate | Guarded | `apps/console/src/routes/_public/projects.$projectId.stores.tsx` has `beforeLoad` + `isCloudProfile()` + redirect |
 | `/domains/continue` has no cloud gate | Guarded | `apps/console/src/routes/domains.continue.tsx` has `beforeLoad` + `isCloudProfile()` + redirect to `/account` |
-| Backups/PITR/specs are feature and profile gated | Partially true | `settings.replication.tsx` has no guard; table/collection backup redirects bypass the feature check |
+| Backups/PITR/specs are feature and profile gated | Partially true | `settings.replication.tsx` has no guard; the backup routes and specification route are guarded |
 | Dedicated DBs are correctly gated by `isCloudProfile()` | Render-gated only | Layouts return early and render `DatabaseTypeUnavailable`; child loaders still run |
 
 ## 7. Top 20 user-visible flows
 
-### 7.1 Guard now
+### 7.1 Guard now (items 1-20)
 
-These are reachable or partially reachable on a self-hosted deployment at this
-HEAD. Each one either sends a Cloud API request, renders a Cloud-only screen,
-or leaves the deployment.
+The top 20 are all guard-now items: each is reachable or partially reachable on
+a self-hosted deployment at this HEAD and either sends a Cloud API request,
+renders a Cloud-only screen, or leaves the deployment. The implement-later
+backlog in 7.2 is deliberately outside this count.
 
 | # | Flow | Files to change | Why it is wrong today | Fix |
 |---:|---|---|---|---|
@@ -865,7 +866,7 @@ or leaves the deployment.
 | 13 | Dedicated database types appear as "coming soon" on self-hosted | `components/pages/projects/$projectId/databases/create/CreateDatabaseWizardView.tsx`; `lib/databases/dedicated-engine.ts`; `lib/database-routes.ts` | `resolveDedicatedType` marks Postgres, MySQL, DocumentsDB and VectorsDB `comingSoon: true` when `!isCloudProfile()`, implying they will ship on self-hosted | Hide the Cloud-only type cards on self-hosted, or label them "Available on Appwrite Cloud" with no disabled create path |
 | 14 | Self-hosted profile can render Cloud HTML on first paint | `lib/console-profiles.ts` (`getEnvProfileId`, `getProfileFromEnv`, `detectProfileFromEndpoint`); `lib/runtime-config.ts`; `lib/runtime-config-shared.ts`; `server.ts` | Server defaults to `cloud` when `VITE_CONSOLE_PROFILE` is unset; client infers from endpoint | Use one resolver on server and client; warn or fail fast when the profile is ambiguous |
 
-Additional guard-now items below the top 14:
+Remaining guard-now items (15-20) of the top 20:
 
 | # | Flow | Files | Fix |
 |---:|---|---|---|
@@ -876,10 +877,17 @@ Additional guard-now items below the top 14:
 | 19 | Sales wizard is reachable without billing | `routes/_public/sales.tsx`; `lib/sales/contact-sales.ts` | Add `features.billing`; if self-hosted needs a contact path, use a plain link |
 | 20 | Project custom domains calls the Cloud organization-domain API | `components/pages/projects/$projectId/settings/Domains.tsx`; `lib/react-query/hooks/domains.ts` (`organizationDomainsQueryOptions`, `useOrganizationDomains`) | Enable the org-domain query only when `isCloudProfile()`; hide the apex/org-domain linkage on self-hosted |
 
-### 7.2 Implement later
+Two lower-impact cleanups are outside the top 20 but belong in the same guard
+pass: delete the disabled `logs`/`errors` sidebar items that have no route
+(`components/global/layout/Sidebar.tsx`), and make `account.payments.tsx` check
+`features.billing` before its redirect instead of hopping through
+`/account/payment-methods`.
+
+### 7.2 Implement later (outside the top 20)
 
 These are absent by design. The guard keeps them out today; implementing them
-would be a product decision, not a Console fix.
+would be a product decision, not a Console fix. They are listed separately so
+the top-20 guard work is not diluted by multi-quarter product bets.
 
 | # | Capability | Current self-hosted behavior | What shipping it requires | Order |
 |---:|---|---|---|---|
@@ -1079,15 +1087,18 @@ git rev-parse HEAD
 find crates/fullboard/worker/src -name '*.rs' -print0 | sort -z | xargs -0 cat | sha256sum
 
 # Family counts from the published inventory
-awk -F'|' '/\| C \||\| C† \|/ {gsub(/^ +| +$/,"",$2); print $2}' docs/console-ui-coverage.md | sed 's/`//g' | wc -l
+awk -F'|' '/\| C \||\| C† \|/ {gsub(/^ +| +$/,"",$2); print $2}' docs/console-ui-coverage.md | sed 's/`//g' > /tmp/opencode/cloud_routes.txt
+wc -l < /tmp/opencode/cloud_routes.txt
 # expected 143
 
 # Routes with no own guard (ancestors may still guard)
-cd apps/console/src/routes
-while read -r f; do
-  [ -f "$f" ] || { echo "MISSING $f"; continue; }
-  grep -qE 'beforeLoad|isCloudProfile|getActiveProfileFeatures|canAccess|canShow|redirect\(' "$f" || echo "NO-GUARD $f"
-done < /tmp/opencode/cloud_routes.txt
+(
+  cd apps/console/src/routes
+  while read -r f; do
+    [ -f "$f" ] || { echo "MISSING $f"; continue; }
+    grep -qE 'beforeLoad|isCloudProfile|getActiveProfileFeatures|canAccess|canShow|redirect\(' "$f" || echo "NO-GUARD $f"
+  done < /tmp/opencode/cloud_routes.txt
+)
 
 # Dedicated DB layout behavior
 rg -n 'isCloudProfile|DatabaseTypeUnavailable|throw redirect' \
@@ -1125,8 +1136,9 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
    the organization layout, the project route, the access helper and both MCP
    callbacks. Keep the feature check as the second condition.
 5. **Fix the database Cloud tabs (C8).** Guard replication before its first
-   query and check `databaseBackups` before the table/collection redirect
-   helpers.
+   query. The backup and specification routes are already guarded, and the
+   table/collection backup redirects converge on the guarded database-level
+   route.
 6. **Close the outbound leaks (C20, C9).** The affiliate short link and the
    marketplace share hop must check the profile before they redirect or
    prefetch.
@@ -1136,9 +1148,10 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
 8. **Quarantine preview surfaces (F3, F4, F5).** Put debug and internal
    previews behind a flag that defaults off, remove the scaffold, and take
    `/debug` out of the self-hosted allowlist unless the flag is on.
-9. **Remove or gate the placeholders (7.1 rows 17-20).** Advisor, Imagine,
-   sales, the logs/errors "soon" items and the organization-domain lookup on
-   the project domains page are small changes that remove misleading screens.
+9. **Remove or gate the placeholders (7.1 rows 17-20 and the two cleanups
+   below that table).** Advisor, Imagine, sales, the logs/errors "soon" items
+   and the organization-domain lookup on the project domains page are small
+   changes that remove misleading screens.
 10. **Make the static checker a gate.** Add the Node checker and its fixture to
     CI, keep the Bun wrapper optional, and use the same manifest for the next
     `console-ui-coverage.md` refresh so the family counts cannot drift again.

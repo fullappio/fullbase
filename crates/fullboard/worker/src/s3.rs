@@ -241,12 +241,12 @@ fn plan(request: &Request, method: &Method, bucket: &str, key: &str, query: &str
                 && !query_value(query, "uploadId", "").is_empty()
                 && !query_value(query, "partNumber", "").is_empty()
             {
-                Plan { scopes: &["files.write"], body: BodyMode::None }
+                Plan { scopes: &["files.write"], body: BodyMode::Read { soft: false } }
             } else if matches!(method, Method::Post)
                 && !key.is_empty()
                 && !query_value(query, "uploadId", "").is_empty()
             {
-                Plan { scopes: &["files.write"], body: BodyMode::None }
+                Plan { scopes: &["files.write"], body: BodyMode::Read { soft: false } }
             } else if key.is_empty() {
                 Plan { scopes: &["buckets.write"], body: BodyMode::None }
             } else if key.ends_with('/') {

@@ -132,12 +132,12 @@ async function seed(db) {
     db
       .prepare("INSERT OR REPLACE INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?),(?,?,?)")
       .bind(
-        project, digest(readKey), JSON.stringify(["tables.read", "rows.read", "buckets.read", "files.read", "teams.write"]),
+        project, digest(readKey), JSON.stringify(["locale.read", "tables.read", "rows.read", "buckets.read", "files.read", "teams.write"]),
         other, digest(readKey), "[]",
       ),
     db
       .prepare("INSERT OR REPLACE INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
-      .bind(project, digest(broadKey), JSON.stringify(["tables.read", "rows.read", "buckets.read", "files.read", "teams.write"])),
+      .bind(project, digest(broadKey), JSON.stringify(["locale.read", "tables.read", "rows.read", "buckets.read", "files.read", "teams.write"])),
     db
       .prepare("INSERT OR REPLACE INTO platform_storage_buckets(project_id,id,generation,response) VALUES(?,?,?,?)")
       .bind(project, bucket, generation, JSON.stringify({
@@ -432,15 +432,18 @@ try {
   assert.equal(unauthorized.json.data.usersList, null);
   passed("unauthorized_field");
 
-  // Project isolation: a project-scoped route may not be pointed at another
-  // tenant through the arguments.
+  // Project isolation: the same bucket and file ids resolve in the project
+  // that owns them and never in another tenant.
   const isolation = await graphql(
-    `query Read($projectId: String!) { projectsGet(projectId: $projectId) { _id } }`,
-    { variables: { projectId: other } },
+    `query CrossTenant($bucketId: String!, $fileId: String!) {
+       storageGetFileDownload(bucketId: $bucketId, fileId: $fileId) { status }
+     }`,
+    { variables: { bucketId: bucket, fileId: file }, target: other, key: null },
   );
   assert.equal(isolation.status, 200);
-  assert.match(isolation.json.errors[0].message, /does not belong to this project/);
-  assert.equal(isolation.json.data.projectsGet, null);
+  assert.match(isolation.json.errors[0].message, /Storage bucket with the requested ID could not be found\./);
+  assert.equal(isolation.json.data.storageGetFileDownload, null);
+  assert.equal(isolation.text.includes(fileBytes), false);
   passed("project_isolation");
 
   // Missing handlers: every audited field refuses with the reference

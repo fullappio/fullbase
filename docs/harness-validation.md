@@ -94,7 +94,7 @@ so the total pending JavaScript set is 54.
 | `crates/fullboard/migration/sbom.sh` | `bash -n`; `--help` | PASS (help) | Full SBOM generation not run |
 | `crates/fullboard/migration/fixtures/compat-proof.sh` | `bash -n`; compile and run standalone Rust compat tests | PASS | 51 tests passed |
 | `crates/fullboard/migration/fixtures/load/load.mjs` | `node --check`; `--dry-run` | PASS | Dry run exits 0 with empty `errors` |
-| `crates/fullboard/migration/fixtures/load/seed.mjs` | `node --check`; small deterministic seed | PASS | 3 records / 1 message / 1 file written under `/tmp` |
+| `crates/fullboard/migration/fixtures/load/seed.mjs` | `node --check`; small deterministic seed | PASS | 6 records / 2 messages / 2 files across two tenants, written under `/tmp` |
 | `crates/fullboard/migration/fixtures/fuzz-http.mjs` | `node --check`; inventory check | PENDING | Takes the Worker bundle and a migrated state; not discovered by `--list` |
 | `crates/fullboard/migration/fixtures/new-services-smoke.mjs` | `node --check`; inventory check | PENDING | Takes the Worker bundle and a migrated state; not discovered by `--list` |
 | `crates/fullboard/migration/fixtures/worker-harness.mjs` | `node --check`; import resolution | OK | Shared helper, not a standalone proof |
@@ -311,9 +311,10 @@ Failures, with the first failing assertion:
 | `outbox-autoincrement-proof.mjs` | `the rebuild changed the schema object set`; `index:platform_outbox_delivered` is missing after the rebuild | `0130` recreates only the three outbox indexes it knows; `0137_worker_cron.sql` adds `platform_outbox_delivered` later, and the 0130 rebuild drops it when applied last. This is a real migration-interaction finding, not only a stale message. |
 | `relation-integrity-proof.mjs` | `Error: relationship_value_invalid` in `legacyEdge()` before the assertion | `0134_relation_validation.sql` deliberately raises the domain error from BEFORE INSERT triggers. The proof still seeds a legacy edge with a raw `INSERT` and does not expect the trigger. |
 
-`operations-proof.mjs` was started twice; both runs produced no output for more
-than six minutes and were terminated. Another session was already running the
-same proof concurrently. It is reported as blocked, not failed.
+`operations-proof.mjs` was launched in this validation and produced no output for
+more than six minutes; it was terminated. A second instance from another session
+was running at the same time, so the result is reported as blocked by contention,
+not failed.
 
 ## Static contract findings
 
