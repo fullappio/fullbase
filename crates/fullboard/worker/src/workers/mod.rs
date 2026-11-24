@@ -9,10 +9,13 @@
 //! `worker-databases`.
 //!
 //! [`run`] enforces the per-task interval, catches the task error, and records
-//! the outcome in `platform_worker_jobs`. A task that throws is logged and
-//! recorded, and the rest of the Cron continues. Intervals are aligned with the
-//! cost of each sweep, not with correctness: every task tolerates being run at
-//! any time, and re-running a sweep that already finished deletes nothing.
+//! the outcome in `platform_worker_jobs`. The `cron.matrix` row is a lease:
+//! only one invocation runs the matrix, the lease is renewed before each task
+//! and released at the end, and an expired lease is taken over by the next
+//! Cron. A task that throws is logged and recorded, and the rest of the matrix
+//! continues. Intervals are aligned with the cost of each sweep, not with
+//! correctness: every task tolerates being run at any time, and re-running a
+//! sweep that already finished deletes nothing.
 //!
 //! `worker-screenshots` has no counterpart: this deployment has no screenshot
 //! capture service, so deployment screenshot fields are preserved exactly as
@@ -27,6 +30,8 @@ mod ledger;
 pub(crate) mod mail;
 pub(crate) mod maintenance;
 pub(crate) mod stats;
+
+pub(crate) use ledger::Lease;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -51,18 +56,48 @@ pub(crate) async fn load(env: &Env) -> BTreeMap<String, i64> {
     ledger::load(env).await
 }
 
+/// Try to become the only Cron invocation running the matrix.
+pub(crate) async fn acquire(env: &Env) -> Option<Lease> {
+    ledger::acquire(env).await
+}
+
+/// Give the matrix lease back. A stale holder (its lease already expired and
+/// was taken over) updates nothing.
+pub(crate) async fn release(env: &Env, lease: &Lease) {
+    if let Err(error) = lease.release(env).await {
+        worker::console_error!("Could not release the Cron matrix lease: {error}");
+    }
+}
+
 /// Execute one task when its interval has elapsed and record the outcome.
 ///
 /// `last` is the map read by [`load`]; it is updated before the task runs so a
-/// task cannot be selected twice in one Cron. Two overlapping Cron invocations
-/// can still both load before either writes; every sweep is idempotent, so the
-/// duplicate simply reports no work. A crash before the task finishes leaves the
-/// old `last_started_ms` in D1, so the task is due again on the next Cron and
-/// resumes from its own idempotent statements.
-pub(crate) async fn run<F>(env: &Env, last: &mut BTreeMap<String, i64>, name: &'static str, interval: i64, task: F)
-where
+/// task cannot be selected twice in one Cron. The matrix lease is refreshed
+/// before every task; once it is lost (expired and taken over), the remaining
+/// tasks skip instead of racing the new owner. A crash before the task finishes
+/// leaves the old `last_started_ms` in D1, so the task is due again on the next
+/// Cron and resumes from its own idempotent statements.
+pub(crate) async fn run<F>(
+    env: &Env,
+    last: &mut BTreeMap<String, i64>,
+    lease: &Lease,
+    name: &'static str,
+    interval: i64,
+    task: F,
+) where
     F: Future<Output = Result<usize>>,
 {
+    match lease.renew(env).await {
+        Ok(true) => (),
+        Ok(false) => {
+            worker::console_log!("Cron matrix lease lost before task {name}; skipping the rest of this invocation");
+            return;
+        }
+        Err(error) => {
+            worker::console_error!("Could not renew the Cron matrix lease before task {name}: {error}");
+            return;
+        }
+    }
     let started = Date::now().as_millis() as i64;
     if last.get(name).is_some_and(|previous| started.saturating_sub(*previous) < interval) {
         return;
