@@ -77,6 +77,11 @@ Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne l
 
 - Console : 967 / 1 011 appels servis (95,6 %), 44 manquants, 554 surfaces Cloud-only. Détail dans
   [`console-api-coverage.md`](console-api-coverage.md).
+- SDK : 758 / 789 méthodes verrouillées servies (96,1 %), 26 manquantes, 16 partielles, 21 routes.
+  Détail dans [`sdk-api-coverage.md`](sdk-api-coverage.md).
+- Configuration : chaque catalogue `app/config` consommé est couvert par une preuve, avec trois
+  écarts suivis (`rows.read`, `documents.read`, extension `.war`). Détail dans
+  [`config-coverage.md`](config-coverage.md).
 - E2E : 18 services partiels, 4 couverts par preuve seule, 13 sans scénario dédié. Détail dans
   [`e2e-coverage.md`](e2e-coverage.md).
 - Les priorités restantes sont listées dans les deux rapports et dans le RFC.
@@ -91,3 +96,15 @@ Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne l
 - **Console** : `apps/console` est le projet Bun/TanStack de référence. Bun n'est pas installé et
   les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Le Worker sert
   les redirections et les API console.
+
+## Limites connues
+
+- `zstd` reste en 501 faute de codec natif ; l'antivirus est désactivé et le prouve.
+- Le courriel est envoyé par la liaison `AUTH_EMAIL` sans file centrale ; le planificateur ne fait
+  qu'un recensement des envois en attente.
+- Les captures d'écran et le renouvellement de certificats dépendent d'un service edge absent ;
+  l'expiration est signalée, l'émission n'est pas inventée.
+- Les certificats, domaines, files Cloudflare, la console frontend et la parité A/B exigent des
+  ressources ou des identifiants absents de cette machine.
+- Le déploiement `wrangler.toml` reste une configuration locale (noms `-local`, identifiant D1
+  factice, aucune route d'entrée) ; voir [`deployment.md`](deployment.md).
