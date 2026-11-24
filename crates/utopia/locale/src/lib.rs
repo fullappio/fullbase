@@ -688,6 +688,250 @@ mod tests {
         }
     }
 
+    fn translations<const N: usize>(pairs: [(&str, &str); N]) -> Translations {
+        Translations::from_iter(pairs.map(|(key, text)| (key.to_owned(), text.to_owned())))
+    }
+
+    /// An empty text counts as missing, so a fallback supplies it: the fix for
+    /// `CLOUD-3QX0`, where an empty translation reached a mail template.
+    #[test]
+    fn empty_texts_are_missing_like_php() {
+        let mut l = Languages::new();
+        l.insert("bg", translations([("emails.recovery.subject", "")]));
+        l.insert("en", translations([("emails.recovery.subject", "Password Reset for {{project}}")]));
+
+        let mut locale = Locale::new(&l, "bg").unwrap();
+        locale.set_fallback("en").unwrap();
+        assert_eq!(
+            locale.text("emails.recovery.subject", Missing::Key, &[("project", "Demo")]).unwrap().as_deref(),
+            Some("Password Reset for Demo")
+        );
+
+        // Without a fallback the key is still registered: the missing text is
+        // `{{key}}`, the custom default or nothing, never the empty text.
+        let locale = Locale::new(&l, "bg").unwrap();
+        assert_eq!(
+            locale.text("emails.recovery.subject", Missing::Key, &[]).unwrap().as_deref(),
+            Some("{{emails.recovery.subject}}")
+        );
+        assert_eq!(locale.text("emails.recovery.subject", Missing::Text(""), &[]).unwrap().as_deref(), Some(""));
+        assert_eq!(locale.text("emails.recovery.subject", Missing::Null, &[]).unwrap(), None);
+    }
+
+    /// An empty value in the fallback is no translation either, and being
+    /// registered it still keeps a missing key from raising (PHP's
+    /// `$fallbackExists`).
+    #[test]
+    fn an_empty_fallback_text_is_missing_without_a_key_error() {
+        let mut l = Languages::new();
+        l.insert("en", translations([("other", "Other")]));
+        l.insert("fr", translations([("subject", "")]));
+        let mut locale = Locale::new(&l, "en").unwrap();
+        locale.set_fallback("fr").unwrap();
+        assert_eq!(locale.text("subject", Missing::Key, &[]).unwrap().as_deref(), Some("{{subject}}"));
+        assert_eq!(locale.text("subject", Missing::Null, &[]).unwrap(), None);
+    }
+
+    /// A locale reads its own language and then the fallback: a key another
+    /// language file has (here `ar`) is not consulted. `app/init/locales.php`
+    /// registers each code from its exact file, else its two-letter file, else
+    /// English, and always falls back to English.
+    #[test]
+    fn a_locale_reads_its_own_language_then_the_fallback() {
+        let mut l = Languages::new();
+        l.insert("ar-ma", translations([("hello", "مرحبا")]));
+        l.insert("ar", translations([("countries.hk", "هونغ كونغ")]));
+        l.insert("en", translations([("countries.hk", "Hong Kong")]));
+        let mut locale = Locale::new(&l, "ar-ma").unwrap();
+        locale.set_fallback("en").unwrap();
+        assert_eq!(locale.text("hello", Missing::Key, &[]).unwrap().as_deref(), Some("مرحبا"));
+        assert_eq!(locale.text("countries.hk", Missing::Key, &[]).unwrap().as_deref(), Some("Hong Kong"));
+    }
+
+    /// The cases of `utopia-php/locale`'s own `LocaleTest`: texts, placeholders,
+    /// defaults, fallback and `getTranslations()` sizes.
+    #[test]
+    fn reference_locale_test_semantics() {
+        let mut l = Languages::new();
+        l.set_exceptions(false);
+        l.insert(
+            "en-US",
+            translations([
+                ("hello", "Hello"),
+                ("world", "World"),
+                ("helloPlaceholder", "Hello {{name}} {{surname}}!"),
+                ("numericPlaceholder", "We have {{usersAmount}} users registered."),
+                ("multiplePlaceholders", "Lets repeat: {{word}}, {{word}}, {{word}}"),
+            ]),
+        );
+        l.insert("he-IL", translations([("hello", "שלום")]));
+
+        let mut locale = Locale::new(&l, "he-IL").unwrap();
+        assert_eq!(locale.text("hello", Missing::Key, &[]).unwrap().as_deref(), Some("שלום"));
+        assert_eq!(locale.text("world", Missing::Key, &[]).unwrap().as_deref(), Some("{{world}}"));
+        assert_eq!(locale.text("missing", Missing::Key, &[]).unwrap().as_deref(), Some("{{missing}}"));
+        assert_eq!(
+            locale.text("missing", Missing::Text(DEFAULT_DYNAMIC_KEY), &[]).unwrap().as_deref(),
+            Some("{{missing}}")
+        );
+        assert_eq!(
+            locale.text("missing", Missing::Text("A custom text"), &[]).unwrap().as_deref(),
+            Some("A custom text")
+        );
+        assert_eq!(locale.text("missing", Missing::Null, &[]).unwrap(), None);
+
+        locale.set_default("en-US").unwrap();
+        let placeholders = [("name", "Matej"), ("surname", "Bačo")];
+        assert_eq!(
+            locale.text("helloPlaceholder", Missing::Key, &placeholders).unwrap().as_deref(),
+            Some("Hello Matej Bačo!")
+        );
+        assert_eq!(
+            locale.text("helloPlaceholder", Missing::Key, &[("name", "Matej")]).unwrap().as_deref(),
+            Some("Hello Matej {{surname}}!")
+        );
+        assert_eq!(
+            locale.text("numericPlaceholder", Missing::Key, &[("usersAmount", "12")]).unwrap().as_deref(),
+            Some("We have 12 users registered.")
+        );
+        assert_eq!(
+            locale.text("multiplePlaceholders", Missing::Key, &[("word", "Appwrite")]).unwrap().as_deref(),
+            Some("Lets repeat: Appwrite, Appwrite, Appwrite")
+        );
+        assert_eq!(locale.translations().unwrap().len(), 5);
+
+        locale.set_default("he-IL").unwrap();
+        assert_eq!(locale.translations().unwrap().len(), 1);
+    }
+
+    /// With exceptions on, a key that no language registers raises even when a
+    /// custom default is passed; a fallback fills the keys it does register.
+    #[test]
+    fn exceptions_and_fallback_order() {
+        let mut l = Languages::new();
+        l.insert("he-IL", translations([("hello", "שלום")]));
+        l.insert("en-US", translations([("world", "World")]));
+
+        let mut locale = Locale::new(&l, "he-IL").unwrap();
+        assert_eq!(
+            locale.text("missing", Missing::Key, &[]).unwrap_err(),
+            Error::Exception("Key named \"missing\" not found".into())
+        );
+        assert_eq!(
+            locale.text("missing", Missing::Text("A custom text"), &[]).unwrap_err(),
+            Error::Exception("Key named \"missing\" not found".into())
+        );
+        locale.set_fallback("en-US").unwrap();
+        assert_eq!(locale.text("world", Missing::Key, &[]).unwrap().as_deref(), Some("World"));
+        assert_eq!(locale.default(), "he-IL");
+        assert_eq!(locale.fallback(), Some("en-US"));
+
+        // Exceptions off: the missing key takes the default, which can hold placeholders.
+        let mut lax = Languages::new();
+        lax.set_exceptions(false);
+        lax.insert("he-IL", translations([("hello", "שלום")]));
+        let locale = Locale::new(&lax, "he-IL").unwrap();
+        assert_eq!(
+            locale
+                .text("missing", Missing::Text("Sorry {{name}}, missing text"), &[("name", "Matej")])
+                .unwrap()
+                .as_deref(),
+            Some("Sorry Matej, missing text")
+        );
+
+        let mut l = Languages::new();
+        l.insert("en-US", translations([("hello", "Hello")]));
+        assert_eq!(Locale::new(&l, "missing").unwrap_err(), Error::Exception("Locale not found".into()));
+        let mut locale = Locale::new(&l, "en-US").unwrap();
+        assert_eq!(locale.set_default("missing").unwrap_err(), Error::Exception("Locale not found".into()));
+        assert_eq!(locale.set_fallback("missing").unwrap_err(), Error::Exception("Locale not found".into()));
+    }
+
+    /// Registration order is file order; replacing a language keeps its position
+    /// and the whole map, and a language named `""` is the fallback of a locale
+    /// with none set.
+    #[test]
+    fn languages_keep_order_and_the_unnamed_fallback() {
+        let mut l = Languages::new();
+        l.insert("b", translations([("k", "B")]));
+        l.insert("a", translations([("k", "A")]));
+        l.insert("b", translations([("k", "B2")]));
+        l.insert("", translations([("unnamed", "from the unnamed language")]));
+        assert_eq!(l.names().collect::<Vec<_>>(), ["b", "a", ""]);
+        assert!(l.contains("a") && !l.contains("c"));
+        assert_eq!(Locale::new(&l, "b").unwrap().text("k", Missing::Key, &[]).unwrap().as_deref(), Some("B2"));
+        assert_eq!(
+            Locale::new(&l, "a").unwrap().text("unnamed", Missing::Key, &[]).unwrap().as_deref(),
+            Some("from the unnamed language")
+        );
+    }
+
+    /// JSON objects keep their key order and every entry; lists are keyed by
+    /// position; a file that is not an object or list holds no translations; an
+    /// object mixing in non-strings is refused rather than dropped.
+    #[test]
+    fn json_shapes_and_loading() {
+        let mut l = Languages::new();
+        l.insert_json("object", br#"{"b": "B", "a": "A", "7": "seven", "": "blank"}"#).unwrap();
+        let locale = Locale::new(&l, "object").unwrap();
+        assert_eq!(locale.translations().unwrap().keys().collect::<Vec<_>>(), ["b", "a", "7", ""]);
+        assert_eq!(locale.text("7", Missing::Key, &[]).unwrap().as_deref(), Some("seven"));
+        assert_eq!(locale.text("", Missing::Key, &[]).unwrap().as_deref(), Some("blank"));
+
+        l.insert_json("list", br#"["x", "y"]"#).unwrap();
+        let locale = Locale::new(&l, "list").unwrap();
+        assert_eq!(locale.translations().unwrap().keys().collect::<Vec<_>>(), ["0", "1"]);
+        assert_eq!(locale.text("0", Missing::Key, &[]).unwrap().as_deref(), Some("x"));
+
+        for name in ["empty object", "empty list"] {
+            l.insert_json(name, if name == "empty object" { b"{}" } else { b"[]" }).unwrap();
+            assert!(Locale::new(&l, name).unwrap().translations().unwrap().is_empty());
+        }
+        l.insert_json("invalid", b"{").unwrap();
+        l.insert_json("scalar", b"5").unwrap();
+        assert!(matches!(
+            Locale::new(&l, "invalid").unwrap().text("a", Missing::Key, &[]),
+            Err(Error::Type(message)) if message.ends_with("null given")
+        ));
+        assert!(matches!(
+            Locale::new(&l, "scalar").unwrap().text("a", Missing::Key, &[]),
+            Err(Error::Type(message)) if message.ends_with("int given")
+        ));
+        assert_eq!(
+            l.insert_json("mixed", br#"{"a": 1}"#).unwrap_err(),
+            Error::Unsupported("Translation \"a\" is not a string.".into())
+        );
+        assert!(!l.contains("mixed"), "a refused file registers nothing");
+
+        let mut l = Languages::new();
+        let missing = std::env::temp_dir().join(format!("utopia-locale-{}-missing.json", std::process::id()));
+        assert_eq!(l.load("missing", &missing).unwrap_err(), Error::Exception("Translation file not found.".into()));
+        assert!(!l.contains("missing"));
+        l.set_exceptions(false);
+        l.load("missing", &missing).unwrap();
+        assert!(l.contains("missing"));
+        assert!(matches!(
+            Locale::new(&l, "missing").unwrap().text("a", Missing::Key, &[]),
+            Err(Error::Type(message)) if message.ends_with("null given")
+        ));
+    }
+
+    /// `text_with` takes owned placeholder names and values, and fills in order.
+    #[test]
+    fn text_with_owned_placeholders() {
+        let mut l = Languages::new();
+        l.insert("en", translations([("greeting", "{{a}} then {{b}}")]));
+        let locale = Locale::new(&l, "en").unwrap();
+        let text = locale
+            .text_with(
+                "greeting",
+                Missing::Key,
+                [("a".to_owned(), "{{b}}".to_owned()), ("b".to_owned(), "end".to_owned())],
+            )
+            .unwrap();
+        assert_eq!(text.as_deref(), Some("end then end"));
+    }
+
     /// Names registered from the same file share its text and decode it once, on
     /// first use, to what decoding it at once gives.
     #[test]
