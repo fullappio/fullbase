@@ -17,6 +17,7 @@ use crate::{
     project, transactions,
 };
 
+mod cache;
 pub(crate) mod numbers;
 pub(crate) mod schema;
 pub(crate) mod writes;
@@ -26,6 +27,10 @@ pub(crate) use writes::{create_target, same_schema, same_unique_values};
 
 pub(crate) async fn prune_filtered_operators(db: &worker::d1::D1Database) -> Result<()> {
     writes::prune_filtered_operators(db).await
+}
+
+pub(crate) async fn prune_list_cache(db: &worker::d1::D1Database) -> Result<()> {
+    cache::prune(db).await
 }
 
 pub struct Route<'a> {
@@ -42,6 +47,8 @@ struct Parent {
     collection_enabled: Option<u8>,
     record_security: Option<u8>,
     collection_granted: u8,
+    revision: Option<String>,
+    collection_permissions: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -294,30 +301,38 @@ impl<'a> Route<'a> {
             request
         };
         let mut transaction = None;
+        let mut ttl = 0u32;
+        let mut include_total = true;
+        let mut total_valid = true;
         for (name, value) in request.url()?.query_pairs() {
-            if name == "transactionId" {
-                if !valid_id(&value) {
-                    return invalid_id("transactionId");
-                }
-                transaction = Some(value.into_owned());
-                continue;
-            }
-            if name == "ttl" && id.is_none() {
-                match value.parse::<u32>() {
-                    Ok(0) => {}
-                    Ok(1..=86400) => {
-                        return http::error(501, "general_query_unsupported", "Cached lists have not been ported.");
+            match name.as_ref() {
+                "transactionId" => {
+                    if !valid_id(&value) {
+                        return invalid_id("transactionId");
                     }
-                    _ => {
-                        return http::error(
-                            400,
-                            "general_argument_invalid",
-                            "Invalid `ttl` param: Value must be between 0 and 86400",
-                        );
-                    }
+                    transaction = Some(value.into_owned());
                 }
+                "ttl" if id.is_none() => {
+                    ttl = match value.parse::<u32>() {
+                        Ok(ttl) if ttl <= 86400 => ttl,
+                        _ => {
+                            return http::error(
+                                400,
+                                "general_argument_invalid",
+                                "Invalid `ttl` param: Value must be between 0 and 86400",
+                            );
+                        }
+                    };
+                }
+                "total" => match value.as_ref() {
+                    "true" | "1" => include_total = true,
+                    "false" | "0" => include_total = false,
+                    _ => total_valid = false,
+                },
+                _ => {}
             }
         }
+        let cacheable = id.is_none() && ttl > 0 && total_valid && transaction.is_none();
 
         let columns = columns(&db, &fixed[..3]).await?;
         let catalog = Catalog::Records(&columns, self.family);
@@ -351,6 +366,63 @@ impl<'a> Route<'a> {
                     Ok(response)
                 }
             };
+        }
+
+        if cacheable {
+            let context = cache::Context {
+                db: &db,
+                project: &project,
+                database: &database,
+                collection: &collection,
+                family: self.family,
+                roles: &roles,
+                privileged,
+                revision: parent.revision.as_deref().unwrap_or_default(),
+                permissions: parent.collection_permissions.as_deref(),
+                document_security: parent.record_security,
+            };
+            let keys = cache::keys(&context, request, include_total)?;
+            let cached = cache::load(&context, &keys).await;
+            let (documents, hit) = match cached.documents {
+                Some(documents) => (documents, true),
+                None => {
+                    let documents_request = cache::documents_only(request)?;
+                    match catalog_page::read(&documents_request, &db, catalog, &source, &bindings, entity).await? {
+                        Page::Rejected(response) => return Ok(response),
+                        Page::Rows { mut documents, .. } => {
+                            for record in &mut documents {
+                                record_model(record, &columns, self.tables(), staged);
+                                populate_relations(&db, &project, &database, &collection, &columns, record, staged)
+                                    .await?;
+                                default_relations(record, &columns);
+                            }
+                            if !documents.is_empty() {
+                                cache::store_documents(&context, &keys.documents, &documents, ttl).await;
+                            }
+                            (documents, false)
+                        }
+                    }
+                }
+            };
+            let total = if !include_total {
+                Some(0)
+            } else {
+                match cached.total {
+                    Some(total) => Some(total),
+                    None => match cache::count(request, &db, catalog, &source, &bindings).await? {
+                        Some(total) => {
+                            cache::store_total(&context, &keys.total, total, ttl).await;
+                            Some(total)
+                        }
+                        None => None,
+                    },
+                }
+            };
+            if let Some(total) = total {
+                let mut response = http::json_response(&json!({ "total": total, group: documents }))?;
+                response.headers_mut().set("X-Appwrite-Cache", if hit { "hit" } else { "miss" })?;
+                return Ok(response);
+            }
         }
 
         match catalog_page::read(request, &db, catalog, &source, &bindings, entity).await? {
@@ -395,6 +467,8 @@ async fn parent(db: &D1Database, args: &[&str], family: Family) -> Result<Option
         r#"SELECT coalesce(json_extract(d.response, '$.enabled'), 0) AS db_enabled,
                   CASE WHEN c.id IS NOT NULL THEN coalesce(json_extract(c.response, '$.enabled'), 0) END AS collection_enabled,
                   json_extract(c.response, '$.documentSecurity') AS record_security,
+                  (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision,
+                  json_extract(c.response, '$."$permissions"') AS collection_permissions,
                   EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p
                           JOIN json_each(?4) a ON a.value = p.value) AS collection_granted
            FROM platform_database_catalog d

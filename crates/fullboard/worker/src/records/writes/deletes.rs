@@ -241,11 +241,8 @@ impl Target<'_> {
                 .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(revision)]))?,
         ];
         for depth in 0..cascade::CLOSURE_STEPS {
-            statements.push(
-                self.db
-                    .prepare(cascade::expand(&cascade::immediate_scope_at(depth)))
-                    .bind_refs(base.iter())?,
-            );
+            statements
+                .push(self.db.prepare(cascade::expand(&cascade::immediate_scope_at(depth))).bind_refs(base.iter())?);
         }
         let state_index = statements.len();
         statements.push(

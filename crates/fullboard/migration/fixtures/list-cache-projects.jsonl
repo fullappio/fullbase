@@ -1,0 +1,1 @@
+{"$id":"parity-cache","$sequence":4701,"name":"parity-cache","keys":[{"secret":"standard_synthetic_parity-cache","scopes":["documents.read","documents.write","rows.read","rows.write","collections.read","collections.write","tables.read","tables.write"]}]}

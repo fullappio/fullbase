@@ -41,6 +41,10 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = prune_operators.await {
         worker::console_error!("Failed to prune expired filtered operator batches: {error}");
     }
+    let prune_list_cache = async { crate::records::prune_list_cache(&env.d1("PLATFORM")?).await };
+    if let Err(error) = prune_list_cache.await {
+        worker::console_error!("Failed to prune expired cached list responses: {error}");
+    }
     if let Err(error) = publish_pending(&env).await {
         worker::console_error!("Failed to schedule pending platform events: {error}");
     }

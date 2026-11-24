@@ -1,0 +1,2 @@
+{"projectId":"parity-cache","database":{"$id":"cache-legacy","$sequence":4710,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"cache-legacy","description":"","enabled":true,"type":"legacy","status":"ready"}}
+{"projectId":"parity-cache","database":{"$id":"cache-tables","$sequence":4711,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"cache-tables","description":"","enabled":true,"type":"tablesdb","status":"ready"}}

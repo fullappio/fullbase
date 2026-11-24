@@ -1,0 +1,390 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "cache_legacy_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "cache-legacy-a",
+        "/documents/0/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence"
+      ]
+    },
+    {
+      "id": "cache_legacy_hit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "hit"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "cache-legacy-a",
+        "/documents/0/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence"
+      ]
+    },
+    {
+      "id": "cache_tables_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php:61:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cache-tables/tables/cache-items/rows?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/rows/0/$id": "cache-table-a",
+        "/rows/0/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence",
+        "/rows/1/$createdAt",
+        "/rows/1/$updatedAt",
+        "/rows/1/$sequence",
+        "/rows/2/$createdAt",
+        "/rows/2/$updatedAt",
+        "/rows/2/$sequence"
+      ]
+    },
+    {
+      "id": "cache_tables_hit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php:61:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cache-tables/tables/cache-items/rows?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "hit"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/rows/0/$id": "cache-table-a",
+        "/rows/0/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence",
+        "/rows/1/$createdAt",
+        "/rows/1/$updatedAt",
+        "/rows/1/$sequence",
+        "/rows/2/$createdAt",
+        "/rows/2/$updatedAt",
+        "/rows/2/$sequence"
+      ]
+    },
+    {
+      "id": "cache_patch_source",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents/cache-legacy-a",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "json_body": {
+        "data": {
+          "tag": "alpha-updated"
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "alpha-updated"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "cache_legacy_stale_hit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "hit"
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "cache-legacy-a",
+        "/documents/0/tag": "alpha"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence"
+      ]
+    },
+    {
+      "id": "cache_private_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "json_body": {
+        "documentId": "cache-private",
+        "data": {
+          "tag": "private"
+        },
+        "permissions": [
+          "read(\"users\")"
+        ]
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "cache-private"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "cache_private_key_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22cache-private%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "cache-private"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "cache_private_key_hit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22cache-private%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "hit"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/$id": "cache-private"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "cache_private_anonymous_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22cache-private%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "cache_private_anonymous_still_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22cache-private%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "cache_schema_change",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/String/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/attributes/string",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "json_body": {
+        "key": "extra",
+        "size": 64,
+        "required": false
+      },
+      "expected_status": 202,
+      "expect_json": {
+        "/key": "extra"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cache_legacy_after_schema_miss",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": "miss"
+      },
+      "expect_json": {
+        "/total": 4,
+        "/documents/0/$id": "cache-legacy-a",
+        "/documents/0/tag": "alpha-updated"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence",
+        "/documents/3/$createdAt",
+        "/documents/3/$updatedAt",
+        "/documents/3/$sequence"
+      ]
+    },
+    {
+      "id": "cache_ttl_zero",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=0&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": null
+      },
+      "expect_json": {
+        "/total": 4,
+        "/documents/0/$id": "cache-legacy-a",
+        "/documents/0/tag": "alpha-updated"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence",
+        "/documents/3/$createdAt",
+        "/documents/3/$updatedAt",
+        "/documents/3/$sequence"
+      ]
+    },
+    {
+      "id": "cache_ttl_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/cache-legacy/collections/cache-items/documents?ttl=86401&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-cache",
+        "x-appwrite-key": "standard_synthetic_parity-cache"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    }
+  ]
+}
