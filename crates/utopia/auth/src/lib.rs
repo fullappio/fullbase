@@ -3,14 +3,26 @@
 //! modified scrypt, and phpass's portable hashes. The rest (`password_hash()`,
 //! `password_verify()`, `crypt()`, `hash()`) are PHP's own functions, ported in `php-std`.
 //!
-//! Every function here returns what PHP returns for the same input, byte for byte, including
-//! where PHP fails: [`scrypt::scrypt`] fails as `scrypt()` does, with its `Error`s, its
-//! warnings and its `false`.
+//! The hash and envelope functions return what PHP returns for the same input, byte for byte,
+//! including where PHP fails: [`scrypt::scrypt`] fails as `scrypt()` does, with its `Error`s,
+//! its warnings and its `false`. The higher-level helpers document where Rust returns an
+//! `Option` or applies a check the reference leaves to `parse_url()`.
+//!
+//! The foundation around those primitives is here too: the Appwrite password validators
+//! ([`password`]), token and code proofs ([`token`]), PKCE ([`pkce`]), TOTP ([`totp`]) and
+//! the versioned secret envelopes ([`secrets`]).
+
+#![warn(missing_docs)]
 
 pub mod firebase;
+pub mod jobs;
+pub mod otp;
+pub mod password;
 pub mod phpass;
+pub mod pkce;
 pub mod scrypt;
 pub mod secrets;
+pub mod token;
 pub mod totp;
 
 /// PHP `random_bytes($length)`: bytes from the operating system's CSPRNG.
