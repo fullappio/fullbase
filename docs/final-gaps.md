@@ -1,19 +1,19 @@
 # Final gap review — Rust/Cloudflare port
 
-**Status: read-only review, 2026-11-24T23:00Z.** This is the consolidated list of
+**Status: read-only review, 2026-11-24T23:04Z.** This is the consolidated list of
 remaining gaps before the final campaign, as requested by the documentation index
 ([`docs/README.md`](README.md), "Pending documents"). It does not modify code,
 configuration, scenarios, the RFC or any existing document.
 
 - **Reference:** `f5ceb0b92ad128b13f81110b85f63d044d426654`, the commit the migration
   tool reads (`crates/fullboard/migration/src/main.rs`, `REFERENCE`).
-- **Candidate snapshot:** HEAD `2db9504eeee4dfc262f3bb9a5764af85fffef30a` plus the
+- **Candidate snapshot:** HEAD `e209303ebd19163b7ecb0ca30e99782508de5fce` plus the
   in-flight working tree; worker `src/` SHA-256
-  `70fa957554d0277da620051fbf3b2cb65f32da375609a15b1a16c5867685a798`.
+  `65343a66ed09412012b51533daa14d0cf9c3c01ac815e3413907749fb363d5da`.
 - **The tree was being written while this review ran.** The docs set grew from 20 to 32
-  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc`, `2c1b2476` and
-  `2db9504e`, and several worker modules were committed between 22:00Z and 23:00Z. A
-  documented gap can therefore close between two reads. Every finding below was
+  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc`, `2c1b2476`, `2db9504e`
+  and `e209303e`, and several worker modules were committed between 22:00Z and 23:04Z.
+  A documented gap can therefore close between two reads. Every finding below was
   re-verified against the cited source at the snapshot above; re-check the line before
   acting.
 - **Not run:** the Worker was not built or deployed, no request was sent to a running

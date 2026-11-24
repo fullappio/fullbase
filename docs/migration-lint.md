@@ -92,19 +92,13 @@ Severity is about the self-hosted/production impact of the schema and the code p
 
 #### M-03 — Project deletion is one synchronous cascade through the whole trigger graph
 
-**Where:** `project/directory/write.rs:198-205` issues a single `DELETE FROM platform_projects`; migrations involved include `0009_data_records.sql:7-15`, `0013_storage.sql:74-84`, `0038_compute_deployment_catalog.sql:52-56`, `0047_deployment_mutations.sql:4-42`, `0103_record_query_operators.sql:84-90`, `0107_videos.sql:184-252`. A bounded path exists in `0111_project_platform.sql:63-75` and `project/deletions.rs`, but nothing calls it; `write.rs` still uses the direct delete.
+**Where:** `project/directory/write.rs:198-205` and `project.rs:501-507` now enqueue a deletion instead of deleting directly; `0111_project_platform.sql:63-75` creates `platform_project_deletions`; `project/deletions.rs:88-170` drains it. The new path is wired, but its loop is not correct.
 
-**Impact:** Deleting a project with many records, files, deployments or videos performs all of the following inside one statement on one D1 database:
+**Impact:** The durable path is a good direction, but `advance()` has a fall-through bug. It iterates the sorted table list and executes `break 'outer` whenever a table returns fewer than `BATCH` rows (`project/deletions.rs:126-133`), including when the table is completely empty. `TABLES` is alphabetical, so a project with no `platform_account_tokens` rows (the common case) exits the loop on the first table with `deleted=0`, `used=0`; the guard at `:144` is false and the code advances to `stage='project'` and deletes the project row at `:156-170`. The project `DELETE` then cascades every remaining tenant table in one statement, which is exactly the unbounded cascade M-03 is meant to avoid. Even when the first table has rows, the same break stops the scan after the first short table, so later tables are only reached after repeated calls, and the final project delete can still see rows.
 
-- cascade-deletes every data record and every fulltext row, with M-01's quadratic behavior;
-- cascade-deletes every deployment and runs `platform_compute_deployment_detach` per deployment, which scans `platform_proxy_rules` by JSON predicates and updates the resource document;
-- cascade-deletes every video, rendition and caption, and each delete inserts an outbox row (`0107:184-252`) which fans out to webhooks and realtime ACL;
-- cascade-deletes every storage file and updates the bucket row per file (`0013:74-84`);
-- finally blanks every remaining outbox row for the project in `0057_console_project_catalog.sql:36-42`.
+**Additional impact:** the scheduled caller (`project.rs:693`) runs `advance_pending` from `prune_sessions`, not a dedicated deletion job; a project with a stuck `stage='tenant'` row can be retried forever, and a `done` row is never pruned. The project-deletion table has no FK to `platform_projects` (intentional so the job survives the row), but completed jobs accumulate.
 
-D1 is single-threaded and limits a query to 30 seconds. A sufficiently large tenant is undeletable: the statement times out and rolls back, and every other write on the database is blocked while it runs. This is an availability failure, not just a slow delete.
-
-**Fix:** Make project deletion use the durable path already scaffolded in `0111`/`project/deletions.rs`: have the route call `deletions::enqueue`, have the scheduler call `advance_pending` with a small batch count, and add the tombstone check to project reads/writes. Do not rely on a single cascade through triggers. As an interim measure, delete in bounded batches by collection and skip the per-row outbox/FTS work for the delete path, then remove the tombstone. Add a load test with at least 100k records and a few thousand deployments.
+**Fix:** Treat `<BATCH` as “this table is drained, move to the next table”, not “stop scanning”. Track `sawRows`/`scannedAll` separately; only advance to `stage='project'` after a complete pass over every table returns zero rows. Do not delete the project row while any tenant table still has rows. Add a test with the first table empty and a later table populated, and assert the project row survives until the later table is drained. Wire `advance_pending` into its own scheduled task and prune `stage='done'` jobs after a retention window. Keep the final project delete as a last resort; it will still cascade, but it should run only against an already-empty tenant.
 
 #### M-04 — The outbox rebuild fixes future reuse only for non-empty tables, and is a full-table rewrite
 
@@ -307,7 +301,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | # | Risk | Severity | Evidence | First fix |
 |---:|---|---|---|---|
 | 1 | Record full-text writes scan the whole FTS table; fulltext-index changes rebuild a collection inside a trigger | Critical | M-01 (`0103:12-171`) | Companion rowid map + contentless FTS; move backfill to batched schema jobs |
-| 2 | Project deletion is an unbounded synchronous cascade through FTS, compute and storage triggers | High | M-03 (`write.rs:198-205`, `0038:52-56`, `0103:84-90`, `0107:184-252`, `0013:74-84`) | Tombstone + bounded delete worker; batch by collection |
+| 2 | Project deletion falls back to the unbounded cascade because the deletion worker stops at the first short/empty table | High | M-03 (`project/deletions.rs:126-170`, `0111:63-75`, `0038:52-56`, `0103:84-90`) | Fix the scan loop; delete only after every tenant table is drained |
 | 3 | `0130` fixes future outbox id reuse but cannot recover an already-deleted high-water, copies every ledger, and its stale webhook scratch list loses `claim_token` on restore | High | M-04 (`0004:4`, `0130:30-125`, `0106:55`, `realtime/delivery.rs:32-35`) | Seed a durable high-water, force one cursor reset, remove the webhook copy, size-test the rebuild |
 | 4 | In-place edits to already-authored migrations cannot reach a database that applied the old file, while the Worker now expects the new columns/constraints | High | M-05 (`0106:44-68`, `0112:90-100`, `0111:63-75`, `0104`) | Freeze applied files, ship repairs as new migrations, lock file hashes in CI |
 | 5 | Cleanup sweeps full-scan sessions, tokens, refresh, transactions, outbox and usage events | High | M-06 (seven statements/plans) | Add the seven indexes in one migration; test plans |
