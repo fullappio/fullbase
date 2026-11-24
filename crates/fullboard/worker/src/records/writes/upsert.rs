@@ -30,6 +30,11 @@ impl Target<'_> {
             let mut next = data.clone();
             let snapshot = self.snapshot(id, &read_grants).await?;
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            let base_permissions = permissions.clone().unwrap_or_default();
+            let nested = match self.prepare_nested(&mut next, schema, &now, &base_permissions).await {
+                Ok(nested) => nested,
+                Err(problem) => return problem.response(self.item()),
+            };
             let Some(snapshot) = snapshot else {
                 if let Err(problem) = schema::apply_operators(self.family, &schema.attributes, &mut next, None, &now) {
                     return problem.response(self.item());
@@ -40,7 +45,7 @@ impl Target<'_> {
                 }
                 let change =
                     Change { previous: None, allowed_actions: &create_grants, check_unique: true, write_record: true };
-                if let Some(response) = self.store(id, "upsert", next, change, &now, schema).await? {
+                if let Some(response) = self.store(id, "upsert", next, change, &now, schema, &nested).await? {
                     return Ok(response);
                 }
                 continue;
@@ -78,7 +83,7 @@ impl Target<'_> {
             };
             let change =
                 Change { previous: Some(&snapshot), allowed_actions, check_unique: !unchanged, write_record: true };
-            if let Some(response) = self.store(id, "upsert", value, change, &now, schema).await? {
+            if let Some(response) = self.store(id, "upsert", value, change, &now, schema, &nested).await? {
                 return Ok(response);
             }
         }

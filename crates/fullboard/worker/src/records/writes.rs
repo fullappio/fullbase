@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
     Date, Env, Method, Request, Response, Result,
-    d1::{D1Database, D1Type},
+    d1::{D1Database, D1PreparedStatement, D1Type},
     js_sys::Date as JsDate,
 };
 
@@ -136,6 +136,32 @@ pub(crate) fn same_unique_values(candidate: &str, existing: &str) -> String {
 #[derive(serde::Deserialize)]
 struct IdRow {
     id: String,
+}
+
+struct NestedDocument {
+    collection: String,
+    id: String,
+    revision: String,
+    permissions: Vec<String>,
+    payload: Map<String, Value>,
+}
+
+fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
+    let Value::Object(fields) = value else { return None };
+    const METADATA: &[&str] = &[
+        "$id",
+        "$permissions",
+        "$createdAt",
+        "$updatedAt",
+        "$databaseId",
+        "$collectionId",
+        "$tableId",
+        "$sequence",
+        "$tenant",
+        "$collection",
+    ];
+    let user = fields.keys().any(|key| !METADATA.contains(&key.as_str()));
+    user.then(|| fields.clone())
 }
 
 fn relationship_ids(value: Option<&Value>) -> BTreeSet<String> {
@@ -305,13 +331,18 @@ impl Target<'_> {
                 return Ok(http::json_response(&response)?.with_status(201));
             }
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            let base_permissions = permissions.clone().unwrap_or_default();
+            let nested = match self.prepare_nested(&mut data, &schema, &now, &base_permissions).await {
+                Ok(nested) => nested,
+                Err(problem) => return problem.response(item),
+            };
             if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
                 return problem.response(item);
             }
             let change =
                 Change { previous: None, allowed_actions: self.args[3], check_unique: true, write_record: true };
             return self
-                .store(id, operation, data, change, &now, &schema)
+                .store(id, operation, data, change, &now, &schema, &nested)
                 .await?
                 .ok_or_else(|| worker::Error::RustError("record creation completed without a response".to_owned()));
         }
@@ -352,6 +383,17 @@ impl Target<'_> {
             let mut current: Map<String, Value> = serde_json::from_str(&snapshot.response)?;
             let mut patch = data.clone();
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            let base_permissions = permissions.clone().unwrap_or_else(|| {
+                current
+                    .get("$permissions")
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default()
+            });
+            let nested = match self.prepare_nested(&mut patch, &schema, &now, &base_permissions).await {
+                Ok(nested) => nested,
+                Err(problem) => return problem.response(item),
+            };
             let operator_write =
                 match schema::apply_operators(self.family, attributes, &mut patch, Some(&current), &now) {
                     Ok(write) => write,
@@ -388,7 +430,7 @@ impl Target<'_> {
             current.extend(patch);
             schema::normalize_relationships(attributes, &mut current);
             let change = Change { previous: Some(&snapshot), allowed_actions, check_unique: true, write_record: true };
-            if let Some(response) = self.store(id, operation, current, change, &now, &schema).await? {
+            if let Some(response) = self.store(id, operation, current, change, &now, &schema, &nested).await? {
                 return Ok(response);
             }
         }
@@ -511,6 +553,7 @@ impl Target<'_> {
         change: Change<'_>,
         now: &str,
         schema: &Schema,
+        nested: &[NestedDocument],
     ) -> Result<Option<Response>> {
         let creating = change.previous.is_none();
         let item = self.item();
@@ -613,6 +656,9 @@ impl Target<'_> {
             .bind_refs(args.iter())?;
         let mut statements = vec![check, write, outbox];
         if change.write_record {
+            for document in nested {
+                statements.push(self.nested_insert(document, id, &token)?);
+            }
             let relations = match self.relationship_statements(&data, change.previous, schema, id, &token).await {
                 Ok(relations) => relations,
                 Err(error) => {
@@ -659,6 +705,151 @@ impl Target<'_> {
             }
         };
         Ok(Some(response))
+    }
+
+    async fn prepare_nested(
+        &self,
+        data: &mut Map<String, Value>,
+        schema: &Schema,
+        now: &str,
+        default_permissions: &[String],
+    ) -> std::result::Result<Vec<NestedDocument>, schema::Problem> {
+        let [project, database, _, _, _] = self.args;
+        let mut nested = Vec::new();
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            let Some(related) = &attribute.related_collection else { continue };
+            let Some(value) = data.get_mut(&attribute.key) else { continue };
+            match value {
+                Value::Array(items) => {
+                    for item in items {
+                        self.prepare_nested_value(
+                            item,
+                            project,
+                            database,
+                            related,
+                            now,
+                            default_permissions,
+                            &mut nested,
+                        )
+                        .await?;
+                    }
+                }
+                _ => {
+                    self.prepare_nested_value(value, project, database, related, now, default_permissions, &mut nested)
+                        .await?
+                }
+            }
+        }
+        Ok(nested)
+    }
+
+    async fn prepare_nested_value(
+        &self,
+        value: &mut Value,
+        project: &str,
+        database: &str,
+        related: &str,
+        now: &str,
+        default_permissions: &[String],
+        nested: &mut Vec<NestedDocument>,
+    ) -> std::result::Result<(), schema::Problem> {
+        let Some(mut fields) = nested_fields(value) else { return Ok(()) };
+        let explicit = fields.remove("$id");
+        let id = match explicit {
+            None | Some(Value::Null) => {
+                identifiers::unique().map_err(|error| schema::Problem::Invalid(error.to_string()))?
+            }
+            Some(Value::String(id)) if valid_id(&id) => id,
+            Some(_) => {
+                return Err(schema::Problem::Relationship("Relationship value must have a valid $id.".to_owned()));
+            }
+        };
+        let permissions: Vec<String> = fields
+            .remove("$permissions")
+            .and_then(|value| value.as_array().cloned())
+            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_else(|| default_permissions.to_vec());
+        for key in fields.keys().filter(|key| key.starts_with('$')).cloned().collect::<Vec<_>>() {
+            fields.remove(&key);
+        }
+        let exists = self
+            .db
+            .prepare(
+                "SELECT EXISTS(SELECT 1 FROM platform_data_records
+                   WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND id=?4) AS present",
+            )
+            .bind_refs([project, database, related, &id].map(D1Type::Text).iter())
+            .map_err(|error| schema::Problem::Invalid(error.to_string()))?
+            .first::<u8>(Some("present"))
+            .await
+            .map_err(|error| schema::Problem::Invalid(error.to_string()))?
+            .unwrap_or(0);
+        if exists != 0 {
+            return Err(schema::Problem::Unsupported("Updates of nested relationship documents have not been ported."));
+        }
+        let Some(related_schema) = Schema::load(self.db, [project, database, related])
+            .await
+            .map_err(|error| schema::Problem::Invalid(error.to_string()))?
+        else {
+            return Err(schema::Problem::Invalid(format!("Related collection '{related}' could not be found")));
+        };
+        schema::validate(self.family, &related_schema.attributes, &mut fields, None, true)?;
+        fields.insert("$id".to_owned(), Value::String(id.clone()));
+        fields.insert("$databaseId".to_owned(), Value::String(database.to_owned()));
+        fields.insert("$collectionId".to_owned(), Value::String(related.to_owned()));
+        fields.insert(
+            "$permissions".to_owned(),
+            serde_json::to_value(permissions.clone()).map_err(|error| schema::Problem::Invalid(error.to_string()))?,
+        );
+        fields.insert("$createdAt".to_owned(), Value::String(now.to_owned()));
+        fields.insert("$updatedAt".to_owned(), Value::String(now.to_owned()));
+        fields.insert("$sequence".to_owned(), Value::String(String::new()));
+        nested.push(NestedDocument {
+            collection: related.to_owned(),
+            id: id.clone(),
+            revision: related_schema.revision,
+            permissions,
+            payload: fields,
+        });
+        *value = Value::String(id);
+        Ok(())
+    }
+
+    fn nested_insert(&self, document: &NestedDocument, current: &str, token: &str) -> Result<D1PreparedStatement> {
+        let [project, database, collection, _, proof] = self.args;
+        let eligible = create_target(self.family);
+        let schema = same_schema("?8");
+        let permissions = serde_json::to_string(&document.permissions)?;
+        let payload = serde_json::to_string(&document.payload)?;
+        let primary = "EXISTS(SELECT 1 FROM platform_data_records p
+            WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
+              AND p.id=?10 AND p.mutation_token=?11)";
+        self.db
+            .prepare(format!(
+                "INSERT INTO platform_data_records
+                   (project_id, database_id, collection_id, id, source_sequence, response)
+                 SELECT ?1,?2,?3,?6,sequence,json_set(?7,'$.\"$sequence\"',CAST(sequence AS TEXT))
+                 FROM ({eligible})
+                 WHERE EXISTS({schema}) AND {primary}
+                 ON CONFLICT (project_id,database_id,collection_id,id) DO NOTHING"
+            ))
+            .bind_refs(
+                [
+                    project,
+                    database,
+                    &document.collection,
+                    &permissions,
+                    proof,
+                    &document.id,
+                    &payload,
+                    &document.revision,
+                    collection,
+                    current,
+                    token,
+                ]
+                .map(D1Type::Text)
+                .iter(),
+            )
     }
 
     async fn relationship_statements(

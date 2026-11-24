@@ -105,7 +105,7 @@ impl Target<'_> {
                 check_unique: changed,
                 write_record: changed,
             };
-            if let Some(response) = self.store(id, "update", data, write, &now, &schema).await? {
+            if let Some(response) = self.store(id, "update", data, write, &now, &schema, &[]).await? {
                 return Ok(response);
             }
         }
