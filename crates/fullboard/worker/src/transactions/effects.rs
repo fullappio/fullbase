@@ -10,7 +10,10 @@ use super::{
     MAX_OPERATIONS, MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query,
     wire,
 };
-use crate::records::{numbers, writes::relations};
+use crate::records::{
+    numbers,
+    writes::{deletes, relations},
+};
 
 mod bulk;
 mod nested;
@@ -22,7 +25,7 @@ use crate::{
     access::Denial,
     databases::Family,
     http, identifiers, permissions,
-    records::{RELATIONSHIPS, create_target, records, same_schema, same_unique_values},
+    records::{create_target, records, same_schema, same_unique_values},
 };
 pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
 pub(crate) use query::stage_empty_operation;
@@ -249,7 +252,6 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
          SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21,?22 FROM platform_transactions t
          WHERE {gate} AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations<{MAX_OPERATIONS}
            AND EXISTS({schema})
-           AND (?13<>'delete' OR NOT EXISTS({RELATIONSHIPS}))
            AND CASE WHEN ?13='create' THEN CASE WHEN ?21=1 THEN ({still_absent}) ELSE EXISTS({eligible}) END
                 ELSE (?19=1 OR ?21=1 OR {write_granted}) AND ({same_snapshot}) END
          RETURNING position"
@@ -458,6 +460,15 @@ fn conflict() -> Result<Response> {
     )
 }
 
+fn delete_restricted(family: Family) -> Result<Response> {
+    let (item, entity) = if family == Family::Tables { ("row", "Row") } else { ("document", "Document") };
+    http::error(
+        403,
+        &format!("{item}_delete_restricted"),
+        &format!("{entity} cannot be deleted because it is referenced by another {}.", entity.to_lowercase()),
+    )
+}
+
 const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
     WHERE project_id=?1 AND id=?3 AND finalization_token=?4 AND status='committed')";
 const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
@@ -473,7 +484,7 @@ async fn commit_batch(
 ) -> Result<Option<Response>> {
     let query::Expansion { args, selection, token, count, grants } = expansion;
     let draft_gate = if draft.is_some() {
-        "EXISTS(SELECT 1 FROM platform_transactions d WHERE d.project_id=?1 AND d.id=?8 AND d.finalization_token=?4)"
+        "EXISTS(SELECT 1 FROM platform_transactions d WHERE d.project_id=?1 AND d.id=?9 AND d.finalization_token=?4)"
     } else {
         "1"
     };
@@ -481,6 +492,11 @@ async fn commit_batch(
     let unique_existing = same_unique_values("operation.payload", "stored.response");
     let unique_pending = same_unique_values("operation.payload", "past.payload");
     let bindings = [args[0], args[1], args[2], token, grants, actor].map(D1Type::Text);
+    let delete_effects = deletes::publish(db, args, &token).await?;
+    let draft_binding = draft.map(|draft| D1Type::Text(&draft.id));
+    // A restrict/cascade check must treat a peer deleted at an earlier logical index
+    // as already gone: `deleted`/`del_guard`/`del_blocked` run before replay and
+    // exclude those peers, matching the order the journal will apply.
     let transition = db.prepare(format!(r#"
         WITH journal AS MATERIALIZED (
             SELECT o.*,coalesce(o.operation_index,o.position) AS logical_index
@@ -490,6 +506,40 @@ async fn commit_batch(
                 lag(resolution) OVER history AS previous_resolution,lag(skip_write) OVER history AS previous_skip
             FROM journal WHERE action IN ('create','update','delete')
             WINDOW history AS (PARTITION BY database_id,collection_id,record_id ORDER BY logical_index,position)
+        ), deleted AS MATERIALIZED (
+            SELECT logical_index,position,database_id,collection_id,record_id
+            FROM ops WHERE action='delete' AND skip_write=0
+        ), del_guard AS MATERIALIZED (
+            SELECT d.logical_index,d.position,d.database_id,d.collection_id,d.record_id,
+                json_extract(g.value,'$.kind') AS kind,json_extract(g.value,'$.block') AS block,
+                json_extract(g.value,'$.related') AS related,json_extract(g.value,'$.path') AS path,
+                json_extract(g.value,'$.parent_key') AS parent_key,json_extract(g.value,'$.child') AS child,
+                json_extract(g.value,'$.child_key') AS child_key
+            FROM deleted d JOIN json_each(?8) g
+              ON json_extract(g.value,'$.database')=d.database_id
+             AND json_extract(g.value,'$.collection')=d.collection_id
+             AND json_extract(g.value,'$.operation_index')=d.logical_index
+        ), del_blocked AS MATERIALIZED (
+            SELECT g.* FROM del_guard g WHERE EXISTS(
+                SELECT 1 FROM platform_data_records peer
+                WHERE g.kind='scalar' AND peer.project_id=?1 AND peer.database_id=g.database_id
+                  AND peer.collection_id=g.related AND peer.id<>g.record_id
+                  AND json_extract(peer.response,g.path)=g.record_id
+                  AND NOT EXISTS(SELECT 1 FROM deleted prior
+                    WHERE prior.database_id=peer.database_id AND prior.collection_id=peer.collection_id
+                      AND prior.record_id=peer.id
+                      AND (prior.logical_index,prior.position)<(g.logical_index,g.position))
+            ) OR EXISTS(
+                SELECT 1 FROM platform_record_relations rel
+                WHERE g.kind='junction' AND rel.project_id=?1 AND rel.database_id=g.database_id
+                  AND rel.parent_collection_id=g.collection_id AND rel.parent_key=g.parent_key
+                  AND rel.parent_id=g.record_id
+                  AND rel.child_collection_id=g.child AND rel.child_key=g.child_key
+                  AND NOT EXISTS(SELECT 1 FROM deleted prior
+                    WHERE prior.database_id=rel.database_id AND prior.collection_id=rel.child_collection_id
+                      AND prior.record_id=rel.child_id
+                      AND (prior.logical_index,prior.position)<(g.logical_index,g.position))
+            )
         ), reason AS MATERIALIZED (
             SELECT CASE
               WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
@@ -539,11 +589,6 @@ async fn commit_batch(
                                       unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
                                   ELSE baseline.position IS NULL OR stored.response<>baseline.response
                                     OR stored.mutation_token IS NOT baseline.mutation_token END)))))) THEN 'conflict'
-              WHEN EXISTS(SELECT 1 FROM ops operation JOIN platform_collection_schema s
-                   ON s.project_id=?1 AND s.database_id=operation.database_id AND s.kind='attribute'
-                   WHERE operation.action='delete' AND json_extract(s.definition,'$.type')='relationship'
-                     AND (s.collection_id=operation.collection_id OR json_extract(s.definition,'$.relatedCollection')=operation.collection_id))
-                THEN 'unsupported'
               WHEN NOT {authorized} AND EXISTS(SELECT 1 FROM ops operation
                    JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,operation.database_id,operation.collection_id)
                    JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
@@ -560,6 +605,11 @@ async fn commit_batch(
                              JOIN json_each(?5) a ON a.value=p.value
                              WHERE substr(p.value,1,length(operation.action)+1)=operation.action || '('))
                      ))) THEN 'unauthorized'
+              WHEN EXISTS(SELECT 1 FROM del_blocked WHERE block='restrict')
+                THEN (SELECT 'restrict:' || record_id FROM del_blocked WHERE block='restrict'
+                      ORDER BY logical_index,position LIMIT 1)
+              WHEN EXISTS(SELECT 1 FROM del_blocked WHERE block='cascade')
+                THEN 'cascade_unsupported'
               WHEN EXISTS(SELECT 1 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
                 (SELECT CASE WHEN validation_error='query_invalid' OR validation_error GLOB 'operator_*:*'
                           OR validation_error GLOB 'relationship:*' THEN validation_error
@@ -592,8 +642,9 @@ async fn commit_batch(
             status=CASE WHEN (SELECT failure FROM reason) IS NULL THEN 'committed' ELSE 'failed' END
         WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7 AND {draft_gate}
         RETURNING {MODEL} AS response,failure
-    "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)])
-        .chain(draft.map(|draft|D1Type::Text(&draft.id)).iter()))?;
+    "#)).bind_refs(bindings.iter()
+        .chain([&D1Type::Integer(count as i32), &D1Type::Text(&delete_effects.guards)])
+        .chain(draft_binding.iter()))?;
     let mut batch = vec![status_query(db, args, selection)?];
     if let Some(draft) = draft {
         batch.extend(operators::publish(db, &query::Expansion { args, selection, token, count, grants }, draft)?);
@@ -604,7 +655,7 @@ async fn commit_batch(
     batch.push(transition);
     let relation_statements = relations::publish(db, args, &token).await?;
     let nested_statements = nested::publish(db, args, &token, grants, family).await?;
-    replay(db, &bindings[..4], count, &mut batch, relation_statements, nested_statements)?;
+    replay(db, &bindings[..4], count, &mut batch, relation_statements, delete_effects.statements, nested_statements)?;
     batch.push(
         db.prepare(format!(
             "DELETE FROM platform_transaction_relations WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
@@ -667,6 +718,11 @@ async fn commit_batch(
         Some(failure) if failure.starts_with("missing:") => {
             numbers::Failure::MissingRecord(failure["missing:".len()..].to_owned()).response(family, None).map(Some)
         }
+        Some(failure) if failure.starts_with("restrict:") => delete_restricted(family).map(Some),
+        Some("cascade_unsupported") => {
+            http::error(501, "general_query_unsupported", "Deletion with cascade relationships has not been ported.")
+                .map(Some)
+        }
         Some(failure) if failure.starts_with("numeric:") => {
             let (record, error): (String, numbers::Failure) = serde_json::from_str(&failure["numeric:".len()..])?;
             error.response(family, Some(&record)).map(Some)
@@ -693,6 +749,7 @@ fn replay(
     count: u32,
     batch: &mut Vec<worker::d1::D1PreparedStatement>,
     mut relations: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
+    mut deletes: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
     mut nested: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
 ) -> Result<()> {
     let write = db.prepare(format!(r#"
@@ -743,6 +800,9 @@ fn replay(
         }
         for statement in [&write, &capture, &delete] {
             batch.push(statement.bind_refs(scope.iter().chain([&index]))?);
+        }
+        if let Some(statements) = deletes.remove(&operation) {
+            batch.extend(statements);
         }
         if let Some(statements) = relations.remove(&operation) {
             batch.extend(statements);

@@ -1,0 +1,499 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use worker::{
+    Response, Result,
+    d1::{D1PreparedStatement, D1Type},
+};
+
+use super::{Schema, Target, records, relations::COMMITTED, same_schema, schema};
+use crate::{access::Denial, collections::collection_missing, http, records::record_event_namespace};
+
+/// What deleting a row does to one relationship attribute.
+///
+/// The classification is derived from the deleted collection's schema, the same way
+/// `relations::plan` derives staged relation actions. Both the immediate and the
+/// deferred delete paths use it, so a row deleted inside a transaction cleans up
+/// exactly what an immediate delete would.
+enum Effect {
+    /// `setNull` on a stored scalar key: clear the peer's inverse key.
+    DetachScalar { related: String, key: String },
+    /// A junction row: remove the link on either side of a `manyToMany`.
+    DetachJunction { parent: String, parent_key: String, child: String, child_key: String, self_is_parent: bool },
+    /// `restrict`: a peer exists, refuse the deletion.
+    Restrict(Pair),
+    /// `cascade`: a peer exists, the cascade has not been ported yet.
+    Cascade(Pair),
+}
+
+/// A peer that makes `restrict`/`cascade` apply. The deleted row is always the
+/// parent when a junction pair exists: deleting the child side only unlinks it.
+enum Pair {
+    Scalar { related: String, path: String },
+    Junction { parent_key: String, child: String, child_key: String },
+}
+
+#[derive(Serialize)]
+struct Guard {
+    database: String,
+    collection: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_index: Option<u32>,
+    kind: &'static str,
+    block: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    related: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_key: Option<String>,
+}
+
+fn effect(collection: &str, attribute: &schema::Attribute) -> Option<Effect> {
+    if attribute.kind != "relationship" {
+        return None;
+    }
+    let related = attribute.related_collection.as_ref()?;
+    if attribute.relation_type.as_deref() == Some("manyToMany") {
+        let two_way_key = attribute.two_way_key.as_ref()?;
+        return Some(if attribute.side.as_deref() == Some("parent") {
+            match attribute.on_delete() {
+                "setNull" => Effect::DetachJunction {
+                    parent: collection.to_owned(),
+                    parent_key: attribute.key.clone(),
+                    child: related.clone(),
+                    child_key: two_way_key.clone(),
+                    self_is_parent: true,
+                },
+                "cascade" => Effect::Cascade(Pair::Junction {
+                    parent_key: attribute.key.clone(),
+                    child: related.clone(),
+                    child_key: two_way_key.clone(),
+                }),
+                _ => Effect::Restrict(Pair::Junction {
+                    parent_key: attribute.key.clone(),
+                    child: related.clone(),
+                    child_key: two_way_key.clone(),
+                }),
+            }
+        } else {
+            // Deleting the child side of a junction always unlinks it, whatever
+            // the constraint says. A cascade never walks from child to parent.
+            Effect::DetachJunction {
+                parent: related.clone(),
+                parent_key: two_way_key.clone(),
+                child: collection.to_owned(),
+                child_key: attribute.key.clone(),
+                self_is_parent: false,
+            }
+        });
+    }
+    let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };
+    if !schema::relationship_stores_key(
+        attribute.relation_type.as_deref().unwrap_or("oneToOne"),
+        inverse_side,
+        attribute.two_way,
+    ) {
+        // This row stores the outgoing key; no peer points back at it through
+        // this attribute.
+        return None;
+    }
+    let key = attribute.two_way_key.as_ref()?;
+    let path = format!("$.{}", serde_json::json!(key));
+    Some(match attribute.on_delete() {
+        "setNull" => Effect::DetachScalar { related: related.clone(), key: key.clone() },
+        "cascade" => Effect::Cascade(Pair::Scalar { related: related.clone(), path }),
+        _ => Effect::Restrict(Pair::Scalar { related: related.clone(), path }),
+    })
+}
+
+fn effects(collection: &str, schema: &Schema) -> Vec<Effect> {
+    schema.attributes.iter().filter_map(|attribute| effect(collection, attribute)).collect()
+}
+
+fn guard(database: &str, collection: &str, effect: &Effect, index: Option<u32>) -> Option<Guard> {
+    let (block, pair) = match effect {
+        Effect::Restrict(pair) => ("restrict", pair),
+        Effect::Cascade(pair) => ("cascade", pair),
+        Effect::DetachScalar { .. } | Effect::DetachJunction { .. } => return None,
+    };
+    Some(match pair {
+        Pair::Scalar { related, path } => Guard {
+            database: database.to_owned(),
+            collection: collection.to_owned(),
+            operation_index: index,
+            kind: "scalar",
+            block,
+            related: Some(related.clone()),
+            path: Some(path.clone()),
+            parent_key: None,
+            child: None,
+            child_key: None,
+        },
+        Pair::Junction { parent_key, child, child_key } => Guard {
+            database: database.to_owned(),
+            collection: collection.to_owned(),
+            operation_index: index,
+            kind: "junction",
+            block,
+            related: None,
+            path: None,
+            parent_key: Some(parent_key.clone()),
+            child: Some(child.clone()),
+            child_key: Some(child_key.clone()),
+        },
+    })
+}
+
+fn guards(database: &str, collection: &str, effects: &[Effect]) -> Result<String> {
+    let guards: Vec<_> = effects.iter().filter_map(|effect| guard(database, collection, effect, None)).collect();
+    Ok(serde_json::to_string(&guards)?)
+}
+
+/// The relation guards, read from the JSON document in `?7`.
+const GUARD: &str = r#"guard AS MATERIALIZED (
+    SELECT json_extract(value, '$.kind') AS kind, json_extract(value, '$.block') AS block,
+           json_extract(value, '$.related') AS related, json_extract(value, '$.path') AS path,
+           json_extract(value, '$.parent_key') AS parent_key, json_extract(value, '$.child') AS child,
+           json_extract(value, '$.child_key') AS child_key
+    FROM json_each(?7))"#;
+
+fn pair() -> &'static str {
+    r#"(g.kind = 'scalar' AND EXISTS (
+          SELECT 1 FROM platform_data_records peer
+          WHERE peer.project_id = ?1 AND peer.database_id = ?2 AND peer.collection_id = g.related
+            AND peer.id <> ?6 AND json_extract(peer.response, g.path) = ?6))
+      OR (g.kind = 'junction' AND EXISTS (
+          SELECT 1 FROM platform_record_relations rel
+          WHERE rel.project_id = ?1 AND rel.database_id = ?2
+            AND rel.parent_collection_id = ?3 AND rel.parent_key = g.parent_key AND rel.parent_id = ?6
+            AND rel.child_collection_id = g.child AND rel.child_key = g.child_key))"#
+}
+
+impl Target<'_> {
+    pub(in crate::records) async fn delete(&self, id: &str) -> Result<Option<Response>> {
+        let [project, database, collection, permissions, proof] = self.args;
+        let Some(schema) = self.schema().await? else {
+            return collection_missing(self.tables(), collection).map(Some);
+        };
+        let effects = effects(collection, &schema);
+        let guards = guards(database, collection, &effects)?;
+        let source = records(self.family);
+        let record_key = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
+        let authorized = format!("SELECT response FROM ({source}) WHERE cursor_key = ?6");
+        let current = same_schema("?8");
+        let pair = pair();
+        let blocked = format!("NOT EXISTS (SELECT 1 FROM guard g WHERE g.block IS NOT NULL AND ({pair}))");
+        let restricted = format!("EXISTS (SELECT 1 FROM guard g WHERE g.block = 'restrict' AND ({pair}))");
+        let cascade = format!("EXISTS (SELECT 1 FROM guard g WHERE g.block = 'cascade' AND ({pair}))");
+        let base = [project, database, collection, permissions, proof, id].map(D1Type::Text);
+        let state = self
+            .db
+            .prepare(format!(
+                "WITH {GUARD}
+                 SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
+                        EXISTS ({authorized}) AS granted,
+                        {restricted} AS restricted,
+                        {cascade} AS cascade_blocked,
+                        EXISTS ({current}) AS schema_current"
+            ))
+            .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(&schema.revision)]))?;
+
+        let (parents, rows, parent, row) = if self.tables() {
+            ("tables", "rows", "table", "row")
+        } else {
+            ("collections", "documents", "collection", "document")
+        };
+        let event =
+            format!("{}.{database}.{parents}.{collection}.{rows}.{id}.delete", record_event_namespace(self.family));
+        let audit = format!("{row}.delete");
+        let resource = format!("database/{database}/{parent}/{collection}/{row}/{id}");
+        // The outbox reads the pre-image before the primary DELETE, and carries the
+        // same guards so a refused deletion publishes nothing.
+        let outbox = self
+            .db
+            .prepare(format!(
+                r#"WITH {GUARD}
+                   INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+                   SELECT ?1, ?9, ?10, ?11, ?12,
+                          CASE WHEN ?13 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
+                               ELSE response END,
+                          strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                   FROM ({authorized})
+                   WHERE EXISTS ({current}) AND {blocked}"#
+            ))
+            .bind_refs(base.iter().chain([
+                &D1Type::Text(&guards),
+                &D1Type::Text(&schema.revision),
+                &D1Type::Text(self.actor.unwrap_or("")),
+                &D1Type::Text(&event),
+                &D1Type::Text(&audit),
+                &D1Type::Text(&resource),
+                &D1Type::Text(row),
+            ]))?;
+
+        let mut statements = vec![state, outbox];
+        for effect in &effects {
+            match effect {
+                Effect::DetachScalar { related, key } => {
+                    let path = format!("$.{}", serde_json::json!(key));
+                    statements.push(
+                        self.db
+                            .prepare(format!(
+                                r#"WITH {GUARD}
+                                   UPDATE platform_data_records
+                                   SET response = json_set(response, ?9, json('null'), '$."$updatedAt"',
+                                         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                                   WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?10
+                                     AND json_extract(response, ?9) = ?6
+                                     AND EXISTS ({authorized}) AND EXISTS ({current}) AND {blocked}"#
+                            ))
+                            .bind_refs(base.iter().chain([
+                                &D1Type::Text(&guards),
+                                &D1Type::Text(&schema.revision),
+                                &D1Type::Text(&path),
+                                &D1Type::Text(related),
+                            ]))?,
+                    );
+                }
+                Effect::DetachJunction { parent: parent_collection, parent_key, child, child_key, self_is_parent } => {
+                    let (side, first, first_key, second, second_key) = if *self_is_parent {
+                        (
+                            "parent_collection_id = ?9 AND parent_key = ?10 AND parent_id = ?6
+                             AND child_collection_id = ?11 AND child_key = ?12",
+                            parent_collection,
+                            parent_key,
+                            child,
+                            child_key,
+                        )
+                    } else {
+                        (
+                            "child_collection_id = ?9 AND child_key = ?10 AND child_id = ?6
+                             AND parent_collection_id = ?11 AND parent_key = ?12",
+                            child,
+                            child_key,
+                            parent_collection,
+                            parent_key,
+                        )
+                    };
+                    statements.push(
+                        self.db
+                            .prepare(format!(
+                                r#"WITH {GUARD}
+                                   DELETE FROM platform_record_relations
+                                   WHERE project_id = ?1 AND database_id = ?2 AND {side}
+                                     AND EXISTS ({authorized}) AND EXISTS ({current}) AND {blocked}"#
+                            ))
+                            .bind_refs(base.iter().chain([
+                                &D1Type::Text(&guards),
+                                &D1Type::Text(&schema.revision),
+                                &D1Type::Text(first),
+                                &D1Type::Text(first_key),
+                                &D1Type::Text(second),
+                                &D1Type::Text(second_key),
+                            ]))?,
+                    );
+                }
+                Effect::Restrict(_) | Effect::Cascade(_) => {}
+            }
+        }
+        statements.push(
+            self.db
+                .prepare(format!(
+                    "WITH {GUARD}
+                     DELETE FROM platform_data_records
+                     WHERE {record_key} AND EXISTS ({authorized}) AND EXISTS ({current}) AND {blocked}"
+                ))
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(&schema.revision)]))?,
+        );
+        // A failed statement aborts the batch. The outbox and every link mutation
+        // share the primary delete's predicates, so either all of them run or none do.
+        let results = self.db.batch(statements).await?;
+        let state = results
+            .first()
+            .ok_or_else(|| worker::Error::RustError("missing record deletion result".to_owned()))?
+            .results::<Deletion>()?
+            .pop()
+            .ok_or_else(|| worker::Error::RustError("missing record deletion result".to_owned()))?;
+        if state.found == 0 {
+            return Ok(None);
+        }
+        if state.granted == 0 {
+            return Ok(Some(Denial::Unauthorized.response()?));
+        }
+        if state.restricted != 0 {
+            return Ok(Some(self.delete_restricted()?));
+        }
+        if state.cascade_blocked != 0 {
+            return Ok(Some(cascade_unsupported()?));
+        }
+        if state.schema_current == 0 {
+            return Ok(Some(self.update_conflict()?));
+        }
+        let mut response = Response::empty()?.with_status(204);
+        response.headers_mut().set("X-Debug-Operations", "1")?;
+        Ok(Some(response))
+    }
+
+    fn delete_restricted(&self) -> Result<Response> {
+        let entity = if self.tables() { "Row" } else { "Document" };
+        http::error(
+            403,
+            &format!("{}_delete_restricted", self.item()),
+            &format!("{entity} cannot be deleted because it is referenced by another {}.", entity.to_lowercase()),
+        )
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Deletion {
+    found: u8,
+    granted: u8,
+    restricted: u8,
+    cascade_blocked: u8,
+    schema_current: u8,
+}
+
+fn cascade_unsupported() -> Result<Response> {
+    http::error(501, "general_query_unsupported", "Deletion with cascade relationships has not been ported.")
+}
+
+pub(crate) struct Published {
+    pub statements: BTreeMap<u32, Vec<D1PreparedStatement>>,
+    /// JSON guards for the commit's `reason` CTE, so a restricted or cascading
+    /// delete fails the transaction before anything is replayed.
+    pub guards: String,
+}
+
+/// Effective row deletes in a transaction. The staging step records nothing but the
+/// operation; the commit derives the link cleanup from the current schema, exactly
+/// like the immediate path does. Every statement is gated by the transaction's
+/// finalization token and by the operation still being an effective delete.
+pub(crate) async fn publish(db: &worker::d1::D1Database, args: [&str; 3], token: &str) -> Result<Published> {
+    let [project, proof, transaction] = args;
+    let rows = db
+        .prepare(
+            "SELECT coalesce(o.operation_index,o.position) AS operation_index,
+                    o.database_id,o.collection_id,o.record_id,
+                    coalesce(s.validation,s.definition) AS definition
+             FROM platform_transaction_operations o
+             JOIN platform_collection_schema s
+               ON s.project_id=o.project_id AND s.database_id=o.database_id
+              AND s.collection_id=o.collection_id AND s.kind='attribute'
+             WHERE o.project_id=?1 AND o.transaction_id=?3
+               AND o.action='delete' AND o.skip_write=0 AND o.resolution<>1
+               AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+                 WHERE replacement.project_id=o.project_id AND replacement.transaction_id=o.transaction_id
+                   AND replacement.replaces_position=o.position)
+               AND json_extract(s.definition,'$.type')='relationship'
+               AND coalesce(json_extract(s.definition,'$.status'),'available')='available'
+             ORDER BY o.position,s.position",
+        )
+        .bind_refs([project, proof, transaction].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<Operation>()?;
+    let mut statements: BTreeMap<u32, Vec<D1PreparedStatement>> = BTreeMap::new();
+    let mut guards = Vec::new();
+    for row in rows {
+        let attribute: schema::Attribute = serde_json::from_str(&row.definition)?;
+        let Some(effect) = effect(&row.collection_id, &attribute) else { continue };
+        let Ok(index) = u32::try_from(row.operation_index) else { continue };
+        if let Some(guard) = guard(&row.database_id, &row.collection_id, &effect, Some(index)) {
+            guards.push(guard);
+        }
+        let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
+        let gate = format!("{COMMITTED} AND {}", effective_delete(5));
+        let statement = match effect {
+            Effect::DetachScalar { related, key } => {
+                let path = format!("$.{}", serde_json::json!(key));
+                let bindings = [
+                    D1Type::Text(project),
+                    D1Type::Text(proof),
+                    D1Type::Text(transaction),
+                    D1Type::Text(token),
+                    D1Type::Integer(index_binding),
+                    D1Type::Text(&row.database_id),
+                    D1Type::Text(&path),
+                    D1Type::Text(&related),
+                    D1Type::Text(&row.record_id),
+                ];
+                db.prepare(format!(
+                    "UPDATE platform_data_records
+                     SET response=json_set(response,?7,json('null'),'$.\"$updatedAt\"',
+                           strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                     WHERE project_id=?1 AND database_id=?6 AND collection_id=?8
+                       AND json_extract(response,?7)=?9 AND {gate}"
+                ))
+                .bind_refs(bindings.iter())?
+            }
+            Effect::DetachJunction { parent, parent_key, child, child_key, self_is_parent } => {
+                let (side, first, first_key, second, second_key) = if self_is_parent {
+                    (
+                        "parent_collection_id=?7 AND parent_key=?8 AND parent_id=?11
+                         AND child_collection_id=?9 AND child_key=?10",
+                        parent,
+                        parent_key,
+                        child,
+                        child_key,
+                    )
+                } else {
+                    (
+                        "child_collection_id=?7 AND child_key=?8 AND child_id=?11
+                         AND parent_collection_id=?9 AND parent_key=?10",
+                        child,
+                        child_key,
+                        parent,
+                        parent_key,
+                    )
+                };
+                let bindings = [
+                    D1Type::Text(project),
+                    D1Type::Text(proof),
+                    D1Type::Text(transaction),
+                    D1Type::Text(token),
+                    D1Type::Integer(index_binding),
+                    D1Type::Text(&row.database_id),
+                    D1Type::Text(&first),
+                    D1Type::Text(&first_key),
+                    D1Type::Text(&second),
+                    D1Type::Text(&second_key),
+                    D1Type::Text(&row.record_id),
+                ];
+                db.prepare(format!(
+                    "DELETE FROM platform_record_relations
+                     WHERE project_id=?1 AND database_id=?6 AND {side} AND {gate}"
+                ))
+                .bind_refs(bindings.iter())?
+            }
+            Effect::Restrict(_) | Effect::Cascade(_) => continue,
+        };
+        statements.entry(index).or_default().push(statement);
+    }
+    Ok(Published { statements, guards: serde_json::to_string(&guards)? })
+}
+
+fn effective_delete(index: usize) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM platform_transaction_operations effective
+          WHERE effective.project_id=?1 AND effective.transaction_id=?3
+            AND coalesce(effective.operation_index,effective.position)=?{index}
+            AND effective.action='delete' AND effective.skip_write=0 AND effective.resolution<>1
+            AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+              WHERE replacement.project_id=?1 AND replacement.transaction_id=?3
+                AND replacement.replaces_position=effective.position))"
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct Operation {
+    operation_index: i64,
+    database_id: String,
+    collection_id: String,
+    record_id: String,
+    definition: String,
+}

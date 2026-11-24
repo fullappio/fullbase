@@ -276,6 +276,11 @@ impl Attribute {
         }
     }
 
+    #[allow(dead_code)]
+    pub(super) fn on_delete(&self) -> &str {
+        self.on_delete.as_deref().unwrap_or("restrict")
+    }
+
     pub(super) fn stores_relationship_key(&self) -> bool {
         relationship_stores_key(
             self.relation_type.as_deref().unwrap_or("oneToOne"),

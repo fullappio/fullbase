@@ -1,15 +1,11 @@
 use serde_json::{Map, Value};
-use worker::{
-    Response, Result,
-    d1::{D1Database, D1Type},
-};
+use worker::{Response, Result, d1::D1Database};
 
-use super::{Schema, Target, schema, unsupported};
+use super::{Schema, Target, schema};
 use crate::{
     collections::collection_missing,
     databases::Family,
     http,
-    records::RELATIONSHIPS,
     transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
 };
 
@@ -132,16 +128,6 @@ impl Target<'_> {
         else {
             return self.missing_staged_record(id);
         };
-        if self
-            .db
-            .prepare(format!("SELECT EXISTS({RELATIONSHIPS}) AS related"))
-            .bind_refs(args[..3].iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
-            .first::<u8>(Some("related"))
-            .await?
-            == Some(1)
-        {
-            return unsupported("Deletion with relationships has not been ported.");
-        }
         let data = serde_json::from_str(&previous.response)?;
         if let Some(rejected) = transactions::stage_write(
             self.db,

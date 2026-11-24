@@ -10,6 +10,7 @@ use worker::{
 };
 
 mod bulk;
+pub(crate) mod deletes;
 mod mutations;
 mod nested;
 mod numeric;

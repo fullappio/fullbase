@@ -50,13 +50,6 @@ struct Column {
 }
 
 #[derive(Deserialize)]
-struct Deletion {
-    found: u8,
-    granted: u8,
-    has_relationships: u8,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueryBody {
     queries: Option<Vec<String>>,
@@ -262,7 +255,7 @@ impl<'a> Route<'a> {
                 if let Some(transaction) = transaction {
                     return target.staged_delete(&transaction, id).await;
                 }
-                return match self.delete(&db, fixed, id, actor.unwrap_or("")).await? {
+                return match target.delete(id).await? {
                     Some(response) => Ok(response),
                     None => missing_record(id),
                 };
@@ -371,79 +364,6 @@ impl<'a> Route<'a> {
                 http::json_response(&json!({ "total": total, group: documents }))
             }
         }
-    }
-
-    async fn delete(
-        &self,
-        db: &D1Database,
-        [project, database, collection, permissions, proof]: [&str; 5],
-        id: &str,
-        actor: &str,
-    ) -> Result<Option<Response>> {
-        let source = records(self.family);
-        let (parents, records, parent, record) = if self.tables() {
-            ("tables", "rows", "table", "row")
-        } else {
-            ("collections", "documents", "collection", "document")
-        };
-        let namespace = record_event_namespace(self.family);
-        let event = format!("{namespace}.{database}.{parents}.{collection}.{records}.{id}.delete");
-        let audit = format!("{record}.delete");
-        let resource = format!("database/{database}/{parent}/{collection}/{record}/{id}");
-
-        let record_key = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
-        let authorized = format!("SELECT response FROM ({source}) WHERE cursor_key = ?6");
-        let args = [project, database, collection, permissions, proof, id].map(D1Type::Text);
-        let state = db
-            .prepare(format!(
-                "SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
-                        EXISTS ({authorized}) AS granted, EXISTS ({RELATIONSHIPS}) AS has_relationships"
-            ))
-            .bind_refs(args.iter())?;
-        let log = db
-            .prepare(format!(
-                r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-                   SELECT ?1, ?7, ?8, ?9, ?10,
-                          CASE WHEN ?11 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
-                               ELSE response END,
-                          strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                   FROM ({authorized}) WHERE NOT EXISTS ({RELATIONSHIPS})"#,
-            ))
-            .bind_refs(args.iter().chain(
-                [&D1Type::Text(actor), &D1Type::Text(&event), &D1Type::Text(&audit), &D1Type::Text(&resource), &D1Type::Text(record)],
-            ))?;
-        let delete = db
-            .prepare(format!(
-                "DELETE FROM platform_data_records
-                 WHERE {record_key} AND EXISTS ({authorized}) AND NOT EXISTS ({RELATIONSHIPS})"
-            ))
-            .bind_refs(args.iter())?;
-        // A failed statement aborts the batch. Both mutations use the same
-        // predicates and the outbox records the payload before deletion.
-        let results = db.batch(vec![state, log, delete]).await?;
-        let [state, _, _] = results.as_slice() else {
-            return Err(worker::Error::RustError("unexpected record deletion result count".to_owned()));
-        };
-        let state = state
-            .results::<Deletion>()?
-            .pop()
-            .ok_or_else(|| worker::Error::RustError("missing record deletion result".to_owned()))?;
-        if state.found == 0 {
-            return Ok(None);
-        }
-        if state.granted == 0 {
-            return Ok(Some(Denial::Unauthorized.response()?));
-        }
-        if state.has_relationships != 0 {
-            return Ok(Some(http::error(
-                501,
-                "general_query_unsupported",
-                "Deletion with relationships has not been ported.",
-            )?));
-        }
-        let mut response = Response::empty()?.with_status(204);
-        response.headers_mut().set("X-Debug-Operations", "1")?;
-        Ok(Some(response))
     }
 }
 
