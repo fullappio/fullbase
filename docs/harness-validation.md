@@ -6,7 +6,7 @@ This report covers every shell script, JavaScript proof and SQL proof query unde
 sit outside its inventory. No source, migration, fixture, scenario, proof, RFC or
 existing document was modified; this file is the only addition.
 
-The working tree moved during the run (the inventory grew from 110 to 137
+The working tree moved during the run (the runner inventory grew from 124 to 137
 artifacts, and `0139_project_scoped_ids.sql` was briefly broken and fixed at
 23:31). Counts and results below are a point-in-time snapshot. Re-run the
 commands in [Reproduction](#reproduction) before trusting them.
@@ -317,6 +317,35 @@ more than six minutes; it was terminated. A second instance from another session
 was running at the same time, so the result is reported as blocked by contention,
 not failed.
 
+## Fixture and scenario path audit
+
+All paths referenced by the proofs and their documentation were resolved against
+the tree at the snapshot:
+
+| Reference set | Checked | Missing | Result |
+|---|---:|---:|---|
+| Relative `import` specifiers in `.mjs` | 6 | 0 | All resolve to `./worker-harness.mjs` |
+| `scenarios/*.json` references in `docs/`, the RFC and `.mjs` proofs | 154 unique | 0 | All exist |
+| `fixtures/...` paths in `docs/` and the RFC | 353 mentions | 0 real | All missing targets are accounted for below |
+| Literal `.jsonl` / `.dev.vars` names in `fixtures/*` | 49 unique | 0 | `runtime_catalog.jsonl` resolves as `crates/fullboard/runtime_catalog.jsonl` |
+| Scenario directory files | 158 | 0 | 149 unique registered + 9 candidate-only |
+
+The `fixtures/...` mentions that do not resolve under
+`crates/fullboard/migration/fixtures/` are not broken proof inputs:
+
+- the eight `nominal-*.jsonl` files are explicitly proposed, not committed, in
+  `docs/performance.md` §5.2;
+- `tmp-debug-proof.mjs` is described as an earlier debug copy in
+  `docs/e2e-coverage.md`;
+- `oidc.rs` and `special.rs` live under
+  `crates/fullboard/migration/src/oauth2_provider_proof/fixtures/`;
+- `drill-file.jsonl` and `record-relations-project.jsonl` are created by the
+  commands in `docs/backup-drill.md`;
+- `cloud-route-families.json` belongs to `apps/console/tests/fixtures/`.
+
+`f.jsonl` in `fixtures/realtime-admin-proof.md` is a literal placeholder in a
+documented loop, not a file reference.
+
 ## Static contract findings
 
 ### 1. The runner's manual count and documentation are stale
@@ -407,7 +436,16 @@ glob. The documentation names only `tmp-*` and `worker-harness.mjs` as
 exclusions. All five were checked manually; only the shell two are executable
 without the bundle.
 
-### 9. The bundle is stale
+### 9. The manifest registry count includes a comment
+
+`--list` reports 150 registered manifests but prints only 149 unique names:
+`scenarios/storage-acl.json` appears twice under `parity-http`. The parity source
+contains the manifest once in `include_str!` and once in the prose comment above
+the post-audit service manifests. The extractor counts both. The header
+(`125 HTTP + 25 realtime`) therefore overstates the HTTP registry by one. This
+does not affect a campaign run, but the inventory number is wrong.
+
+### 10. The bundle is stale
 
 `crates/fullboard/worker/build/index_bg.wasm` is from 20:49 UTC; 238 Worker
 source and migration files are newer. Fifty-four JavaScript harnesses read that

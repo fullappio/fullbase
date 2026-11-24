@@ -527,7 +527,6 @@ try {
   const repositories = await request(
     "/vcs/github/installations/install-a/providerRepositories?type=runtime&total=true",
   );
-  console.error("repositories", repositories.status, repositories.body);
   assert.equal(repositories.status, 200);
   assert.equal(repositories.body.type, "runtime");
   assert.equal(repositories.body.total, 1);
@@ -714,7 +713,7 @@ try {
   assert.equal(await countJobs(projectA, "webhook"), 1);
   const processedWebhook = await db
     .prepare(
-      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' AND delivery_id='delivery-valid'",
+      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' AND delivery_id='delivery-valid:main'",
     )
     .bind(projectA)
     .first();
@@ -786,7 +785,7 @@ try {
     )
     .bind(projectA)
     .first();
-  assert.match(fallback.delivery_id, /^sha256:[0-9a-f]{64}:push$/);
+  assert.match(fallback.delivery_id, /^sha256:[0-9a-f]{64}:push:no-delivery-header$/);
   passed("empty_delivery_id_uses_body_digest");
 
   // GitLab: the token is compared as a plain shared secret.

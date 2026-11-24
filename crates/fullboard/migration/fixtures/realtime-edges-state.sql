@@ -63,6 +63,74 @@ VALUES
     ('console', 'edge-console', 1, 0, 1, '{}',
      '{"$id":"edge-console","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","name":"Edge Console","registration":"2026-01-01T00:00:00.000+00:00","email":"edge-console@parity.test","emailVerification":true,"status":true,"labels":[]}');
 
+-- ---------------------------------------------------------------------------
+-- Console live tail (`console.tail.<projectId>`).
+--
+--   parity-realtime-tail        admin-mode console sessions only
+--   parity-realtime-tail-org    console organization owning it
+--   edge-console                console account with a confirmed developer
+--                               membership in that organization
+--   tail-user                   ordinary project user (tail must refuse it)
+--
+-- The project's read permissions name the organization roles the console
+-- membership carries, as a project created from the Console does. The same
+-- synthetic key as `parity-realtime-edges` is bound to this project so a
+-- mutation can be made over HTTP while a tail is open.
+-- ---------------------------------------------------------------------------
+
+INSERT INTO platform_projects (id, services, auth_policy, platform_hosts, project_metadata)
+VALUES
+    ('parity-realtime-tail',
+     '{"realtime":true,"presences":true,"users":true,"account":true,"databases":true,"teams":true}',
+     '{}',
+     '[]',
+     '{"teamId":"parity-realtime-tail-org","$permissions":["read(\"team:parity-realtime-tail-org/owner\")","read(\"team:parity-realtime-tail-org/developer\")","read(\"team:parity-realtime-tail-org/project-parity-realtime-tail-developer\")"]}');
+
+INSERT INTO platform_project_keys (project_id, secret_digest, scopes)
+VALUES
+    ('parity-realtime-tail',
+     '02bd3a4dc9a706304002e29dd4f5f7aabdb80479b9c7355dd8a4cea648514e25',
+     '["users.read","users.write","sessions.read","sessions.write","presences.read","presences.write","rows.read","rows.write","documents.read","documents.write","databases.read","databases.write","collections.read","collections.write","attributes.read","attributes.write","tables.read","tables.write","columns.read","columns.write"]');
+
+INSERT INTO platform_teams (project_id, id, name, prefs, created_at, updated_at)
+VALUES
+    ('console', 'parity-realtime-tail-org', 'Parity Realtime Tail', '{}',
+     '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+
+INSERT INTO platform_memberships
+    (project_id, id, team_id, user_id, roles, confirmed, created_at, updated_at, invited_at, joined_at)
+VALUES
+    ('console', 'edge-console-tail-membership', 'parity-realtime-tail-org', 'edge-console',
+     '["developer"]', 1,
+     '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00',
+     '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+
+INSERT INTO platform_users
+    (project_id, id, enabled, password_reset_required, minimum_factors, prefs, account_profile)
+VALUES
+    ('parity-realtime-tail', 'tail-user', 1, 0, 1, '{}',
+     '{"$id":"tail-user","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","name":"Tail User","registration":"2026-01-01T00:00:00.000+00:00","email":"tail-user@parity.test","emailVerification":true,"status":true,"labels":[]}');
+
+INSERT INTO platform_sessions
+    (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors)
+VALUES
+    ('parity-realtime-tail', 'tail-user', 'tail-user-session',
+     '9e4895c633e2eefe67c796d3fb6451863cb242d1216f300f8bc7bcbd383210a6',
+     1700000000000, 4070908800000, 1);
+
+-- Schema tail proof: an empty database and collection so the console tail event
+-- family can be produced by one attribute creation, with no setup events after
+-- the socket opens.
+INSERT INTO platform_database_catalog (project_id, id, type, response)
+VALUES
+    ('parity-realtime-tail', 'tail-db', 'legacy',
+     '{"$id":"tail-db","$sequence":"4600","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","name":"tail-db","description":"","enabled":true,"type":"legacy","status":"ready"}');
+
+INSERT INTO platform_collection_catalog (project_id, database_id, id, source_sequence, response)
+VALUES
+    ('parity-realtime-tail', 'tail-db', 'tail-items', 4700,
+     '{"$id":"tail-items","$sequence":"4700","$createdAt":"2026-01-01T00:00:00.000+00:00","$updatedAt":"2026-01-01T00:00:00.000+00:00","$permissions":[],"databaseId":"tail-db","name":"Tail items","description":"","enabled":true,"documentSecurity":true,"bytesMax":65535,"bytesUsed":0,"indexes":[],"attributes":[]}');
+
 -- 2099-01-01T00:00:00.000Z expiry keeps the fixtures independent of the run date.
 INSERT INTO platform_sessions
     (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors)

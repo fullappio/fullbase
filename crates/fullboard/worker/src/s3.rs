@@ -104,6 +104,7 @@ pub fn matches(path: &str) -> bool {
 }
 
 /// An S3 error document, mapped from the reference's exception types.
+#[derive(Debug)]
 pub(crate) struct Failure {
     pub code: &'static str,
     pub message: String,

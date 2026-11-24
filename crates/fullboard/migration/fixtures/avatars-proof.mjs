@@ -308,7 +308,7 @@ try {
         "INSERT OR IGNORE INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile,email) " +
           "VALUES(?,?,1,0,1,'{}',?,?)",
       )
-      .bind(projectId, id, JSON.stringify({ name, email }), email);
+      .bind(projectId, id, profile(id, name, email), email);
   const sessionRow = (projectId, id, secret, userId) =>
     db
       .prepare(

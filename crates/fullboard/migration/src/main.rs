@@ -1355,13 +1355,19 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "compute-archive-local") {
         return compute_archives::load_local(&args[1..]);
     }
+    if args.first().is_some_and(|mode| mode == "avatars-objects") {
+        return media(storage::avatars_objects(&args[1..]));
+    }
+    if args.first().is_some_and(|mode| mode == "videos-objects") {
+        return media(storage::videos_objects(&args[1..]));
+    }
     if args.first().is_some_and(|mode| mode == "freeze-candidate") {
         return candidate::freeze(&args[1..], BufWriter::new(io::stdout().lock()));
     }
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-transfers-sql|avatars-sql|vcs-sql|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-transfers-sql|avatars-sql|avatars-objects|videos-objects|vcs-sql|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };

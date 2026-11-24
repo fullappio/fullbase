@@ -63,6 +63,43 @@ new object family.
 (`avatars/generated.rs`), storage-file previews, S3 object copies, function/site
 build artifacts. Those have their own paths and their own import coverage.
 
+### 1.1 Count reconciliation
+
+Tables:
+
+| Domain | Tables | Source-row tables imported by SQL | Allocator |
+|---|---:|---:|---:|
+| Avatars (`0105`) | 2 | 2 | 0 |
+| Videos (`0107` + `0111`) | 8 | 7 | 1 (`platform_video_sequences`) |
+| **Total** | **10** | **9** | **1** |
+
+Object families:
+
+| Domain | Families | Written by the new commands | Delegated to `storage-objects` | Optional / derived |
+|---|---:|---:|---:|---:|
+| Avatars | 2 | 2 | 0 | 0 |
+| Videos | 7 | 5 | 1 (source) | 1 (masters/playlists) |
+| **Total** | **9** | **7** | **1** | **1** |
+
+Required objects at cutover:
+
+```
+avatars  = count(platform_user_photos) + count(platform_team_photos)
+video    = count(rendition segments)
+         + count(captions with status='ready' and path<>'')
+         + count(caption segments)
+         + count(timelines with path<>'')
+sources  = count(platform_videos with a ready storage file)   # storage-objects
+optional = packaged masters/playlists                         # not required
+```
+
+Commands that exist today and were read for this plan: `avatars-sql`,
+`videos-sql`, `storage-objects`, `storage-sql`, `site-assets`,
+`site-assets-local`, `worker-bundle`, `worker-bundle-local`, `compute-archive`,
+`compute-archive-local`. Commands specified here and **absent from the
+dispatch**: `avatars-objects`, `videos-objects`. No `*-local` twin is claimed
+for either.
+
 ## 2. Metadata inventory
 
 ### 2.1 Avatars — 2 tables
@@ -530,7 +567,10 @@ Required-coverage rules (all fail the command):
 * Every `platform_video_caption_segments` row has a `captionSegment` artifact.
 * Every `platform_video_timelines` row with non-empty `path` has a `timeline`
   artifact; `size` is exact. A video whose only timeline row is `timeline.vtt`
-  is reported as a warning: the route still 404s without an image row.
+  is reported as a warning: the route still 404s without an image row. A video
+  with image sheets but no `timeline.vtt` row is also a warning: the route then
+  looks for the default `{videoId}/timeline/timeline.vtt`, which has no row to
+  address it in this manifest; import that object manually or add the row.
 * Every `platform_video_renditions` row with `status != 'ready'` is **not**
   required to have bytes (see §8); its segment rows, if any, still are, because
   a row without bytes can never be served.
@@ -742,6 +782,10 @@ Rules:
 * One JSONL line may carry a video plus its child arrays, or children alone
   under `{projectId, renditions: [...]}`; the importer's duplicate check spans
   lines and sorts deterministically.
+* Every avatar line needs `photo.path` for the byte pass, pointing at the staged
+  blob relative to `<blob-root>`. `avatars-sql` ignores it; `avatars-objects`
+  requires it. The reference user/team documents do not carry that path, so the
+  exporter must add it.
 
 ### 6.3 Byte dump layout
 
@@ -968,64 +1012,7 @@ Both must be 0 immediately after `videos-sql`. If they are not, the suppression
 did not match (timestamps/events changed) or the file was applied in pieces.
 Repeat the check after a second import to prove idempotence.
 
-## 8. Objects that cannot be imported
-
-Each row is a hard stop or an explicit warning; none is silently ignored.
-
-| Item | Why it cannot be imported | Handling |
-|---|---|---|
-| Avatar row without `photoId` / `photoSize` / MIME | The public user/team model hides them; a dump built from the public API has no key and no size. | **Reject the line.** Do not write `platform_*_photos`; report it. The account keeps its initials. |
-| Avatar bytes missing, zero-length, or not PNG/JPEG/WebP | No bytes to key; a row without decodable bytes silently falls back to initials (`photo.rs:826`). | **Reject the line and the row.** `avatars-sql` must not be given that line either. |
-| Avatar blob whose declared MIME disagrees with its magic bytes | The route renders by decoding, not by the stored MIME; a wrong MIME is a lie in the row. | **Reject.** Do not "fix" the row silently. |
-| Video source file absent from the storage export | `platform_videos` keeps only `bucketId`/`fileId`; there is no fallback source. | Import the row only with a **warning**, and block cutover until the source is present; playback is broken otherwise. |
-| Video source stored only as ciphertext | The port has no envelope key for it; `storage-objects` needs plaintext to verify the historical signature. | **Not importable** unless decrypted out of band. Never put `open-ssl-key` or the instance key in a manifest. |
-| Reference rendition `path` with no segment rows | The port has no rendition `path` column (`0107_videos.sql:53-86`); the path has nowhere to live and cannot resolve bytes. | **Not importable** as bytes; report the rendition. The row itself imports, but playback is empty. |
-| Non-`ready` rendition / caption (`pending`, `started`, `ended`, `error`, `aborted`) | No bytes exist, and the port has no transcoder (`final-gaps.md` B6); a re-run cannot produce them. | Import the row for status fidelity; **do not require objects**. Mark the video as degraded in the report. |
-| Packaged masters/playlists not in the export | No D1 row references them; the routes synthesize from `metadata` + segments when absent. | Optional. If present, import only at the canonical `outputs/...` keys; otherwise they would never be served. |
-| Timeline image sheet without a `videosTimelines` row; or a `timeline.vtt` without any image row | The thumbnail route resolves rows, not filenames; the timeline route 404s with zero image sheets (`playback.rs:99-112`). | **Reject** an unaddressed sheet; **warn** on a VTT-only timeline. |
-| Thumbnail resize / format conversion (`?width=`, `?output=`) | Not ported; returns 501 (`playback.rs:239-249`). | Serve the stored sheet as-is; do not promise derived sizes. |
-| `platform_video_sequences` rows | Allocator state, not source data; writing it desynchronizes `next_sequence` (`videos/api.rs:next_sequence`). | **Never import.** `videos-sql` seeds it with `max()`. |
-| Reference custom metadata, cache headers, content-disposition | No destination in the port's model; only HTTP content type is written. | Drop with a report entry; reject a manifest that tries to smuggle them. |
-| File-token JWT secrets / presigned URL credentials | Signed with the target instance's keys; historical signatures do not verify after migration. | Not media data; storage tokens are imported with `legacy = 1` by `storage-sql`. Do not attempt to import reference signatures. |
-
-## Appendix A — count reconciliation
-
-Tables:
-
-| Domain | Tables | Source-row tables imported by SQL | Allocator |
-|---|---:|---:|---:|
-| Avatars (`0105`) | 2 | 2 | 0 |
-| Videos (`0107` + `0111`) | 8 | 7 | 1 (`platform_video_sequences`) |
-| **Total** | **10** | **9** | **1** |
-
-Object families:
-
-| Domain | Families | Written by the new commands | Delegated to `storage-objects` | Optional / derived |
-|---|---:|---:|---:|---:|
-| Avatars | 2 | 2 | 0 | 0 |
-| Videos | 7 | 5 | 1 (source) | 1 (masters/playlists) |
-| **Total** | **9** | **7** | **1** | **1** |
-
-Required objects at cutover:
-
-```
-avatars  = count(platform_user_photos) + count(platform_team_photos)
-video    = count(rendition segments)
-         + count(captions with status='ready' and path<>'')
-         + count(caption segments)
-         + count(timelines with path<>'')
-sources  = count(platform_videos with a ready storage file)   # storage-objects
-optional = packaged masters/playlists                         # not required
-```
-
-Commands that exist today and were read for this plan: `avatars-sql`,
-`videos-sql`, `storage-objects`, `storage-sql`, `site-assets`,
-`site-assets-local`, `worker-bundle`, `worker-bundle-local`, `compute-archive`,
-`compute-archive-local`. Commands specified here and **absent from the
-dispatch**: `avatars-objects`, `videos-objects`. No `*-local` twin is claimed
-for either.
-
-## Appendix B — evidence map
+### 7.6 Evidence map
 
 | Claim | Source |
 |---|---|
@@ -1049,6 +1036,26 @@ for either.
 | Object path convention in proofs | `crates/fullboard/migration/fixtures/videos-api-proof.mjs:177-178,340-395,544-566` |
 | Reference video path roots and timeline sprite generation | `app/init/constants.php:151-158`; `src/Appwrite/Platform/Modules/Videos/Workers/Videos.php:408-442,928-940,1431-1450` |
 | Reference avatar paths | `src/Appwrite/Platform/Modules/Avatars/Http/Photo/Base.php:34-35`; `.../Teams/Photo/Base.php:25-26` |
+
+## 8. Objects that cannot be imported
+
+Each row is a hard stop or an explicit warning; none is silently ignored.
+
+| Item | Why it cannot be imported | Handling |
+|---|---|---|
+| Avatar row without `photoId` / `photoSize` / MIME | The public user/team model hides them; a dump built from the public API has no key and no size. | **Reject the line.** Do not write `platform_*_photos`; report it. The account keeps its initials. |
+| Avatar bytes missing, zero-length, or not PNG/JPEG/WebP | No bytes to key; a row without decodable bytes silently falls back to initials (`photo.rs:826`). | **Reject the line and the row.** `avatars-sql` must not be given that line either. |
+| Avatar blob whose declared MIME disagrees with its magic bytes | The route renders by decoding, not by the stored MIME; a wrong MIME is a lie in the row. | **Reject.** Do not "fix" the row silently. |
+| Video source file absent from the storage export | `platform_videos` keeps only `bucketId`/`fileId`; there is no fallback source. | Import the row only with a **warning**, and block cutover until the source is present; playback is broken otherwise. |
+| Video source stored only as ciphertext | The port has no envelope key for it; `storage-objects` needs plaintext to verify the historical signature. | **Not importable** unless decrypted out of band. Never put `open-ssl-key` or the instance key in a manifest. |
+| Reference rendition `path` with no segment rows | The port has no rendition `path` column (`0107_videos.sql:53-86`); the path has nowhere to live and cannot resolve bytes. | **Not importable** as bytes; report the rendition. The row itself imports, but playback is empty. |
+| Non-`ready` rendition / caption (`pending`, `started`, `ended`, `error`, `aborted`) | No bytes exist, and the port has no transcoder (`final-gaps.md` B6); a re-run cannot produce them. | Import the row for status fidelity; **do not require objects**. Mark the video as degraded in the report. |
+| Packaged masters/playlists not in the export | No D1 row references them; the routes synthesize from `metadata` + segments when absent. | Optional. If present, import only at the canonical `outputs/...` keys; otherwise they would never be served. |
+| Timeline image sheet without a `videosTimelines` row; or a `timeline.vtt` without any image row | The thumbnail route resolves rows, not filenames; the timeline route 404s with zero image sheets (`playback.rs:99-112`). | **Reject** an unaddressed sheet; **warn** on a VTT-only timeline. |
+| Thumbnail resize / format conversion (`?width=`, `?output=`) | Not ported; returns 501 (`playback.rs:239-249`). | Serve the stored sheet as-is; do not promise derived sizes. |
+| `platform_video_sequences` rows | Allocator state, not source data; writing it desynchronizes `next_sequence` (`videos/api.rs:next_sequence`). | **Never import.** `videos-sql` seeds it with `max()`. |
+| Reference custom metadata, cache headers, content-disposition | No destination in the port's model; only HTTP content type is written. | Drop with a report entry; reject a manifest that tries to smuggle them. |
+| File-token JWT secrets / presigned URL credentials | Signed with the target instance's keys; historical signatures do not verify after migration. | Not media data; storage tokens are imported with `legacy = 1` by `storage-sql`. Do not attempt to import reference signatures. |
 
 ## 9. Top 10 implementation tasks and risks
 

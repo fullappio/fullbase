@@ -766,44 +766,56 @@ a data-completeness issue, not a Cloud-only gate; see
 
 Two different functions decide the profile:
 
-- `getProfileFromEnv()` (used by `getActiveProfileId`) reads
-  `VITE_CONSOLE_PROFILE`; when unset it infers from the endpoint
-  (`detectProfileFromEndpoint`).
-- `getEnvProfileId()` (used by `getEnvProfileFeatures`, SSR and prerender)
-  defaults to `cloud` when the env var is unset and never infers from the
-  endpoint.
+- `getProfileFromEnv()` (used by `getActiveProfileId` and
+  `getProfileFeaturesForCookieHeader`) reads `VITE_CONSOLE_PROFILE`; when unset
+  it infers from the endpoint (`detectProfileFromEndpoint`).
+- `getEnvProfileId()` (used by `getEnvProfileFeatures`, the self-hosted route
+  middleware and prerender) defaults to `cloud` when the env var is unset and
+  never infers from the endpoint.
 
 `docker-compose.yml` sets `VITE_CONSOLE_PROFILE=self-hosted` for the
 self-hosted image, so the supported deployment is consistent. A custom
-deployment that omits the variable gets Cloud-rendered HTML from the server and
-a self-hosted profile after hydration: a flash of Cloud-only chrome, possible
-marketing HTML, and guards that disagree between the two passes.
+deployment that omits the variable gets inconsistent layers:
+`selfHostedRoutesMiddleware` (`src/server/middleware/self-hosted-routes.ts`)
+sees `cloud` and lets a non-console path through, while
+`marketingDisabledMiddleware` and the route guards use endpoint detection and
+see `self-hosted`. The result is redirect timing that depends on which layer
+runs, plus wrong init-promo/SSR decisions. It is not a full Cloud console
+render, because the route guards themselves use `getProfileFromEnv`.
 
 **Correct behavior.** One resolver for server and client. If the env var is
 unset and the endpoint is not `cloud.appwrite.io`, treat it as self-hosted on
-both passes, or fail fast with a startup warning. Do not let the prerender
-default diverge from the runtime inference.
+both passes, or fail fast with a startup warning. Do not let the middleware
+default diverge from the route-guard inference.
 
 ### 6.2 Route allowlist
 
 `isSelfHostedAllowedPath` allows `/`, console auth paths, console areas
 (`projects`, `organizations`, `account`, `blocks`, `impersonate`, `init`,
 `generator`, `assistant`, `agent`, `upgrade`, `transfer`), `/debug/*`, `/reset`
-and `/player/*`. Everything else goes to `/sign-in` after hydration.
+and `/player/*`. It is consumed twice:
 
-This is a **last-resort** redirect, not a family guard. It runs in a
-`useEffect` in the root after hydration, so a route loader can already have
-fired. It also does not distinguish `/agent`, `/upgrade` or `/init` from
-`/projects`: those rely on their own gates. Keep the allowlist for legacy
+- `selfHostedRoutesMiddleware` (`src/server/middleware/self-hosted-routes.ts`)
+  runs before a document request renders and returns a 302 to `/sign-in`.
+- `SelfHostedRouteRedirect` (`components/global/auth/SelfHostedRouteRedirect.tsx`)
+  is the post-hydration fallback for a debug profile override.
+
+The middleware is the effective gate for a normal self-hosted page load. The
+component is not: it runs in a `useEffect`, after a route loader can already
+have fired. Neither distinguishes `/agent`, `/upgrade` or `/init` from
+`/projects`; those rely on their own gates. Keep the allowlist for legacy
 paths, and fix the family gates instead of growing the list.
 
 ### 6.3 Marketing and docs
 
-`redirectIfMarketingDisabled` is called from the `_marketing` and `docs`
-layouts. It runs in `beforeLoad`, so it works on the server for SSR routes.
-`MARKETING_DISABLED_BOOT_SCRIPT` covers a debug override stored in
-localStorage before hydration. This is the model the other families should
-follow: a server-side `beforeLoad` plus a hydration override, not a component
+`marketingDisabledMiddleware`
+(`src/server/middleware/marketing-disabled.ts`) rejects marketing and docs
+document requests before render, and `redirectIfMarketingDisabled` in the
+`_marketing` and `docs` `beforeLoad` is defense in depth. The middleware and
+the route guard both use the endpoint-aware resolver, so they agree on a
+self-hosted endpoint. `MARKETING_DISABLED_BOOT_SCRIPT` covers a debug override
+stored in localStorage before hydration. This is the model the other families
+should follow: a server-side gate plus a hydration override, not a component
 check.
 
 ### 6.4 Worker console redirects
@@ -869,7 +881,7 @@ backlog in 7.2 is deliberately outside this count.
 | 11 | Marketplace share hop prefetches a Cloud app | `routes/_public/marketplace.$appId.tsx`; `lib/react-query/hooks/apps.ts` (`organizationAppQueryOptions`) | `beforeLoad` prefetches the app before any profile check; query is enabled by `appId` only | Make `isCloudProfile()` the first statement; skip the prefetch and redirect to the organization |
 | 12 | Database replication tab calls the Cloud dedicated-DB API | `routes/_public/projects.$projectId.databases.$dbKind.$databaseId.settings.replication.tsx`; `...mysql.$databaseId.settings.replication.tsx`; `...postgres.$databaseId.settings.replication.tsx`; `lib/databases/database-compute.ts` | No guard; `dedicatedDatabaseByIdQueryOptions` runs before `canConfigureDedicatedReplication` | `beforeLoad`: `isCloudProfile() && features.databaseSpecifications`, else redirect to settings |
 | 13 | Dedicated database types appear as "coming soon" on self-hosted | `components/pages/projects/$projectId/databases/create/CreateDatabaseWizardView.tsx`; `lib/databases/dedicated-engine.ts`; `lib/database-routes.ts` | `resolveDedicatedType` marks Postgres, MySQL, DocumentsDB and VectorsDB `comingSoon: true` when `!isCloudProfile()`, implying they will ship on self-hosted | Hide the Cloud-only type cards on self-hosted, or label them "Available on Appwrite Cloud" with no disabled create path |
-| 14 | Self-hosted profile can render Cloud HTML on first paint | `lib/console-profiles.ts` (`getEnvProfileId`, `getProfileFromEnv`, `detectProfileFromEndpoint`); `lib/runtime-config.ts`; `lib/runtime-config-shared.ts`; `server.ts` | Server defaults to `cloud` when `VITE_CONSOLE_PROFILE` is unset; client infers from endpoint | Use one resolver on server and client; warn or fail fast when the profile is ambiguous |
+| 14 | Self-hosted profile resolvers disagree on first paint | `lib/console-profiles.ts` (`getEnvProfileId`, `getProfileFromEnv`, `detectProfileFromEndpoint`); `src/server/middleware/self-hosted-routes.ts`; `src/server/middleware/marketing-disabled.ts`; `lib/init/org-promo-banner.ts` | `selfHostedRoutesMiddleware` defaults to `cloud` when `VITE_CONSOLE_PROFILE` is unset; marketing middleware and route guards infer from the endpoint | Use one resolver in both middlewares and the guards; warn or fail fast when the profile is ambiguous |
 
 Remaining guard-now items (15-20) of the top 20:
 
@@ -1147,9 +1159,9 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
 6. **Close the outbound leaks (C20, C9).** The affiliate short link and the
    marketplace share hop must check the profile before they redirect or
    prefetch.
-7. **Unify profile resolution (section 6.1).** One server/client resolver, and
-   a startup warning when the profile is ambiguous. This prevents the flash of
-   Cloud-only UI that makes every other guard look inconsistent.
+7. **Unify profile resolution (section 6.1).** One resolver in the route
+   guards and both middlewares, plus a startup warning when the profile is
+   ambiguous. This prevents redirect timing from depending on which layer runs.
 8. **Quarantine preview surfaces (F3, F4, F5).** Put debug and internal
    previews behind a flag that defaults off, remove the scaffold, and take
    `/debug` out of the self-hosted allowlist unless the flag is on.

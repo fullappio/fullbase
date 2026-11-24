@@ -768,13 +768,15 @@ fn tag_value(block: &str, local: &str) -> Option<String> {
 
 fn find_close(value: &str, local: &str) -> Option<usize> {
     let mut rest = value;
+    let mut offset = 0;
     while let Some(start) = rest.find("</") {
         let tail = &rest[start + 2..];
         let end = tail.find('>')?;
         let name = tail[..end].trim();
         if name.rsplit(':').next() == Some(local) {
-            return Some(start);
+            return Some(offset + start);
         }
+        offset += start + 2 + end + 1;
         rest = &tail[end + 1..];
     }
     None
@@ -803,4 +805,28 @@ fn md5_hex(value: &[u8]) -> String {
 
 fn sha256_hex(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::complete_parts;
+
+    #[test]
+    fn parses_complete_multipart_parts_by_name() {
+        let body = r#"<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"abc"</ETag></Part>"#.to_owned()
+            + r#"<Part><ETag>"def"</ETag><PartNumber>2</PartNumber></Part></CompleteMultipartUpload>"#;
+        let parts = complete_parts(&body).expect("valid completion XML");
+        assert_eq!(parts.get(&1).map(String::as_str), Some("abc"));
+        assert_eq!(parts.get(&2).map(String::as_str), Some("def"));
+    }
+
+    #[test]
+    fn rejects_a_part_without_an_etag() {
+        assert!(
+            complete_parts(
+                "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part></CompleteMultipartUpload>"
+            )
+            .is_err()
+        );
+    }
 }

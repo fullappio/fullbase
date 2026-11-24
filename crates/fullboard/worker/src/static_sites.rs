@@ -450,13 +450,9 @@ fn internal_key(
 /// issued for exactly that host, like the reference's `previewHostname`.
 pub(crate) async fn preview_hostname(request: &Request, env: &Env, db: &D1Database) -> Option<String> {
     let query = request.url().ok().and_then(|url| {
-        url.query_pairs()
-            .filter(|(name, _)| name == "appwrite-hostname")
-            .last()
-            .map(|(_, value)| value.into_owned())
+        url.query_pairs().filter(|(name, _)| name == "appwrite-hostname").last().map(|(_, value)| value.into_owned())
     });
-    let host = query
-        .unwrap_or_else(|| request.headers().get("x-appwrite-hostname").ok().flatten().unwrap_or_default());
+    let host = query.unwrap_or_else(|| request.headers().get("x-appwrite-hostname").ok().flatten().unwrap_or_default());
     if host.is_empty() {
         return None;
     }

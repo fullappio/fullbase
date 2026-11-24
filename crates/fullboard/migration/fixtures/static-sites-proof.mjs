@@ -791,6 +791,51 @@ try {
   });
   assert.equal(authorizedAsset.status, 200);
   assert.deepEqual(authorizedAsset.bytes, block);
+
+  // An internal key with hostnameOverride may name the rule host while the
+  // request arrives on an internal router host; it must be bound to that host
+  // and project, and is ignored without the flag.
+  const overrideKey = internalKey({ hostname: "static-a.test", hostnameOverride: true });
+  const override = await request("router.test", "/guide", {
+    headers: {
+      "x-appwrite-hostname": "static-a.test",
+      "x-appwrite-project": projectA,
+      "x-appwrite-key": overrideKey,
+    },
+  });
+  assert.equal(override.status, 200);
+  assert.equal(override.body, "<h1>Guide</h1>");
+  const withoutOverride = await request("router.test", "/guide", {
+    headers: { "x-appwrite-hostname": "static-a.test", "x-appwrite-project": projectA },
+  });
+  assert.equal(withoutOverride.status, 404);
+  const wrongOverrideHost = await request("router.test", "/guide", {
+    headers: {
+      "x-appwrite-hostname": "wrong.test",
+      "x-appwrite-project": projectA,
+      "x-appwrite-key": overrideKey,
+    },
+  });
+  assert.equal(wrongOverrideHost.status, 404);
+  const noHostnameOverride = internalKey({ hostname: "static-a.test", hostnameOverride: false });
+  const flagless = await request("router.test", "/guide", {
+    headers: {
+      "x-appwrite-hostname": "static-a.test",
+      "x-appwrite-project": projectA,
+      "x-appwrite-key": noHostnameOverride,
+    },
+  });
+  assert.equal(flagless.status, 404);
+  const foreignOverride = internalKey({ hostname: "static-a.test", hostnameOverride: true, projectId: projectB });
+  const foreign = await request("router.test", "/guide", {
+    headers: {
+      "x-appwrite-hostname": "static-a.test",
+      "x-appwrite-project": projectA,
+      "x-appwrite-key": foreignOverride,
+    },
+  });
+  assert.equal(foreign.status, 404);
+
   const bannerKey = internalKey({ bannerDisabled: false });
   const bannerPreview = await request("preview-a.test", "/", { headers: { "x-appwrite-key": bannerKey } });
   assert.equal(bannerPreview.status, 200);
