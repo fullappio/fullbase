@@ -1,0 +1,535 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "collection_delete_relation_one_to_many_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cd-children",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "parent",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "cd-children",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parent",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "collection_delete_relation_one_to_many_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parent",
+        "/type": "relationship",
+        "/relatedTable": "cd-parents",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_relation_many_to_many_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cd-children",
+        "type": "manyToMany",
+        "twoWay": true,
+        "key": "links",
+        "twoWayKey": "parents",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "cd-children",
+        "/relationType": "manyToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parents",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "collection_delete_relation_many_to_many_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/columns/parents",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parents",
+        "/type": "relationship",
+        "/relatedTable": "cd-parents",
+        "/relationType": "manyToMany",
+        "/twoWay": true,
+        "/twoWayKey": "links",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_relation_one_way_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-peers/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cd-parents",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "owner",
+        "twoWayKey": "ownedPeers",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "cd-parents",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownedPeers",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "collection_delete_relation_one_way_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-peers/columns/owner",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "cd-parents",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownedPeers",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_unrelated_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-unrelated/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cd-peers",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "other",
+        "twoWayKey": "othersByUnrelated",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "other",
+        "/type": "relationship",
+        "/relatedTable": "cd-peers",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "othersByUnrelated",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "collection_delete_unrelated_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-unrelated/columns/other",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "other",
+        "/type": "relationship",
+        "/relatedTable": "cd-peers",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "othersByUnrelated",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_child_link_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "parent": "parent-a"
+        }
+      },
+      "expect_json": {
+        "/parent": "parent-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_parent_link_children",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents/rows/parent-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "child-a"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_peer_link_parent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-peers/rows/peer-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "owner": "parent-a"
+        }
+      },
+      "expect_json": {
+        "/$id": "peer-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_unrelated_link_peer",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-unrelated/rows/unrelated-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "other": "peer-a"
+        }
+      },
+      "expect_json": {
+        "/other": "peer-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_parent_table",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "collection_delete_parent_table_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "table_not_found"
+      }
+    },
+    {
+      "id": "collection_delete_inverse_parent_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 404,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/type": "column_not_found"
+      }
+    },
+    {
+      "id": "collection_delete_inverse_parents_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/columns/parents",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 404,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/type": "column_not_found"
+      }
+    },
+    {
+      "id": "collection_delete_one_way_owner_gone",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-peers/columns/owner",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 404,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/type": "column_not_found"
+      }
+    },
+    {
+      "id": "collection_delete_repeat",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-parents",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "table_not_found"
+      }
+    },
+    {
+      "id": "collection_delete_child_table_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "cd-children",
+        "/name": "Collection delete children",
+        "/columns/0/key": "label",
+        "/columns/0/type": "string"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_child_row_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-children/rows/child-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "child-a",
+        "/label": "Child A"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_peer_row_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-peers/rows/peer-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "peer-a",
+        "/note": "Peer A"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "collection_delete_unrelated_relation_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-unrelated/columns/other",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/key": "other",
+        "/type": "relationship",
+        "/relatedTable": "cd-peers",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "collection_delete_unrelated_row_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/collection-delete-tables/tables/cd-unrelated/rows/unrelated-a",
+      "headers": {
+        "x-appwrite-project": "parity-collection-delete",
+        "x-appwrite-key": "standard_synthetic_parity-collection-delete"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "unrelated-a",
+        "/plain": "Unrelated",
+        "/other": "peer-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    }
+  ]
+}

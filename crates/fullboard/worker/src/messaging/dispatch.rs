@@ -74,7 +74,7 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
                    ) OR NOT EXISTS (
                      SELECT 1 FROM platform_messaging_delivery_recipients r
                      WHERE (r.project_id,r.message_id,r.message_sequence)=(p.project_id,p.message_id,p.message_sequence)
-                     AND r.kind NOT IN ('mqtt-topic','mqtt-user') AND r.mode<>'suppressed'
+                     AND r.kind NOT IN ('mqtt-topic','mqtt-user') AND r.mode='full'
                    )
                  ) ORDER BY p.touched_at_ms,p.project_id,p.message_id LIMIT 32",
             )

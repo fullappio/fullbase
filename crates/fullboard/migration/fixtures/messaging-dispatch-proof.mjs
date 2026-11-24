@@ -23,9 +23,11 @@ let outboundRequests = 0;
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: "127.0.0.1",
   port: 0,
-  modules: true,
-  modulesRules: [{ type: "CompiledWasm", include: ["**/*.wasm"] }],
-  scriptPath: resolve(bundle),
+  modules: [
+    { type: "ESModule", path: resolve(bundle, "index.js") },
+    { type: "CompiledWasm", path: resolve(bundle, "index_bg.wasm") },
+  ],
+  modulesRoot: resolve(bundle),
   compatibilityDate: "2026-11-19",
   compatibilityFlags: ["enable_ctx_exports"],
   d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
@@ -297,9 +299,8 @@ try {
   assert.equal((await row(tenant, "push-plan")).revision, planned.revision);
   assert.deepEqual((await mqttPublications(tenant, "push-plan")).results, published);
   assert.equal((await topic("broadcast")).delivery_sequence, 6);
-  const cron = await runtime.dispatchFetch("http://127.0.0.1/cdn-cgi/local/scheduled?format=json");
-  assert.equal(cron.status, 200);
-  assert.equal((await cron.json()).outcome, "ok");
+  const cron = await (await runtime.getWorker()).scheduled({ scheduledTime: Date.now(), cron: "* * * * *" });
+  assert.equal(cron.outcome, "ok");
   assert.equal((await delivery("native-only")).deliveredTotal, 1);
   const recoveredRevision = (await row(tenant, "native-only")).message_revision;
   await queue.sendBatch([{ body: nativeWake }, { body: nativeWake }]);
@@ -309,6 +310,62 @@ try {
   assert.deepEqual((await mqttPublications(tenant, "native-only")).results, beforeRecovery);
   assert.equal((await row(tenant, "native-only")).message_revision, recoveredRevision);
   passed("native_delivery_result_and_recovery");
+
+  // A recipient reached over MQTT plus wake-only APNs devices is delivered: wake signals
+  // stay out of the totals, so the message finalizes instead of remaining processing.
+  await api(tenant, "POST", "/push", { messageId: "wake-delivery", title: "Wake delivery", users: ["owner"] }, 201);
+  const wakePlan = await terminal(tenant, "wake-delivery");
+  assert.equal(wakePlan.phase, "ready");
+  await mqttSettled("wake-delivery");
+  const wakeSent = await delivery("wake-delivery");
+  assert.equal(wakeSent.status, "sent");
+  assert.equal(wakeSent.deliveredTotal, 1);
+  assert.deepEqual(wakeSent.deliveryErrors, []);
+  assert.ok(Number.isFinite(Date.parse(wakeSent.deliveredAt)));
+  assert.deepEqual((await stmt(
+    "SELECT kind,mode,count(*) AS total FROM platform_messaging_delivery_recipients WHERE project_id=? AND message_id=? GROUP BY kind,mode ORDER BY kind,mode",
+    tenant, "wake-delivery",
+  ).all()).results, [
+    { kind: "mqtt-user", mode: "full", total: 1 },
+    { kind: "target", mode: "suppressed", total: 2 },
+    { kind: "target", mode: "wake", total: 2 },
+  ]);
+  const providerTerms = () => get(
+    "SELECT provider_terms FROM platform_messaging_messages WHERE (project_id,id)=(?,?)", tenant, "wake-delivery",
+  ).then((result) => result.provider_terms);
+  assert.equal(await providerTerms(), "appwrite appwrite push");
+  assert.equal((await get(
+    "SELECT count(*) AS total FROM platform_messaging_message_search WHERE rowid=(" +
+    "SELECT rowid FROM platform_messaging_messages WHERE (project_id,id)=(?,?)) AND platform_messaging_message_search MATCH 'appwrite'",
+    tenant, "wake-delivery",
+  )).total, 1);
+  const providerSearch = await api(tenant, "GET", "?search=appwrite&total=true", undefined, 200);
+  assert.ok(providerSearch.messages.some((message) => message.$id === "wake-delivery"));
+
+  // Interrupted finalization is reconciled from the ready plan by the next wake.
+  const beforeReconcile = (await row(tenant, "wake-delivery")).message_revision;
+  await stmt(
+    "UPDATE platform_messaging_messages SET status='processing',delivered_at=NULL,delivered_total=0,delivery_errors=NULL,provider_terms='' WHERE (project_id,id)=(?,?)",
+    tenant, "wake-delivery",
+  ).run();
+  assert.equal(await providerTerms(), "");
+  const reconcile = wake(tenant, "wake-delivery", wakePlan.sequence);
+  await queue.sendBatch([{ body: reconcile }, { body: reconcile }]);
+  const reconciled = await delivery("wake-delivery");
+  assert.equal(reconciled.status, "sent");
+  assert.equal(reconciled.deliveredTotal, 1);
+  assert.deepEqual(reconciled.deliveryErrors, []);
+  assert.equal(await providerTerms(), "appwrite appwrite push");
+  const reconciledRevision = (await row(tenant, "wake-delivery")).message_revision;
+  assert.ok(reconciledRevision > beforeReconcile);
+  await queue.send(reconcile);
+  await wait(500);
+  assert.equal((await row(tenant, "wake-delivery")).message_revision, reconciledRevision);
+
+  assert.equal((await get(
+    "SELECT provider_terms FROM platform_messaging_messages WHERE (project_id,id)=(?,?)", tenant, "topic-collision",
+  )).provider_terms, "appwrite appwrite push");
+
   assert.equal((await get(
     "SELECT count(*) AS total FROM platform_messaging_push_ledger WHERE (project_id,id)=(?,?)", tenant, "expired",
   )).total, 0);

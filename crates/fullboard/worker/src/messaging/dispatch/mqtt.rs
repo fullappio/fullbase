@@ -86,13 +86,24 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
                   AND kind IN ('mqtt-topic','mqtt-user') AND mqtt_state='failed'
                 ORDER BY delivery_key LIMIT {DELIVERY_ERRORS_LIMIT}
             )
+         ), providers AS (
+            SELECT coalesce(group_concat(term,' '),'') AS terms FROM (
+                SELECT DISTINCT p.name || ' ' || p.provider || ' ' || p.channel AS term
+                FROM platform_messaging_delivery_recipients r
+                JOIN platform_messaging_provider_catalog p
+                  ON (p.project_id,p.id,p.sequence)=(r.project_id,r.provider_id,r.provider_sequence)
+                WHERE (r.project_id,r.message_id,r.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+                  AND r.kind IN ('mqtt-topic','mqtt-user')
+                ORDER BY term
+            )
          )
          UPDATE platform_messaging_messages
          SET status=CASE WHEN summary.failed=0 AND summary.delivered>0 THEN 'sent' ELSE 'failed' END,
              delivered_total=summary.delivered,delivered_at={STAMP},updated_at={STAMP},revision=revision+1,
              delivery_errors=CASE WHEN summary.delivered=0 AND summary.failed=0
-                 THEN json_array('Unknown error') ELSE errors.messages END
-         FROM summary CROSS JOIN errors
+                 THEN json_array('Unknown error') ELSE errors.messages END,
+             provider_terms=providers.terms
+         FROM summary CROSS JOIN errors CROSS JOIN providers
          WHERE (project_id,id,sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND status='processing'
            AND EXISTS (
              SELECT 1 FROM platform_messaging_delivery_plans
@@ -101,7 +112,7 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
            AND NOT EXISTS (
              SELECT 1 FROM platform_messaging_delivery_recipients
              WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-               AND CASE WHEN kind IN ('mqtt-topic','mqtt-user') THEN mqtt_state='pending' ELSE mode<>'suppressed' END
+               AND CASE WHEN kind IN ('mqtt-topic','mqtt-user') THEN mqtt_state='pending' ELSE mode='full' END
            )"
     ))
     .bind_refs(wake.args().iter())?

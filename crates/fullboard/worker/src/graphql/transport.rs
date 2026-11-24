@@ -271,11 +271,19 @@ pub(super) fn query_argument(append: &mut impl FnMut(&str, &str), key: &str, val
 }
 
 pub(super) async fn response_json(response: &mut Response, limit: usize) -> Result<Value> {
-    if let worker::ResponseBody::Body(bytes) = response.body() {
-        if bytes.len() > limit {
-            return Err(worker::Error::RustError("GraphQL REST result exceeds the size limit".into()));
+    Ok(serde_json::from_slice(&response_bytes(response, limit).await?)?)
+}
+
+pub(super) async fn response_bytes(response: &mut Response, limit: usize) -> Result<Vec<u8>> {
+    match response.body() {
+        worker::ResponseBody::Body(bytes) => {
+            if bytes.len() > limit {
+                return Err(worker::Error::RustError("GraphQL REST result exceeds the size limit".into()));
+            }
+            return Ok(bytes.to_vec());
         }
-        return Ok(serde_json::from_slice(bytes)?);
+        worker::ResponseBody::Empty => return Ok(Vec::new()),
+        worker::ResponseBody::Stream(_) => {}
     }
     let mut size = 0usize;
     let mut bytes = Vec::new();
@@ -288,5 +296,5 @@ pub(super) async fn response_json(response: &mut Response, limit: usize) -> Resu
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }

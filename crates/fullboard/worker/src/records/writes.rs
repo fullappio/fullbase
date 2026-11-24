@@ -389,10 +389,14 @@ impl Target<'_> {
                 }
                 let validation_error = operator_error.or(validation_error);
                 let relation_actions = relations::plan(self, &schema, &supplied, &data, id);
+                // The staged payload, the pending view and the commit patch keep the envelope; the
+                // response below puts the caller's plaintext back.
+                let visible = schema::seal_plain(self.env, attributes, &mut data)?;
                 let mut stored = data.clone();
                 schema::strip_relationship_fields(&schema.attributes, &mut stored);
                 let mut args = self.args;
                 args[4] = &proof;
+                schema::seal_plain(self.env, attributes, &mut pending)?;
                 let view_patch = (data != pending || schema::virtual_relationship_write(attributes, &stored))
                     .then_some(StagedView { patch: &pending, merge_committed: false });
                 let result = transactions::stage_write(
@@ -422,7 +426,12 @@ impl Target<'_> {
                 pending.entry("$createdAt".to_owned()).or_insert_with(|| Value::from(""));
                 pending.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(""));
                 pending.insert("$sequence".to_owned(), Value::from(""));
-                let response = self.public_record(&serde_json::to_string(&pending)?, &schema)?;
+                let mut response = self.public_record(&serde_json::to_string(&pending)?, &schema)?;
+                for (key, value) in visible {
+                    if !schema.hidden.iter().any(|hidden| hidden == &key) {
+                        response.insert(key, value);
+                    }
+                }
                 return Ok(http::json_response(&response)?.with_status(201));
             }
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
@@ -541,6 +550,8 @@ impl Target<'_> {
         self.update_conflict()
     }
 
+    /// Create a document for an immediate write. The caller seals the encrypted plaintext in
+    /// `store` once this validation succeeds, so encrypted attributes validate like any string.
     fn prepare_create(
         &self,
         document: &mut Map<String, Value>,
@@ -549,15 +560,14 @@ impl Target<'_> {
         now: &str,
         schema: &Schema,
     ) -> std::result::Result<(), schema::Problem> {
-        schema::validate(self.family, &schema.attributes, document, None, self.privileged)?;
+        schema::validate_immediate(self.family, &schema.attributes, document, None, self.privileged)?;
         self.stamp_create(document, id, permissions);
         document.entry("$createdAt").or_insert_with(|| Value::from(now));
         document.entry("$updatedAt").or_insert_with(|| Value::from(now));
         Ok(())
     }
 
-    /// The single immediate create is the only create path that seals encrypted attributes in
-    /// `store`; bulk and deferred creates keep the plain historical refusal.
+    /// The single immediate create validates and seals encrypted attributes in `store`.
     fn prepare_immediate_create(
         &self,
         document: &mut Map<String, Value>,
@@ -581,21 +591,22 @@ impl Target<'_> {
         schema: &Schema,
     ) -> std::result::Result<Option<String>, schema::Problem> {
         let mut checked = document.clone();
-        let error = match schema::validate(self.family, &schema.attributes, &mut checked, None, self.privileged) {
-            Ok(()) => {
-                *document = checked;
-                None
-            }
-            Err(schema::Problem::Invalid(message)) => {
-                schema::strip_generated_fields(document);
-                if !self.privileged {
-                    document.remove("$createdAt");
-                    document.remove("$updatedAt");
+        let error =
+            match schema::validate_immediate(self.family, &schema.attributes, &mut checked, None, self.privileged) {
+                Ok(()) => {
+                    *document = checked;
+                    None
                 }
-                Some(message)
-            }
-            Err(problem) => return Err(problem),
-        };
+                Err(schema::Problem::Invalid(message)) => {
+                    schema::strip_generated_fields(document);
+                    if !self.privileged {
+                        document.remove("$createdAt");
+                        document.remove("$updatedAt");
+                    }
+                    Some(message)
+                }
+                Err(problem) => return Err(problem),
+            };
         self.stamp_create(document, id, permissions);
         Ok(error)
     }

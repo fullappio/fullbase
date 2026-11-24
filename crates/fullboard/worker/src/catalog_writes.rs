@@ -43,8 +43,6 @@ pub struct Route<'a> {
 struct Check {
     authorized: u8,
     parent: u8,
-    linked: u8,
-    present: u8,
 }
 
 #[derive(Deserialize)]
@@ -52,10 +50,6 @@ struct Event {
     payload: String,
 }
 
-const LINKS: &str = "SELECT 1 FROM platform_collection_schema
-    WHERE project_id = ?1 AND database_id = ?5 AND kind = 'attribute'
-      AND json_extract(definition, '$.type') = 'relationship'
-      AND (collection_id = ?2 OR json_extract(definition, '$.relatedCollection') = ?2)";
 const TABLE_PAYLOAD: &str = "
     json_set(json_remove(payload, '$.documentSecurity', '$.attributes'),
       '$.rowSecurity', json(payload -> '$.documentSecurity'),
@@ -272,17 +266,10 @@ impl Target<'_> {
         } else {
             "?5 = ''".to_owned()
         };
-        let links = if collection && deleting { format!("EXISTS ({LINKS})") } else { "0".to_owned() };
         let grant = project::GRANTED.replace("?3", "?4").replace("?2", "?3");
         let authorized = format!("({grant} AND ?6 = coalesce(json_extract(?3, '$.user'), ''))");
-        let target = format!("{identity} AND ({parent}) AND NOT ({links}) AND {authorized}");
-        let check = self.bind(
-            format!(
-                "SELECT {authorized} AS authorized, ({parent}) AS parent, ({links}) AS linked,
-                            EXISTS (SELECT 1 FROM {table} c WHERE {identity}) AS present"
-            ),
-            &[],
-        )?;
+        let target = format!("{identity} AND ({parent}) AND {authorized}");
+        let check = self.bind(format!("SELECT {authorized} AS authorized, ({parent}) AS parent"), &[])?;
 
         let token = if deleting { String::new() } else { identifiers::mutation_token()? };
         let name = operation.name();
@@ -368,10 +355,25 @@ impl Target<'_> {
         let event_index = statements.len();
         statements.push(outbox);
         if deleting {
+            if collection {
+                match self.delete_collection() {
+                    Ok(cleanup) => statements.extend(cleanup),
+                    Err(error) => {
+                        worker::console_error!("collection cleanup preparation failed: {error}");
+                        return Err(error);
+                    }
+                }
+            }
             statements.push(self.bind(format!("DELETE FROM {table} AS c WHERE {target}"), &[])?);
         }
 
-        let results = self.db.batch(statements).await?;
+        let results = match self.db.batch(statements).await {
+            Ok(results) => results,
+            Err(error) => {
+                worker::console_error!("catalog write batch failed: {error}");
+                return Err(error);
+            }
+        };
         let result_error = || worker::Error::RustError("missing catalog mutation result".to_owned());
         let check = results
             .first()
@@ -387,13 +389,6 @@ impl Target<'_> {
         }
         let event = results.get(event_index).ok_or_else(result_error)?.results::<Event>()?.pop();
         let Some(event) = event else {
-            if check.present != 0 && check.linked != 0 {
-                return http::error(
-                    501,
-                    "general_query_unsupported",
-                    "Deletion of collections with relationships has not been ported.",
-                );
-            }
             if creating {
                 let article = if collection { "A " } else { "" };
                 let entity = if collection { self.entity } else { "Database" };
@@ -417,6 +412,105 @@ impl Target<'_> {
         }
         let payload: Map<String, Value> = serde_json::from_str(&event.payload)?;
         Ok(http::json_response(&payload)?.with_status(if creating { 201 } else { 200 }))
+    }
+
+    /// Remove every trace of one collection before its catalog row is deleted.
+    ///
+    /// The reference delete controller drops the collection metadata and lets the
+    /// database worker drop its table and the relationship attributes declared on
+    /// other collections. Here all of it runs in the caller's batch: the inverse
+    /// keys stored on peer rows, the peer relationship attributes, the collection's
+    /// own schema and rows, and its `manyToMany` junctions. The catalog row is
+    /// deleted afterwards, cascading the sequences, import parts and schema jobs
+    /// that still point at it.
+    fn delete_collection(&self) -> Result<Vec<D1PreparedStatement>> {
+        Ok(vec![
+            // Peer rows keep their data but lose the key of a relationship attribute
+            // that is about to disappear. Rebuild the object in place so several
+            // peer attributes are removed at once, whatever their keys.
+            self.bind_prefix(
+                r#"UPDATE platform_data_records AS r
+                   SET response = coalesce((
+                     SELECT json_group_object(e.key, CASE e.type
+                         WHEN 'array' THEN json(e.value)
+                         WHEN 'object' THEN json(e.value)
+                         WHEN 'true' THEN json('true')
+                         WHEN 'false' THEN json('false')
+                         WHEN 'null' THEN NULL
+                         ELSE e.value END)
+                     FROM json_each(r.response) AS e
+                     WHERE e.key NOT IN (
+                       SELECT s.key FROM platform_collection_schema AS s
+                       WHERE s.project_id = r.project_id AND s.database_id = r.database_id
+                         AND s.collection_id = r.collection_id AND s.kind = 'attribute'
+                         AND json_extract(s.definition, '$.type') = 'relationship'
+                         AND json_extract(s.definition, '$.relatedCollection') = ?2
+                     )), '{}')
+                   WHERE r.project_id = ?1 AND r.database_id = ?5 AND r.collection_id <> ?2
+                     AND EXISTS (
+                       SELECT 1 FROM json_each(r.response) AS e
+                       JOIN platform_collection_schema AS s
+                         ON s.project_id = r.project_id AND s.database_id = r.database_id
+                        AND s.collection_id = r.collection_id AND s.kind = 'attribute'
+                       WHERE e.key = s.key
+                         AND json_extract(s.definition, '$.type') = 'relationship'
+                         AND json_extract(s.definition, '$.relatedCollection') = ?2)"#
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+            // Two-way inverses and one-way peers point at the deleted collection.
+            self.bind_prefix(
+                "DELETE FROM platform_collection_schema
+                 WHERE project_id = ?1 AND database_id = ?5 AND kind = 'attribute'
+                   AND collection_id <> ?2
+                   AND json_extract(definition, '$.type') = 'relationship'
+                   AND json_extract(definition, '$.relatedCollection') = ?2"
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+            // The deleted collection's own attributes and indexes. These statements
+            // run after the event above so its payload still shows the full schema.
+            self.bind_prefix(
+                "DELETE FROM platform_collection_schema
+                 WHERE project_id = ?1 AND database_id = ?5 AND collection_id = ?2"
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_data_records
+                 WHERE project_id = ?1 AND database_id = ?5 AND collection_id = ?2"
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+            // Junction rows are not tied by a foreign key: drop both orientations.
+            self.bind_prefix(
+                "DELETE FROM platform_record_relations
+                 WHERE project_id = ?1 AND database_id = ?5
+                   AND (parent_collection_id = ?2 OR child_collection_id = ?2)"
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+            // A recreated collection starts from revision zero, so cached lists of
+            // the deleted one must not survive it.
+            self.bind_prefix(
+                "DELETE FROM platform_list_cache
+                 WHERE project_id = ?1 AND database_id = ?5 AND collection_id = ?2"
+                    .to_owned(),
+                5,
+                &[],
+            )?,
+        ])
+    }
+
+    fn bind_prefix(&self, sql: String, count: usize, extra: &[&str]) -> Result<D1PreparedStatement> {
+        let args =
+            self.parameters[..count].iter().copied().chain(extra.iter().copied()).map(D1Type::Text).collect::<Vec<_>>();
+        self.db.prepare(sql).bind_refs(args.iter())
     }
 
     fn bind(&self, sql: String, extra: &[&str]) -> Result<D1PreparedStatement> {

@@ -197,18 +197,29 @@ impl Target<'_> {
             if id.is_empty() {
                 continue;
             }
-            let validation_error =
-                if data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
-                    operators = true;
-                    schema::strip_generated_fields(&mut data);
-                    None
-                } else {
-                    match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
-                        Ok(()) => None,
-                        Err(schema::Problem::Invalid(error)) => Some(error),
-                        Err(problem) => return problem.response(self.item()),
-                    }
-                };
+            let validation_error = if data
+                .iter()
+                .any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value))
+            {
+                if schema::encrypted_write(&schema.attributes, &data) {
+                    // Operators are evaluated at commit against the stored envelope; the
+                    // resolved payload is not sealed, so keep the historical refusal.
+                    return schema::Problem::Unsupported("Encrypted attributes are not supported on this write path.")
+                        .response(self.item());
+                }
+                operators = true;
+                schema::strip_generated_fields(&mut data);
+                None
+            } else {
+                match schema::validate_fields_immediate(self.family, &schema.attributes, &mut data, None, true) {
+                    Ok(()) => None,
+                    Err(schema::Problem::Invalid(error)) => Some(error),
+                    Err(problem) => return problem.response(self.item()),
+                }
+            };
+            // The commit rebuilds the row from this payload, the pending view and the patch, and
+            // the event keeps the caller's plaintext: stage the envelope everywhere.
+            schema::seal_plain(self.env, &schema.attributes, &mut data)?;
             data.insert("$id".to_owned(), Value::from(id.as_str()));
             data.insert("$databaseId".to_owned(), Value::from(self.args[1]));
             data.insert("$collectionId".to_owned(), Value::from(self.args[2]));
@@ -217,7 +228,9 @@ impl Target<'_> {
             }
             rows.push(BulkUpsertRow { id, payload: data, validation_error });
         }
-        let (required, defaults) = schema::upsert_fields(&schema.attributes);
+        let (required, mut defaults) = schema::upsert_fields(&schema.attributes);
+        // An omitted optional attribute is filled from these defaults at commit.
+        schema::seal_plain(self.env, &schema.attributes, &mut defaults)?;
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
@@ -263,6 +276,14 @@ impl Target<'_> {
             let mut view = data;
             schema::strip_generated_fields(&mut view);
             self.stamp_create(&mut view, &id, permissions);
+            // The staged payload is what the replay writes; the pending view must carry the same
+            // envelope for the transaction reader to decrypt.
+            let plaintext = schema::seal_plain(self.env, &schema.attributes, &mut payload)?;
+            for key in plaintext.keys() {
+                if view.contains_key(key) {
+                    view.insert(key.clone(), payload[key].clone());
+                }
+            }
             let view = (view != payload).then_some(view);
             rows.push(BulkCreateRow { id, payload, view, validation_error, preview_hidden });
         }
@@ -326,6 +347,7 @@ impl Target<'_> {
         );
         let mut statements = Vec::with_capacity(input.len() + 5);
         let mut changed = 0;
+        let mut plaintext_overrides: Vec<Option<String>> = vec![None; input.len()];
         for (position, RecordInput { id, data, permissions, .. }) in input.iter().enumerate() {
             let previous = snapshots.get(id);
             let mut document = data.clone();
@@ -365,6 +387,16 @@ impl Target<'_> {
                     self.prepare_create(&mut document, id, permissions.clone().unwrap_or_default(), &now, schema)
                 {
                     return problem.response(item).map(Some);
+                }
+            }
+            if write {
+                // Each row of an encrypted collection is sealed like the immediate single write:
+                // the row keeps the envelope, the event payload keeps the plaintext.
+                let current: Option<Map<String, Value>> =
+                    previous.map(|row| serde_json::from_str(&row.response)).transpose()?;
+                let plaintext = schema::seal_document(self.env, &schema.attributes, current.as_ref(), &mut document)?;
+                if !plaintext.is_empty() {
+                    plaintext_overrides[position] = Some(serde_json::to_string(&plaintext)?);
                 }
             }
             let payload = serde_json::to_string(&document)?;
@@ -462,10 +494,54 @@ impl Target<'_> {
             WHERE item.token=?4 AND item.changed=1 AND stored.mutation_token=?4
             ORDER BY item.position
         "#;
-        statements.push(
-            self.db
-                .prepare(format!(
-                    r#"
+        let encrypted = schema.attributes.iter().any(|attribute| attribute.encrypts());
+        if encrypted {
+            // The bulk statement writes every row in one SQL statement, so a single outbox
+            // statement cannot inject the caller's plaintext per row. Emit one event per row with
+            // a bound plaintext overlay; rows the batch did not write match no row.
+            for (position, RecordInput { id, .. }) in input.iter().enumerate() {
+                let event = format!("{prefix}{id}.{action}");
+                let audit_resource = if upsert { format!("{resource}/{item}/{id}") } else { resource.clone() };
+                statements.push(
+                    self.db
+                        .prepare(
+                            r#"
+                    INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                    SELECT ?1,?5,?6,?7,?8,
+                           CASE WHEN ?9='row' THEN json_set(json_remove(json_patch(stored.response,coalesce(?10,'{}')),
+                                 '$."$collectionId"'),'$."$tableId"',?3)
+                                ELSE json_patch(stored.response,coalesce(?10,'{}')) END,?11
+                    FROM platform_data_records stored
+                    WHERE (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,?2,?3,?4)
+                      AND stored.mutation_token=?12
+                "#,
+                        )
+                        .bind_refs(
+                            [
+                                D1Type::Text(project),
+                                D1Type::Text(database),
+                                D1Type::Text(collection),
+                                D1Type::Text(id),
+                                D1Type::Text(actor),
+                                D1Type::Text(&event),
+                                D1Type::Text(&audit),
+                                D1Type::Text(&audit_resource),
+                                D1Type::Text(item),
+                                plaintext_overrides[position]
+                                    .as_deref()
+                                    .map_or(D1Type::Null, D1Type::Text),
+                                D1Type::Text(&now),
+                                D1Type::Text(&token),
+                            ]
+                            .iter(),
+                        )?,
+                );
+            }
+        } else {
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        r#"
             INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
             SELECT ?1,?5,?6 || item.id || '.' || ?11,?7,
                    CASE WHEN ?11='upsert' THEN ?8 || '/' || ?9 || '/' || item.id ELSE ?8 END,
@@ -473,13 +549,14 @@ impl Target<'_> {
                         ELSE stored.response END,?10
             {written}
         "#
-                ))
-                .bind_refs(
-                    scope
-                        .iter()
-                        .chain([actor, &prefix, &audit, &resource, item, &now, action].map(D1Type::Text).iter()),
-                )?,
-        );
+                    ))
+                    .bind_refs(
+                        scope
+                            .iter()
+                            .chain([actor, &prefix, &audit, &resource, item, &now, action].map(D1Type::Text).iter()),
+                    )?,
+            );
+        }
         statements.push(self.db.prepare(format!("SELECT stored.response {written}")).bind_refs(scope.iter())?);
         statements.push(
             self.db
@@ -488,9 +565,11 @@ impl Target<'_> {
         );
 
         let results = self.db.batch(statements).await?;
-        let Some([decision, _, _, read, _]) = results.get(input.len()..) else {
+        let Some(tail) = results.get(input.len()..).filter(|tail| tail.len() >= 4) else {
             return Err(Error::RustError("unexpected record batch result count".to_owned()));
         };
+        let decision = &tail[0];
+        let read = &tail[tail.len() - 2];
         let decision = decision
             .results::<Decision>()?
             .pop()
@@ -510,7 +589,11 @@ impl Target<'_> {
         let documents: Vec<_> = read
             .results::<ColumnResponse>()?
             .into_iter()
-            .map(|row| self.public_record(&row.response, schema))
+            .map(|row| {
+                let mut data = self.public_record(&row.response, schema)?;
+                schema::reveal(self.env, &schema.attributes, &mut data)?;
+                Ok(data)
+            })
             .collect::<Result<_>>()?;
         if documents.len() != changed {
             return Err(Error::RustError("incomplete record batch result".to_owned()));

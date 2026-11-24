@@ -86,9 +86,26 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         let operation = operation.data(Arc::clone(&input));
         results.push(schema.execute(operation).await);
     }
-    let mut response =
-        if results.len() == 1 { http::json_response(&results[0])? } else { http::json_response(&results)? };
     let effects = input.effects.lock().await;
+    // A handler that writes its own response (binary download, 204 delete,
+    // redirect) replaces the GraphQL envelope, as the reference does when the
+    // resolver response is already sent.
+    if let Some(sent) = &effects.sent {
+        let body = if sent.body.is_empty() {
+            worker::ResponseBody::Empty
+        } else {
+            worker::ResponseBody::Body(sent.body.clone())
+        };
+        let mut response = Response::from_body(body)?.with_status(sent.status);
+        for (name, value) in &sent.headers {
+            response.headers_mut().append(name, value)?;
+        }
+        reservation.headers(&mut response)?;
+        return Ok(response);
+    }
+    let mut values = results.iter().map(envelope).collect::<Result<Vec<_>>>()?;
+    let mut response =
+        if values.len() == 1 { http::json_response(&values[0])? } else { http::json_response(&mut values)? };
     for cookie in effects.cookies.values() {
         response.headers_mut().append("Set-Cookie", cookie)?;
     }
@@ -100,6 +117,17 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     }
     reservation.headers(&mut response)?;
     Ok(response)
+}
+
+fn envelope(result: &async_graphql::Response) -> Result<Value> {
+    let mut value = serde_json::to_value(result)?;
+    // graphql-php omits the key entirely when execution produced no data.
+    if let Some(object) = value.as_object_mut()
+        && object.get("data").is_some_and(Value::is_null)
+    {
+        object.remove("data");
+    }
+    Ok(value)
 }
 
 fn is_write(request: &mut GraphRequest) -> bool {
@@ -122,6 +150,13 @@ struct Effects {
     cookies: BTreeMap<String, String>,
     fallback: Option<String>,
     private: bool,
+    sent: Option<Sent>,
+}
+
+struct Sent {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
 }
 
 struct ResolverContext {
@@ -175,6 +210,13 @@ impl ResolverContext {
         }
         let mut response = crate::dispatch_rest(&mut request, &self.env).await.map_err(|_| internal())?;
         let status = response.status_code();
+        let content = response.headers().get("content-type").map_err(|_| internal())?.unwrap_or_default();
+        if status == 204 || (300..400).contains(&status) || (status < 300 && !content.starts_with("application/json")) {
+            let body = transport::response_bytes(&mut response, MAX_OUTPUT).await.map_err(|_| internal())?;
+            let headers = response.headers().entries().collect();
+            self.effects.lock().await.sent.get_or_insert(Sent { status, headers, body });
+            return Ok(Value::Null);
+        }
         if status < 400 {
             let cookies = response.headers().get_all("Set-Cookie").map_err(|_| internal())?;
             let fallback = response.headers().get("X-Fallback-Cookies").map_err(|_| internal())?;
@@ -196,10 +238,6 @@ impl ResolverContext {
                 }
             }
         }
-        if status == 204 {
-            return Ok(Value::Object(Map::new()));
-        }
-        let content = response.headers().get("content-type").map_err(|_| internal())?.unwrap_or_default();
         if content.starts_with("application/json") {
             let data = transport::response_json(&mut response, MAX_OUTPUT).await.map_err(|_| internal())?;
             if !(200..400).contains(&status) {
@@ -207,9 +245,6 @@ impl ResolverContext {
                 return Err(async_graphql::Error::new(message));
             }
             return Ok(data);
-        }
-        if (200..400).contains(&status) && route.model == "None" {
-            return Ok(Value::Object(Map::new()));
         }
         Err(internal())
     }

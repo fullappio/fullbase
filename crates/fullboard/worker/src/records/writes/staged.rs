@@ -19,6 +19,12 @@ impl Target<'_> {
         schema: &Schema,
     ) -> Result<Response> {
         let operators = changes.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value));
+        if operators && schema::encrypted_write(&schema.attributes, &changes) {
+            // The commit evaluates an operator patch against the stored row and persists the
+            // result directly; it cannot seal a supplied plaintext, so keep the historical refusal.
+            return schema::Problem::Unsupported("Encrypted attributes are not supported on this write path.")
+                .response(self.item());
+        }
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
@@ -56,7 +62,13 @@ impl Target<'_> {
             }
             None
         } else {
-            match schema::validate(self.family, &schema.attributes, &mut checked, Some(&current), self.privileged) {
+            match schema::validate_immediate(
+                self.family,
+                &schema.attributes,
+                &mut checked,
+                Some(&current),
+                self.privileged,
+            ) {
                 Ok(()) => {
                     changes = checked;
                     None
@@ -73,6 +85,9 @@ impl Target<'_> {
             }
         };
         let validation_error = nested_error.or(validation_error);
+        // The staged payload, the pending view and the patch all carry the envelope; the response
+        // below reveals it again for the caller.
+        let visible = schema::seal_plain(self.env, &schema.attributes, &mut changes)?;
         if let Some(permissions) = permissions {
             changes.insert("$permissions".to_owned(), Value::from(permissions));
         }
@@ -135,7 +150,13 @@ impl Target<'_> {
         for key in ["$createdAt", "$updatedAt", "$sequence"] {
             current.entry(key.to_owned()).or_insert_with(|| Value::from(""));
         }
-        let model = self.public_record(&serde_json::to_string(&current)?, schema)?;
+        let mut model = self.public_record(&serde_json::to_string(&current)?, schema)?;
+        schema::reveal(self.env, &schema.attributes, &mut model)?;
+        for (key, value) in visible {
+            if !schema.hidden.iter().any(|hidden| hidden == &key) {
+                model.insert(key, value);
+            }
+        }
         http::json_response(&model)
     }
 

@@ -1,0 +1,256 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "storage_upload_policy_metadata_jpeg",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "metadata_jpeg"
+        },
+        "file": {
+          "field": "file",
+          "filename": "tagged.jpg",
+          "base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QFeRXhpZgAATU0AKgAAAAgACQEPAAIAAAAGAAAAegEQAAIAAAAKAAAAgAESAAMAAAABAAYAAAEaAAUAAAABAAAAigEbAAUAAAABAAAAkgEoAAMAAAABAAEAAAITAAMAAAABAAEAAIdpAAQAAAABAAAAmoglAAQAAAABAAAA5AAAAABBcHBsZQBpUGhvbmUgMTUAAAAAAQAAAAEAAAABAAAAAQAEkAAABwAAAAQwMjMykAMAAgAAABQAAADQkQEABwAAAAQBAgMAoAEAAwAAAAH//wAAAAAAADIwMjY6MTA6MDQgMTg6MjI6MDcAAAUAAAABAAAABAIDAAAAAQACAAAAAk4AAAAAAgAFAAAAAwAAASYAAwACAAAAAlcAAAAABAAFAAAAAwAAAT4AAAAAAAAAJQAAAAEAAAAuAAAAAQAAAuUAAAAZAAAAegAAAAEAAAAZAAAAAQAAAPYAAAAZ/+0ALFBob3Rvc2hvcCAzLjAAOEJJTQQEAAAAAAAQHAJQAARKYW5lHAIAAAIABP/hCzZodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvADw/eHBhY2tldCBiZWdpbj0n77u/JyBpZD0nVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkJz8+Cjx4OnhtcG1ldGEgeG1sbnM6eD0nYWRvYmU6bnM6bWV0YS8nIHg6eG1wdGs9J0ltYWdlOjpFeGlmVG9vbCAxMy41NSc+CjxyZGY6UkRGIHhtbG5zOnJkZj0naHR0cDovL3d3dy53My5vcmcvMTk5OS8wMi8yMi1yZGYtc3ludGF4LW5zIyc+CgogPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9JycKICB4bWxuczpkYz0naHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8nPgogIDxkYzpjcmVhdG9yPgogICA8cmRmOlNlcT4KICAgIDxyZGY6bGk+SmFuZTwvcmRmOmxpPgogICA8L3JkZjpTZXE+CiAgPC9kYzpjcmVhdG9yPgogPC9yZGY6RGVzY3JpcHRpb24+CjwvcmRmOlJERj4KPC94OnhtcG1ldGE+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgCjw/eHBhY2tldCBlbmQ9J3cnPz7/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAwAEADAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCoFFRoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//9k="
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/jpeg",
+        "/sizeOriginal": 359,
+        "/sizeActual": 359,
+        "/signature": "595a13331475d8c55aa754acca19014f",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_metadata_png",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "metadata_png"
+        },
+        "file": {
+          "field": "file",
+          "filename": "metadata.png",
+          "base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAH3RFWHRDb21tZW50AHByaXZhdGUgY2FtZXJhIGxvY2F0aW9ubInhcAAAABFJREFUeNpj+M/AwPAfjIAYAB3wA/2uP+I4AAAAAElFTkSuQmCC"
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/png",
+        "/sizeOriginal": 74,
+        "/sizeActual": 74,
+        "/signature": "a152500558831010b912f3f962a522b9",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_metadata_gif",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "metadata_gif"
+        },
+        "file": {
+          "field": "file",
+          "filename": "comment.gif",
+          "base64": "R0lGODlhAQABAIAAAAAAAP///yH+GHByaXZhdGUgY29tbWVudCBtZXRhZGF0YQAsAAAAAAEAAQAAAgFMADs="
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/gif",
+        "/sizeOriginal": 34,
+        "/sizeActual": 34,
+        "/signature": "a82ba3a9d42148e9cf209df13d8c3f3d",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_metadata_webp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "metadata_webp"
+        },
+        "file": {
+          "field": "file",
+          "filename": "metadata.webp",
+          "base64": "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"
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/webp",
+        "/sizeOriginal": 3508,
+        "/sizeActual": 3508,
+        "/signature": "c4b56e4fa1cd744f617b5c55323833eb",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_svg_sanitized",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "svg_sanitized"
+        },
+        "file": {
+          "field": "file",
+          "filename": "hostile.svg",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB3aWR0aD0iMTIwIiBoZWlnaHQ9IjEyMCIgdmlld0JveD0iMCAwIDEyMCAxMjAiIG9ubG9hZD0iYWxlcnQoZG9jdW1lbnQuZG9tYWluKSI+CiAgICA8c2NyaXB0PmFsZXJ0KGRvY3VtZW50LmNvb2tpZSk7PC9zY3JpcHQ+CiAgICA8cmVjdCB3aWR0aD0iMTIwIiBoZWlnaHQ9IjEyMCIgcng9IjE2IiBmaWxsPSIjRkQzNjZFIiBvbmNsaWNrPSJhbGVydCgxKSIvPgogICAgPGEgeGxpbms6aHJlZj0iamF2YXNjcmlwdDphbGVydCgxKSI+CiAgICAgICAgPGNpcmNsZSBjeD0iNjAiIGN5PSI2MCIgcj0iMzAiIGZpbGw9IiNGRkZGRkYiLz4KICAgIDwvYT4KPC9zdmc+Cg=="
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/svg+xml",
+        "/sizeOriginal": 263,
+        "/sizeActual": 263,
+        "/signature": "a4ebeeb645d58854ed1b6ddbdad9e971",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_svg_safe",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "svg_safe"
+        },
+        "file": {
+          "field": "file",
+          "filename": "safe.svg",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgdmlld0JveD0iMCAwIDMyIDMyIj4KICA8ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI0ZEMzY2RSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPgogIDxyZWN0IHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgZmlsbD0idXJsKCNnKSIvPgogIDxwYXRoIGQ9Ik04IDggTDI0IDI0IiBzdHJva2U9IiMwMDAwMDAiIHN0cm9rZS13aWR0aD0iMiIvPgogIDx0aXRsZT5TYWZlIHNhbXBsZTwvdGl0bGU+Cjwvc3ZnPgo="
+        }
+      },
+      "expect_json": {
+        "/mimeType": "image/svg+xml",
+        "/sizeOriginal": 361,
+        "/sizeActual": 361,
+        "/signature": "42970437b769a61e50c01bccda3c206f",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_plain_text",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 201,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "plain_text"
+        },
+        "file": {
+          "field": "file",
+          "filename": "note.txt",
+          "base64": "cGxhaW4gdGV4dCB1cGxvYWQgcG9saWN5Cg=="
+        }
+      },
+      "expect_json": {
+        "/mimeType": "text/plain",
+        "/sizeOriginal": 25,
+        "/sizeActual": 25,
+        "/signature": "f80cffcb03b896f77c6e553513c4c18a",
+        "/compression": "none",
+        "/encryption": false
+      }
+    },
+    {
+      "id": "storage_upload_policy_svg_doctype",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "svg_doctype"
+        },
+        "file": {
+          "field": "file",
+          "filename": "doctype.svg",
+          "base64": "PCFET0NUWVBFIHN2ZyBbPCFFTlRJVFkgeHhlIFNZU1RFTSAiZmlsZTovLy9ldGMvcGFzc3dkIj5dPjxzdmcgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGV4dD4meHhlOzwvdGV4dD48L3N2Zz4="
+        }
+      },
+      "expect_json": {
+        "/type": "storage_invalid_file"
+      }
+    },
+    {
+      "id": "storage_upload_policy_invalid_png",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Files/Create.php:90:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets/policy/files",
+      "expected_status": 400,
+      "headers": {
+        "x-appwrite-project": "storage-policy",
+        "x-appwrite-key": "standard_synthetic_storage_policy_key"
+      },
+      "multipart": {
+        "fields": {
+          "fileId": "invalid_png"
+        },
+        "file": {
+          "field": "file",
+          "filename": "invalid.png",
+          "base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAH3RFWHRDb21tZW50AHByaXZhdGUgY2FtZXJhIGxvY2F0aW9ubInhcAAAABFJREFUeNpj+DDAwPAfjIAYAB3wA/2uP+I4AAAAAElFTkSuQmCC"
+        }
+      },
+      "expect_json": {
+        "/type": "storage_invalid_file"
+      }
+    }
+  ]
+}

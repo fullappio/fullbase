@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use worker::{
-    Error, Response, Result,
+    Env, Error, Response, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -11,7 +11,7 @@ use super::{
     wire,
 };
 use crate::records::{
-    numbers,
+    decrypt_value, numbers,
     writes::{cascade, deletes, relations},
 };
 
@@ -407,6 +407,7 @@ struct Finalized {
 
 pub(super) async fn commit(
     db: &D1Database,
+    env: &Env,
     args: [&str; 3],
     selection: &str,
     actor: &str,
@@ -441,7 +442,8 @@ pub(super) async fn commit(
         } else {
             None
         };
-        let result = commit_batch(db, expansion, actor, transaction.has_deferred != 0, draft.as_ref(), family).await;
+        let result =
+            commit_batch(db, env, expansion, actor, transaction.has_deferred != 0, draft.as_ref(), family).await;
         if let Some(draft) = &draft
             && result.is_err()
         {
@@ -478,6 +480,7 @@ const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM plat
 
 async fn commit_batch(
     db: &D1Database,
+    env: &Env,
     expansion: query::Expansion<'_>,
     actor: &str,
     has_deferred: bool,
@@ -707,6 +710,13 @@ async fn commit_batch(
         return Ok(Some(error));
     }
     let Some(finalized) = finalized.results::<Finalized>()?.pop() else { return Ok(None) };
+    if finalized.failure.is_none()
+        && let Err(error) = reveal_events(db, env, args[0], &token).await
+    {
+        // The record rows already hold the envelope; leaving the event payload encrypted keeps
+        // ciphertext away from callers and never leaks a partially revealed payload.
+        worker::console_error!("failed to reveal encrypted event payloads: {error:?}");
+    }
     match finalized.failure.as_deref() {
         None => wire(Some(finalized.response), args[2]).map(Some),
         Some("conflict") => conflict().map(Some),
@@ -819,6 +829,88 @@ fn replay(
             batch.extend(statements);
         }
     }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct EventPayload {
+    id: i64,
+    payload: String,
+}
+
+#[derive(Deserialize)]
+struct EncryptedAttributeKey {
+    database_id: String,
+    collection_id: String,
+    key: String,
+}
+
+/// Events publish the caller's plaintext while the record row keeps the envelope. A deferred write
+/// staged the envelope only, so the committed outbox payload is revealed here, after the commit
+/// batch made the rows durable. If a key or an envelope cannot be opened the update is skipped:
+/// the event keeps its envelope and no caller ever receives ciphertext.
+async fn reveal_events(db: &D1Database, env: &Env, project: &str, token: &str) -> Result<()> {
+    let keys = db
+        .prepare(
+            "SELECT s.database_id,s.collection_id,json_extract(s.definition,'$.key') AS key
+             FROM platform_collection_schema s
+             WHERE s.project_id=?1 AND s.kind='attribute'
+               AND (json_extract(s.definition,'$.encrypt')=1
+                 OR EXISTS(SELECT 1 FROM json_each(s.definition,'$.filters') f WHERE f.value='encrypt'))",
+        )
+        .bind_refs([D1Type::Text(project)].iter())?
+        .all()
+        .await?
+        .results::<EncryptedAttributeKey>()?;
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let mut encrypted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for key in keys {
+        encrypted.entry((key.database_id, key.collection_id)).or_default().push(key.key);
+    }
+    let rows = db
+        .prepare("SELECT id,payload FROM platform_outbox WHERE project_id=?1 AND transaction_token=?2 ORDER BY id")
+        .bind_refs([D1Type::Text(project), D1Type::Text(token)].iter())?
+        .all()
+        .await?
+        .results::<EventPayload>()?;
+    let mut updates = Vec::new();
+    for row in rows {
+        let Ok(mut payload) = serde_json::from_str::<Map<String, Value>>(&row.payload) else { continue };
+        let Some(database) = payload.get("$databaseId").and_then(Value::as_str).map(str::to_owned) else { continue };
+        let Some(collection) =
+            payload.get("$collectionId").or_else(|| payload.get("$tableId")).and_then(Value::as_str).map(str::to_owned)
+        else {
+            continue;
+        };
+        let Some(attributes) = encrypted.get(&(database, collection)) else { continue };
+        let mut changed = false;
+        for attribute in attributes {
+            let Some(value) = payload.get(attribute) else { continue };
+            if value.is_null() {
+                continue;
+            }
+            let plaintext = decrypt_value(env, value)?;
+            if plaintext.is_null() {
+                continue;
+            }
+            payload.insert(attribute.clone(), plaintext);
+            changed = true;
+        }
+        if changed {
+            updates.push((row.id, serde_json::to_string(&payload)?));
+        }
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let update = db.prepare("UPDATE platform_outbox SET payload=?2 WHERE id=?1");
+    let mut statements = Vec::with_capacity(updates.len());
+    for (id, payload) in updates {
+        statements.push(update.bind_refs([D1Type::Real(id as f64), D1Type::Text(&payload)].iter())?);
+    }
+    db.batch(statements).await?;
     Ok(())
 }
 

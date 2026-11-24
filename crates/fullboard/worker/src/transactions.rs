@@ -209,7 +209,7 @@ impl<'a> Route<'a> {
                         http::error(400, "general_bad_request", "Cannot commit and rollback at the same time")
                     }
                     (false, false) => http::error(400, "general_bad_request", "Either commit or rollback must be true"),
-                    (true, false) => effects::commit(&db, args, &selection, &actor, &roles, self.family).await,
+                    (true, false) => effects::commit(&db, &env, args, &selection, &actor, &roles, self.family).await,
                     (false, true) => rollback_transaction(&db, args, &selection).await,
                 }
             }

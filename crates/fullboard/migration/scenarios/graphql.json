@@ -259,6 +259,29 @@
       }
     },
     {
+      "id": "graphql_partial_data_error_path",
+      "contract_id": "graphql:query:tablesDBGetRow",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "query Partial($missing: String!) { found: tablesDBGetRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-row\") { _id } missing: tablesDBGetRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:$missing) { _id } }",
+        "variables": {
+          "missing": "graph-absent"
+        }
+      },
+      "expect_json": {
+        "/data/found/_id": "graph-row",
+        "/data/missing": null,
+        "/errors/0/message": "Row with the requested ID 'graph-absent' could not be found.",
+        "/errors/0/path/0": "missing"
+      }
+    },
+    {
       "id": "graphql_list_rows_by_post",
       "contract_id": "graphql:mutation:tablesDBCreateQuery",
       "method": "POST",
@@ -275,6 +298,38 @@
         "/data/tablesDBCreateQuery/total": 1,
         "/data/tablesDBCreateQuery/rows/0/_id": "graph-row"
       }
+    },
+    {
+      "id": "graphql_delete_row_create",
+      "contract_id": "graphql:mutation:tablesDBCreateRow",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "mutation { tablesDBCreateRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-delete-row\", data:{tag:\"delete\"}) { _id } }"
+      },
+      "expect_json": {
+        "/data/tablesDBCreateRow/_id": "graph-delete-row"
+      }
+    },
+    {
+      "id": "graphql_delete_row_no_content",
+      "contract_id": "graphql:mutation:tablesDBDeleteRow",
+      "method": "POST",
+      "path": "/v1/graphql/mutation",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 204,
+      "json_body": {
+        "query": "mutation { tablesDBDeleteRow(databaseId:\"parity-graph-db\", tableId:\"graph-items\", rowId:\"graph-delete-row\") { status } }"
+      },
+      "expected_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "id": "graphql_isolated_tenant",
@@ -359,6 +414,24 @@
         "/data/storageCreateFile/_id": "graph-upload",
         "/data/storageCreateFile/name": "graph.txt"
       }
+    },
+    {
+      "id": "graphql_file_download_streams_body",
+      "contract_id": "graphql:query:storageGetFileDownload",
+      "method": "POST",
+      "path": "/v1/graphql",
+      "headers": {
+        "x-appwrite-project": "parity-graph-a",
+        "x-appwrite-key": "standard_synthetic_parity-graph-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "query": "{ storageGetFileDownload(bucketId:\"parity-graph-files\", fileId:\"graph-upload\") { status } }"
+      },
+      "expected_body_sha256": "5bebb16c89cb9309dac3f18c631d61ad200f132a7cbc6470b1005c0a194bdc66",
+      "compare_headers": [
+        "content-type"
+      ]
     }
   ]
 }

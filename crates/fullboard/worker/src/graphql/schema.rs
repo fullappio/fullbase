@@ -140,13 +140,26 @@ fn build(
                     }
                     values.insert(name.to_string(), value);
                 }
-                let value = input.execute(route, values).await?;
-                Ok(Some(FieldValue::owned_any(value)))
+                let value = match input.execute(route, values).await {
+                    Ok(value) => Some(FieldValue::owned_any(value)),
+                    Err(error) => {
+                        // Report the resolver failure against the field so the
+                        // response keeps the partial data graph and the error
+                        // path, like graphql-php.
+                        let error = context.set_error_path(error.into_server_error(context.item.pos));
+                        context.add_error(error);
+                        None
+                    }
+                };
+                Ok(value)
             }))
         });
         field = field.description(&route.description);
         for (name, arg) in &route.args {
-            field = field.argument(InputValue::new(name, parse_type(&arg.graphql_type)).description(&arg.description));
+            field = field.argument(
+                InputValue::new(name, parse_type(&argument_type(&route.name, name, &arg.graphql_type)))
+                    .description(&arg.description),
+            );
         }
         if route.method == "GET" {
             query = query.field(field);
@@ -255,6 +268,13 @@ fn build(
         builder = builder.disable_introspection();
     }
     builder.finish()
+}
+
+fn argument_type<'a>(route: &str, name: &str, declared: &'a str) -> &'a str {
+    // The FCM validator (`Utopia\Validator\JSON\FCM`) maps to the JSON scalar
+    // in the reference schema builder, while the generated metadata records it
+    // as a string. FCM service accounts are objects, not JSON text.
+    if route.starts_with("messaging") && name == "serviceAccountJSON" { "Json" } else { declared }
 }
 
 fn parse_type(input: &str) -> TypeRef {

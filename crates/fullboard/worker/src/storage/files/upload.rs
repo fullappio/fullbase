@@ -56,13 +56,9 @@ pub(super) async fn create(
     let Some(FormEntry::File(file)) = form.get("file") else {
         return http::error(400, "storage_file_empty", "Empty file passed to the endpoint.");
     };
-    let size = range.as_ref().map_or(file.size() as u64, |range| range.total);
+    let mut size = range.as_ref().map_or(file.size() as u64, |range| range.total);
     if size > maximum || size == 0 {
-        return http::error(
-            400,
-            "storage_invalid_file_size",
-            "The file size is either not valid or exceeds the maximum allowed size. Please check the file or the value of the _APP_STORAGE_LIMIT environment variable.",
-        );
+        return invalid_file_size();
     }
     if let Some(range) = &range {
         if range.length != file.size() as u64 {
@@ -143,20 +139,45 @@ pub(super) async fn create(
     } else {
         Vec::new()
     };
-    let bytes = file.bytes().await?;
+    let mut bytes = file.bytes().await?;
     let first = range.as_ref().is_none_or(|range| range.number == 1);
     let mime = if first { media_type(&bytes) } else { "" };
-    if size <= SINGLE_UPLOAD_LIMIT && policy["stripMetadata"].as_bool() == Some(true) && mime.starts_with("image/") {
-        return unsupported("Removing image metadata has not been ported.");
-    }
     if first
         && policy["allowedFileExtensions"].as_array().is_some_and(|values| !values.is_empty())
         && !signature_matches(&name, mime)
     {
         return file_extension_error();
     }
-    if mime == "image/svg+xml" {
-        return unsupported("SVG upload sanitization has not been ported.");
+    if first && mime == "image/svg+xml" {
+        // Each part is stored as it arrives, so an SVG split across parts
+        // could only be sanitized after assembly. Refuse it instead of
+        // storing bytes that bypass the sanitizer.
+        if range.is_some() {
+            return unsupported("SVG uploads must be sent in a single request so they can be sanitized.");
+        }
+        bytes = match sanitize_svg(&bytes) {
+            Ok(bytes) => bytes,
+            Err(()) => return invalid_file("The SVG file is not valid XML or contains unsafe content."),
+        };
+        size = bytes.len() as u64;
+    } else if first && policy["stripMetadata"].as_bool() == Some(true) && size <= SINGLE_UPLOAD_LIMIT {
+        if range.is_some() {
+            if mime.starts_with("image/") {
+                return unsupported("Images with metadata removal must be sent in a single request.");
+            }
+        } else {
+            match strip_metadata(mime, &bytes) {
+                Ok(Some(stripped)) => {
+                    bytes = stripped;
+                    size = bytes.len() as u64;
+                }
+                Ok(None) => {}
+                Err(()) => return invalid_file("The image file is not valid."),
+            }
+        }
+    }
+    if size > maximum || size == 0 {
+        return invalid_file_size();
     }
     let signature = if range.is_none() { format!("{:x}", Md5::digest(&bytes)) } else { String::new() };
     let timestamp = time();
@@ -368,4 +389,827 @@ fn signature_matches(name: &str, mime: &str) -> bool {
         "mp4" => mime == "video/mp4",
         _ => true,
     }
+}
+
+fn invalid_file(message: &str) -> Result<Response> {
+    http::error(400, "storage_invalid_file", message)
+}
+
+fn invalid_file_size() -> Result<Response> {
+    http::error(
+        400,
+        "storage_invalid_file_size",
+        "The file size is either not valid or exceeds the maximum allowed size. Please check the file or the value of the _APP_STORAGE_LIMIT environment variable.",
+    )
+}
+
+/// Removes the metadata a bucket policy asks to drop.
+///
+/// The containers are rewritten instead of re-encoding the pixels: JPEG
+/// marker segments, PNG chunks, WebP chunks and GIF extensions are filtered,
+/// so the image data, its MIME type and its color profile stay untouched.
+/// `Ok(None)` means the format carries no metadata this code can remove
+/// safely, so the uploaded bytes are kept as they are.
+fn strip_metadata(mime: &str, bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+    match mime {
+        "image/jpeg" => strip_jpeg(bytes),
+        "image/png" => strip_png(bytes),
+        "image/gif" => strip_gif(bytes),
+        "image/webp" => strip_webp(bytes),
+        // AVIF and HEIC keep their Exif item inside the ISO BMFF item graph.
+        // Removing it without a HEIF parser would corrupt the container, and
+        // the local profile has no HEIF decoder, so the bytes are kept.
+        _ => Ok(None),
+    }
+}
+
+fn strip_jpeg(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+    const SOI: [u8; 2] = [0xFF, 0xD8];
+    const EOI: [u8; 2] = [0xFF, 0xD9];
+    if !bytes.starts_with(&SOI) {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&SOI);
+    let mut offset = 2;
+    let mut changed = false;
+    let mut orientation_written = false;
+    while offset < bytes.len() {
+        if bytes[offset] != 0xFF {
+            return Err(());
+        }
+        while bytes.get(offset) == Some(&0xFF) {
+            offset += 1;
+        }
+        let Some(&marker) = bytes.get(offset) else { return Err(()) };
+        offset += 1;
+        if marker == 0x00 || marker == 0xD8 {
+            return Err(());
+        }
+        if marker == 0xD9 {
+            // The EOI marker can only follow a scan; reaching it here means
+            // the file ended before any image data.
+            return Err(());
+        }
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            out.extend_from_slice(&[0xFF, marker]);
+            continue;
+        }
+        let Some(length) = bytes.get(offset..offset + 2) else { return Err(()) };
+        let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
+        if length < 2 {
+            return Err(());
+        }
+        let Some(segment_end) = offset.checked_add(length) else { return Err(()) };
+        if segment_end > bytes.len() {
+            return Err(());
+        }
+        if marker == 0xDA {
+            out.extend_from_slice(&[0xFF, marker]);
+            out.extend_from_slice(&bytes[offset..]);
+            if !bytes[segment_end..].windows(2).any(|window| window == EOI) {
+                return Err(());
+            }
+            return if changed { Ok(Some(out)) } else { Ok(None) };
+        }
+        let metadata = matches!(marker, 0xE1 | 0xE3..=0xED | 0xEF | 0xFE);
+        if metadata {
+            changed = true;
+            // Keep the orientation so a preview after stripping still turns
+            // the picture the right way. Everything else is discarded.
+            if marker == 0xE1
+                && !orientation_written
+                && let Some(payload) = bytes.get(offset + 2..segment_end)
+                && let Some(tiff) = payload.strip_prefix(b"Exif\0\0")
+                && let Some(orientation) = exif_orientation(tiff).filter(|orientation| *orientation != 1)
+            {
+                write_jpeg_exif(&mut out, orientation);
+                orientation_written = true;
+            }
+        } else {
+            out.extend_from_slice(&[0xFF, marker]);
+            out.extend_from_slice(&bytes[offset..segment_end]);
+        }
+        offset = segment_end;
+    }
+    Err(())
+}
+
+fn strip_png(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIGNATURE) {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(SIGNATURE);
+    let mut offset = SIGNATURE.len();
+    let mut first = true;
+    let mut saw_image = false;
+    let mut saw_end = false;
+    let mut ended = false;
+    let mut changed = false;
+    let mut orientation_written = false;
+    while offset < bytes.len() {
+        if ended || offset + 12 > bytes.len() {
+            return Err(());
+        }
+        let Some(length) = read_u32(bytes, offset, false) else { return Err(()) };
+        let length = length as usize;
+        let Some(kind) = bytes.get(offset + 4..offset + 8) else { return Err(()) };
+        if !kind.iter().all(u8::is_ascii_alphabetic) {
+            return Err(());
+        }
+        let Some(data_start) = offset.checked_add(8) else { return Err(()) };
+        let Some(data_end) = data_start.checked_add(length) else { return Err(()) };
+        let Some(crc_end) = data_end.checked_add(4) else { return Err(()) };
+        if crc_end > bytes.len() {
+            return Err(());
+        }
+        let Some(stored) = read_u32(bytes, data_end, false) else { return Err(()) };
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(kind);
+        crc.update(&bytes[data_start..data_end]);
+        if crc.finalize() != stored {
+            return Err(());
+        }
+        if first && (kind != b"IHDR" || length != 13) {
+            return Err(());
+        }
+        first = false;
+        let data = &bytes[data_start..data_end];
+        match kind {
+            b"IHDR" => {
+                let Some(width) = read_u32(data, 0, false) else { return Err(()) };
+                let Some(height) = read_u32(data, 4, false) else { return Err(()) };
+                if width == 0 || height == 0 {
+                    return Err(());
+                }
+                write_png_chunk(&mut out, kind, data);
+            }
+            b"IDAT" => {
+                saw_image = true;
+                write_png_chunk(&mut out, kind, data);
+            }
+            b"IEND" => {
+                if length != 0 {
+                    return Err(());
+                }
+                saw_end = true;
+                ended = true;
+                write_png_chunk(&mut out, kind, data);
+            }
+            b"eXIf" => {
+                changed = true;
+                if !orientation_written
+                    && let Some(orientation) = exif_orientation(data).filter(|orientation| *orientation != 1)
+                {
+                    write_png_chunk(&mut out, b"eXIf", &minimal_exif(orientation));
+                    orientation_written = true;
+                }
+            }
+            b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" => {
+                changed = true;
+            }
+            _ => write_png_chunk(&mut out, kind, data),
+        }
+        offset = crc_end;
+    }
+    if !saw_image || !saw_end || offset != bytes.len() {
+        return Err(());
+    }
+    if changed { Ok(Some(out)) } else { Ok(None) }
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(kind);
+    crc.update(data);
+    out.extend_from_slice(&crc.finalize().to_be_bytes());
+}
+
+fn strip_gif(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+    if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) || bytes.len() < 13 {
+        return Err(());
+    }
+    let packed = bytes[10];
+    let mut offset = 13usize;
+    if packed & 0x80 != 0 {
+        offset = offset.checked_add(3usize << ((packed & 0x07) + 1)).ok_or(())?;
+    }
+    if offset > bytes.len() {
+        return Err(());
+    }
+    let mut out = bytes[..offset].to_vec();
+    let mut images = 0usize;
+    let mut changed = false;
+    loop {
+        let Some(&block) = bytes.get(offset) else { return Err(()) };
+        match block {
+            0x3B => {
+                out.push(block);
+                offset += 1;
+                break;
+            }
+            0x2C => {
+                images += 1;
+                let start = offset;
+                let Some(&flags) = bytes.get(offset + 9) else { return Err(()) };
+                offset = offset.checked_add(10).ok_or(())?;
+                if flags & 0x80 != 0 {
+                    offset = offset.checked_add(3usize << ((flags & 0x07) + 1)).ok_or(())?;
+                }
+                if bytes.get(offset).is_none() {
+                    return Err(());
+                }
+                // The LZW minimum code size is followed by data sub-blocks.
+                offset += 1;
+                let end = skip_gif_sub_blocks(bytes, offset).ok_or(())?;
+                out.extend_from_slice(&bytes[start..end]);
+                offset = end;
+            }
+            0x21 => {
+                let Some(&label) = bytes.get(offset + 1) else { return Err(()) };
+                let end = skip_gif_sub_blocks(bytes, offset + 2).ok_or(())?;
+                let xmp = label == 0xFF
+                    && bytes.get(offset + 3) == Some(&11)
+                    && bytes.get(offset + 4..offset + 15) == Some(b"XMP DataXMP");
+                if label == 0xFE || xmp {
+                    changed = true;
+                } else {
+                    out.extend_from_slice(&bytes[offset..end]);
+                }
+                offset = end;
+            }
+            _ => return Err(()),
+        }
+    }
+    if images == 0
+        || offset > bytes.len()
+        || bytes[offset..].iter().any(|byte| *byte != 0 && !byte.is_ascii_whitespace())
+    {
+        return Err(());
+    }
+    if changed { Ok(Some(out)) } else { Ok(None) }
+}
+
+/// Returns the index just past the zero-length sub-block terminator.
+fn skip_gif_sub_blocks(bytes: &[u8], mut offset: usize) -> Option<usize> {
+    loop {
+        let length = usize::from(*bytes.get(offset)?);
+        offset = offset.checked_add(1)?;
+        if length == 0 {
+            return Some(offset);
+        }
+        offset = offset.checked_add(length)?;
+        if offset > bytes.len() {
+            return None;
+        }
+    }
+}
+
+fn strip_webp(bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+    if bytes.len() < 12 || bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
+        return Err(());
+    }
+    let Some(declared) = read_u32(bytes, 4, true) else { return Err(()) };
+    if (declared as usize).checked_add(8) != Some(bytes.len()) {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(b"RIFF\0\0\0\0WEBP");
+    let mut offset = 12;
+    let mut changed = false;
+    while offset < bytes.len() {
+        if offset + 8 > bytes.len() {
+            return Err(());
+        }
+        let Some(kind) = bytes.get(offset..offset + 4) else { return Err(()) };
+        let Some(length) = read_u32(bytes, offset + 4, true) else { return Err(()) };
+        let length = length as usize;
+        let Some(data_start) = offset.checked_add(8) else { return Err(()) };
+        let Some(data_end) = data_start.checked_add(length) else { return Err(()) };
+        let Some(padded_end) = data_end.checked_add(length & 1) else { return Err(()) };
+        if padded_end > bytes.len() {
+            return Err(());
+        }
+        match kind {
+            b"EXIF" | b"XMP " => changed = true,
+            b"VP8X" => {
+                let Some(flags) = bytes.get(data_start).copied() else { return Err(()) };
+                // Clear the EXIF and XMP feature bits as their chunks go away.
+                let filtered = flags & !0x0C;
+                if filtered != flags {
+                    changed = true;
+                }
+                let mut data = bytes[data_start..data_end].to_vec();
+                data[0] = filtered;
+                write_webp_chunk(&mut out, kind, &data);
+            }
+            _ => out.extend_from_slice(&bytes[offset..padded_end]),
+        }
+        offset = padded_end;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    let riff = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&riff.to_le_bytes());
+    Ok(Some(out))
+}
+
+fn write_webp_chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+    out.extend_from_slice(kind);
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
+}
+
+/// The EXIF orientation (1 to 8) of a TIFF structure, when it has one.
+fn exif_orientation(tiff: &[u8]) -> Option<u16> {
+    let little = match tiff.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    if read_u16(tiff, 2, little)? != 42 {
+        return None;
+    }
+    let directory = read_u32(tiff, 4, little)? as usize;
+    let entries = usize::from(read_u16(tiff, directory, little)?);
+    if entries > 1024 {
+        return None;
+    }
+    for index in 0..entries {
+        let entry = directory.checked_add(2 + index * 12)?;
+        let tag = read_u16(tiff, entry, little)?;
+        let kind = read_u16(tiff, entry + 2, little)?;
+        let count = read_u32(tiff, entry + 4, little)?;
+        if tag != 0x0112 || kind != 3 || count == 0 {
+            continue;
+        }
+        let value = if count == 1 {
+            read_u16(tiff, entry + 8, little)?
+        } else {
+            read_u16(tiff, read_u32(tiff, entry + 8, little)? as usize, little)?
+        };
+        return (1..=8).contains(&value).then_some(value);
+    }
+    None
+}
+
+/// A TIFF structure carrying only the orientation tag.
+fn minimal_exif(orientation: u16) -> Vec<u8> {
+    let mut exif = Vec::with_capacity(26);
+    exif.extend_from_slice(b"MM\x00\x2A\x00\x00\x00\x08");
+    exif.extend_from_slice(&1u16.to_be_bytes());
+    exif.extend_from_slice(&0x0112u16.to_be_bytes());
+    exif.extend_from_slice(&3u16.to_be_bytes());
+    exif.extend_from_slice(&1u32.to_be_bytes());
+    exif.extend_from_slice(&orientation.to_be_bytes());
+    exif.extend_from_slice(&[0, 0]);
+    exif.extend_from_slice(&0u32.to_be_bytes());
+    exif
+}
+
+fn write_jpeg_exif(out: &mut Vec<u8>, orientation: u16) {
+    let exif = minimal_exif(orientation);
+    let length = (exif.len() + 8) as u16;
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(&exif);
+}
+
+fn read_u16(bytes: &[u8], offset: usize, little: bool) -> Option<u16> {
+    let end = offset.checked_add(2)?;
+    let value: [u8; 2] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(if little { u16::from_le_bytes(value) } else { u16::from_be_bytes(value) })
+}
+
+fn read_u32(bytes: &[u8], offset: usize, little: bool) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    let value: [u8; 4] = bytes.get(offset..end)?.try_into().ok()?;
+    Some(if little { u32::from_le_bytes(value) } else { u32::from_be_bytes(value) })
+}
+
+const SVG_ELEMENTS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "symbol",
+    "use",
+    "switch",
+    "view",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "textPath",
+    "title",
+    "desc",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "clipPath",
+    "mask",
+    "pattern",
+    "marker",
+    "filter",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+];
+
+/// Rebuilds an SVG from a whitelist of inert elements and attributes.
+///
+/// Scripts, event handlers, external references, styles and every element
+/// the renderer does not need are dropped with their subtree. The XML subset
+/// is parsed strictly: no DTD or entity declarations, balanced tags, quoted
+/// attributes, and only the five predefined entities or numeric references.
+/// A document that does not fit is rejected instead of passed through.
+fn sanitize_svg(bytes: &[u8]) -> std::result::Result<Vec<u8>, ()> {
+    let text = std::str::from_utf8(bytes).map_err(|_| ())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let source = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let limit = text.len().saturating_mul(2).saturating_add(4096);
+    let mut stack: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    let mut root = false;
+    let mut offset = 0usize;
+    while offset < source.len() {
+        if out.len() > limit {
+            return Err(());
+        }
+        if source[offset] != b'<' {
+            let end = text[offset..].find('<').map_or(source.len(), |index| offset + index);
+            let raw = &text[offset..end];
+            if skipped == 0 {
+                if stack.is_empty() {
+                    if !raw.trim().is_empty() {
+                        return Err(());
+                    }
+                } else {
+                    escape_svg_text(raw, &mut out, limit)?;
+                }
+            }
+            offset = end;
+            continue;
+        }
+        if text[offset..].starts_with("<!--") {
+            offset = text[offset + 4..].find("-->").ok_or(())? + offset + 7;
+        } else if text[offset..].starts_with("<![CDATA[") {
+            let end = text[offset + 9..].find("]]>").ok_or(())? + offset + 12;
+            if skipped == 0 {
+                escape_svg_text(&text[offset + 9..end - 3], &mut out, limit)?;
+            }
+            offset = end;
+        } else if text[offset..].starts_with("<!") {
+            // A DTD can declare entities or default attributes, so it has no
+            // place in an upload.
+            return Err(());
+        } else if text[offset..].starts_with("<?") {
+            // Processing instructions, including xml-stylesheet, are inert
+            // once dropped.
+            offset = text[offset + 2..].find("?>").ok_or(())? + offset + 4;
+        } else if text[offset..].starts_with("</") {
+            let (name, next) = parse_xml_name(text, offset + 2)?;
+            let end = skip_xml_space(source, next);
+            if source.get(end) != Some(&b'>') {
+                return Err(());
+            }
+            offset = end + 1;
+            if skipped > 0 {
+                skipped -= 1;
+            } else {
+                let Some(open) = stack.pop() else { return Err(()) };
+                if svg_element(&name) != Some(open.as_str()) {
+                    return Err(());
+                }
+                out.push_str("</");
+                out.push_str(&open);
+                out.push('>');
+            }
+        } else {
+            let (name, mut next) = parse_xml_name(text, offset + 1)?;
+            let mut attributes = Vec::new();
+            let self_closing;
+            loop {
+                next = skip_xml_space(source, next);
+                match source.get(next) {
+                    Some(b'>') => {
+                        self_closing = false;
+                        next += 1;
+                        break;
+                    }
+                    Some(b'/') => {
+                        if source.get(next + 1) != Some(&b'>') {
+                            return Err(());
+                        }
+                        self_closing = true;
+                        next += 2;
+                        break;
+                    }
+                    Some(_) => {
+                        let (attribute, after_name) = parse_xml_name(text, next)?;
+                        let mut cursor = skip_xml_space(source, after_name);
+                        if source.get(cursor) != Some(&b'=') {
+                            return Err(());
+                        }
+                        cursor = skip_xml_space(source, cursor + 1);
+                        let quote = *source.get(cursor).ok_or(())?;
+                        if quote != b'"' && quote != b'\'' {
+                            return Err(());
+                        }
+                        cursor += 1;
+                        let value_start = cursor;
+                        while source.get(cursor).is_some_and(|byte| *byte != quote) {
+                            if source[cursor] == b'<' {
+                                return Err(());
+                            }
+                            cursor += 1;
+                        }
+                        if source.get(cursor) != Some(&quote) {
+                            return Err(());
+                        }
+                        let value = decode_svg_entities(&text[value_start..cursor])?;
+                        if !valid_xml_text(&value) {
+                            return Err(());
+                        }
+                        attributes.push((attribute, value));
+                        next = cursor + 1;
+                    }
+                    None => return Err(()),
+                }
+            }
+            for (index, (attribute, _)) in attributes.iter().enumerate() {
+                if attributes[..index].iter().any(|(prior, _)| prior == attribute) {
+                    return Err(());
+                }
+            }
+            let element = svg_element(&name);
+            if skipped > 0 {
+                if !self_closing {
+                    skipped += 1;
+                }
+            } else if element.is_none() {
+                if !self_closing {
+                    skipped = 1;
+                }
+            } else {
+                let element = element.unwrap_or_default();
+                if stack.is_empty() && root {
+                    return Err(());
+                }
+                if !root {
+                    if element != "svg" || !stack.is_empty() || !out.is_empty() {
+                        return Err(());
+                    }
+                    root = true;
+                }
+                out.push('<');
+                out.push_str(element);
+                for (attribute, value) in &attributes {
+                    if svg_attribute(attribute, value) {
+                        out.push(' ');
+                        out.push_str(attribute);
+                        out.push_str("=\"");
+                        escape_svg_attribute(value, &mut out, limit)?;
+                        out.push('"');
+                    }
+                }
+                if self_closing {
+                    out.push_str("/>");
+                } else {
+                    if stack.len() >= 512 {
+                        return Err(());
+                    }
+                    out.push('>');
+                    stack.push(element.to_owned());
+                }
+            }
+            offset = next;
+        }
+    }
+    if !root || skipped != 0 || !stack.is_empty() {
+        return Err(());
+    }
+    Ok(out.into_bytes())
+}
+
+fn svg_element(name: &str) -> Option<&str> {
+    let local = match name.split_once(':') {
+        Some((prefix, local)) if prefix.eq_ignore_ascii_case("svg") => local,
+        Some(_) => return None,
+        None => name,
+    };
+    SVG_ELEMENTS.iter().copied().find(|allowed| *allowed == local)
+}
+
+fn svg_attribute(name: &str, value: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("on") {
+        return false;
+    }
+    if matches!(
+        lower.as_str(),
+        "style"
+            | "src"
+            | "srcdoc"
+            | "action"
+            | "formaction"
+            | "poster"
+            | "background"
+            | "base"
+            | "xml:base"
+            | "http-equiv"
+            | "target"
+            | "download"
+            | "ping"
+            | "rel"
+    ) {
+        return false;
+    }
+    if lower == "href" || lower == "xlink:href" {
+        let Some(id) = value.trim().strip_prefix('#') else { return false };
+        return !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'));
+    }
+    if lower == "xmlns" || lower.starts_with("xmlns:") {
+        return matches!(
+            value,
+            "http://www.w3.org/2000/svg" | "http://www.w3.org/1999/xlink" | "http://www.w3.org/XML/1998/namespace"
+        );
+    }
+    if let Some((prefix, _)) = name.split_once(':')
+        && prefix != "xlink"
+        && prefix != "xml"
+    {
+        return false;
+    }
+    if value.contains('\\') {
+        return false;
+    }
+    let lower_value = value.to_ascii_lowercase();
+    if [
+        "javascript:",
+        "vbscript:",
+        "data:text/html",
+        "data:image/svg",
+        "expression(",
+        "@import",
+        "-moz-binding",
+        "behavior:",
+    ]
+    .iter()
+    .any(|needle| lower_value.contains(needle))
+    {
+        return false;
+    }
+    let mut rest = lower_value.as_str();
+    while let Some(index) = rest.find("url(") {
+        let target = rest[index + 4..].trim_start_matches(|character: char| {
+            character.is_ascii_whitespace() || character == '\'' || character == '"'
+        });
+        if !target.starts_with('#') {
+            return false;
+        }
+        rest = &rest[index + 4..];
+    }
+    true
+}
+
+fn parse_xml_name(text: &str, mut offset: usize) -> std::result::Result<(String, usize), ()> {
+    let bytes = text.as_bytes();
+    let start = offset;
+    let Some(first) = bytes.get(offset) else { return Err(()) };
+    if !(first.is_ascii_alphabetic() || matches!(*first, b'_' | b':')) {
+        return Err(());
+    }
+    offset += 1;
+    while let Some(byte) = bytes.get(offset) {
+        if byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-' | b'.' | b':') {
+            offset += 1;
+        } else {
+            break;
+        }
+    }
+    if offset - start > 128 {
+        return Err(());
+    }
+    Ok((text[start..offset].to_owned(), offset))
+}
+
+fn skip_xml_space(bytes: &[u8], mut offset: usize) -> usize {
+    while bytes.get(offset).is_some_and(|byte| matches!(*byte, b' ' | b'\t' | b'\r' | b'\n')) {
+        offset += 1;
+    }
+    offset
+}
+
+fn valid_xml_text(value: &str) -> bool {
+    value.chars().all(|character| {
+        matches!(character, '\t' | '\n' | '\r')
+            || (character >= ' ' && character != '\u{fffe}' && character != '\u{ffff}')
+    })
+}
+
+fn decode_svg_entities(raw: &str) -> std::result::Result<String, ()> {
+    let mut out = String::with_capacity(raw.len());
+    let mut offset = 0;
+    while offset < raw.len() {
+        let rest = &raw[offset..];
+        let character = rest.chars().next().ok_or(())?;
+        if character != '&' {
+            out.push(character);
+            offset += character.len_utf8();
+            continue;
+        }
+        let end = rest.find(';').ok_or(())?;
+        match &rest[1..end] {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            entity => {
+                let value = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+                    u32::from_str_radix(hex, 16).ok()
+                } else if let Some(decimal) = entity.strip_prefix('#') {
+                    decimal.parse::<u32>().ok()
+                } else {
+                    None
+                };
+                out.push(value.and_then(char::from_u32).ok_or(())?);
+            }
+        }
+        offset += end + 1;
+    }
+    Ok(out)
+}
+
+fn escape_svg_text(raw: &str, out: &mut String, limit: usize) -> std::result::Result<(), ()> {
+    let decoded = decode_svg_entities(raw)?;
+    if !valid_xml_text(&decoded) {
+        return Err(());
+    }
+    for character in decoded.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(character),
+        }
+        if out.len() > limit {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
+fn escape_svg_attribute(value: &str, out: &mut String, limit: usize) -> std::result::Result<(), ()> {
+    for character in value.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(character),
+        }
+        if out.len() > limit {
+            return Err(());
+        }
+    }
+    Ok(())
 }

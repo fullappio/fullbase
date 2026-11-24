@@ -100,12 +100,21 @@ impl Target<'_> {
         schema: &Schema,
     ) -> Result<Response> {
         let operators = data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value));
+        if operators && schema::encrypted_write(&schema.attributes, data) {
+            // The commit evaluates an operator patch against the stored row and persists the
+            // result directly; it cannot seal a supplied plaintext, so keep the historical refusal.
+            return schema::Problem::Unsupported("Encrypted attributes are not supported on this write path.")
+                .response(self.item());
+        }
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
         let create_grants =
             serde_json::to_string(&self.roles.iter().map(|role| permission("create", role)).collect::<Vec<_>>())?;
-        let (required, defaults) = schema::upsert_fields(&schema.attributes);
+        let (required, mut defaults) = schema::upsert_fields(&schema.attributes);
+        // The commit fills an omitted optional attribute from these defaults; an encrypted default
+        // must be an envelope for the same reason a supplied value is.
+        schema::seal_plain(self.env, &schema.attributes, &mut defaults)?;
         for attempt in 1..=4 {
             let previous =
                 transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, SnapshotAccess::Upsert)
@@ -167,10 +176,12 @@ impl Target<'_> {
                     },
                 )
             } else {
-                schema::validate(self.family, &schema.attributes, &mut next, None, self.privileged).map(|()| {
-                    self.stamp_create(&mut next, id, grants);
-                    false
-                })
+                schema::validate_immediate(self.family, &schema.attributes, &mut next, None, self.privileged).map(
+                    |()| {
+                        self.stamp_create(&mut next, id, grants);
+                        false
+                    },
+                )
             };
             let unchanged = match result {
                 Ok(unchanged) => unchanged,
@@ -186,7 +197,13 @@ impl Target<'_> {
             let field_error = if operators {
                 None
             } else {
-                match schema::validate_fields(self.family, &schema.attributes, &mut input, None, self.privileged) {
+                match schema::validate_fields_immediate(
+                    self.family,
+                    &schema.attributes,
+                    &mut input,
+                    None,
+                    self.privileged,
+                ) {
                     Ok(()) => None,
                     Err(schema::Problem::Invalid(message)) => Some(message),
                     Err(problem) => return problem.response(self.item()),
@@ -197,6 +214,20 @@ impl Target<'_> {
                     input.insert(key.to_owned(), planned_view[key].clone());
                 } else {
                     input.remove(key);
+                }
+            }
+            // The staged payload, the pending view and the patch carry the envelope; a retained
+            // value keeps its stored envelope, a supplied plaintext gets a fresh nonce.
+            let current: Option<Map<String, Value>> =
+                previous.as_ref().map(|snapshot| serde_json::from_str(&snapshot.response)).transpose()?;
+            let plaintext = schema::seal_document(self.env, &schema.attributes, current.as_ref(), &mut next)?;
+            for key in plaintext.keys() {
+                let Some(sealed) = next.get(key).cloned() else { continue };
+                if view.contains_key(key) {
+                    view.insert(key.clone(), sealed.clone());
+                }
+                if input.contains_key(key) {
+                    input.insert(key.clone(), sealed);
                 }
             }
             let relation_actions = super::relations::plan(self, schema, data, &next, id);
@@ -254,7 +285,8 @@ impl Target<'_> {
             for key in ["$createdAt", "$updatedAt", "$sequence"] {
                 response.entry(key.to_owned()).or_insert_with(|| Value::from(""));
             }
-            let model = self.public_record(&serde_json::to_string(&response)?, schema)?;
+            let mut model = self.public_record(&serde_json::to_string(&response)?, schema)?;
+            schema::reveal(self.env, &schema.attributes, &mut model)?;
             return Ok(http::json_response(&model)?.with_status(201));
         }
         self.update_conflict()
@@ -267,7 +299,7 @@ impl Target<'_> {
         permissions: Option<&[String]>,
         schema: &Schema,
     ) -> std::result::Result<(bool, bool), schema::Problem> {
-        schema::validate(self.family, &schema.attributes, next, Some(current), self.privileged)?;
+        schema::validate_immediate(self.family, &schema.attributes, next, Some(current), self.privileged)?;
         let same_permissions = permissions.is_none_or(|permissions| {
             current.get("$permissions").and_then(Value::as_array).is_some_and(|stored| {
                 let mut stored: Vec<_> = stored.iter().filter_map(Value::as_str).collect();

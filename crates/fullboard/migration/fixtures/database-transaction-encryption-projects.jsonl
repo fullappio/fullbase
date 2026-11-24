@@ -1,0 +1,1 @@
+{"$id":"parity-encryption-txn","$sequence":7301,"name":"Encryption transaction workspace","teamId":"parity-encryption-txn-team","teamInternalId":"7302","keys":[{"secret":"standard_synthetic_parity_encryption_txn","scopes":["databases.read","databases.write","collections.read","collections.write","attributes.read","attributes.write","documents.read","documents.write"]}]}

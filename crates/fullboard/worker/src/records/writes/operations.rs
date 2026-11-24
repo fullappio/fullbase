@@ -124,6 +124,10 @@ pub(crate) async fn stage_operation(
                 data = parsed;
             }
             let invalid = operator_error.or(invalid);
+            // Deferred creates stage the envelope in the journal and in the pending view; the
+            // transaction reader decrypts it for an authorized caller.
+            schema::seal_plain(target.env, &schema.attributes, &mut data)?;
+            schema::seal_plain(target.env, &schema.attributes, &mut pending)?;
             let relation_actions = super::relations::plan(&target, &schema, &supplied, &data, id);
             let mut stored = data.clone();
             schema::strip_relationship_fields(&schema.attributes, &mut stored);

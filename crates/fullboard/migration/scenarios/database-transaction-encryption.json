@@ -1,0 +1,1184 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "txn_encryption_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "txn_encryption": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_seed_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "seed-doc",
+        "data": {
+          "title": "Committed encrypted seed title",
+          "plain": "seed"
+        }
+      },
+      "expect_json": {
+        "/$id": "seed-doc",
+        "/title": "Committed encrypted seed title",
+        "/plain": "seed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_seed_upsert_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "upsert-doc",
+        "data": {
+          "title": "Committed encrypted upsert title",
+          "plain": "upsert"
+        }
+      },
+      "expect_json": {
+        "/$id": "upsert-doc",
+        "/title": "Committed encrypted upsert title",
+        "/plain": "upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_deferred_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "documentId": "txn-created",
+        "data": {
+          "title": "Deferred encrypted create title",
+          "note": "A deferred note that must never be stored as plaintext",
+          "plain": "created"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption"
+      },
+      "expect_json": {
+        "/$id": "txn-created",
+        "/title": "Deferred encrypted create title",
+        "/note": "A deferred note that must never be stored as plaintext",
+        "/plain": "created",
+        "/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_pending_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-created?transactionId={{txn_encryption}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted create title",
+        "/note": "A deferred note that must never be stored as plaintext",
+        "/plain": "created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_outside_create_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-created",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_encryption_deferred_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": null,
+        "data": {
+          "title": "Deferred encrypted update title"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption"
+      },
+      "expect_json": {
+        "/title": "Deferred encrypted update title",
+        "/plain": "seed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_pending_update_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc?transactionId={{txn_encryption}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted update title",
+        "/plain": "seed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_deferred_upsert_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Upsert.php:57:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-upsert-created",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "data": {
+          "title": "Deferred encrypted upsert create title",
+          "plain": "upsert-created"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption"
+      },
+      "expect_json": {
+        "/$id": "txn-upsert-created",
+        "/title": "Deferred encrypted upsert create title",
+        "/plain": "upsert-created",
+        "/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_deferred_upsert_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Upsert.php:57:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/upsert-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "data": {
+          "title": "Deferred encrypted upsert update title"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption"
+      },
+      "expect_json": {
+        "/title": "Deferred encrypted upsert update title",
+        "/plain": "upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_pending_upsert_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-upsert-created?transactionId={{txn_encryption}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted upsert create title",
+        "/plain": "upsert-created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{txn_encryption}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_committed_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-created",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted create title",
+        "/note": "A deferred note that must never be stored as plaintext",
+        "/plain": "created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_committed_update_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted update title",
+        "/plain": "seed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_committed_upsert_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-upsert-created",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted upsert create title",
+        "/plain": "upsert-created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_committed_upsert_update_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/upsert-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted upsert update title",
+        "/plain": "upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": null
+      },
+      "expect_json": {
+        "/total": 4,
+        "/documents/0/$id": "seed-doc",
+        "/documents/0/title": "Deferred encrypted update title",
+        "/documents/1/$id": "txn-created",
+        "/documents/1/title": "Deferred encrypted create title",
+        "/documents/2/$id": "txn-upsert-created",
+        "/documents/2/title": "Deferred encrypted upsert create title",
+        "/documents/3/$id": "upsert-doc",
+        "/documents/3/title": "Deferred encrypted upsert update title"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence",
+        "/documents/2/$createdAt",
+        "/documents/2/$updatedAt",
+        "/documents/2/$sequence",
+        "/documents/3/$createdAt",
+        "/documents/3/$updatedAt",
+        "/documents/3/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "txn_encryption_bulk": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": null,
+        "documents": [
+          {
+            "$id": "bulk-deferred-a",
+            "title": "Bulk deferred encrypted create title",
+            "note": "A bulk deferred note that must never be stored as plaintext"
+          },
+          {
+            "$id": "bulk-deferred-b",
+            "title": "Bulk deferred encrypted second title"
+          }
+        ]
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_bulk"
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      }
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/bulk-deferred-a?transactionId={{txn_encryption_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Bulk deferred encrypted create title",
+        "/note": "A bulk deferred note that must never be stored as plaintext"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": null,
+        "documents": [
+          {
+            "$id": "bulk-deferred-a",
+            "title": "Bulk deferred encrypted upsert title"
+          },
+          {
+            "$id": "bulk-deferred-c",
+            "title": "Bulk deferred encrypted new title"
+          }
+        ]
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_bulk"
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      }
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_upsert_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/bulk-deferred-c?transactionId={{txn_encryption_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Bulk deferred encrypted new title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{txn_encryption_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 2
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption_bulk"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_create_committed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/bulk-deferred-b",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Bulk deferred encrypted second title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_deferred_upsert_committed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/bulk-deferred-a",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Bulk deferred encrypted upsert title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_rollback_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "txn_encryption_rollback": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_rollback_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "documentId": "txn-rolled-back",
+        "data": {
+          "title": "Rolled back encrypted create title"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_rollback"
+      },
+      "expect_json": {
+        "/$id": "txn-rolled-back",
+        "/title": "Rolled back encrypted create title",
+        "/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_rollback_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": null,
+        "data": {
+          "title": "Rolled back encrypted update title"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_rollback"
+      },
+      "expect_json": {
+        "/title": "Rolled back encrypted update title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{txn_encryption_rollback}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rollback": true
+      },
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 2
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption_rollback"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_rollback_create_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-rolled-back",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_encryption_rollback_update_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Deferred encrypted update title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_failure_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "txn_encryption_failure": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_failure_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "documentId": "txn-failed",
+        "data": {
+          "title": "Failed transaction encrypted title"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_failure"
+      },
+      "expect_json": {
+        "/$id": "txn-failed",
+        "/title": "Failed transaction encrypted title",
+        "/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_failure_invalid_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "transactionId": null,
+        "documentId": "txn-failed-invalid",
+        "data": {
+          "title": 123
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "txn_encryption_failure"
+      },
+      "expect_json": {
+        "/$id": "txn-failed-invalid",
+        "/$sequence": ""
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_failure_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{txn_encryption_failure}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "txn_encryption_failure_transaction",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/databases/transactions/{{txn_encryption_failure}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 2
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption_failure"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_failure_create_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-failed",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_encryption_failure_invalid_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/txn-failed-invalid",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_encryption_operations_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "txn_encryption_operations": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_operations_append",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Operations/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions/{{txn_encryption_operations}}/operations",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "operations": [
+          {
+            "databaseId": "encryption-txn-db",
+            "collectionId": "encrypted-txn-items",
+            "action": "create",
+            "documentId": "ops-encrypted",
+            "data": {
+              "title": "Operations encrypted create title",
+              "plain": "ops"
+            }
+          },
+          {
+            "databaseId": "encryption-txn-db",
+            "collectionId": "encrypted-txn-items",
+            "action": "update",
+            "documentId": "seed-doc",
+            "data": {
+              "title": "Operations encrypted update title"
+            }
+          }
+        ]
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 2
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption_operations"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_operations_pending_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/ops-encrypted?transactionId={{txn_encryption_operations}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Operations encrypted create title",
+        "/plain": "ops"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_operations_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{txn_encryption_operations}}",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 2
+      },
+      "expect_json_from_capture": {
+        "/$id": "txn_encryption_operations"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_encryption_operations_committed_create_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/ops-encrypted",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Operations encrypted create title",
+        "/plain": "ops"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_operations_committed_update_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/seed-doc",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Operations encrypted update title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-a",
+            "title": "Bulk encrypted create title",
+            "note": "A bulk note that must never be stored as plaintext"
+          },
+          {
+            "$id": "bulk-b",
+            "title": "Bulk encrypted second title"
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "bulk-a",
+        "/documents/0/title": "Bulk encrypted create title",
+        "/documents/0/note": "A bulk note that must never be stored as plaintext",
+        "/documents/1/$id": "bulk-b",
+        "/documents/1/title": "Bulk encrypted second title"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "bulk-a",
+            "title": "Bulk encrypted upsert title"
+          },
+          {
+            "$id": "bulk-c",
+            "title": "Bulk encrypted new title"
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents/0/$id": "bulk-a",
+        "/documents/0/title": "Bulk encrypted upsert title",
+        "/documents/1/$id": "bulk-c",
+        "/documents/1/title": "Bulk encrypted new title"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence",
+        "/documents/1/$createdAt",
+        "/documents/1/$updatedAt",
+        "/documents/1/$sequence"
+      ]
+    },
+    {
+      "id": "txn_encryption_bulk_upsert_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-txn-db/collections/encrypted-txn-items/documents/bulk-a",
+      "headers": {
+        "x-appwrite-project": "parity-encryption-txn",
+        "x-appwrite-key": "standard_synthetic_parity_encryption_txn"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Bulk encrypted upsert title"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    }
+  ]
+}

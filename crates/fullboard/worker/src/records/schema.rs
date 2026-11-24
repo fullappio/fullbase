@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use worker::{Response, Result};
+use worker::{Env, Response, Result};
 
 use super::{numbers, store_relation_ids};
 use crate::{
@@ -93,9 +93,10 @@ pub(super) fn validate(
     validate_with(family, attributes, data, previous, allow_timestamps, false)
 }
 
-/// Immediate create and update validate an encrypted attribute's plaintext normally. Every other
-/// path (deferred writes, bulk batches, nested documents) keeps the historical refusal so no
-/// plaintext can reach storage through a path that does not seal it.
+/// Validates a write whose caller replaces each encrypted value with its envelope before the
+/// value is persisted: immediate writes and the deferred/bulk planners. Nested relationship
+/// documents and the update paths that cannot seal (bulk update, query mutations, operators) keep
+/// the historical refusal through [`validate`] and [`validate_fields`].
 pub(super) fn validate_immediate(
     family: Family,
     attributes: &[Attribute],
@@ -135,6 +136,17 @@ pub(super) fn validate_fields(
     allow_timestamps: bool,
 ) -> std::result::Result<(), Problem> {
     validate_fields_with(family, attributes, data, previous, allow_timestamps, false)
+}
+
+/// [`validate_fields`] for a caller that seals encrypted values after the check.
+pub(super) fn validate_fields_immediate(
+    family: Family,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+) -> std::result::Result<(), Problem> {
+    validate_fields_with(family, attributes, data, previous, allow_timestamps, true)
 }
 
 fn validate_fields_with(
@@ -242,6 +254,85 @@ pub(super) fn upsert_fields(attributes: &[Attribute]) -> (Vec<String>, Map<Strin
     (required, defaults)
 }
 
+/// True when `data` supplies a non-null value for an attribute encrypted by the reference filter.
+pub(super) fn encrypted_write(attributes: &[Attribute], data: &Map<String, Value>) -> bool {
+    attributes
+        .iter()
+        .filter(|attribute| attribute.encrypts())
+        .any(|attribute| data.get(&attribute.key).is_some_and(|value| !value.is_null()))
+}
+
+/// Replaces every encrypted value of a **plaintext** write with the reference envelope and
+/// returns the submitted plaintext keyed by attribute. Used for the fields the caller supplied and
+/// for defaults a create filled in; a merged document that still carries a retained envelope goes
+/// through [`seal_document`] instead.
+///
+/// A value validation already rejected (a number on a string attribute) is left untouched: the
+/// write fails before any record row is written, and sealing it is impossible.
+pub(super) fn seal_plain(
+    env: &Env,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+) -> Result<Map<String, Value>> {
+    let mut plaintext = Map::new();
+    for attribute in attributes.iter().filter(|attribute| attribute.encrypts()) {
+        let Some(value) = data.get(&attribute.key).cloned() else { continue };
+        if value.is_null() || !sealable(&value) {
+            continue;
+        }
+        plaintext.insert(attribute.key.clone(), value.clone());
+        data.insert(attribute.key.clone(), super::encrypt_value(env, &value)?);
+    }
+    Ok(plaintext)
+}
+
+/// Seals a document that may still carry envelopes retained from `current`. A value equal to the
+/// stored one is kept as-is (and decrypted for the returned plaintext map); a supplied value,
+/// including the same plaintext again, gets a fresh nonce. Mirrors the immediate write.
+pub(super) fn seal_document(
+    env: &Env,
+    attributes: &[Attribute],
+    current: Option<&Map<String, Value>>,
+    document: &mut Map<String, Value>,
+) -> Result<Map<String, Value>> {
+    let mut plaintext = Map::new();
+    for attribute in attributes.iter().filter(|attribute| attribute.encrypts()) {
+        let Some(value) = document.get(&attribute.key).cloned() else { continue };
+        if value.is_null() {
+            continue;
+        }
+        let retained = current.is_some_and(|current| current.get(&attribute.key) == Some(&value));
+        let plaintext_value = if retained { super::decrypt_value(env, &value)? } else { value.clone() };
+        if !retained {
+            if !sealable(&value) {
+                continue;
+            }
+            document.insert(attribute.key.clone(), super::encrypt_value(env, &value)?);
+        }
+        plaintext.insert(attribute.key.clone(), plaintext_value);
+    }
+    Ok(plaintext)
+}
+
+/// Replaces encrypted envelopes of a read/response map with their plaintext. A missing or invalid
+/// envelope becomes `null`, exactly like [`super::decrypt_value`].
+pub(super) fn reveal(env: &Env, attributes: &[Attribute], data: &mut Map<String, Value>) -> Result<()> {
+    for attribute in attributes.iter().filter(|attribute| attribute.encrypts()) {
+        if let Some(value) = data.get_mut(&attribute.key) {
+            *value = super::decrypt_value(env, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn sealable(value: &Value) -> bool {
+    match value {
+        Value::String(_) => true,
+        Value::Array(items) => items.iter().all(|item| item.is_string() || item.is_null()),
+        _ => false,
+    }
+}
+
 impl Attribute {
     pub(super) fn number_domain(&self) -> Option<numbers::Domain> {
         if self.array || self.encrypts() {
@@ -303,9 +394,7 @@ impl Attribute {
             return Err(Problem::Unsupported("Writes during attribute provisioning have not been ported."));
         }
         if self.encrypts() && !encrypted {
-            return Err(Problem::Unsupported(
-                "Deferred, bulk and nested writes of encrypted attributes have not been ported.",
-            ));
+            return Err(Problem::Unsupported("Encrypted attributes are not supported on this write path."));
         }
         if self.array {
             let values = value
