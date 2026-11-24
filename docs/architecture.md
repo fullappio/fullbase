@@ -1,9 +1,9 @@
 # Architecture — Rust/Cloudflare port
 
-**Snapshot.** Branch `work/migration-rust-cloudflare`, commit `6c23a13169`, working tree
-under active edit. The PHP tree (`src/`, `app/`, `apps/console`) is the behavioural
-reference; it is not executed by the Cloudflare deployment. The Rust request-serving
-component is `crates/fullboard/worker`.
+**Snapshot.** Branch `work/migration-rust-cloudflare`, working tree under active edit
+(analysis started at `6c23a13169`). The PHP tree (`src/`, `app/`, `apps/console`) is the
+behavioural reference; it is not executed by the Cloudflare deployment. The Rust
+request-serving component is `crates/fullboard/worker`.
 
 **Scope.** This document describes the system that runs on Cloudflare: the Worker entry
 point, request lifecycle, module layout, data plane, trust boundaries, and build/deploy
@@ -379,11 +379,9 @@ active edit. Conventions:
 - Applying migrations before the Worker serves traffic is mandatory: routes and the Cron
   handler assume the current schema. If `0119_worker_jobs.sql` is missing, the scheduler
   logs failures on every tick until the migration is applied.
-- A clean replay must be verified before the first remote apply. At this snapshot
-  `0107_videos.sql` and `0111_project_platform.sql` both declare
-  `platform_video_profiles`, so a from-scratch replay fails on the second definition.
-  `docs/data-model.md` records a clean replay from an earlier state; the duplicate must
-  be resolved before deployment.
+- The data-model reference records a clean replay of all 113 files. Re-run that replay
+  against the candidate freeze before the first remote apply; a duplicate or reordered
+  definition in the active working tree invalidates the evidence.
 
 ### 5.4 R2 buckets
 
@@ -744,13 +742,12 @@ with `docs/`.
 | R8 | Custom-hostname ownership depends on the claim metadata flag | With `APP_PROXY_CLAIM_METADATA` disabled, `owns()` is always false: an existing Cloudflare hostname with no stored provider id is treated as occupied, and interrupted-create cleanup refuses to delete it | `project/proxy/edge.rs`; `project/proxy/jobs.rs`; `0037_proxy_hostname_ownership.sql` |
 | R9 | Outbound URL checks cannot pin DNS at connect time | Avatar, webhook, SMTP and migration endpoints validate public hosts, but Workers resolves and connects in one step; DNS rebinding remains a residual SSRF path | `avatars/generated.rs` module note; `webhooks/url.rs`; `migrations/providers.rs` |
 | R10 | Build and deploy are coupled to the PHP reference tree and local config | `build.rs` parses PHP config, the deploy config still names local resources, the local D1 is 14 migrations behind, and CI does not build the Worker; a deployment can ship stale code or fail on a missing table | `build.rs`; `wrangler.toml`; `.github/workflows/ci.yml`; `.wrangler` state |
-| R11 | Whole objects and archives are buffered in memory | Uploads, image transforms, builds and downloads load bytes into the isolate; a large file or archive can hit CPU/memory limits even within the nominal request size | `storage/files/upload.rs`; `compute_builds.rs`; `avatars/photo.rs` |
+| R11 | Whole objects and archives are buffered in memory | Uploads, image transforms, build extraction, encrypted file reads and range assembly buffer bytes in the isolate; a large file or archive can hit CPU/memory limits even within the nominal request size | `storage/files/upload.rs`; `compute_builds.rs`; `avatars/photo.rs` |
 | R12 | The Worker is a modular monolith with no per-service isolation | A route bug, a CPU-heavy image request or a Durable Object hot project shares the Worker and its secrets with every tenant; there is no separate service to fail over | `lib.rs`; `wrangler.toml`; `docs/deployment.md` |
 | R13 | Console UI, MQTT TCP ingress and observability are outside this Worker | The Worker serves console APIs/redirects but not the Bun UI; TCP MQTT needs Spectrum; failures are only in Worker logs, `platform_worker_jobs` and `wrangler tail` | `console/redirects.rs`; `mqtt/tcp.rs`; `docs/deployment.md` §10, §16 |
-| R14 | The migration set is not cleanly replayable at this snapshot | A fresh replay fails because `0107_videos.sql` and `0111_project_platform.sql` both create `platform_video_profiles`; the first remote apply cannot be trusted until the conflict is resolved and all 113 files replay | `migrations/0107_videos.sql`; `migrations/0111_project_platform.sql`; `docs/data-model.md` |
 
 Risks R1–R6 are architectural and should be addressed before treating the deployment as
-multi-tenant production. R7–R14 are deployment, operational or product gaps that the
+multi-tenant production. R7–R13 are deployment, operational or product gaps that the
 final local campaign must either prove or explicitly mark unproven.
 
 ---
