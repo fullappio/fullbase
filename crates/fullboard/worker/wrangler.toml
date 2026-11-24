@@ -13,6 +13,24 @@ APP_LOCALE = "en"
 APP_STORAGE_ANTIVIRUS = "disabled"
 APP_STORAGE_SIGNATURE = "local"
 
+# Workers Logs and trace events. Persisted logs require a Workers Paid plan.
+# `wrangler tail` stays live-only; these settings give post-hoc history.
+# Query strings are stripped because OAuth callbacks carry `code`/`state`.
+# See docs/observability.md.
+[observability]
+enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+persist = true
+
 [[d1_databases]]
 binding = "PLATFORM"
 database_name = "fullboard-platform-local"
@@ -56,6 +74,10 @@ queue = "fullboard-events-local"
 queue = "fullboard-events-local"
 max_batch_size = 20
 max_batch_timeout = 5
+# Retries are per message; after this many, Cloudflare moves the body to the
+# dead-letter queue. The D1 outbox stays the authoritative recovery path.
+max_retries = 5
+dead_letter_queue = "fullboard-events-dlq-local"
 
 [[durable_objects.bindings]]
 name = "REALTIME"
