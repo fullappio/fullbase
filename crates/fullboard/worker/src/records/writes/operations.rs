@@ -52,6 +52,7 @@ pub(crate) async fn stage_operation(
     }
     let target = Target {
         db,
+        env,
         args,
         roles: scope.roles,
         actor: (!scope.actor.is_empty()).then_some(scope.actor),

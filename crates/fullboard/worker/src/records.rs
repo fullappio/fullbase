@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use utopia_auth::secrets::Legacy;
 use worker::{
     Env, Method, Request, Response, Result,
     d1::{D1Database, D1Type},
@@ -10,6 +11,7 @@ use worker::{
 use crate::{
     access::{self, Access, Denial},
     account::input_with_limit,
+    auth_secrets,
     catalog_page::{self, Page},
     collections::{collection_missing, database_missing, decode_id, invalid_id},
     database_queries::{Catalog, QueryPlan, RecordColumn},
@@ -235,6 +237,7 @@ impl<'a> Route<'a> {
         if action != "read" {
             let target = writes::Target {
                 db: &db,
+                env,
                 args: fixed,
                 roles: &roles,
                 actor,
@@ -334,7 +337,7 @@ impl<'a> Route<'a> {
                 _ => {}
             }
         }
-        let columns = columns(&db, &fixed[..3]).await?;
+        let (columns, encrypted) = columns_and_encrypted(&db, &fixed[..3]).await?;
         let catalog = Catalog::Records(&columns, self.family);
         let mut source = records(self.family);
         let mut bindings = fixed.to_vec();
@@ -353,10 +356,18 @@ impl<'a> Route<'a> {
         let staged = transaction.is_some();
         let relations = QueryPlan::parse(request, catalog, 0).map_or_else(|_| Vec::new(), |plan| plan.relations);
         // An expanded page depends on rows outside the cached collection, so it is
-        // never served from the list cache in this slice.
-        let cacheable = id.is_none() && ttl > 0 && total_valid && transaction.is_none() && relations.is_empty();
+        // never served from the list cache in this slice. A collection with an
+        // encrypted attribute is never cached, so neither plaintext nor envelopes
+        // reach `platform_list_cache`.
+        let cacheable = id.is_none()
+            && ttl > 0
+            && total_valid
+            && transaction.is_none()
+            && relations.is_empty()
+            && encrypted.is_empty();
         let expansion = RelationExpansion {
             db: &db,
+            env,
             project: &project,
             database: &database,
             collection: &collection,
@@ -378,6 +389,7 @@ impl<'a> Route<'a> {
                     populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
                     expansion.expand(std::slice::from_mut(&mut record), &relations).await?;
                     default_relations(&mut record, &columns);
+                    decrypt_record(env, &mut record, &encrypted)?;
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
                     Ok(response)
@@ -452,6 +464,7 @@ impl<'a> Route<'a> {
                 expansion.expand(&mut documents, &relations).await?;
                 for record in &mut documents {
                     default_relations(record, &columns);
+                    decrypt_record(env, record, &encrypted)?;
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
             }
@@ -501,6 +514,21 @@ async fn parent(db: &D1Database, args: &[&str], family: Family) -> Result<Option
 }
 
 pub(crate) async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<RecordColumn>> {
+    Ok(columns_and_encrypted(db, args).await?.0)
+}
+
+#[derive(Deserialize)]
+struct StoredAttribute {
+    key: String,
+    #[serde(default)]
+    encrypt: bool,
+    #[serde(default)]
+    filters: Vec<String>,
+}
+
+/// The record columns plus the subset encrypted by the reference `encrypt` filter. Reads decrypt
+/// only these keys; the list cache is skipped for the whole collection when any key is encrypted.
+async fn columns_and_encrypted(db: &D1Database, args: &[&str]) -> Result<(Vec<RecordColumn>, BTreeSet<String>)> {
     let rows = db
         .prepare(
             "SELECT definition FROM platform_collection_schema
@@ -511,7 +539,75 @@ pub(crate) async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<Record
         .await?
         .results::<Column>()?;
 
-    Ok(rows.into_iter().map(|row| serde_json::from_str(&row.definition)).collect::<serde_json::Result<_>>()?)
+    let mut columns = Vec::with_capacity(rows.len());
+    let mut encrypted = BTreeSet::new();
+    for row in rows {
+        let attribute = serde_json::from_str::<StoredAttribute>(&row.definition)?;
+        if attribute.encrypt || attribute.filters.iter().any(|filter| filter == "encrypt") {
+            encrypted.insert(attribute.key);
+        }
+        columns.push(serde_json::from_str(&row.definition)?);
+    }
+    Ok((columns, encrypted))
+}
+
+fn key_version(env: &Env) -> u32 {
+    env.var("_APP_OPENSSL_KEY_CURRENT").ok().and_then(|value| value.to_string().parse().ok()).unwrap_or(1)
+}
+
+/// Seals a plaintext attribute with the configured instance key and returns the reference
+/// envelope JSON. Arrays seal each string element; nested nulls stay null.
+pub(crate) fn encrypt_value(env: &Env, value: &Value) -> Result<Value> {
+    match value {
+        Value::String(text) => {
+            let version = key_version(env);
+            let envelope =
+                Legacy::seal(&auth_secrets::instance_key(env, version)?, &version.to_string(), text.as_bytes())
+                    .ok_or_else(|| worker::Error::RustError("could not encrypt a database attribute".to_owned()))?;
+            Ok(Value::String(serde_json::to_string(&envelope)?))
+        }
+        Value::Array(items) => {
+            let mut sealed = Vec::with_capacity(items.len());
+            for item in items {
+                sealed.push(if item.is_null() { Value::Null } else { encrypt_value(env, item)? });
+            }
+            Ok(Value::Array(sealed))
+        }
+        _ => Err(worker::Error::RustError("an encrypted attribute value must be a string".to_owned())),
+    }
+}
+
+/// Opens an envelope with the key version it records. A missing or invalid envelope becomes null
+/// so ciphertext is never returned to a caller.
+pub(crate) fn decrypt_value(env: &Env, value: &Value) -> Result<Value> {
+    match value {
+        Value::String(text) => Ok(open_envelope(env, text)?.map_or(Value::Null, Value::String)),
+        Value::Array(items) => {
+            let mut opened = Vec::with_capacity(items.len());
+            for item in items {
+                opened.push(if item.is_null() { Value::Null } else { decrypt_value(env, item)? });
+            }
+            Ok(Value::Array(opened))
+        }
+        Value::Null => Ok(Value::Null),
+        _ => Ok(Value::Null),
+    }
+}
+
+pub(crate) fn decrypt_record(env: &Env, record: &mut Map<String, Value>, encrypted: &BTreeSet<String>) -> Result<()> {
+    for key in encrypted {
+        if let Some(value) = record.get_mut(key) {
+            *value = decrypt_value(env, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn open_envelope(env: &Env, text: &str) -> Result<Option<String>> {
+    let Ok(envelope) = serde_json::from_str::<Legacy>(text) else { return Ok(None) };
+    let Ok(version) = envelope.version.parse::<u32>() else { return Ok(None) };
+    let Some(value) = envelope.open(&auth_secrets::instance_key(env, version)?) else { return Ok(None) };
+    Ok(String::from_utf8(value.to_vec()).ok())
 }
 
 #[derive(Deserialize)]
@@ -578,6 +674,7 @@ struct StoredRecord {
 /// omitted instead of leaking.
 struct RelationExpansion<'a> {
     db: &'a D1Database,
+    env: &'a Env,
     project: &'a str,
     database: &'a str,
     collection: &'a str,
@@ -643,9 +740,11 @@ impl RelationExpansion<'_> {
             }
             let mut related = self.readable(related_collection, &ids).await?;
             if !related.is_empty() {
-                let related_columns = columns(self.db, &[self.project, self.database, related_collection]).await?;
+                let (related_columns, related_encrypted) =
+                    columns_and_encrypted(self.db, &[self.project, self.database, related_collection]).await?;
                 for document in related.values_mut() {
                     record_model(document, &related_columns, self.tables, false);
+                    decrypt_record(self.env, document, &related_encrypted)?;
                 }
             }
             for ((document, candidate), inline) in documents.iter_mut().zip(candidates).zip(inline) {

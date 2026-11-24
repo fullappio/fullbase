@@ -24,7 +24,7 @@ pub(crate) use operations::stage_operation;
 pub(crate) use staged::{OperatorQuery, resolve_operator_patch};
 pub(crate) use upsert::OperatorUpsert;
 
-use super::{privileged_gate, record_event_namespace, records, schema};
+use super::{decrypt_value, encrypt_value, privileged_gate, record_event_namespace, records, schema};
 use crate::{
     access::Denial,
     collections::{collection_missing, invalid_id},
@@ -37,6 +37,7 @@ use crate::{
 
 pub(super) struct Target<'a> {
     pub db: &'a D1Database,
+    pub env: &'a Env,
     pub args: [&'a str; 5],
     pub roles: &'a [String],
     pub actor: Option<&'a str>,
@@ -430,7 +431,9 @@ impl Target<'_> {
                 Ok(nested) => nested,
                 Err(problem) => return problem.response(item),
             };
-            if let Err(problem) = self.prepare_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema) {
+            if let Err(problem) =
+                self.prepare_immediate_create(&mut data, id, permissions.unwrap_or_default(), &now, &schema)
+            {
                 return problem.response(item);
             }
             let change =
@@ -493,7 +496,8 @@ impl Target<'_> {
                     Ok(write) => write,
                     Err(problem) => return problem.response(item),
                 };
-            if let Err(problem) = schema::validate(self.family, attributes, &mut patch, Some(&current), self.privileged)
+            if let Err(problem) =
+                schema::validate_immediate(self.family, attributes, &mut patch, Some(&current), self.privileged)
             {
                 return problem.response(item);
             }
@@ -546,6 +550,23 @@ impl Target<'_> {
         schema: &Schema,
     ) -> std::result::Result<(), schema::Problem> {
         schema::validate(self.family, &schema.attributes, document, None, self.privileged)?;
+        self.stamp_create(document, id, permissions);
+        document.entry("$createdAt").or_insert_with(|| Value::from(now));
+        document.entry("$updatedAt").or_insert_with(|| Value::from(now));
+        Ok(())
+    }
+
+    /// The single immediate create is the only create path that seals encrypted attributes in
+    /// `store`; bulk and deferred creates keep the plain historical refusal.
+    fn prepare_immediate_create(
+        &self,
+        document: &mut Map<String, Value>,
+        id: &str,
+        permissions: Vec<String>,
+        now: &str,
+        schema: &Schema,
+    ) -> std::result::Result<(), schema::Problem> {
+        schema::validate_immediate(self.family, &schema.attributes, document, None, self.privileged)?;
         self.stamp_create(document, id, permissions);
         document.entry("$createdAt").or_insert_with(|| Value::from(now));
         document.entry("$updatedAt").or_insert_with(|| Value::from(now));
@@ -673,6 +694,23 @@ impl Target<'_> {
                 stored.remove(&attribute.key);
             }
         }
+        // Values retained from an existing row already carry their envelope. A supplied value,
+        // including the same plaintext again, is sealed with a fresh nonce.
+        let current: Option<Map<String, Value>> =
+            change.previous.map(|previous| serde_json::from_str(&previous.response)).transpose()?;
+        let mut visible = Map::new();
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.encrypts()) {
+            let Some(value) = stored.get(&attribute.key).cloned() else { continue };
+            if value.is_null() {
+                continue;
+            }
+            let retained = current.as_ref().is_some_and(|current| current.get(&attribute.key) == Some(&value));
+            let plaintext = if retained { decrypt_value(self.env, &value)? } else { value.clone() };
+            if !retained {
+                stored.insert(attribute.key.clone(), encrypt_value(self.env, &value)?);
+            }
+            visible.insert(attribute.key.clone(), plaintext);
+        }
         let payload = serde_json::to_string(&stored)?;
         // Both the record and the event payload must fit a D1 row.
         if payload.len() + project.len() + self.actor.unwrap_or("").len() + event.len() + resource.len() + 256
@@ -745,13 +783,24 @@ impl Target<'_> {
         } else {
             "mutation_token=?11".to_owned()
         };
+        // The event keeps the plaintext caller value while the row keeps only the envelope.
+        let mut event_expression = "response".to_owned();
+        if !visible.is_empty() {
+            for key in visible.keys() {
+                event_expression = format!("json_set({event_expression}, '$.\"{key}\"', json(?18 -> '$.\"{key}\"'))");
+            }
+        }
+        let event_overrides = (!visible.is_empty()).then(|| serde_json::to_string(&visible)).transpose()?;
         args.resize_with(11, || D1Type::Null);
         args.extend([self.actor.unwrap_or(""), &event, &audit, &resource, item, now].map(D1Type::Text));
+        if let Some(event_overrides) = &event_overrides {
+            args.push(D1Type::Text(event_overrides));
+        }
         let outbox = self.db
             .prepare(format!(r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
                         SELECT ?1, ?12, ?13, ?14, ?15,
-                               CASE WHEN ?16 = 'row' THEN json_set(json_remove(response, '$."$collectionId"'), '$."$tableId"', ?3)
-                                    ELSE response END, ?17
+                               CASE WHEN ?16 = 'row' THEN json_set(json_remove({event_expression}, '$."$collectionId"'), '$."$tableId"', ?3)
+                                    ELSE {event_expression} END, ?17
                         FROM platform_data_records WHERE {RECORD_KEY} AND ({published})"#))
             .bind_refs(args.iter())?;
         let mut statements = vec![check, write, outbox];
@@ -783,7 +832,12 @@ impl Target<'_> {
             return Err(worker::Error::RustError("unexpected record write result count".to_owned()));
         };
         let response = if let Some(row) = write.results::<ColumnResponse>()?.pop() {
-            let data = self.public_record(&row.response, schema)?;
+            let mut data = self.public_record(&row.response, schema)?;
+            for (key, value) in &visible {
+                if !schema.hidden.iter().any(|hidden| hidden == key) {
+                    data.insert(key.clone(), value.clone());
+                }
+            }
             http::json_response(&data)?.with_status(if operation == "create" { 201 } else { 200 })
         } else {
             let check = check

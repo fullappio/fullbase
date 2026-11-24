@@ -1,0 +1,1 @@
+{"projectId":"parity-encryption","database":{"$id":"encryption-db","$sequence":7111,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"Encryption database","description":"","enabled":true,"type":"legacy","status":"ready"}}

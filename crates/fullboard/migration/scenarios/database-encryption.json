@@ -1,0 +1,177 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "encryption_create_encrypted_attribute",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/String/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/attributes/string",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "json_body": {
+        "key": "extra-secret",
+        "size": 150,
+        "required": false,
+        "encrypt": true
+      },
+      "expected_status": 202,
+      "expect_json": {
+        "/key": "extra-secret",
+        "/encrypt": true
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "encryption_min_size_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/String/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/attributes/string",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "json_body": {
+        "key": "short-secret",
+        "size": 149,
+        "required": false,
+        "encrypt": true
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "encryption_create_document",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "json_body": {
+        "documentId": "enc-a",
+        "data": {
+          "title": "Synthetic encrypted title value",
+          "note": "A longer note that must never be stored as plaintext",
+          "plain": "visible"
+        }
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "enc-a",
+        "/title": "Synthetic encrypted title value",
+        "/note": "A longer note that must never be stored as plaintext",
+        "/plain": "visible"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "encryption_get_plaintext",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:36:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/documents/enc-a",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Synthetic encrypted title value",
+        "/note": "A longer note that must never be stored as plaintext",
+        "/plain": "visible"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "encryption_list_plaintext_without_cache",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/documents?ttl=120&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "expected_status": 200,
+      "expect_headers": {
+        "x-appwrite-cache": null
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/title": "Synthetic encrypted title value",
+        "/documents/0/note": "A longer note that must never be stored as plaintext",
+        "/documents/0/plain": "visible"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$updatedAt",
+        "/documents/0/$sequence"
+      ]
+    },
+    {
+      "id": "encryption_update_reencrypts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/documents/enc-a",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "json_body": {
+        "data": {
+          "title": "Re-encrypted title value"
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Re-encrypted title value",
+        "/note": "A longer note that must never be stored as plaintext"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "encryption_update_keeps_omitted_envelope",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/encryption-db/collections/encrypted-items/documents/enc-a",
+      "headers": {
+        "x-appwrite-project": "parity-encryption",
+        "x-appwrite-key": "standard_synthetic_parity_encryption"
+      },
+      "json_body": {
+        "data": {
+          "plain": "visible-updated"
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/title": "Re-encrypted title value",
+        "/note": "A longer note that must never be stored as plaintext",
+        "/plain": "visible-updated"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    }
+  ]
+}

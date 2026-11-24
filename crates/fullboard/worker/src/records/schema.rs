@@ -30,6 +30,8 @@ pub(super) struct Attribute {
     default: Value,
     #[serde(default)]
     encrypt: bool,
+    #[serde(default)]
+    filters: Vec<String>,
     status: Option<String>,
     size: Option<usize>,
     signed: Option<bool>,
@@ -88,12 +90,36 @@ pub(super) fn validate(
     previous: Option<&Map<String, Value>>,
     allow_timestamps: bool,
 ) -> std::result::Result<(), Problem> {
-    validate_fields(family, attributes, data, previous, allow_timestamps)?;
+    validate_with(family, attributes, data, previous, allow_timestamps, false)
+}
+
+/// Immediate create and update validate an encrypted attribute's plaintext normally. Every other
+/// path (deferred writes, bulk batches, nested documents) keeps the historical refusal so no
+/// plaintext can reach storage through a path that does not seal it.
+pub(super) fn validate_immediate(
+    family: Family,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+) -> std::result::Result<(), Problem> {
+    validate_with(family, attributes, data, previous, allow_timestamps, true)
+}
+
+fn validate_with(
+    family: Family,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+    encrypted: bool,
+) -> std::result::Result<(), Problem> {
+    validate_fields_with(family, attributes, data, previous, allow_timestamps, encrypted)?;
     if previous.is_none() {
         for attribute in attributes {
             if !data.contains_key(&attribute.key) {
                 let mut value = attribute.default.clone();
-                attribute.validate(&mut value, false)?;
+                attribute.validate(&mut value, false, encrypted)?;
                 data.insert(attribute.key.clone(), value);
             }
         }
@@ -107,6 +133,17 @@ pub(super) fn validate_fields(
     data: &mut Map<String, Value>,
     previous: Option<&Map<String, Value>>,
     allow_timestamps: bool,
+) -> std::result::Result<(), Problem> {
+    validate_fields_with(family, attributes, data, previous, allow_timestamps, false)
+}
+
+fn validate_fields_with(
+    family: Family,
+    attributes: &[Attribute],
+    data: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    allow_timestamps: bool,
+    encrypted: bool,
 ) -> std::result::Result<(), Problem> {
     strip_generated_fields(data);
     for field in ["$createdAt", "$updatedAt"] {
@@ -134,7 +171,7 @@ pub(super) fn validate_fields(
             attribute.validate_relationship(value, stored_as_null)?;
             continue;
         }
-        attribute.validate(value, stored_as_null)?;
+        attribute.validate(value, stored_as_null, encrypted)?;
     }
 
     Ok(())
@@ -207,7 +244,7 @@ pub(super) fn upsert_fields(attributes: &[Attribute]) -> (Vec<String>, Map<Strin
 
 impl Attribute {
     pub(super) fn number_domain(&self) -> Option<numbers::Domain> {
-        if self.array || self.encrypt {
+        if self.array || self.encrypts() {
             return None;
         }
         let signed = self.signed != Some(false);
@@ -251,7 +288,11 @@ impl Attribute {
         )
     }
 
-    fn validate(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
+    pub(super) fn encrypts(&self) -> bool {
+        self.encrypt || self.filters.iter().any(|filter| filter == "encrypt")
+    }
+
+    fn validate(&self, value: &mut Value, stored_as_null: bool, encrypted: bool) -> std::result::Result<(), Problem> {
         if value.is_null() && self.required && !stored_as_null {
             return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", self.key)));
         }
@@ -261,8 +302,10 @@ impl Attribute {
         if self.status.as_deref().is_some_and(|status| status != "available") {
             return Err(Problem::Unsupported("Writes during attribute provisioning have not been ported."));
         }
-        if self.encrypt {
-            return Err(Problem::Unsupported("Writes of encrypted attributes have not been ported."));
+        if self.encrypts() && !encrypted {
+            return Err(Problem::Unsupported(
+                "Deferred, bulk and nested writes of encrypted attributes have not been ported.",
+            ));
         }
         if self.array {
             let values = value
@@ -445,7 +488,7 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
     }
     let attribute: Attribute =
         serde_json::from_value(Value::Object(definition.clone())).map_err(|error| error.to_string())?;
-    match attribute.validate(value, false) {
+    match attribute.validate(value, false, true) {
         Ok(()) => Ok(()),
         Err(Problem::Invalid(message) | Problem::Relationship(message) | Problem::OperatorSyntax(message)) => {
             Err(message)

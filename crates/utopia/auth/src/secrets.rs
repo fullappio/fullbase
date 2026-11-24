@@ -23,14 +23,14 @@ pub struct Sealed {
 }
 
 /// The AES-128-GCM envelope emitted by the Appwrite database filter.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Legacy {
-    /// Instance key version as written by Appwrite.
-    pub version: String,
+    data: String,
     method: String,
     iv: String,
-    data: String,
     tag: String,
+    /// Instance key version as written by Appwrite.
+    pub version: String,
 }
 
 fn derive_key(secret: &str) -> Zeroizing<[u8; 32]> {
@@ -66,6 +66,32 @@ impl Sealed {
 }
 
 impl Legacy {
+    /// Encrypts a value exactly like the Appwrite database filter, using PHP's zero-padded or
+    /// truncated AES key and a fresh 12-byte nonce.
+    pub fn seal(secret: &str, version: &str, value: &[u8]) -> Option<Self> {
+        if secret.is_empty() {
+            return None;
+        }
+        let mut key = Zeroizing::new([0; 16]);
+        let size = key.len().min(secret.len());
+        key[..size].copy_from_slice(&secret.as_bytes()[..size]);
+        let mut nonce = [0u8; 12];
+        getrandom::fill(&mut nonce).ok()?;
+        let cipher = Aes128Gcm::new_from_slice(key.as_ref()).ok()?;
+        let mut data = cipher.encrypt(&Nonce::from(nonce), value).ok()?;
+        if data.len() < 16 {
+            return None;
+        }
+        let tag = data.split_off(data.len() - 16);
+        Some(Self {
+            data: STANDARD.encode(data),
+            method: "aes-128-gcm".to_owned(),
+            iv: HEXLOWER_PERMISSIVE.encode(&nonce),
+            tag: HEXLOWER_PERMISSIVE.encode(&tag),
+            version: version.to_owned(),
+        })
+    }
+
     /// Opens a database-filter export with PHP's zero-padded or truncated AES key.
     pub fn open(&self, secret: &str) -> Option<Zeroizing<Vec<u8>>> {
         if self.method != "aes-128-gcm" || secret.is_empty() {
@@ -83,5 +109,32 @@ impl Legacy {
         data.extend(tag);
         let cipher = Aes128Gcm::new_from_slice(key.as_ref()).ok()?;
         cipher.decrypt(&Nonce::from(nonce), data.as_slice()).ok().map(Zeroizing::new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Legacy;
+
+    #[test]
+    fn database_envelope_round_trips_with_the_reference_shape() {
+        let sealed = Legacy::seal("synthetic-test-key", "1", b"plain text").expect("seal");
+        let encoded = serde_json::to_value(&sealed).expect("serialize");
+        assert_eq!(encoded["method"], "aes-128-gcm");
+        assert_eq!(encoded["version"], "1");
+        assert_eq!(encoded["iv"].as_str().map(str::len), Some(24));
+        assert_eq!(encoded["tag"].as_str().map(str::len), Some(32));
+        let opened = sealed.open("synthetic-test-key").expect("open");
+        assert_eq!(opened.as_slice(), b"plain text");
+    }
+
+    #[test]
+    fn database_envelope_uses_a_fresh_nonce_per_value() {
+        let first = Legacy::seal("synthetic-test-key", "1", b"same").expect("seal");
+        let second = Legacy::seal("synthetic-test-key", "1", b"same").expect("seal");
+        assert_ne!(
+            serde_json::to_string(&first).expect("serialize"),
+            serde_json::to_string(&second).expect("serialize")
+        );
     }
 }

@@ -9,6 +9,9 @@ use crate::{
     records::schema::normalize_default,
 };
 
+/// Reference `APP_DATABASE_ENCRYPT_SIZE_MIN`: the smallest string attribute that may be encrypted.
+const ENCRYPT_MIN_SIZE: u64 = 150;
+
 #[derive(Serialize)]
 pub(crate) struct Definition {
     kind: &'static str,
@@ -143,11 +146,14 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         _ => return Err(Input::invalid(format!("Invalid type for attribute '{key}': {source}"))),
     };
     let filters = list(entry, "filters")?;
-    if filters.iter().any(|value| value.as_str() == Some("encrypt")) || flag(entry, "encrypt", false)? {
-        return Err(Input::unsupported("Encrypted attributes have not been ported."));
-    }
-    if !filters.is_empty() {
+    if filters.iter().any(|value| value.as_str() != Some("encrypt")) {
         return Err(Input::invalid(format!("Invalid filters for attribute '{key}'")));
+    }
+    let encrypt = flag(entry, "encrypt", false)? || !filters.is_empty();
+    // Self-hosted parity: the reference plan gate only restricts non-development
+    // instances; this runtime has no plan and mirrors its development default.
+    if encrypt && !(matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext") && format.is_empty()) {
+        return Err(Input::invalid(format!("Encryption is only supported for string attributes ('{key}').")));
     }
     if !format.is_empty()
         && !(kind == "string" && matches!(format, "email" | "enum" | "ip" | "url")
@@ -207,6 +213,11 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
     if !format.is_empty() || kind == "datetime" {
         definition.insert("format".to_owned(), Value::from(if kind == "datetime" { "datetime" } else { format }));
     }
+    if encrypt && size < ENCRYPT_MIN_SIZE {
+        return Err(Input::invalid(format!(
+            "Size too small. Encrypted strings require a minimum size of {ENCRYPT_MIN_SIZE} characters."
+        )));
+    }
     if format == "enum" {
         let elements = list(entry, "elements")?;
         if elements.is_empty() || elements.iter().any(|value| value.as_str().is_none_or(str::is_empty)) {
@@ -215,7 +226,12 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         definition.insert("elements".to_owned(), Value::from(elements.to_vec()));
     }
     if matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext") && format.is_empty() {
-        definition.insert("encrypt".to_owned(), Value::from(false));
+        if encrypt {
+            definition.insert("encrypt".to_owned(), Value::from(true));
+            definition.insert("filters".to_owned(), json!(["encrypt"]));
+        } else {
+            definition.insert("encrypt".to_owned(), Value::from(false));
+        }
     }
     let mut validation = definition.clone();
     validation.insert("size".to_owned(), Value::from(size));
