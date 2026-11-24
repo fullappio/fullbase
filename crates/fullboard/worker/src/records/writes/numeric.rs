@@ -122,6 +122,8 @@ impl Target<'_> {
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
+        let domain = self.number_domain(change.field, schema);
+        let replay = change.replay(&domain);
         let previous = transactions::snapshot(
             self.db,
             args,
@@ -161,7 +163,7 @@ impl Target<'_> {
                 preview.insert(change.field.to_owned(), Value::Number(value));
             }
             if change.positive() {
-                self.number_domain(change.field, schema).and_then(|domain| change.apply(domain, data.get(change.field)))
+                domain.and_then(|domain| change.apply(domain, data.get(change.field)))
             } else {
                 Err(Failure::NonPositive)
             }
@@ -194,7 +196,7 @@ impl Target<'_> {
                     .as_ref()
                     .zip(previous.as_ref())
                     .map(|(patch, previous)| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
-                special: StagedAction::Numeric { error: error.as_ref(), unchanged },
+                special: StagedAction::Numeric { error: error.as_ref(), unchanged, spec: &replay },
             },
         )
         .await?

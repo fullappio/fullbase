@@ -12,6 +12,7 @@ use super::{
 use crate::records::numbers;
 
 mod bulk;
+mod numeric;
 mod query;
 mod upsert;
 use crate::{
@@ -136,7 +137,7 @@ pub(crate) struct StagedView<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum StagedAction<'a> {
     Write,
-    Numeric { error: Option<&'a numbers::Failure>, unchanged: bool },
+    Numeric { error: Option<&'a numbers::Failure>, unchanged: bool, spec: &'a numbers::Replay<'a> },
     Upsert { unchanged: bool, spec: UnitUpsertSpec<'a> },
 }
 
@@ -148,7 +149,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     let numeric = matches!(stage.special, StagedAction::Numeric { .. });
     let (error, unchanged) = match stage.special {
         StagedAction::Write => (None, false),
-        StagedAction::Numeric { error, unchanged } => (error, unchanged),
+        StagedAction::Numeric { error, unchanged, .. } => (error, unchanged),
         StagedAction::Upsert { unchanged, .. } => (None, unchanged),
     };
     let numeric_error = error.map(serde_json::to_string).transpose()?;
@@ -243,6 +244,17 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         ))
         .bind_refs(args[..10].iter())?;
     let mut statements = vec![state, insert, baseline, increment];
+    if let StagedAction::Numeric { spec, .. } = stage.special {
+        let definition = serde_json::to_string(spec)?;
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_transaction_numeric_specs(project_id,transaction_id,position,definition)
+             SELECT project_id,transaction_id,position,?4 FROM platform_transaction_operations
+             WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
+            )
+            .bind_refs([stage.args[0], stage.transaction, &token, &definition].map(D1Type::Text).iter())?,
+        );
+    }
     if let Some((definition, error)) = &upsert_spec {
         statements.push(db.prepare(
             "INSERT INTO platform_transaction_upsert_specs(project_id,transaction_id,position,definition,validation_error)

@@ -36,7 +36,7 @@ impl Direction {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) enum Failure {
     MissingRecord(String),
     MissingField(String),
@@ -91,6 +91,7 @@ impl Failure {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Domain {
     Integer { min: i64, max: i64 },
     Float { min: f64, max: f64 },
@@ -102,6 +103,37 @@ pub(super) struct Change<'a> {
     pub direction: Direction,
     pub amount: &'a Number,
     pub bound: Option<&'a Number>,
+}
+
+pub(crate) const DECIMAL_RADIX: i64 = 1_000_000_000;
+
+pub(crate) fn decimal_parts(value: i128) -> [i64; 2] {
+    let radix = i128::from(DECIMAL_RADIX);
+    // A value beyond these limits cannot return to the signed range in one operation.
+    [value.div_euclid(radix).clamp(-40 * radix, 40 * radix) as i64, value.rem_euclid(radix) as i64]
+}
+
+#[derive(Serialize)]
+pub(crate) struct Replay<'a> {
+    field: &'a str,
+    direction: Direction,
+    #[serde(flatten)]
+    operation: ReplayOperation,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "domain", rename_all = "snake_case")]
+enum ReplayOperation {
+    Invalid { error: Failure },
+    Integer { step: [i64; 2], lower: Limit<[i64; 2]>, upper: Limit<[i64; 2]> },
+    Float { delta: f64, lower: Limit<f64>, upper: Limit<f64> },
+    Dynamic { delta: f64, step: Option<[i64; 2]>, bound: Option<Limit<f64>>, exact_bound: Option<[i64; 2]> },
+}
+
+#[derive(Serialize)]
+struct Limit<T> {
+    value: T,
+    label: String,
 }
 
 impl Change<'_> {
@@ -118,7 +150,7 @@ impl Change<'_> {
         let delta = self.amount.as_f64().ok_or_else(not_numeric)?;
         match domain {
             Domain::Integer { min, max } => {
-                let amount = integer(self.amount).unwrap_or_else(|| delta.round() as i128);
+                let amount = self.integer_amount(delta);
                 if amount == 0 {
                     return Ok(None);
                 }
@@ -132,21 +164,7 @@ impl Change<'_> {
                     Some(_) => return Err(not_numeric()),
                     None => 0,
                 };
-                let mut min = i128::from(min);
-                let mut max = i128::from(max);
-                if let Some(bound) = self.bound {
-                    let bound = integer(bound).unwrap_or_else(|| {
-                        let bound = bound.as_f64().unwrap_or_default();
-                        match self.direction {
-                            Direction::Increment => bound.floor() as i128,
-                            Direction::Decrement => bound.ceil() as i128,
-                        }
-                    });
-                    match self.direction {
-                        Direction::Increment => max = max.min(bound),
-                        Direction::Decrement => min = min.max(bound),
-                    }
-                }
+                let (min, max) = self.integer_bounds(min, max);
                 let next = match self.direction {
                     Direction::Increment => previous.saturating_add(amount),
                     Direction::Decrement => previous.saturating_sub(amount),
@@ -205,6 +223,60 @@ impl Change<'_> {
             return Some(Number::from(next));
         }
         Number::from_f64(self.direction.add(previous.as_f64()?, self.amount.as_f64()?))
+    }
+
+    pub(super) fn replay(&self, domain: &std::result::Result<Domain, Failure>) -> Replay<'_> {
+        let operation = match self.amount.as_f64().filter(|amount| *amount > 0.0) {
+            None => ReplayOperation::Invalid { error: Failure::NonPositive },
+            Some(delta) => match *domain {
+                Err(ref error) => ReplayOperation::Invalid { error: error.clone() },
+                Ok(Domain::Integer { min, max }) => {
+                    let (min, max) = self.integer_bounds(min, max);
+                    ReplayOperation::Integer {
+                        step: decimal_parts(self.direction.add(0, self.integer_amount(delta))),
+                        lower: Limit { value: decimal_parts(min), label: min.to_string() },
+                        upper: Limit { value: decimal_parts(max), label: max.to_string() },
+                    }
+                }
+                Ok(Domain::Float { min, max }) => {
+                    let (min, max) = self.float_bounds(min, max);
+                    ReplayOperation::Float {
+                        delta: self.direction.add(0.0, delta),
+                        lower: Limit { value: min, label: min.to_string() },
+                        upper: Limit { value: max, label: max.to_string() },
+                    }
+                }
+                Ok(Domain::Dynamic) => ReplayOperation::Dynamic {
+                    delta: self.direction.add(0.0, delta),
+                    step: integer(self.amount).map(|amount| decimal_parts(self.direction.add(0, amount))),
+                    bound: self
+                        .bound
+                        .and_then(|bound| bound.as_f64().map(|value| Limit { value, label: bound.to_string() })),
+                    exact_bound: self.bound.and_then(integer).map(decimal_parts),
+                },
+            },
+        };
+        Replay { field: self.field, direction: self.direction, operation }
+    }
+
+    fn integer_amount(&self, delta: f64) -> i128 {
+        integer(self.amount).unwrap_or_else(|| delta.round() as i128)
+    }
+
+    fn integer_bounds(&self, min: i64, max: i64) -> (i128, i128) {
+        let (min, max) = (i128::from(min), i128::from(max));
+        let Some(bound) = self.bound else { return (min, max) };
+        let bound = integer(bound).unwrap_or_else(|| {
+            let bound = bound.as_f64().unwrap_or_default();
+            match self.direction {
+                Direction::Increment => bound.floor() as i128,
+                Direction::Decrement => bound.ceil() as i128,
+            }
+        });
+        match self.direction {
+            Direction::Increment => (min, max.min(bound)),
+            Direction::Decrement => (min.max(bound), max),
+        }
     }
 
     fn float_bounds(&self, min: f64, max: f64) -> (f64, f64) {

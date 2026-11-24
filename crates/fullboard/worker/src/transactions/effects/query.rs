@@ -203,13 +203,18 @@ pub(super) async fn prepare(
     let jobs = db
         .prepare(format!(
             "SELECT o.database_id,o.collection_id,o.database_type,coalesce(o.operation_index,o.position) AS logical_index,
-                CASE WHEN o.upsert=1 THEN 'unit_upsert' ELSE o.action END AS action,o.payload
+                CASE WHEN o.upsert=1 THEN 'unit_upsert' WHEN n.position IS NOT NULL THEN 'numeric'
+                     ELSE o.action END AS action,
+                CASE WHEN o.action IN ('query_update','query_delete') THEN o.payload ELSE '{{}}' END AS payload
          FROM platform_transaction_operations o JOIN platform_transactions t
            ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+         LEFT JOIN platform_transaction_numeric_specs n
+           ON (n.project_id,n.transaction_id,n.position)=(o.project_id,o.transaction_id,o.position)
          WHERE {gate} AND t.id=?3 AND (o.action IN ('query_update','query_delete','bulk_upsert')
            OR (o.upsert=1 AND o.resolution=0 AND EXISTS(
              SELECT 1 FROM platform_transaction_upsert_specs s
-             WHERE (s.project_id,s.transaction_id,s.position)=(o.project_id,o.transaction_id,o.position))))
+             WHERE (s.project_id,s.transaction_id,s.position)=(o.project_id,o.transaction_id,o.position)))
+           OR (n.position IS NOT NULL AND o.resolution=0))
          ORDER BY logical_index"
         ))
         .bind_refs(request.args.map(D1Type::Text).iter())?
@@ -224,9 +229,14 @@ pub(super) async fn prepare(
     for index in 1..=request.count {
         if jobs.peek().is_some_and(|job| job.logical_index == index) {
             let job = jobs.next().ok_or_else(|| Error::RustError("missing deferred query".into()))?;
-            if job.action == "unit_upsert" {
+            if matches!(job.action.as_str(), "numeric" | "unit_upsert") {
                 if after_query {
-                    batch.push(super::upsert::resolve(db, &request, index, true)?);
+                    let resolution = if job.action == "numeric" {
+                        super::numeric::resolve(db, &request, index)?
+                    } else {
+                        super::upsert::resolve(db, &request, index, true)?
+                    };
+                    batch.push(resolution);
                 }
                 continue;
             }
