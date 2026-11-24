@@ -56,6 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || key.starts_with("emails.magicSession.")
                 || key.starts_with("emails.otpSession.")
                 || key.starts_with("emails.otpVerification.")
+                || key.starts_with("emails.invitation.")
+                || key.starts_with("emails.sessionAlert.")
         });
         let dictionary: BTreeMap<String, String> = serde_json::from_value(serde_json::to_value(dictionary)?)?;
         translations.insert(code.to_owned(), dictionary);
