@@ -303,6 +303,21 @@ try {
   assert.ok(strippedWebp.bytes.equals(expectedWebp), "WebP chunks other than EXIF are untouched");
   passed("metadata_stripped_webp");
 
+  for (const [fileId, filename, magic] of [
+    ["meta-heic", "photo.heic", "ftypheic"],
+    ["meta-avif", "photo.avif", "ftypavif"],
+    ["meta-tiff", "photo.tiff", null],
+  ]) {
+    const bytes = magic
+      ? Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from(magic), Buffer.alloc(8)])
+      : Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    const rejected = await upload(filename, bytes, { fileId, status: 501 });
+    assert.equal(rejected.model.type, "general_service_unsupported");
+    assert.match(rejected.model.message, /Metadata removal/);
+    assert.equal(await row(fileId), null, filename + " leaves no D1 row when metadata cannot be removed");
+  }
+  passed("metadata_unsupported_formats_rejected");
+
   const hostileSvg = readFileSync(resolve(fixtures, "storage-policy-hostile.svg"));
   const sanitized = await upload("hostile.svg", hostileSvg, { fileId: "unsafe-svg" });
   const storedSvg = await object("unsafe-svg");
@@ -342,6 +357,33 @@ try {
   assert.ok(safeText.includes("<title>Safe sample</title>"), "text survives and stays escaped");
   passed("safe_svg_sanitized");
 
+  const prolog = '<?xml version="1.0"?>' + "<!--" + "x".repeat(4096) + "-->";
+  const longSvg = Buffer.from(
+    prolog +
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script>' +
+      '<rect width="1" height="1" fill="#FD366E"/></svg>',
+  );
+  await upload("long-prolog.svg", longSvg, { fileId: "long-prolog-svg" });
+  const storedLong = await object("long-prolog-svg");
+  consistent("long-prolog-svg", storedLong, "image/svg+xml");
+  const longText = storedLong.bytes.toString("utf8");
+  assert.ok(!longText.includes("<script"), "a root after a 4 KB prolog is still sanitized");
+  assert.ok(longText.includes("<rect "), "safe content after the prolog survives");
+  assert.ok(!longText.includes("x".repeat(128)), "the prolog comment is dropped");
+  passed("svg_full_document_scan");
+
+  const manyAttributes = Array.from({ length: 10_000 }, (_, index) => `a${index}="x"`).join(" ");
+  const oversizedSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" ${manyAttributes}><rect/></svg>`,
+  );
+  const rejectedMany = await upload("many-attributes.svg", oversizedSvg, {
+    fileId: "many-attributes-svg",
+    status: 400,
+  });
+  assert.equal(rejectedMany.model.type, "storage_invalid_file");
+  assert.equal(await row("many-attributes-svg"), null, "an attribute bomb leaves no D1 row");
+  passed("svg_attribute_bound");
+
   const doctype =
     '<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>' +
     '<svg xmlns="http://www.w3.org/2000/svg"><text>&xxe;</text></svg>';
@@ -370,7 +412,16 @@ try {
     .prepare("SELECT response FROM platform_storage_buckets WHERE project_id = ?1 AND id = ?2")
     .bind(project, bucket)
     .first();
-  const accepted = ["meta-jpeg", "meta-png", "meta-gif", "meta-webp", "unsafe-svg", "safe-svg", "plain-text"];
+  const accepted = [
+    "meta-jpeg",
+    "meta-png",
+    "meta-gif",
+    "meta-webp",
+    "unsafe-svg",
+    "safe-svg",
+    "long-prolog-svg",
+    "plain-text",
+  ];
   const expectedTotal = (
     await Promise.all(
       accepted.map(async (fileId) => {

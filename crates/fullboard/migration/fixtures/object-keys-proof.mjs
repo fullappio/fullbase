@@ -100,6 +100,8 @@ function pngSize(bytes) {
 
 const photoA = png(64, 64, [220, 40, 40]);
 const photoB = png(96, 96, [40, 60, 220]);
+const sameA = png(80, 80, [240, 180, 20]);
+const sameB = png(112, 112, [120, 20, 180]);
 const photoLegacy = png(48, 48, [40, 200, 90]);
 const teamA = png(72, 72, [200, 120, 20]);
 const teamB = png(88, 88, [90, 20, 200]);
@@ -194,26 +196,6 @@ try {
   avatars = await runtime.getR2Bucket("AVATARS");
 
   const digest = (value) => createHash("sha256").update(value).digest("hex");
-  const profile = (id, name, email) =>
-    JSON.stringify({
-      $id: id,
-      $createdAt: stamp,
-      $updatedAt: stamp,
-      name,
-      registration: stamp,
-      status: true,
-      labels: [],
-      passwordUpdate: "",
-      email,
-      phone: "",
-      emailVerification: true,
-      phoneVerification: false,
-      mfa: false,
-      prefs: {},
-      targets: [],
-      accessedAt: stamp,
-      impersonator: false,
-    });
   const user = (project, id) =>
     db
       .prepare(
@@ -308,16 +290,16 @@ try {
   /* 2. Two projects with identical resource IDs resolve to distinct keys. */
   {
     await db.batch([photoRow(projectA, sharedUser, "same-photo"), photoRow(projectB, sharedUser, "same-photo")]);
-    await avatars.put(objectKey(projectA, "users", sharedUser, "same-photo"), photoA);
-    await avatars.put(objectKey(projectB, "users", sharedUser, "same-photo"), photoB);
+    await avatars.put(objectKey(projectA, "users", sharedUser, "same-photo"), sameA);
+    await avatars.put(objectKey(projectB, "users", sharedUser, "same-photo"), sameB);
     assert.notEqual(
       objectKey(projectA, "users", sharedUser, "same-photo"),
       objectKey(projectB, "users", sharedUser, "same-photo"),
     );
     const fromA = await fetchPhoto(`/avatars/photo?userId=${sharedUser}&width=0&height=0`, { project: projectA });
     const fromB = await fetchPhoto(`/avatars/photo?userId=${sharedUser}&width=0&height=0`, { project: projectB });
-    assert.deepEqual(pngSize(fromA.bytes), { width: 64, height: 64 });
-    assert.deepEqual(pngSize(fromB.bytes), { width: 96, height: 96 });
+    assert.deepEqual(pngSize(fromA.bytes), { width: 80, height: 80 });
+    assert.deepEqual(pngSize(fromB.bytes), { width: 112, height: 112 });
     passed("same_ids_distinct_keys");
   }
 
@@ -340,7 +322,7 @@ try {
     assert.equal(await objectBytes(objectKey(projectA, "users", sharedUser, "same-photo")), null, "project A object removed");
     assert.deepEqual(
       await objectBytes(objectKey(projectB, "users", sharedUser, "same-photo")),
-      photoB,
+      sameB,
       "project B object untouched",
     );
     const rowB = await db
@@ -349,7 +331,7 @@ try {
       .first();
     assert.equal(rowB.photo_id, "same-photo", "project B row untouched");
     const stillB = await fetchPhoto(`/avatars/photo?userId=${sharedUser}&width=0&height=0`, { project: projectB });
-    assert.deepEqual(pngSize(stillB.bytes), { width: 96, height: 96 });
+    assert.deepEqual(pngSize(stillB.bytes), { width: 112, height: 112 });
     const placeholder = await request("GET", "/avatars/photo?width=0&height=0", { project: projectA });
     assert.deepEqual(pngSize(placeholder.bytes), { width: 1024, height: 1024 }, "project A keeps its placeholder");
     passed("delete_isolation");
@@ -360,7 +342,7 @@ try {
     });
     assert.equal(removed.status, 204);
     assert.equal(await objectBytes(`_photos/${legacyUser}/legacy-photo`), null, "the legacy object is removed");
-    assert.deepEqual(await objectBytes(objectKey(projectB, "users", sharedUser, "same-photo")), photoB);
+    assert.deepEqual(await objectBytes(objectKey(projectB, "users", sharedUser, "same-photo")), sameB);
     passed("legacy_key_delete");
   }
 

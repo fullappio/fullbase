@@ -6,7 +6,7 @@ use worker::{
 };
 
 use super::model::Actor;
-use crate::http;
+use crate::{http, storage::keys};
 
 const RANGE_WINDOW: u64 = 20_000_000;
 
@@ -130,21 +130,17 @@ pub(super) async fn source_file(
 
 /// Resolves an artifact row path into a key inside the FILES bucket.
 ///
-/// Artifacts always live under `videos/{projectId}/`. A path that already
-/// names another project is rejected rather than rewritten, so a row copied
-/// between projects cannot read the other project's bytes.
+/// Artifacts always live under `videos/{projectId}/`, the layout the media
+/// pipeline writes. A path that already names another project is rejected
+/// rather than rewritten, so a row copied between projects cannot read the
+/// other project's bytes.
 pub(super) fn artifact_key(project: &str, path: &str) -> Option<String> {
     let path = path.trim().trim_start_matches('/');
-    if path.is_empty()
-        || path.split('/').any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
-        || path.bytes().any(|byte| byte < 32 || byte == 127)
-    {
-        return None;
-    }
     if let Some(rest) = path.strip_prefix("videos/") {
-        return rest.starts_with(&format!("{project}/")).then(|| path.to_owned());
+        let rest = rest.strip_prefix(project)?.strip_prefix('/')?;
+        return keys::media(project, rest);
     }
-    Some(format!("videos/{project}/{path}"))
+    keys::media(project, path)
 }
 
 pub(super) fn join_path(path: &str, file_name: &str) -> String {

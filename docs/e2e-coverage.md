@@ -1,6 +1,6 @@
 # E2E reference coverage → Rust migration parity
 
-**Status: read-only audit, refreshed 2026-11-24T23:25Z at `HEAD ffe678f1b2`; tree in flux.**
+**Status: read-only audit, refreshed 2026-11-24T23:25Z at `HEAD 1cfa019f8f`; tree in flux.**
 This report maps the reference E2E suites under `tests/e2e/` to the Rust migration parity
 artifacts under `crates/fullboard/migration/`. It still does **not** claim measured parity:
 the final A/B campaign described in `rfc/migration-rust-cloudflare.md` §3 has not run
@@ -75,8 +75,8 @@ neither; at this snapshot that set is empty.
 | Registered scenarios | 2,970 (2,924 HTTP + 46 realtime) |
 | Candidate-only manifests | 9 |
 | Candidate-only scenarios | 55 |
-| Proof-named artifacts under `fixtures/` | 148 (20 `.md`, 61 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
-| Substantive proof artifacts | 148 |
+| Proof-named artifacts under `fixtures/` | 152 at snapshot (20 `.md`, 65 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`); directory still growing |
+| Substantive proof artifacts | 152 at snapshot |
 | Services with at least one registered scenario | 20 |
 | Services with proof artifacts but no registered scenario | 16 |
 | Services with neither a scenario nor a proof | **0** |
@@ -100,7 +100,7 @@ Service status distribution:
 | Registered scenarios | 2,835 | 2,970 | +135 |
 | Candidate-only manifests | 4 | 9 | +5 |
 | Candidate-only scenarios | 35 | 55 | +20 |
-| Proof artifacts | 81 | 148 | +67 |
+| Proof artifacts | 81 | 152 at snapshot | +71 |
 | Services with no scenario and no proof | 13 | 0 | −13 |
 
 The 15 new manifests are `account-mfa` (22), `account-session-invalidation` (25),
@@ -244,6 +244,7 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/outbox-autoincrement-proof.mjs` | Outbox IDs | `AUTOINCREMENT` rebuild preserves ids and does not reuse them after pruning |
 | `fixtures/cleanup-indexes-proof.mjs` | Cleanup indexes | index shape/predicates and no duplicate access paths |
 | `fixtures/compat-proof.sh` / `.rs` | Response compatibility | `X-Appwrite-Response-Format` V16/V27/V30, absent/newer/unknown header, unit-test matrix |
+| `fixtures/project-transfers-proof.mjs` | Project transfers | `project-transfers-sql` row mapping, idempotent re-import, FK/plaintext refusal, sealed envelope, claim timestamps |
 | `fixtures/teams-lifecycle-proof.mjs` | Teams | CRUD, prefs, membership, invitation, privacy, console owner protection, concurrent owner removal |
 | `fixtures/impersonation-proof.mjs` | Users/Account impersonation | `X-Appwrite-Impersonate-User-Id/Email/Phone`, account reads, project roles, read-only account writes, unknown/foreign selectors |
 | `fixtures/users-admin-proof.mjs` | Users admin | CRUD, labels/prefs/status, hashed password algorithms, password history, contact updates, blocked/MFA, admin MFA/passkeys, impersonation, sessions/targets/tokens/identities, cascades |
@@ -262,6 +263,9 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/database-query-operators-proof.mjs` | Records | `search`/`notSearch`, spatial operators, fulltext index maintenance |
 | `fixtures/database-relation-join-proof.mjs` | Records joins | `join`/`innerJoin` existence filter, joined-row ACL, API-key bypass |
 | `fixtures/record-search-index-proof.mjs` | Records search | fulltext index maintenance across writes and deletes |
+| `fixtures/database-pagination-proof.mjs` | Records pagination | document-form cursors, missing-cursor 400, `$sequence` tie-break, catalog search |
+| `fixtures/database-bulk-concurrency-proof.mjs` | Bulk writes | filtered bulk-update snapshot guard and retry semantics |
+| `fixtures/database-relation-integrity-proof.mjs` | Relation writes | relation-row integrity under create/update/delete paths |
 | `fixtures/database-transaction-lifecycle-proof.mjs` | Transactions | create/read/list/delete, staged journal, ordering, commit/rollback, expiry, limits, isolation, encryption |
 | `fixtures/catalog-schema-proof.mjs` | Databases catalog | database/collection/attribute/index writes for Legacy, TablesDB, DocumentsDB, VectorsDB |
 | `fixtures/embeddings-proof.mjs` | Embeddings | `/v1/embeddings/text` batch, model, vector length, empty input, provider failure |
@@ -290,7 +294,7 @@ unless Appendix B marks its area `recorded`.
 | Alerts | Proof only | `tests/e2e/Services/Alerts/EvaluationCustomServerTest.php` — 3 / 29 | 0 | `alerts` | Monitor/alert reads, usage/probe monitor CRUD, ack and usage aggregation are proofed; no manifest. |
 | Avatars | Proof only | `tests/e2e/Services/Avatars/AvatarsBase.php` — 3 / 35 | 0 | `avatars`, `object-keys` | Generated art, photo lifecycle, project-scoped auth, SSRF/rate-limit and object-key isolation are proofed; no manifest. |
 | Console | Partial | `tests/e2e/Services/Console/ConsoleConsoleClientTest.php` — 4 / 7 | 8 / 8 | `console-admin`, `console-admin-access`, `console-key` | Bootstrap variables/scopes/providers/redirects registered; admin access and console keys proofed. Admin-mode termination lifecycle has no scenario. |
-| Databases | Partial | `tests/e2e/Services/Databases/DatabasesBase.php` — 40 / 462 | 774 / 768 | 52 DB/record proofs incl. `catalog-schema`, `database-query-operators`, `database-relation-join`, `record-search-index`, `database-transaction-lifecycle`, `embeddings` | Records, transactions, relationships, schema, cache and encryption are strong. Inner joins on record lists are proofed and aggregates are compiled but unproven; left/outer joins, joined projection, `Query.regex`, `orderRandom` and `groupByTimeBucket` remain 501; `database-spatial` is candidate-only. |
+| Databases | Partial | `tests/e2e/Services/Databases/DatabasesBase.php` — 40 / 462 | 774 / 768 | 55 DB/record proofs incl. `catalog-schema`, `database-query-operators`, `database-relation-join`, `record-search-index`, `database-pagination`, `database-bulk-concurrency`, `database-relation-integrity`, `database-transaction-lifecycle`, `embeddings` | Records, transactions, relationships, schema, cache and encryption are strong. Inner joins on record lists are proofed and aggregates are compiled but unproven; left/outer joins, joined projection, `Query.regex`, `orderRandom` and `groupByTimeBucket` remain 501; `database-spatial` is candidate-only. |
 | Functions | Partial | `tests/e2e/Services/Functions/FunctionsCustomServerTest.php` — 3 / 95 | 116 / 116 | `compute-execution`, `runtimes`, `deployment-upload`, `native-build`, `native-build-cleanup` | CRUD, deployments, uploads, variables, sync/async, recurring, events registered. Templates are now routed; retention and reserved-header/JWT matrices are proof/partial. |
 | FunctionsSchedule | Partial | `tests/e2e/Services/FunctionsSchedule/FunctionsScheduleTest.php` — 1 / 10 | 4 / 4 | `worker-scheduler` | `function-recurring` proves dispatch of a configured schedule. `/projects/:id/schedules` CRUD and consumption are still unproven. |
 | GraphQL | Partial | `tests/e2e/Services/GraphQL/AccountTest.php` — 24 / 304 | 48 / 48 | `graphql` | 48 scenarios against 304 reference methods; the adapter proof covers transport/errors. No route-wide field matrix. |
@@ -499,7 +503,7 @@ an evidence gap, not an absence claim:
 | Project settings | SMTP update/test, LDAP update/test, video profiles, email-template writes, stages | Routes in `project/{smtp,ldap,videos,templates}.rs`; SMTP/LDAP tests return 501; no proof |
 | Compute | Function/site template catalog and template/VCS deployment behaviour | Routes in `project/compute/templates.rs` and `remote.rs`; connected-repository template deployment returns 501; no parity scenario |
 | Schedules | `/projects/:id/schedules` CRUD and consumption | `project/directory/schedules.rs`; `worker-scheduler` proves maintenance only; schedules are not consumed |
-| Projects | Project transfer, multi-DB deletion, pending-import cleanup | `project/directory/transfers.rs`; organization transfers are covered, project-level flow is not |
+| Projects | Project transfer HTTP lifecycle, multi-DB deletion, pending-import cleanup | `project-transfers-proof.mjs` covers transfer import state; `project/directory/transfers.rs` HTTP flow is unproven |
 | Sites | Screenshot capture/move/delete, SSR streaming, adapter detection/mismatch, retention | No screenshot service; deployment fields are preserved as imported |
 | Storage | Chunked/multipart ordering and resume, antivirus quarantine, S3 multipart/signed copy/folder markers | S3 gateway proof covers simple PUT/GET/HEAD/DELETE/copy; multipart returns 501 |
 | Realtime | Console tail authorization/termination, 15 query-with-message tests | `console.tail*` is refused; candidate tail manifest asserts refusal |
@@ -561,7 +565,7 @@ reference assertions and the remaining evidence gap, not a measured defect.
 | 9 | Schedules CRUD and consumption | D / High | `FunctionsSchedule/FunctionsScheduleTest.php` (10), `SchedulesConsoleClientTest.php` | Routes exist; schedules are never consumed; no proof |
 | 10 | Functions/Sites template deployments and deployment retention | D / High | `FunctionsConsoleClientTest.php`: retention; template create views | Connected-repository template deploy 501; retention absent |
 | 11 | Left/outer joins, joined projection, aggregate-with-relation shapes, `Query.regex`, `orderRandom` | P / High | `Queries/JoinPermissions.php` (27), `JoinCombos.php` (23), `StatisticalAggregates.php`, `DottedPaths.php` | Inner equality joins and spatial operators are proofed; the remaining shapes return 501 and have no scenario |
-| 12 | Project transfer, multi-DB deletion and pending-import cleanup | D / High | `ProjectsConsoleClientTest.php`: `testTransferProjectTeam*`, `testDeleteProjectWithMultiDB`, `testDeleteProjectRemovesPendingImports` | Organization transfers are covered; project-level flow is not |
+| 12 | Project transfer HTTP lifecycle, multi-DB deletion and pending-import cleanup | D / High | `ProjectsConsoleClientTest.php`: `testTransferProjectTeam*`, `testDeleteProjectWithMultiDB`, `testDeleteProjectRemovesPendingImports` | `project-transfers-proof.mjs` covers import state; organization transfers and the HTTP project flow remain separate |
 | 13 | Sites screenshots, SSR streaming, adapter detection, retention | D / High | `SitesCustomServerTest.php`; `SitesConsoleClientTest.php` | No screenshot service; fields preserved as imported |
 | 14 | Locale non-country endpoints | — / Medium | `LocaleBase.php` | Only countries exercised |
 | 15 | Health parity (including antivirus) | D / Medium | `Health/*` (10 methods) | `health-proof.mjs` only; antivirus disabled path |
@@ -743,7 +747,7 @@ Registered: 140 manifests / 2970 scenarios. Candidate-only: 9 manifests / 55 sce
 
 ### Appendix B — Proof artifacts by area
 
-There are 148 proof-named files at this snapshot: 20 `.md`, 61 `.mjs`, 65 `.sql`, 1 `.rs`
+There are 152 proof-named files at this snapshot: 20 `.md`, 65 `.mjs`, 65 `.sql`, 1 `.rs`
 and 1 `.sh`. The fixture directory was still receiving proofs during the refresh, so recount
 before using this as a gate. Names below are relative to `crates/fullboard/migration/fixtures/`.
 `candidate` means the file has not been executed in this audit; `recorded` means
@@ -751,7 +755,7 @@ before using this as a gate. Names below are relative to `crates/fullboard/migra
 
 | Area | Files | Artifacts (prefixes unless one file) | Status |
 |---|---:|---|---|
-| Databases / records / relationships / transactions | 52 | `database-*` (encryption, families, list-cache, many-to-one/many-to-many, nested relationships/depth, relationship cascades/deletes/oneway/peer-events/select/updates, relationships, schema-deletes, spatial, all `database-transaction-*`, `database-transactions`, `database-query-operators`, `database-transaction-lifecycle`, `database-relation-join`, `record-search-index`), `record-*`, `typed-records`, `bulk-records`, `collection-*`, `catalog-schema`, `embeddings` (`.md` + `.mjs`) | recorded for list-cache/relations/encryption; new proof files candidate |
+| Databases / records / relationships / transactions | 55 | `database-*` (encryption, families, list-cache, many-to-one/many-to-many, nested relationships/depth, relationship cascades/deletes/oneway/peer-events/select/updates, relationships, schema-deletes, spatial, all `database-transaction-*`, `database-transactions`, `database-query-operators`, `database-transaction-lifecycle`, `database-relation-join`, `record-search-index`, `database-pagination`, `database-bulk-concurrency`, `database-relation-integrity`), `record-*`, `typed-records`, `bulk-records`, `collection-*`, `catalog-schema`, `embeddings` (`.md` + `.mjs`) | recorded for list-cache/relations/encryption; new proof files candidate |
 | Relation / outbox integrity | 5 | `relation-integrity`, `record-relations`, `outbox-autoincrement`, `cleanup-indexes`, `project-scoped-ids` | candidate |
 | Account / sessions / OAuth2 / passkeys / users | 20 | `account-flow`, `session-lifecycle` (`.md` + `.mjs`), `session-provider`, `session-refresh`, `oauth2-*`, `native-oidc`, `project-oauth2`, `access`, `passkey-device` (`.md` + `.mjs`), `users-admin` (`.md` + `.mjs`), `users-alerts-unsubscribed`, `impersonation` | candidate (SQL seed proofs are companion evidence) |
 | Messaging / MQTT / presences | 11 | `messaging` (dispatch, dispatch-hardening, providers, provider, message-import/write, push-ledger-import, target, target-sequence), `presences-mqtt` | recorded for dispatch/recipient order; others candidate |
@@ -767,14 +771,14 @@ before using this as a gate. Names below are relative to `crates/fullboard/migra
 | Videos | 2 | `videos-api` (`.md` + `.mjs`) | candidate |
 | Alerts / monitors | 1 | `alerts` | candidate |
 | Avatars | 1 | `avatars` | candidate |
-| Projects | 1 | `catalog-projects` | candidate / seed |
+| Projects | 2 | `catalog-projects`, `project-transfers` | candidate / seed |
 | Services importers | 1 | `services` | candidate |
 | VCS | 1 | `vcs` | candidate |
 | Webhooks | 1 | `webhooks` | candidate |
 
 Other runnable harnesses that are not named `*proof*`: `fixtures/fuzz-http.mjs` (negative-input
 fuzz boundary), `fixtures/new-services-smoke.mjs` (candidate smoke over the new services) and
-`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 148.
+`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 152.
 
 ### Appendix C — Reproducing the counts
 
@@ -816,7 +820,7 @@ jq -s 'map(.scenarios | length) | add' crates/fullboard/migration/scenarios/*.js
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_http.rs
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_realtime.rs
 
-# 148 proof-named files
+# 152 proof-named files
 ls crates/fullboard/migration/fixtures/*proof* | wc -l
 ```
 

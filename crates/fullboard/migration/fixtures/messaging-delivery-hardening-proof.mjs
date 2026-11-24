@@ -249,7 +249,7 @@ try {
   });
   const sendWake = async (project, id) => {
     const message = await messageRow(project, id);
-    await queue.send({ body: wake(project, id, message.sequence) });
+    await queue.send(wake(project, id, message.sequence));
   };
   async function until(read, label, timeout = 30_000) {
     const deadline = Date.now() + timeout;

@@ -58,7 +58,8 @@ rejeu après révocation.
   Console) et les limites d’abus de la référence restent non raccordés, comme
   indiqué dans le RFC ; les routes sont donc utilisables par clé uniquement.
 - **Réponses** : `POST` → `201` avec le modèle `{ $id, $createdAt, resourceId,
-  resourceType, expire, secret, accessedAt }` ; `GET`/`PATCH` → `200` ;
+  resourceType, expire, secret, accessedAt }`, `accessedAt` valant `""` tant
+  que le jeton n’a pas été lu ; `GET`/`PATCH` → `200` ;
   `GET` liste → `200 { total, tokens }` ; `DELETE` → `204`. Le bucket manquant
   renvoie `404 storage_bucket_not_found`, le fichier `404
   storage_file_not_found`, le jeton `404 token_not_found`, un identifiant

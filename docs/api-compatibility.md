@@ -30,7 +30,7 @@ expectations, backward-compatible authentication, and GraphQL deprecations.
 | Negotiation: `X-Appwrite-Response-Format`, `_APP_SYSTEM_RESPONSE_FORMAT` fallback, `X-Appwrite-Warning`, unknown values | Implemented | `crates/fullboard/worker/src/compat.rs` (`Plan::negotiate`) |
 | Response filters `V16`–`V30` (every model in the 44-model union, including lists) | Implemented over JSON | `crates/fullboard/worker/src/compat.rs` (`shape_response`) |
 | Request filters `V16`–`V27` (the 77 mappings, including the pre-1.5 query grammar) | Implemented over reference action ids | `crates/fullboard/worker/src/compat.rs` (`shape_request`) |
-| Runnable proof (V16/V27/V30, absent header, newer-header warning, unknown version) | 50 cases passing | `crates/fullboard/migration/fixtures/compat-proof.sh` |
+| Runnable proof (V16/V27/V30, absent header, newer-header warning, unknown version) | 51 cases passing | `crates/fullboard/migration/fixtures/compat-proof.sh` |
 
 This closes R1, R4, R6, R7, R8, R9, R10, R16 and R18 at the module level. The
 remaining step is per-route wiring, which is owned elsewhere: the call sites

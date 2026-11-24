@@ -5,7 +5,7 @@
 //
 // Applies every D1 migration to an in-memory SQLite database (`node:sqlite`,
 // foreign keys on the way D1 runs them) and proves
-// `0132_cleanup_indexes.sql`:
+// `0135_cleanup_indexes.sql`:
 //
 //   * every index it adds has the expected table, columns and partial
 //     predicate, and no identical access path existed before it;
@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrations = process.env.FULLBOARD_MIGRATIONS_DIR ?? resolve(here, "../../worker/migrations");
-const migration = "0132_cleanup_indexes.sql";
+const migration = "0135_cleanup_indexes.sql";
 const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 assert.ok(files.includes(migration), `${migration} is missing from ${migrations}`);
 

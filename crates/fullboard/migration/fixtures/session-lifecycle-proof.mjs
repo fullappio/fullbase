@@ -600,6 +600,15 @@ try {
   const ambiguousLegacy = signJwt({ userId: "jwt-user", sessionId: "jwt-shared", iat: nowSeconds, exp: nowSeconds + 3600 });
   await request("GET", "/account", { jwt: ambiguousLegacy, status: 401 });
 
+  // The ownership tombstone outlives the row that made the ID ambiguous: deleting
+  // the foreign copy does not make the remaining session usable again.
+  await db
+    .prepare("DELETE FROM platform_sessions WHERE project_id=? AND user_id=? AND id=?")
+    .bind(foreign, "jwt-user", "jwt-shared")
+    .run();
+  await request("GET", "/account", { jwt: ambiguousBound, status: 401 });
+  await request("GET", "/account", { jwt: ambiguousLegacy, status: 401 });
+
   // An owner row that names another project is refused even when the token
   // carries this project; the session is not accepted from a foreign project.
   await addSession(project, "jwt-user", { id: "jwt-owner-mismatch", secret: "jwt-owner-mismatch" });

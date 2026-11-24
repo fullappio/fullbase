@@ -747,14 +747,13 @@ try {
     .prepare("UPDATE platform_account_tokens SET delivery_attempts=3 WHERE (project_id,user_id,id)=(?,?,?)")
     .bind(project, "mail-user", "mail-uncertain")
     .run();
-  assert.equal(
-    await db
+  assert.ok(
+    !(await db
       .prepare(
         "SELECT id FROM platform_account_tokens WHERE (project_id,user_id,id)=(?,?,?) AND delivery_attempts<3",
       )
       .bind(project, "mail-user", "mail-uncertain")
-      .first(),
-    null,
+      .first()),
   );
   passed("uncertain_mail_retry_is_bounded");
 
@@ -1046,6 +1045,7 @@ try {
 
   // Impersonator responses carry the actor id, and targeted account writes stay read-only.
   await addUser("impersonator-user", { email: "impersonator@proof.test" });
+  await addUser("target-user", { email: "target@proof.test" });
   const impersonatorSession = await addSession("impersonator-user", "impersonator-secret");
   await db
     .prepare("UPDATE platform_users SET account_profile=json_set(account_profile,'$.impersonator',json('true')) WHERE (project_id,id)=(?,?)")

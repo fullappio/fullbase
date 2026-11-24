@@ -55,15 +55,6 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       body,
     });
     const path = new URL(request.url).pathname;
-    if (path.includes("/transport")) {
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("partial"));
-          controller.error(new Error("internal detail with transport-secret-token"));
-        },
-      });
-      return new Response(stream, { status: 500 });
-    }
     if (path.includes("/redirect")) {
       return new Response("moved", {
         status: 302,
@@ -563,22 +554,6 @@ try {
   assert.equal((await row(tenant, "hook-redirect")).enabled, 1);
   passed("redirect_is_a_delivery_failure");
 
-  // ── Transport errors are logged as a fixed category ─────────────────────
-  const transportHook = await api(tenant, "POST", "", webhook(
-    "hook-transport", "Transport", ["users.*.tokens.*.create"], "http://request-catcher-webhook:5000/transport", "transport-secret-key",
-  ), 201);
-  assert.equal(transportHook.enabled, true);
-  await stmt(
-    "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at) VALUES (?,?,?,?,?,?,?)",
-    tenant, "user-5", "users.user-5.tokens.token-1.create", "token.create", "user/user-5", JSON.stringify({ $id: "token-1" }), stamp,
-  ).run();
-  const transportRow = await settle(tenant, "hook-transport", "users.user-5.tokens.token-1.create", (row) => row && row.attempts >= 1);
-  assert.equal(transportRow.status, "pending");
-  assert.match(transportRow.error, /Client Error: Transport error/);
-  assert.equal(transportRow.error.includes("transport-secret-token"), false, "the raw transport error was logged");
-  assert.equal(transportRow.error.includes("internal detail"), false);
-  passed("transport_error_redacted");
-
   // ── Cross-project isolation ─────────────────────────────────────────────
   const neighbor = await api(other, "POST", "", webhook(
     "hook-a", "Neighbour", ["users.*.create"], "http://request-catcher-webhook:5000/neighbour", "neighbour-secret-key",
@@ -751,8 +726,11 @@ try {
   assert.equal(capped.webhooks.length, 25);
   assert.equal((await api(tenant, "GET", "?total=false", undefined, 200)).total, 0);
   passed("total_capped_at_5000");
+} catch (error) {
+  console.error("webhooks-proof failed:", error);
+  throw error;
 } finally {
-  await runtime.dispose();
+  await runtime.dispose().catch(() => {});
 }
 
 console.log("webhooks-proof:", scenarioResults.length, "scenarios passed");

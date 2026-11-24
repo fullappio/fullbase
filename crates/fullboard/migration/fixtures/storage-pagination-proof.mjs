@@ -167,7 +167,7 @@ try {
   await setBucketSequence("seq-c", 20);
   await setBucketSequence("hidden-bucket", 99);
 
-  const buckets = await request("GET", "/storage/buckets?limit(10)");
+  const buckets = await request("GET", "/storage/buckets?" + query({ method: "limit", values: [10] }));
   assert.deepEqual(
     buckets.buckets.map((bucket) => bucket.$id),
     ["seq-b", "seq-c", "seq-a", "hidden-bucket"],
@@ -176,7 +176,7 @@ try {
   const bucketBySequence = await request(
     "GET",
     "/storage/buckets?" +
-      query({ method: "equal", attribute: "$sequence", values: ["20"] }),
+      query({ method: "equal", attribute: "$sequence", values: [20] }),
   );
   assert.deepEqual(bucketBySequence.buckets.map((bucket) => bucket.$id), ["seq-c"]);
   const bucketPage = await request(
@@ -198,7 +198,7 @@ try {
   await setFileSequence("file-a", 30);
   await setFileSequence("file-b", 10);
   await setFileSequence("file-c", 20);
-  const files = await request("GET", "/storage/buckets/seq-b/files?limit(10)");
+  const files = await request("GET", "/storage/buckets/seq-b/files?" + query({ method: "limit", values: [10] }));
   assert.deepEqual(
     files.files.map((file) => file.$id),
     ["file-b", "file-c", "file-a"],
@@ -207,7 +207,7 @@ try {
   const fileBySequence = await request(
     "GET",
     "/storage/buckets/seq-b/files?" +
-      query({ method: "equal", attribute: "$sequence", values: ["20"] }),
+      query({ method: "equal", attribute: "$sequence", values: [20] }),
   );
   assert.deepEqual(fileBySequence.files.map((file) => file.$id), ["file-c"]);
   const filePage = await request(
@@ -239,7 +239,7 @@ try {
   for (const [id, sequence] of tokenSequences) {
     await setTokenSequence(id, sequence);
   }
-  const tokenList = await request("GET", "/tokens/buckets/seq-b/files/file-a?limit(10)");
+  const tokenList = await request("GET", "/tokens/buckets/seq-b/files/file-a?" + query({ method: "limit", values: [10] }));
   assert.deepEqual(
     tokenList.tokens.map((token) => token.$id),
     [tokens[1].$id, tokens[2].$id, tokens[0].$id],
@@ -250,7 +250,7 @@ try {
   const tokenBySequence = await request(
     "GET",
     "/tokens/buckets/seq-b/files/file-a?" +
-      query({ method: "equal", attribute: "$sequence", values: ["20"] }),
+      query({ method: "equal", attribute: "$sequence", values: [20] }),
   );
   assert.deepEqual(tokenBySequence.tokens.map((token) => token.$id), [tokens[2].$id]);
   passed("token_imported_sequence_order_filter");

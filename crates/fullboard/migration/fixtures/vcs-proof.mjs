@@ -712,7 +712,61 @@ try {
   });
   assert.equal(replay.status, 200);
   assert.equal(await countJobs(projectA, "webhook"), 1);
+  const processedWebhook = await db
+    .prepare(
+      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' AND delivery_id='delivery-valid'",
+    )
+    .bind(projectA)
+    .first();
+  assert.deepEqual(processedWebhook, { status: "done", attempts: 1 }, "the bounded consumer processes the delivery marker");
+  const queuedBuild = await db
+    .prepare(
+      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='build' AND event='push' AND resource_id='fn-a'",
+    )
+    .bind(projectA)
+    .first();
+  assert.equal(queuedBuild.status, "pending", "a build without a compute consumer is requeued, not dropped");
+  assert.equal(queuedBuild.attempts, 1);
   passed("webhook_delivery_is_deduplicated");
+
+  // Terminal jobs and abandoned OAuth state age out; the same bounded pass
+  // prunes them while the delivery it was triggered by is processed.
+  const oldFinished = Date.now() - 8 * 86_400_000;
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_jobs(project_id,id,provider,kind,event,payload,status,attempts,available_at_ms," +
+        "lease,lease_until_ms,last_error,created_at_ms,finished_at_ms,created_at,updated_at) " +
+        "VALUES(?1,?2,'github','webhook','push',?, 'done',1,0,'',0,'',?,?,?,?)",
+    )
+    .bind(projectA, "old-vcs-job", JSON.stringify({ email: "contributor@example.test" }), oldFinished, oldFinished, stamp, stamp)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_pkce(project_id,nonce,provider,verifier,created_at,expires_at_ms) VALUES(?1,?2,'github','old',?3,?)",
+    )
+    .bind(projectA, "old-pkce", stamp, Date.now() - 60_000)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_state_locks(project_id,lock_key,claim,created_at,expires_at_ms) VALUES(?1,'old-lock','old-claim',?,?)",
+    )
+    .bind(projectA, stamp, Date.now() - 60_000)
+    .run();
+  const retentionBody = push(555, 42, "retention");
+  const retentionPush = await webhook("github", "push", retentionBody, {
+    "x-hub-signature-256": "sha256=" + createHmac("sha256", githubSecret).update(retentionBody).digest("hex"),
+    "x-github-delivery": "delivery-retention",
+  });
+  assert.equal(retentionPush.status, 200);
+  for (const [table, where] of [
+    ["platform_vcs_jobs", "id='old-vcs-job'"],
+    ["platform_vcs_pkce", "nonce='old-pkce'"],
+    ["platform_vcs_state_locks", "lock_key='old-lock'"],
+  ]) {
+    const row = await db.prepare(`SELECT count(*) AS total FROM ${table} WHERE project_id=?1 AND ${where}`).bind(projectA).first();
+    assert.equal(row.total, 0, `${table} prunes expired rows`);
+  }
+  passed("job_and_oauth_retention");
 
   // A delivery header is optional; the signed body digest is the fallback key,
   // so a redelivery without one still does not duplicate the jobs.

@@ -35,11 +35,14 @@ objet déjà stocké.
   `taille + segments × 28` octets. Le déclencheur D1 reporte ce `sizeActual`
   dans le `totalSize` du bucket, qui compte donc la représentation chiffrée.
   Le `Content-Type` R2 et le `mimeType` D1 ne changent pas.
-- **Multipart** : les morceaux sont envoyés tels quels. Quand le dernier
-  morceau complète le fichier, l’objet assemblé est lu une fois, compressé si
-  la politique le demande, puis chiffré **une seule fois** ; `sizeActual` et
+- **Multipart** : l’enveloppe est créée avant le premier morceau et stockée
+  enveloppée dans D1. Chaque morceau est chiffré avec cette même clé avant
+  `upload_part` ; l’objet assemblé est donc déjà chiffré, et aucun morceau ni
+  objet final n’est écrit en clair. Si la politique demande `gzip`, la
+  finalisation déchiffre l’objet assemblé en mémoire, le compresse, puis le
+  réchiffre avec la même enveloppe avant l’unique réécriture. `sizeActual` et
   `encryption` sont mis à jour dans la même écriture qui passe la ligne en
-  `ready`. Les morceaux ne sont jamais chiffrés séparément.
+  `ready`.
 - **Lecture** : `download`, `view`, `preview` et `push` partagent le même
   chemin. Sans `Range`, l’objet est déchiffré puis, si besoin, décompressé ;
   la taille obtenue doit correspondre à `sizeOriginal`, sinon la réponse est
@@ -125,11 +128,11 @@ La preuve crée les projets `storage-encryption` et
 | `download_view_and_model` | `download` et `view` renvoient le clair complet ; le modèle dit `encryption=true` et le bon `sizeActual` |
 | `encrypted_ranges_are_plaintext` | `Range` dans un segment, à cheval sur deux segments, suffixe et ouvert renvoient `206` avec le bon `Content-Range` et la tranche claire |
 | `push_and_push_range` | le JWT `push` renvoie le clair complet puis une tranche correcte |
-| `multipart_encrypted_after_assembly` | deux morceaux de 5 Mo + 1 Kio donnent un objet chiffré une fois, de taille `clair + segments × 28`, signature claire, `Range` correct à la frontière des morceaux |
-| `multipart_compression_and_encryption` | deux morceaux sur le bucket `gzip` donnent un objet gzip puis chiffré une seule fois ; le déchiffrement rend un flux gzip, la décompression rend l’assemblage, `sizeActual` chiffre la taille compressée, `view` et `Range` rendent le clair |
+| `multipart_encrypted_after_assembly` | avant le dernier morceau, la clé R2 n’est pas un objet lisible ; deux morceaux de 5 Mo + 1 Kio donnent un objet chiffré une seule fois, de taille `clair + segments × 28`, signature claire, `Range` correct à la frontière des morceaux |
+| `multipart_compression_and_encryption` | deux morceaux sur le bucket `gzip` sont chiffrés individuellement puis l’assemblage est déchiffré, compressé et réchiffré ; le déchiffrement rend un flux gzip, la décompression rend l’assemblage, `sizeActual` chiffre la taille compressée, `view` et `Range` rendent le clair |
 | `wrong_credential_and_cross_project_denied` | une clé d’un autre projet, une clé inconnue et l’accès anonyme à un fichier chiffré répondent `401 user_unauthorized` |
 | `zstd_unsupported_and_antivirus_disabled` | un envoi vers `compression=zstd` répond `501 general_service_unsupported` avec un message qui nomme `zstd` et ne crée aucune ligne D1 (le fichier reste introuvable en `404`) ; `/v1/health/anti-virus` répond `{"status":"disabled","version":""}`, un bucket `antivirus=true` est accepté sans analyse et stocke les octets tels quels, sans enveloppe de chiffrement |
-| `placeholder_key_rejected` | après redémarrage avec `_APP_OPENSSL_KEY_V1=your-secret-key`, l’envoi répond `500 general_server_error` avec `Encryption key is not configured… _APP_OPENSSL_KEY_V1`, et aucune ligne D1 n’est créée |
+| `placeholder_key_rejected` | après redémarrage avec `_APP_OPENSSL_KEY_V1=your-secret-key`, l’envoi simple et le premier morceau multipart répondent `500 general_server_error` avec `Encryption key is not configured… _APP_OPENSSL_KEY_V1`, et aucune ligne D1 n’est créée |
 | `compression_then_encryption` | le déchiffrement de l’objet donne un flux gzip (magie `1f 8b`) dont la décompression rend le clair ; `sizeActual` chiffre la taille compressée ; `view`, `Range` et `preview` rendent le clair |
 | `policy_change_keeps_old_objects` | après `encryption=false`, l’objet chiffré se lit encore ; le nouvel objet est stocké en clair sans enveloppe ; après retour à `true`, l’objet clair se lit encore et le suivant est chiffré |
 | `bucket_total_size_follows_size_actual` | `totalSize` de chaque bucket est la somme des `sizeActual` stockés, chiffrés comme clairs |

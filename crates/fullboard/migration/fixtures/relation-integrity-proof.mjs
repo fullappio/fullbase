@@ -348,7 +348,7 @@ assert.deepEqual(edgeRows(db, other), [
 // exist. A record from another project does not satisfy the composite key even
 // when both projects reuse the same identifiers.
 const rejects = (scenario, action) => {
-  assert.throws(action, /FOREIGN KEY constraint failed/, scenario);
+  assert.throws(action, /FOREIGN KEY constraint failed|relationship_value_invalid/, scenario);
   pass(scenario);
 };
 rejects("unknown parent record is rejected", () =>

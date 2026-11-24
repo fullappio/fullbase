@@ -295,8 +295,13 @@ try {
   assert.ok(Number.isInteger(usage.body.statuses[0].ping));
   passed("usage_d1_aggregate");
 
-  // Stats: real stored-file payload and D1 payload, no invented capacity.
-  const stats = await request("/v1/health/stats", { keyed: false, project: "console", cookie: adminCookie });
+  // Stats: real stored-file payload and D1 payload, no invented capacity. The
+  // console's `mode=admin` query is accepted on the console session.
+  const stats = await request("/v1/health/stats?mode=admin", {
+    keyed: false,
+    project: "console",
+    cookie: adminCookie,
+  });
   assert.equal(stats.status, 200);
   assert.equal(stats.body.storage.used, human(4096));
   assert.match(stats.body.storage.partitionTotal, /^\d+\.\d{2}(B|kB|MB|GB)$/);

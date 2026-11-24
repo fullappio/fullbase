@@ -651,6 +651,73 @@ try {
   );
   passed("operation_limit");
 
+  // ------------------------------------------------ a journal one D1 batch cannot replay
+
+  // A staged journal whose replay would need more statements than one D1 batch can carry is
+  // refused before anything is applied: the transaction turns terminal with the reference limit
+  // error instead of failing the batch and staying pending forever. Seeding the journal directly
+  // stands for a transaction staged before the guard, or one whose relation and delete statements
+  // grew past the budget after staging.
+  const oversized = "oversized-commit";
+  const revision = (
+    await db
+      .prepare(
+        "SELECT (coalesce(source_sequence,rowid)||':'||schema_revision) AS revision FROM platform_collection_catalog " +
+          "WHERE project_id=? AND database_id='txn-db' AND id='txn-items'",
+      )
+      .bind(project)
+      .first()
+  ).revision;
+  const positions = JSON.stringify(Array.from({ length: 300 }, (_, index) => index));
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO platform_transactions(project_id,id,database_type,status,operations,created_at,updated_at,expires_at_ms) " +
+          "VALUES(?,?,'legacy','pending',300,?3,?3,CAST(unixepoch('subsec')*1000 AS INTEGER)+3600000)",
+      )
+      .bind(project, oversized, stamp),
+    db
+      .prepare(
+        "INSERT INTO platform_transaction_operations(project_id,transaction_id,position,operation_index,token,database_id," +
+          "collection_id,record_id,database_type,schema_revision,action,payload) " +
+          "SELECT ?,?,json_each.key+1,json_each.key+1,'seeded','txn-db','txn-items','oversize-'||(json_each.key+1),'legacy',?," +
+          "'create',json_object('tag','oversize-'||(json_each.key+1)) FROM json_each(?)",
+      )
+      .bind(project, oversized, revision, positions),
+  ]);
+  const oversizedEvents = await count(db, "SELECT coalesce(max(id),0) AS n FROM platform_outbox WHERE project_id=?", project);
+  const oversizedCommit = await request("/v1/databases/transactions/" + oversized, {
+    method: "PATCH",
+    body: { commit: true },
+  });
+  assert.equal(oversizedCommit.status, 400);
+  assert.equal(oversizedCommit.body.type, "transaction_limit_exceeded");
+  assert.match(oversizedCommit.body.message, /commit statements/);
+  assert.equal(
+    await count(
+      db,
+      "SELECT count(*) AS n FROM platform_data_records WHERE project_id=? AND collection_id='txn-items' AND id LIKE 'oversize-%'",
+      project,
+    ),
+    0,
+    "an oversize commit applies no record",
+  );
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_outbox WHERE project_id=? AND id>?", project, oversizedEvents),
+    0,
+    "an oversize commit publishes no event",
+  );
+  const oversizedRead = await request("/v1/databases/transactions/" + oversized);
+  assert.equal(oversizedRead.body.status, "failed", "the refused commit is terminal, not pending");
+  assert.equal(oversizedRead.body.operations, 300, "the journal of the refused commit is retained");
+  const oversizedRetry = await request("/v1/databases/transactions/" + oversized, {
+    method: "PATCH",
+    body: { commit: true },
+  });
+  assert.equal(oversizedRetry.status, 400);
+  assert.equal(oversizedRetry.body.type, "transaction_not_ready", "the refused transaction is never retried as is");
+  passed("oversize_commit_refused");
+
   // ------------------------------------------------------------------------- project isolation
 
   const foreign = await request("/v1/databases/transactions/" + bounded, {

@@ -587,17 +587,30 @@ try {
        VALUES(200001,?,'','proof.recent','','','{}',?,?)`,
       projectB, iso(now - 2 * 86_400_000), iso(now - 2 * 86_400_000),
     ),
+    // An old delivered event whose function payload is still pending must not
+    // be deleted: the payload FK is RESTRICT and the sweep skips it.
+    statement(
+      `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
+       VALUES(200002,?,'','proof.payload','','','{}',?,?)`,
+      projectB, old, old,
+    ),
+    statement(
+      "INSERT INTO platform_function_event_payloads(outbox_id,project_id,name,body) VALUES(200002,?,'fn','{}')",
+      projectB,
+    ),
   ]);
   await rerun();
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id BETWEEN 100001 AND 110000"), 5000);
   assert.equal(await count("SELECT count(*) AS total FROM platform_event_log WHERE outbox_id BETWEEN 100001 AND 110000"), 5000);
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id IN (200000,200001)"), 2, "pending and recent events survive the backlog sweep");
+  assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id=200002"), 1, "an outbox row with a pending function payload is kept");
   await rerun();
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id BETWEEN 100001 AND 110000"), 0);
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id IN (200000,200001)"), 2);
   // Drain the journal completely, then insert one event: the id must continue
   // above the last one so a realtime cursor held across retention still
   // addresses newer rows (migration 0130).
+  await statement("DELETE FROM platform_function_event_payloads").run();
   await statement("DELETE FROM platform_event_log").run();
   await statement("DELETE FROM platform_outbox").run();
   await statement(

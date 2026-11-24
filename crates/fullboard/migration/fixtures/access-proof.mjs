@@ -91,6 +91,9 @@ const keys = {
   neighbor: "standard_access_neighbor",
   disabledService: "standard_access_disabled_service",
   restOff: "standard_access_rest_off",
+  webhooksOff: "standard_access_webhooks_off",
+  webhooksOn: "standard_access_webhooks_on",
+  org: "organization_access_proof_org",
 };
 
 const secrets = {
@@ -263,6 +266,34 @@ try {
     "tables.read",
     "rows.read",
   ]);
+  for (const [id, services] of [
+    ["access-proof-webhooks-off", { webhooks: false }],
+    ["access-proof-webhooks-on", { webhooks: true }],
+    ["access-proof-org", {}],
+  ]) {
+    await exec(
+      "INSERT INTO platform_projects(id,rest_enabled,graphql_enabled,locale_enabled,account_enabled,services,auth_policy,project_metadata) VALUES(?,1,1,1,1,?,'{}',?)",
+      id,
+      JSON.stringify(services),
+      id === "access-proof-org" ? JSON.stringify({ teamId: "access-org-team" }) : "{}",
+    );
+  }
+  await seedKey("access-proof-webhooks-off", "webhooks-off", keys.webhooksOff, ["webhooks.read"]);
+  await seedKey("access-proof-webhooks-on", "webhooks-on", keys.webhooksOn, ["webhooks.read"]);
+  await exec(
+    "INSERT INTO platform_project_keys(project_id,secret_digest,scopes,expires_at_ms,id,profile,ephemeral) VALUES('console',?,?,NULL,?,?,0)",
+    sha256(keys.org),
+    JSON.stringify(["projects.read"]),
+    "org-proof",
+    JSON.stringify({ $id: "org-proof", name: "org-proof", teamId: "access-org-team", accessedAt: "", sdks: [] }),
+  );
+  await exec(
+    "INSERT INTO platform_teams(project_id,id,name,created_at,updated_at) VALUES('console',?,?,?,?)",
+    "access-org-team",
+    "Access org team",
+    stamp,
+    stamp,
+  );
 
   await seedUser(projectA, "access-verified", { verified: true, labels: ["admin"] });
   await seedUser(projectA, "access-unverified");
@@ -452,6 +483,8 @@ try {
     { id: "doc-label", permissions: ['read("label:admin")'], actor: "verified" },
     { id: "doc-member", permissions: ['read("member:access-membership")'], actor: "verified" },
     { id: "doc-hidden", permissions: [], actor: "verified" },
+    { id: "doc-key-bypass", permissions: ['read("user:access-verified")'], actor: "key" },
+    { id: "doc-key-deny", permissions: ['read("user:nobody")'], actor: "key" },
   ];
   const actors = { key: { key: keys.operator }, verified: { session: verified }, unverified: { session: unverified } };
   for (const document of documents) {
@@ -479,6 +512,7 @@ try {
     "doc-team-role",
     "doc-label",
     "doc-member",
+    "doc-key-bypass",
   ]);
   const unverifiedAllowed = new Set(["doc-any", "doc-users", "doc-unverified", "doc-user-unverified", "doc-team"]);
 
@@ -522,7 +556,7 @@ try {
     [...verifiedAllowed].sort(),
     "the verified list contains exactly the records its roles reach",
   );
-  assert.equal(verifiedList.json.total, 8, "the verified total counts only readable records");
+  assert.equal(verifiedList.json.total, 9, "the verified total counts only readable records");
 
   const unverifiedList = await request("GET", "/v1/databases/access-db/collections/matrix/documents", {
     session: unverified,
@@ -532,6 +566,58 @@ try {
     unverifiedList.json.documents.map((document) => document.$id).sort(),
     [...unverifiedAllowed].sort(),
     "the unverified list excludes verified-only records",
+  );
+
+  // A project key is the trusted server credential in the reference: it reads
+  // a record whatever its ACL says, while guests/sessions still obey it.
+  for (const id of ["doc-key-bypass", "doc-key-deny", "doc-hidden"]) {
+    expect(await readDocument(id, { key: keys.operator }), 200, null, `key_bypasses_record_acl_${id}`);
+  }
+  expect(await readDocument("doc-key-deny", {}), 404, "document_not_found", "guest_still_denied_key_private");
+
+  // Every Worker namespace consults the project service switch.
+  expect(
+    await request("GET", "/v1/webhooks", { project: "access-proof-webhooks-off", key: keys.webhooksOff }),
+    403,
+    "general_service_disabled",
+    "webhooks_service_disabled_for_key",
+  );
+  expect(
+    await request("GET", "/v1/webhooks", { project: "access-proof-webhooks-on", key: keys.webhooksOn }),
+    200,
+    null,
+    "webhooks_service_enabled_for_key",
+  );
+
+  // Organization keys are decoded from the console key store; a missing
+  // organization header is the reference 403, and a scope mismatch is 401.
+  expect(
+    await request("GET", "/v1/project", { project: "access-proof-org", key: keys.org }),
+    403,
+    "organization_id_missing",
+    "organization_key_requires_header",
+  );
+  expect(
+    await request("GET", "/v1/project", {
+      project: "access-proof-org",
+      key: keys.org,
+      headers: { "x-appwrite-organization": "access-org-team" },
+    }),
+    401,
+    "general_unauthorized_scope",
+    "organization_key_scope_checked",
+  );
+  expect(
+    await request("GET", "/v1/project", { key: "organization_unknown_secret" }),
+    401,
+    "user_unauthorized",
+    "unknown_organization_key_reference_error",
+  );
+  expect(
+    await request("GET", "/v1/project", { key: "account_unknown_secret" }),
+    401,
+    "user_unauthorized",
+    "account_key_reference_error",
   );
 
   // read()/write() parsing: grants are validated against the owned roles and

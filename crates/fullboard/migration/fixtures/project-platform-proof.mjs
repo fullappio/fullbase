@@ -310,6 +310,13 @@ try {
   });
   assert.equal(transfer.resourceName, "Project B");
   assert.equal(transfer.secret.length > 0, true);
+  const sealed = await db
+    .prepare("SELECT secret,sealed_secret FROM platform_project_transfers WHERE id=?1")
+    .bind(transfer.$id)
+    .first();
+  assert.equal(sealed.secret, null, "the plaintext secret is not stored");
+  assert.equal(typeof sealed.sealed_secret, "string");
+  assert.equal(sealed.sealed_secret.includes(transfer.secret), false);
   const foreign = await request("GET", `/organization/transfers/${transfer.$id}`, {
     cookie: "member-a",
     org: "org-a",

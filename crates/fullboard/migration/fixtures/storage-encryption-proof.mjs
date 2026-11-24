@@ -360,6 +360,10 @@ try {
     fileId: "chunked-encrypted",
     contentRange: `bytes 0-${part - 1}/${assembled.length}`,
   });
+  const partial = await row("sealed", "chunked-encrypted");
+  assert.ok(partial, "the pending multipart row exists");
+  assert.equal(partial.state, "uploading");
+  assert.equal(await r2.get(partial.object_key), null, "no assembled object is readable before finalization");
   await upload("sealed", "chunked.txt", assembled.subarray(part), {
     fileId: "chunked-encrypted",
     contentRange: `bytes ${part}-${assembled.length - 1}/${assembled.length}`,
@@ -590,6 +594,14 @@ try {
   assert.match(placeholder.model.message, /Encryption key is not configured/);
   assert.match(placeholder.model.message, /_APP_OPENSSL_KEY_V1/);
   assert.equal(await row("placeholder-sealed", "placeholder-file"), null, "placeholder key leaves no D1 row");
+  const placeholderPart = await upload("placeholder-sealed", "chunk.bin", Buffer.alloc(16, 0x41), {
+    fileId: "placeholder-part",
+    status: 500,
+    contentRange: "bytes 0-15/16",
+  });
+  assert.equal(placeholderPart.model.type, "general_server_error");
+  assert.match(placeholderPart.model.message, /Encryption key is not configured/);
+  assert.equal(await row("placeholder-sealed", "placeholder-part"), null);
   passed("placeholder_key_rejected");
 
   process.stdout.write(

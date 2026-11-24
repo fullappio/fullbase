@@ -1,7 +1,7 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `c4eac2075c` au
-rafraîchissement du 24 novembre 2026 (23:26 UTC), arbre en cours d'édition. La
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `1cfa019f8f` au
+rafraîchissement du 24 novembre 2026 (23:29 UTC), arbre en cours d'édition. La
 référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
@@ -60,18 +60,18 @@ multipart S3, builds VCS/template, NTP de santé).
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **124 fichiers au comptage de 23:26**, de
-`0001_platform.sql` à `0139_compute_deployment_lookup.sql`. Les numéros `0102`, `0113`, `0115`–`0117`
+`crates/fullboard/worker/migrations` compte **126 fichiers au comptage de 23:29**, de
+`0001_platform.sql` à `0140_compute_deployment_lookup.sql`. Les numéros `0102`, `0115`–`0117`
 et `0120`–`0129` ne sont pas utilisés. La collision `0132` observée pendant le
 rafraîchissement est résolue : les index de nettoyage sont passés en `0135`, et `0132` ne
 nomme plus que `0132_record_search_index.sql`. Les derniers ajouts couvrent l'outbox
 monotone (`0130`), l'intégrité puis la validation des relations (`0131`, `0134`), l'index
 de recherche (`0132`), l'instantané de ligne précédente (`0133`), les index de nettoyage
-(`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron (`0137`), les schedules (`0138`) et l'index de recherche des déploiements
-(`0139`).
+(`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron (`0137`), les schedules (`0138`), les identifiants projet (`0139`) et l'index de
+recherche des déploiements (`0140`).
 
-La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 25 en attente** sur
-les 124 fichiers. L'audit [`migration-lint.md`](migration-lint.md) décrit un instantané de
+La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 27 en attente** sur
+les 126 fichiers. L'audit [`migration-lint.md`](migration-lint.md) décrit un instantané de
 116 fichiers (22:55) et doit être rejoué après le déplacement des index de nettoyage.
 
 ## Lots déjà commités

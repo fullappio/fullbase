@@ -70,7 +70,8 @@ CREATE TABLE platform_project_transfers (
     sender_team_sequence TEXT NOT NULL,
     recipient_team_id TEXT NOT NULL DEFAULT '',
     recipient_team_sequence TEXT NOT NULL DEFAULT '',
-    secret TEXT NOT NULL,
+    secret TEXT,
+    sealed_secret TEXT,
     expires_at TEXT NOT NULL,
     expires_at_ms INTEGER NOT NULL,
     created_at TEXT NOT NULL,
@@ -197,16 +198,19 @@ SELECT 'team_move_denied_for_foreign_owner' AS probe,
 -- 6. Transfer: create, claim atomically, and reject a replay.
 INSERT INTO platform_project_transfers
   (id, project_id, sender_team_id, sender_team_sequence, recipient_team_id, recipient_team_sequence,
-   secret, expires_at, expires_at_ms, created_at, updated_at)
-VALUES ('transfer-1', 'proj-a', 'org-b', '102', 'org-a', '101', 'shh',
+   secret, sealed_secret, expires_at, expires_at_ms, created_at, updated_at)
+VALUES ('transfer-1', 'proj-a', 'org-b', '102', 'org-a', '101', NULL, '{"version":1,"nonce":"c2VhbGVk"}',
         '2030-01-01T00:00:00.000+00:00', 1893456000000, '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+SELECT 'transfer_secret_sealed' AS probe,
+       (SELECT secret IS NULL AND sealed_secret IS NOT NULL
+        FROM platform_project_transfers WHERE id='transfer-1') AS ok;
 UPDATE platform_projects AS p
    SET project_metadata = json_set(p.project_metadata, '$.teamId', 'org-a', '$.teamInternalId', '101')
  WHERE p.id = 'proj-a'
    AND CAST(json_extract(p.project_metadata, '$.teamInternalId') AS TEXT) = '102'
    AND EXISTS (SELECT 1 FROM platform_project_transfers
-                WHERE id = 'transfer-1' AND secret = 'shh' AND resource_type = 'projects'
-                  AND expires_at_ms >= 1);
+                WHERE id = 'transfer-1' AND resource_type = 'projects'
+                  AND sealed_secret IS NOT NULL AND expires_at_ms >= 1);
 DELETE FROM platform_project_transfers WHERE id = 'transfer-1' AND changes() = 1;
 SELECT 'transfer_claim_moves_project' AS probe,
        (SELECT json_extract(project_metadata, '$.teamId') = 'org-a' FROM platform_projects WHERE id='proj-a') AS ok;
@@ -301,6 +305,21 @@ SELECT 'audit_names_match' AS probe,
          WHERE (event, audit_event, audit_resource) IN (
            ('project.smtp.update', 'project.smtp.update', 'project.smtp/proj-a'),
            ('transfer.update', 'transfer.update', 'project/proj-a'))) = 2 AS ok;
+
+-- 10c. A pre-sealing row is backfilled on first read: plaintext is cleared.
+INSERT INTO platform_project_transfers
+  (id, project_id, sender_team_id, sender_team_sequence, recipient_team_id, recipient_team_sequence,
+   secret, sealed_secret, expires_at, expires_at_ms, created_at, updated_at)
+VALUES ('transfer-legacy', 'proj-a', 'org-b', '102', '', '',
+        'legacy-plaintext', NULL,
+        '2030-01-01T00:00:00.000+00:00', 1893456000000, '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+UPDATE platform_project_transfers
+   SET sealed_secret = '{"version":1,"nonce":"YmFja2ZpbGxlZA=="}', secret = NULL
+ WHERE id = 'transfer-legacy' AND secret = 'legacy-plaintext';
+SELECT 'transfer_secret_backfilled' AS probe,
+       (SELECT secret IS NULL AND sealed_secret IS NOT NULL
+        FROM platform_project_transfers WHERE id='transfer-legacy') AS ok;
+DELETE FROM platform_project_transfers WHERE id='transfer-legacy';
 
 -- 11. Deletion is a durable, bounded job: the project is hidden immediately,
 -- tenant rows leave in batches of 100, and a resumed run continues the cursor.

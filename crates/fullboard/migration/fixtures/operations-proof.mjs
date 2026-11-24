@@ -22,6 +22,7 @@
 //     [crates/fullboard/worker/wrangler.toml]
 //
 // The proof runs `wrangler d1` locally and needs no network or Cloudflare login.
+// Set KEEP_PROOF_STATE=1 to keep the temporary Wrangler state for debugging.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
