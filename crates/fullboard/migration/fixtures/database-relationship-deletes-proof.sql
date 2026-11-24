@@ -116,8 +116,10 @@ ORDER BY collection_id,key;
 --                child-free x1, child-a x1.
 --   row.update : child-b x3, parent-m2m x2, parent-cascade x2, parent-a x1.
 --   row.delete : 9 succès (6 hors transaction, 3 dans les transactions commitées).
---   Les tentatives refusées (restrict 403 x2, cascade 501 x1, bulk 400 x1,
---   DELETE absent 404 x1) et le rollback n'émettent aucun row.delete.
+--   Les tentatives refusées (restrict 403 x2, bulk 400 x1, DELETE absent 404 x1)
+--   et le rollback n'émettent aucun row.delete. L'étape qui attendait un 501
+--   de cascade a été retirée : parent-cascade reste lié jusqu'au détachement
+--   explicite, puis sa suppression 204 n'emporte pas child-b.
 SELECT audit_event,count(*) AS events,
        sum(transaction_position IS NOT NULL) AS transactional
 FROM platform_outbox

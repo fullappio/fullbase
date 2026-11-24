@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use worker::{
@@ -8,7 +8,7 @@ use worker::{
 };
 
 use super::{
-    Schema, Target, records,
+    Schema, Target, cascade, records,
     relations::{COMMITTED, PeerUpdate, peer_update},
     same_schema, schema,
 };
@@ -29,8 +29,8 @@ enum Effect {
     DetachJunction { parent: String, parent_key: String, child: String, child_key: String, self_is_parent: bool },
     /// `restrict`: a peer exists, refuse the deletion.
     Restrict(Pair),
-    /// `cascade`: a peer exists, the cascade has not been ported yet.
-    Cascade(Pair),
+    /// `cascade`: descendants are removed from the delete plan, not from this value.
+    Cascade,
 }
 
 /// A peer that makes `restrict`/`cascade` apply. The deleted row is always the
@@ -76,11 +76,7 @@ fn effect(collection: &str, attribute: &schema::Attribute) -> Option<Effect> {
                     child_key: two_way_key.clone(),
                     self_is_parent: true,
                 },
-                "cascade" => Effect::Cascade(Pair::Junction {
-                    parent_key: attribute.key.clone(),
-                    child: related.clone(),
-                    child_key: two_way_key.clone(),
-                }),
+                "cascade" => Effect::Cascade,
                 _ => Effect::Restrict(Pair::Junction {
                     parent_key: attribute.key.clone(),
                     child: related.clone(),
@@ -113,7 +109,7 @@ fn effect(collection: &str, attribute: &schema::Attribute) -> Option<Effect> {
     let path = format!("$.{}", serde_json::json!(key));
     Some(match attribute.on_delete() {
         "setNull" => Effect::DetachScalar { related: related.clone(), key: key.clone() },
-        "cascade" => Effect::Cascade(Pair::Scalar { related: related.clone(), path }),
+        "cascade" => Effect::Cascade,
         _ => Effect::Restrict(Pair::Scalar { related: related.clone(), path }),
     })
 }
@@ -123,11 +119,11 @@ fn effects(collection: &str, schema: &Schema) -> Vec<Effect> {
 }
 
 fn guard(database: &str, collection: &str, effect: &Effect, index: Option<u32>) -> Option<Guard> {
-    let (block, pair) = match effect {
-        Effect::Restrict(pair) => ("restrict", pair),
-        Effect::Cascade(pair) => ("cascade", pair),
-        Effect::DetachScalar { .. } | Effect::DetachJunction { .. } => return None,
+    let pair = match effect {
+        Effect::Restrict(pair) => pair,
+        Effect::Cascade | Effect::DetachScalar { .. } | Effect::DetachJunction { .. } => return None,
     };
+    let block = "restrict";
     Some(match pair {
         Pair::Scalar { related, path } => Guard {
             database: database.to_owned(),
@@ -194,21 +190,15 @@ impl Target<'_> {
         let authorized = format!("SELECT response FROM ({source}) WHERE cursor_key = ?6");
         let current = same_schema("?8");
         let pair = pair();
-        let blocked = format!("NOT EXISTS (SELECT 1 FROM guard g WHERE g.block IS NOT NULL AND ({pair}))");
         let restricted = format!("EXISTS (SELECT 1 FROM guard g WHERE g.block = 'restrict' AND ({pair}))");
-        let cascade = format!("EXISTS (SELECT 1 FROM guard g WHERE g.block = 'cascade' AND ({pair}))");
+        let unauthorized =
+            cascade::immediate_descendant_unauthorized(self.family.allowed_types(), &crate::records::privileged_gate());
+        let cascade_restrict = cascade::descendant_restrict_exists(cascade::immediate_scope());
+        let blocked = format!(
+            "NOT EXISTS (SELECT 1 FROM guard g WHERE g.block IS NOT NULL AND ({pair})) AND NOT ({unauthorized}) AND NOT ({cascade_restrict})"
+        );
         let base = [project, database, collection, permissions, proof, id].map(D1Type::Text);
-        let state = self
-            .db
-            .prepare(format!(
-                "WITH {GUARD}
-                 SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
-                        EXISTS ({authorized}) AS granted,
-                        {restricted} AS restricted,
-                        {cascade} AS cascade_blocked,
-                        EXISTS ({current}) AS schema_current"
-            ))
-            .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(&schema.revision)]))?;
+        let revision = schema.revision.as_str();
 
         let (parents, rows, parent, row) = if self.tables() {
             ("tables", "rows", "table", "row")
@@ -235,7 +225,7 @@ impl Target<'_> {
             ))
             .bind_refs(base.iter().chain([
                 &D1Type::Text(&guards),
-                &D1Type::Text(&schema.revision),
+                &D1Type::Text(revision),
                 &D1Type::Text(self.actor.unwrap_or("")),
                 &D1Type::Text(&event),
                 &D1Type::Text(&audit),
@@ -245,16 +235,39 @@ impl Target<'_> {
 
         // Peers precede the target so realtime sees the detach before the delete.
         let now = String::from(JsDate::from(Date::now()).to_iso_string());
-        let mut statements = vec![state];
+        let mut statements = vec![
+            self.db
+                .prepare(cascade::immediate_root(GUARD, &authorized, &restricted, &current))
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(revision)]))?,
+        ];
+        for depth in 0..cascade::CLOSURE_STEPS {
+            statements.push(
+                self.db
+                    .prepare(cascade::expand(&cascade::immediate_scope_at(depth)))
+                    .bind_refs(base.iter())?,
+            );
+        }
+        let state_index = statements.len();
+        statements.push(
+            self.db
+                .prepare(format!(
+                    "WITH {GUARD}
+                     SELECT EXISTS (SELECT 1 FROM platform_data_records WHERE {record_key}) AS found,
+                            EXISTS ({authorized}) AS granted,
+                            {restricted} AS restricted,
+                            {unauthorized} AS cascade_unauthorized,
+                            {cascade_restrict} AS cascade_restricted,
+                            EXISTS ({current}) AS schema_current"
+                ))
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(revision)]))?,
+        );
         for effect in &effects {
             match effect {
                 Effect::DetachScalar { related, key } => {
                     let path = format!("$.{}", serde_json::json!(key));
                     let mut bindings: Vec<D1Type> =
                         [project, database, collection, permissions, proof, id].map(D1Type::Text).into_iter().collect();
-                    bindings.extend(
-                        [guards.as_str(), schema.revision.as_str(), path.as_str(), related.as_str()].map(D1Type::Text),
-                    );
+                    bindings.extend([guards.as_str(), revision, path.as_str(), related.as_str()].map(D1Type::Text));
                     statements.push(peer_update(
                         self.db,
                         PeerUpdate {
@@ -316,7 +329,7 @@ impl Target<'_> {
                             ))
                             .bind_refs(base.iter().chain([
                                 &D1Type::Text(&guards),
-                                &D1Type::Text(&schema.revision),
+                                &D1Type::Text(revision),
                                 &D1Type::Text(first),
                                 &D1Type::Text(first_key),
                                 &D1Type::Text(second),
@@ -324,7 +337,7 @@ impl Target<'_> {
                             ]))?,
                     );
                 }
-                Effect::Restrict(_) | Effect::Cascade(_) => {}
+                Effect::Restrict(_) | Effect::Cascade => {}
             }
         }
         // The target's own event follows every detachment, and still precedes the DELETE.
@@ -336,13 +349,30 @@ impl Target<'_> {
                      DELETE FROM platform_data_records
                      WHERE {record_key} AND EXISTS ({authorized}) AND EXISTS ({current}) AND {blocked}"
                 ))
-                .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(&schema.revision)]))?,
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards), &D1Type::Text(revision)]))?,
         );
+        statements.push(
+            self.db
+                .prepare(cascade::delete_descendants(&format!("WITH {GUARD}"), cascade::immediate_match(), &blocked))
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards)]))?,
+        );
+        statements.push(
+            self.db
+                .prepare(cascade::delete_junctions(&format!("WITH {GUARD}"), cascade::immediate_match(), &blocked))
+                .bind_refs(base.iter().chain([&D1Type::Text(&guards)]))?,
+        );
+        statements.push(self.db.prepare(cascade::cleanup_immediate()).bind_refs(base.iter())?);
         // A failed statement aborts the batch. The outbox and every link mutation
         // share the primary delete's predicates, so either all of them run or none do.
-        let results = self.db.batch(statements).await?;
+        let results = match self.db.batch(statements).await {
+            Ok(results) => results,
+            Err(error) => {
+                worker::console_log!("record delete batch failed: {error:?}");
+                return Err(error);
+            }
+        };
         let state = results
-            .first()
+            .get(state_index)
             .ok_or_else(|| worker::Error::RustError("missing record deletion result".to_owned()))?
             .results::<Deletion>()?
             .pop()
@@ -356,8 +386,11 @@ impl Target<'_> {
         if state.restricted != 0 {
             return Ok(Some(self.delete_restricted()?));
         }
-        if state.cascade_blocked != 0 {
-            return Ok(Some(cascade_unsupported()?));
+        if state.cascade_unauthorized != 0 {
+            return Ok(Some(Denial::Unauthorized.response()?));
+        }
+        if state.cascade_restricted != 0 {
+            return Ok(Some(self.delete_restricted()?));
         }
         if state.schema_current == 0 {
             return Ok(Some(self.update_conflict()?));
@@ -382,19 +415,20 @@ struct Deletion {
     found: u8,
     granted: u8,
     restricted: u8,
-    cascade_blocked: u8,
+    cascade_unauthorized: u8,
+    cascade_restricted: u8,
     schema_current: u8,
-}
-
-fn cascade_unsupported() -> Result<Response> {
-    http::error(501, "general_query_unsupported", "Deletion with cascade relationships has not been ported.")
 }
 
 pub(crate) struct Published {
     pub statements: BTreeMap<u32, Vec<D1PreparedStatement>>,
-    /// JSON guards for the commit's `reason` CTE, so a restricted or cascading
-    /// delete fails the transaction before anything is replayed.
+    /// JSON guards for the commit's `reason` CTE. Cascade is not included: the
+    /// delete plan carries that closure, and these guards are restrict-only.
     pub guards: String,
+    /// Root insert and depth expansion. They run before the commit transition.
+    pub plan: Vec<D1PreparedStatement>,
+    /// Removes the plan rows for this transaction even when the commit fails.
+    pub cleanup: D1PreparedStatement,
 }
 
 /// Effective row deletes in a transaction. The staging step records nothing but the
@@ -433,6 +467,13 @@ pub(crate) async fn publish(
         .results::<Operation>()?;
     let mut statements: BTreeMap<u32, Vec<D1PreparedStatement>> = BTreeMap::new();
     let mut guards = Vec::new();
+    let mut planned = BTreeSet::new();
+    let scope = [project, proof, transaction].map(D1Type::Text);
+    let mut plan = vec![db.prepare(cascade::commit_roots()).bind_refs(scope.iter())?];
+    for depth in 0..cascade::CLOSURE_STEPS {
+        plan.push(db.prepare(cascade::expand(&cascade::commit_scope_at(depth))).bind_refs(scope.iter())?);
+    }
+    let cleanup = db.prepare(cascade::cleanup_commit()).bind_refs(scope.iter())?;
     // A peer's event carries the timestamp its detach UPDATE writes, like the immediate path.
     let now = String::from(JsDate::from(Date::now()).to_iso_string());
     for row in rows {
@@ -444,6 +485,23 @@ pub(crate) async fn publish(
         }
         let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
         let gate = format!("{COMMITTED} AND {}", effective_delete(5));
+        if planned.insert(index) {
+            let closure = [
+                D1Type::Text(project),
+                D1Type::Text(proof),
+                D1Type::Text(transaction),
+                D1Type::Text(token),
+                D1Type::Integer(index_binding),
+            ];
+            let entry = statements.entry(index).or_default();
+            entry.push(
+                db.prepare(cascade::delete_descendants("", cascade::commit_match(), &gate))
+                    .bind_refs(closure.iter())?,
+            );
+            entry.push(
+                db.prepare(cascade::delete_junctions("", cascade::commit_match(), &gate)).bind_refs(closure.iter())?,
+            );
+        }
         let mut list = Vec::new();
         match effect {
             Effect::DetachScalar { related, key } => {
@@ -530,11 +588,11 @@ pub(crate) async fn publish(
                     .bind_refs(bindings.iter())?,
                 );
             }
-            Effect::Restrict(_) | Effect::Cascade(_) => continue,
+            Effect::Restrict(_) | Effect::Cascade => continue,
         }
         statements.entry(index).or_default().extend(list);
     }
-    Ok(Published { statements, guards: serde_json::to_string(&guards)? })
+    Ok(Published { statements, guards: serde_json::to_string(&guards)?, plan, cleanup })
 }
 
 fn effective_delete(index: usize) -> String {

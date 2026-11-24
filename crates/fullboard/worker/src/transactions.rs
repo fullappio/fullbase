@@ -13,6 +13,7 @@ use crate::{
     database_queries::Catalog,
     databases::{Family, Grant},
     http, identifiers, permissions, project,
+    records::writes::cascade,
     session::{self, SessionUser},
 };
 
@@ -274,7 +275,10 @@ async fn rollback_transaction(db: &D1Database, args: [&str; 3], selection: &str)
             SELECT 1 FROM platform_transactions WHERE project_id=?1 AND id=?3 AND finalization_token=?4)",
         )
         .bind_refs(bindings.iter().chain([&D1Type::Text(&token)]))?;
-    let batch = db.batch(vec![status_query(db, args, selection)?, transition, cleanup, relations, nested]).await?;
+    let delete_plan =
+        db.prepare(cascade::cleanup_rollback()).bind_refs(bindings.iter().chain([&D1Type::Text(&token)]))?;
+    let batch =
+        db.batch(vec![status_query(db, args, selection)?, transition, cleanup, relations, nested, delete_plan]).await?;
     let [old, new, ..] = batch.as_slice() else {
         return Err(worker::Error::RustError("invalid rollback result".into()));
     };

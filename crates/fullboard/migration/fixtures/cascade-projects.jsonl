@@ -1,0 +1,1 @@
+{"$id":"parity-cascade","$sequence":5400,"name":"parity-cascade","keys":[{"secret":"standard_synthetic_parity-cascade","scopes":["rows.read","rows.write","tables.read","tables.write","columns.read","columns.write","collections.write","attributes.write"]}]}

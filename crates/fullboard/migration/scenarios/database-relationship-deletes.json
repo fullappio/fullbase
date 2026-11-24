@@ -713,20 +713,6 @@
       ]
     },
     {
-      "id": "relationship_delete_cascade_unsupported",
-      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
-      "method": "DELETE",
-      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-cascade",
-      "headers": {
-        "x-appwrite-project": "parity-relationship",
-        "x-appwrite-key": "standard_synthetic_parity-relationship"
-      },
-      "expected_status": 501,
-      "expect_json": {
-        "/type": "general_query_unsupported"
-      }
-    },
-    {
       "id": "relationship_delete_cascade_parent_intact",
       "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
       "method": "GET",

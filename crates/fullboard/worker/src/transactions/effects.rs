@@ -12,7 +12,7 @@ use super::{
 };
 use crate::records::{
     numbers,
-    writes::{deletes, relations},
+    writes::{cascade, deletes, relations},
 };
 
 mod bulk;
@@ -491,6 +491,9 @@ async fn commit_batch(
         "1"
     };
     let authorized = privileged("?2");
+    let descendant_unauthorized = cascade::commit_descendant_unauthorized(&authorized);
+    let descendant_restrict = cascade::descendant_restrict_exists(cascade::commit_scope());
+    let descendant_restrict_id = cascade::descendant_restrict_reason(cascade::commit_scope());
     let unique_existing = same_unique_values("operation.payload", "stored.response");
     let unique_pending = same_unique_values("operation.payload", "past.payload");
     let bindings = [args[0], args[1], args[2], token, grants, actor].map(D1Type::Text);
@@ -612,8 +615,8 @@ async fn commit_batch(
               WHEN EXISTS(SELECT 1 FROM del_blocked WHERE block='restrict')
                 THEN (SELECT 'restrict:' || record_id FROM del_blocked WHERE block='restrict'
                       ORDER BY logical_index,position LIMIT 1)
-              WHEN EXISTS(SELECT 1 FROM del_blocked WHERE block='cascade')
-                THEN 'cascade_unsupported'
+              WHEN {descendant_unauthorized} THEN 'unauthorized'
+              WHEN {descendant_restrict} THEN {descendant_restrict_id}
               WHEN EXISTS(SELECT 1 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
                 (SELECT CASE WHEN validation_error='query_invalid' OR validation_error GLOB 'operator_*:*'
                           OR validation_error GLOB 'relationship:*' THEN validation_error
@@ -655,11 +658,13 @@ async fn commit_batch(
     } else if has_deferred {
         query::prepare(db, query::Expansion { args, selection, token, count, grants }, &mut batch, false).await?;
     }
+    batch.extend(delete_effects.plan);
     let transition_index = batch.len();
     batch.push(transition);
     let relation_statements = relations::publish(db, args, &token).await?;
     let nested_statements = nested::publish(db, args, &token, grants, family).await?;
     replay(db, &bindings[..4], count, &mut batch, relation_statements, delete_effects.statements, nested_statements)?;
+    batch.push(delete_effects.cleanup);
     batch.push(
         db.prepare(format!(
             "DELETE FROM platform_transaction_relations WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
@@ -723,10 +728,6 @@ async fn commit_batch(
             numbers::Failure::MissingRecord(failure["missing:".len()..].to_owned()).response(family, None).map(Some)
         }
         Some(failure) if failure.starts_with("restrict:") => delete_restricted(family).map(Some),
-        Some("cascade_unsupported") => {
-            http::error(501, "general_query_unsupported", "Deletion with cascade relationships has not been ported.")
-                .map(Some)
-        }
         Some(failure) if failure.starts_with("numeric:") => {
             let (record, error): (String, numbers::Failure) = serde_json::from_str(&failure["numeric:".len()..])?;
             error.response(family, Some(&record)).map(Some)

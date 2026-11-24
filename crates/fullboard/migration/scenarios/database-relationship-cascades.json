@@ -1,0 +1,1740 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "cascade_relation_roots_children_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cascade-middles",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "root",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "cascade-middles",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "root",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "cascade_relation_roots_children_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/columns/root",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "root",
+        "/type": "relationship",
+        "/relatedTable": "cascade-roots",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cascade_relation_roots_links_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cascade-leaves",
+        "type": "manyToMany",
+        "twoWay": true,
+        "key": "links",
+        "twoWayKey": "parents",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "cascade-leaves",
+        "/relationType": "manyToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parents",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "cascade_relation_roots_links_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/columns/parents",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parents",
+        "/type": "relationship",
+        "/relatedTable": "cascade-roots",
+        "/relationType": "manyToMany",
+        "/twoWay": true,
+        "/twoWayKey": "links",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cascade_relation_middles_children_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cascade-leaves",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "middle",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "cascade-leaves",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "middle",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "cascade_relation_middles_children_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/columns/middle",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "middle",
+        "/type": "relationship",
+        "/relatedTable": "cascade-middles",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cascade_relation_middles_blocks_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cascade-leaves",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "blocks",
+        "twoWayKey": "blockedBy",
+        "onDelete": "restrict"
+      },
+      "expect_json": {
+        "/key": "blocks",
+        "/type": "relationship",
+        "/relatedTable": "cascade-leaves",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "blockedBy",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "cascade_relation_middles_blocks_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/columns/blockedBy",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "blockedBy",
+        "/type": "relationship",
+        "/relatedTable": "cascade-middles",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "blocks",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cascade_relation_nodes_children_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "cascade-nodes",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "parent",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "cascade-nodes",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parent",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "cascade_relation_nodes_children_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "parent",
+        "/type": "relationship",
+        "/relatedTable": "cascade-nodes",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "cascade_setup_r1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r1",
+        "data": {
+          "note": "r1"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m1",
+        "data": {
+          "root": "r1"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_l1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "l1",
+        "data": {
+          "note": "Leaf 1",
+          "middle": "m1"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "l1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_l2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "l2",
+        "data": {
+          "note": "Leaf 2"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "l2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_link_r1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r1",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "l2"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "r1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_delete_root_r1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r1",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_absent_middle_m1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m1",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_absent_leaf_l1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows/l1",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_absent_leaf_l2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows/l2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_setup_r2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r2",
+        "data": {
+          "note": "r2"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m2",
+        "data": {
+          "root": "r2"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_l3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "l3",
+        "data": {
+          "note": "Leaf 3",
+          "middle": "m2"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "l3"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_l4",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "l4",
+        "data": {
+          "note": "Leaf 4"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "l4"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_link_m2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "blocks": [
+            "l4"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "m2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_restrict_root_r2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "row_delete_restricted"
+      }
+    },
+    {
+      "id": "cascade_survivor_root_r2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "r2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_middle_m2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/root": "r2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_leaf_l3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows/l3",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/middle": "m2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_leaf_l4",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows/l4",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/blockedBy": "m2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_r3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r3",
+        "data": {
+          "note": "r3"
+        },
+        "permissions": [
+          "read(\"any\")",
+          "delete(\"user:cascade-owner\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r3"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m3",
+        "data": {
+          "root": "r3"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m3"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_unauthorized_root_r3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r3",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "cascade_survivor_root_r3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r3",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "r3"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_middle_m3",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m3",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/root": "r3"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_r4",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r4",
+        "data": {
+          "note": "r4"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r4"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m4",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m4",
+        "data": {
+          "root": "r4"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m4"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_l5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "l5",
+        "data": {
+          "note": "Leaf 5",
+          "middle": "m4"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "l5"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r4_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_r4": "/$id"
+      }
+    },
+    {
+      "id": "cascade_tx_r4_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r4?transactionId={{tx_r4}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_tx_r4_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_r4}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "cascade_absent_middle_m4",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m4",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_absent_leaf_l5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-leaves/rows/l5",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_setup_r5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r5",
+        "data": {
+          "note": "r5"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r5"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m5",
+        "data": {
+          "root": "r5"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m5"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r5_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_r5": "/$id"
+      }
+    },
+    {
+      "id": "cascade_tx_r5_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r5?transactionId={{tx_r5}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_tx_r5_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_r5}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rollback": true
+      },
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "cascade_survivor_root_r5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r5",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "r5"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_middle_m5",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m5",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/root": "r5"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_r6",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r6",
+        "data": {
+          "note": "r6"
+        },
+        "permissions": [
+          "read(\"any\")",
+          "delete(\"user:cascade-owner\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r6"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m6",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m6",
+        "data": {
+          "root": "r6"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m6"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r6_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_r6": "/$id"
+      }
+    },
+    {
+      "id": "cascade_tx_r6_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r6?transactionId={{tx_r6}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_tx_r6_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_r6}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
+      },
+      "expected_status": 401,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "user_unauthorized"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "cascade_survivor_root_r6",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r6",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "r6"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_survivor_middle_m6",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m6",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/root": "r6"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r6_failed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tx_r6}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-session": "eyJpZCI6ImNhc2NhZGUtb3duZXIiLCJzZWNyZXQiOiJzeW50aGV0aWMtY2FzY2FkZS1vd25lci1zZXNzaW9uIn0="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "failed"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "cascade_setup_r7",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r7",
+        "data": {
+          "note": "r7"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r7"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m7",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m7",
+        "data": {
+          "root": "r7"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m7"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r7_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_r7": "/$id"
+      }
+    },
+    {
+      "id": "cascade_tx_r7_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r7?transactionId={{tx_r7}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_delete_middle_m7_immediate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows/m7",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_tx_r7_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_r7}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "cascade_absent_root_r7",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r7",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "cascade_setup_r8",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "r8",
+        "data": {
+          "note": "r8"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "r8"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_m8",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-middles/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "m8",
+        "data": {
+          "root": "r8"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "m8"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_tx_r8_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_r8": "/$id"
+      }
+    },
+    {
+      "id": "cascade_tx_r8_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r8?transactionId={{tx_r8}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_delete_root_r8_immediate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-roots/rows/r8",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_tx_r8_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_r8}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "transaction_conflict"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "cascade_tx_r8_failed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tx_r8}}",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "failed"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "cascade_setup_s1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "s1",
+        "data": {
+          "note": "s1"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "s1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_setup_s2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/rows",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "s2",
+        "data": {
+          "parent": "s1",
+          "note": "s2"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "s2"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "cascade_delete_node_s1",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/rows/s1",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "cascade_absent_node_s2",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/cascade-tables/tables/cascade-nodes/rows/s2",
+      "headers": {
+        "x-appwrite-project": "parity-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    }
+  ]
+}

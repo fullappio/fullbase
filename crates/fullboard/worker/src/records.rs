@@ -90,7 +90,7 @@ pub(crate) fn records(family: Family) -> String {
     )
 }
 
-fn privileged_gate() -> String {
+pub(crate) fn privileged_gate() -> String {
     project::GRANTED.replace("?3", "json_extract(?5, '$.scopes')").replace("?2", "?5")
 }
 
