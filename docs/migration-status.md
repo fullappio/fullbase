@@ -60,7 +60,7 @@ multipart S3, builds VCS/template, NTP de santé).
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **123 fichiers au comptage de 23:12**, de
+`crates/fullboard/worker/migrations` compte **123 fichiers au comptage de 23:24**, de
 `0001_platform.sql` à `0138_worker_schedules.sql`. Les numéros `0102`, `0113`, `0115`–`0117`
 et `0120`–`0129` ne sont pas utilisés. La collision `0132` observée pendant le
 rafraîchissement est résolue : les index de nettoyage sont passés en `0135`, et `0132` ne

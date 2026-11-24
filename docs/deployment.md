@@ -53,7 +53,7 @@ unchanged cannot work.
 |---|---|---|
 | Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-96` |
 | D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
-| D1 migrations content | Pass — 123 files counted at 23:10 UTC, 60 use triggers, 89 use `STRICT` (both D1-supported) | `migrations/` |
+| D1 migrations content | Pass — 123 files counted at 23:24 UTC, 60 use triggers, 89 use `STRICT` (both D1-supported) | `migrations/` |
 | Local D1 state | **Stale** — 99 of 123 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
 | Queue producer + consumer | Declared with `max_retries = 5` and a local dead-letter queue name | `crates/fullboard/worker/wrangler.toml:69-80` |
 | R2 buckets | 5 declared with local names, including `AVATARS` | `crates/fullboard/worker/wrangler.toml:40-58` |
@@ -111,7 +111,7 @@ unchanged cannot work.
 
 | Binding | Type | Declared | Referenced by (Rust) | Migration / tag | Production note |
 |---|---|---|---|---|---|
-| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 123 files at 23:10 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
+| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 123 files at 23:24 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
 | `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:40-42` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
 | `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:44-46` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
 | `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:48-50` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
@@ -865,7 +865,7 @@ and environment prerequisites.
 
 ## Appendix A — migration inventory
 
-123 files counted at 23:10 UTC, `0001`–`0138`, gaps at 0102, 0113, 0115–0117 and
+123 files counted at 23:24 UTC, `0001`–`0138`, gaps at 0102, 0113, 0115–0117 and
 0120–0129.
 
 Applied locally (99): `0001`–`0099`.
