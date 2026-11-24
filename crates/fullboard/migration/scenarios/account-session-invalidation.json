@@ -1,0 +1,479 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "invalidation_recovery_codes_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/RecoveryCodes/Create.php:32:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/recovery-codes",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "inv_code": "/recoveryCodes/0",
+        "inv_code_spare": "/recoveryCodes/1"
+      },
+      "normalize_json_pointers": [
+        "/recoveryCodes"
+      ]
+    },
+    {
+      "id": "invalidation_mint_jwt_one",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "jwt_one": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ]
+    },
+    {
+      "id": "invalidation_mint_jwt_two",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi10d28ifQ=="
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "jwt_two": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ]
+    },
+    {
+      "id": "invalidation_challenge_before_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 201,
+      "json_body": {
+        "factor": "recoveryCode"
+      },
+      "capture_json": {
+        "inv_challenge_proven": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "invalidation_challenge_verify_before_password",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "challengeId": null,
+        "otp": null
+      },
+      "body_from_capture": {
+        "/challengeId": "inv_challenge_proven",
+        "/otp": "inv_code"
+      },
+      "expect_json": {
+        "/factors/1": "recoveryCode"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/mfaUpdatedAt"
+      ]
+    },
+    {
+      "id": "invalidation_challenge_pending",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 201,
+      "json_body": {
+        "factor": "recoveryCode"
+      },
+      "capture_json": {
+        "inv_challenge_pending": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "invalidation_password_change",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Password/Update.php:47:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/password",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ==",
+        "x-appwrite-response-format": "1.8.0"
+      },
+      "json_body": {
+        "password": "RecoveredPass#42",
+        "oldPassword": "SyntheticPass#42"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "invalidate-user"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/passwordUpdate"
+      ]
+    },
+    {
+      "id": "invalidation_prefs_current_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      }
+    },
+    {
+      "id": "invalidation_prefs_other_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi10d28ifQ=="
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "invalidation_prefs_current_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "expected_status": 200,
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-jwt": "jwt_one"
+      }
+    },
+    {
+      "id": "invalidation_prefs_other_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "expected_status": 401,
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-jwt": "jwt_two"
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "invalidation_pending_challenge_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1vbmUifQ=="
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "otp": null
+      },
+      "body_from_capture": {
+        "/challengeId": "inv_challenge_pending",
+        "/otp": "inv_code_spare"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "recovery_invalidation_codes_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/RecoveryCodes/Create.php:32:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/recovery-codes",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "rec_code": "/recoveryCodes/0",
+        "rec_code_spare": "/recoveryCodes/1",
+        "rec_code_third": "/recoveryCodes/2"
+      },
+      "normalize_json_pointers": [
+        "/recoveryCodes"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_jwt",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/JWTs/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/account/jwts",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "rec_jwt": "/jwt"
+      },
+      "normalize_json_pointers": [
+        "/jwt"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_challenge_proven",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 201,
+      "json_body": {
+        "factor": "recoveryCode"
+      },
+      "capture_json": {
+        "rec_challenge_proven": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_challenge_verify",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 200,
+      "json_body": {
+        "challengeId": null,
+        "otp": null
+      },
+      "body_from_capture": {
+        "/challengeId": "rec_challenge_proven",
+        "/otp": "rec_code"
+      },
+      "expect_json": {
+        "/factors/1": "recoveryCode"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/mfaUpdatedAt"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_challenge_pending",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Create.php:54:POST",
+      "method": "POST",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 201,
+      "json_body": {
+        "factor": "recoveryCode"
+      },
+      "capture_json": {
+        "rec_challenge_pending": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_confirm",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "userId": "invalidate-recovery-user",
+        "secret": "synthetic-recovery-invalidate",
+        "password": "RecoveredPass#42"
+      },
+      "expect_json": {
+        "/userId": "invalidate-recovery-user"
+      },
+      "normalize_json_pointers": [
+        "/secret"
+      ]
+    },
+    {
+      "id": "recovery_invalidation_old_session_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtb25lIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "recovery_invalidation_second_session_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a",
+        "x-appwrite-session": "eyJpZCI6ImludmFsaWRhdGUtcmVjb3ZlcnktdXNlciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWludi1yZWMtdHdvIn0="
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "recovery_invalidation_jwt_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-jwt": "rec_jwt"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "recovery_invalidation_pending_challenge_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/MFA/Challenges/Update.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/account/mfa/challenges",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "challengeId": null,
+        "otp": null
+      },
+      "body_from_capture": {
+        "/challengeId": "rec_challenge_pending",
+        "/otp": "rec_code_spare"
+      },
+      "expect_json": {
+        "/type": "user_invalid_token"
+      }
+    },
+    {
+      "id": "recovery_invalidation_new_session_login",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/Email/Create.php:57:POST",
+      "method": "POST",
+      "path": "/v1/account/sessions/email",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "email": "invalidate-recovery@example.test",
+        "password": "RecoveredPass#42"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ],
+      "capture_header_json": {
+        "rec_new_fallback": {
+          "header": "X-Fallback-Cookies",
+          "pointer": "/a_session_parity-invalidate-a"
+        }
+      }
+    },
+    {
+      "id": "recovery_invalidation_new_session_reads",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-session": "rec_new_fallback"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/scope": "recovery"
+      }
+    },
+    {
+      "id": "recovery_invalidation_cross_project_user_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Recovery/Update.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/account/recovery",
+      "headers": {
+        "x-appwrite-project": "parity-invalidate-b"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "userId": "invalidate-recovery-user",
+        "secret": "synthetic-recovery-invalidate",
+        "password": "RecoveredPass#42"
+      },
+      "expect_json": {
+        "/type": "user_not_found"
+      }
+    }
+  ]
+}

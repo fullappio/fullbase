@@ -1,0 +1,376 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "transfer_create_requires_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLWRldi1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tdHJhbnNmZXItZGV2LWEifQ==",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-red"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "transfer_create_red",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-red"
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "red_transfer": "/$id",
+        "red_secret": "/secret"
+      },
+      "expect_json": {
+        "/resourceType": "projects",
+        "/resourceId": "parity-transfer-red",
+        "/resourceName": "parity-transfer-red",
+        "/senderType": "teams",
+        "/senderId": "parity-transfer-org-a",
+        "/senderName": "Parity Transfer A",
+        "/recipientType": "teams",
+        "/recipientId": "",
+        "/recipientName": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "transfer_create_restricted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-amber",
+        "recipientId": "parity-transfer-org-b"
+      },
+      "expected_status": 201,
+      "capture_json": {
+        "amber_transfer": "/$id",
+        "amber_secret": "/secret"
+      },
+      "expect_json": {
+        "/resourceId": "parity-transfer-amber",
+        "/recipientId": "parity-transfer-org-b",
+        "/recipientName": "Parity Transfer B"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire",
+        "/secret"
+      ]
+    },
+    {
+      "id": "transfer_create_own_org_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-red",
+        "recipientId": "parity-transfer-org-a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "transfer_already_owned"
+      }
+    },
+    {
+      "id": "transfer_create_unknown_recipient_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-red",
+        "recipientId": "parity-transfer-missing"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "team_not_found"
+      }
+    },
+    {
+      "id": "transfer_create_cross_org_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/organization/transfers",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "json_body": {
+        "projectId": "parity-transfer-blue"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "transfer_list_sender",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/organization/transfers?projectId=parity-transfer-red",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/transfers/0/$id": "red_transfer"
+      },
+      "expect_json_from_capture": {
+        "/transfers/0/secret": "red_secret"
+      },
+      "normalize_json_pointers": [
+        "/transfers/0/$createdAt",
+        "/transfers/0/$updatedAt",
+        "/transfers/0/expire"
+      ]
+    },
+    {
+      "id": "transfer_get_recipient_preview",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/organization/transfers/{{amber_transfer}}?secret={{amber_secret}}",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/resourceId": "parity-transfer-amber",
+        "/recipientId": "parity-transfer-org-b",
+        "/secret": ""
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expire"
+      ]
+    },
+    {
+      "id": "transfer_get_without_secret_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/organization/transfers/{{amber_transfer}}",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "transfer_not_found"
+      }
+    },
+    {
+      "id": "transfer_get_wrong_secret_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/organization/transfers/{{amber_transfer}}?secret=wrong",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "transfer_invalid_secret"
+      }
+    },
+    {
+      "id": "transfer_claim_wrong_recipient_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Status/Update.php:39:PATCH",
+      "method": "PATCH",
+      "path": "/v1/organization/transfers/{{amber_transfer}}/status",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "json_body": {
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "amber_secret"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "transfer_recipient_mismatch"
+      }
+    },
+    {
+      "id": "transfer_claim_red",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Status/Update.php:39:PATCH",
+      "method": "PATCH",
+      "path": "/v1/organization/transfers/{{red_transfer}}/status",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "json_body": {
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "red_secret"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-transfer-red",
+        "/teamId": "parity-transfer-org-c"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "transfer_claim_replay_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Status/Update.php:39:PATCH",
+      "method": "PATCH",
+      "path": "/v1/organization/transfers/{{red_transfer}}/status",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "json_body": {
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "red_secret"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "transfer_not_found"
+      }
+    },
+    {
+      "id": "transfer_previous_owner_project_read_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-transfer-red",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "transfer_new_owner_project_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-transfer-red",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWMiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1jIn0=",
+        "x-appwrite-organization": "parity-transfer-org-c"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "parity-transfer-red",
+        "/teamId": "parity-transfer-org-c"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt",
+        "/consoleAccessedAt"
+      ]
+    },
+    {
+      "id": "transfer_delete_non_sender_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/organization/transfers/{{amber_transfer}}",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWIiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1iIn0=",
+        "x-appwrite-organization": "parity-transfer-org-b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "transfer_not_found"
+      }
+    },
+    {
+      "id": "transfer_delete_sender",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/organization/transfers/{{amber_transfer}}",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWEiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1hIn0=",
+        "x-appwrite-organization": "parity-transfer-org-a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "transfer_claim_deleted_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Transfers/Status/Update.php:39:PATCH",
+      "method": "PATCH",
+      "path": "/v1/organization/transfers/{{amber_transfer}}/status",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InRyYW5zZmVyLW93bmVyLWIiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi10cmFuc2Zlci1vd25lci1iIn0=",
+        "x-appwrite-organization": "parity-transfer-org-b"
+      },
+      "json_body": {
+        "secret": null
+      },
+      "body_from_capture": {
+        "/secret": "amber_secret"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "transfer_not_found"
+      }
+    }
+  ]
+}

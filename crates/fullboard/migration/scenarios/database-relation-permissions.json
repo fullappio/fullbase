@@ -1,0 +1,306 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "relation_permissions_children_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-a"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "relperm-children",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "children",
+        "twoWayKey": "parent",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "children",
+        "/type": "relationship",
+        "/relatedTable": "relperm-children",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "parent",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "relation_permissions_children_ready",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-children/columns/parent",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expected_status": 200,
+      "expect_json": {
+        "/key": "parent",
+        "/relationType": "oneToMany",
+        "/twoWayKey": "children",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "relation_permissions_favorite_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-a"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "relperm-children",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "favorite",
+        "twoWayKey": "favoriteOf",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "favorite",
+        "/type": "relationship",
+        "/relatedTable": "relperm-children",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "relation_permissions_favorite_ready",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/columns/favorite",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-a"
+      },
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expected_status": 200,
+      "expect_json": {
+        "/key": "favorite",
+        "/relationType": "manyToOne",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "relation_permissions_link_rows",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "children": [
+            "relperm-private",
+            "relperm-open",
+            "relperm-alice"
+          ],
+          "favorite": "relperm-alice"
+        }
+      },
+      "expect_json": {
+        "/name": "Readable Parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "relation_permissions_guest_children_filtered",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22children.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Readable Parent",
+        "/children/0/$id": "relperm-open"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_alice_children_filtered",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22children.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-session": "eyJpZCI6InJlbHBlcm0tYWxpY2UiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1yZWxwZXJtLWFsaWNlIn0="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/children/0/$id": "relperm-open",
+        "/children/1/$id": "relperm-alice"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/$sequence",
+        "/children/1/$createdAt",
+        "/children/1/$updatedAt",
+        "/children/1/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_bob_children_filtered",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22children.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-session": "eyJpZCI6InJlbHBlcm0tYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcmVscGVybS1ib2IifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/children/0/$id": "relperm-open"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/children/0/$createdAt",
+        "/children/0/$updatedAt",
+        "/children/0/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_guest_favorite_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22favorite.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Readable Parent",
+        "/favorite": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_bob_favorite_hidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22favorite.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-session": "eyJpZCI6InJlbHBlcm0tYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcmVscGVybS1ib2IifQ=="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/favorite": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_alice_favorite_expands",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent?queries%5B%5D=%7B%22method%22%3A%22select%22%2C%22values%22%3A%5B%22name%22%2C%22favorite.%2A%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-session": "eyJpZCI6InJlbHBlcm0tYWxpY2UiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1yZWxwZXJtLWFsaWNlIn0="
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/favorite/$id": "relperm-alice",
+        "/favorite/label": "Alice Child"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/favorite/$createdAt",
+        "/favorite/$updatedAt",
+        "/favorite/$sequence"
+      ]
+    },
+    {
+      "id": "relation_permissions_direct_private_read_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-children/rows/relperm-alice",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-a",
+        "x-appwrite-session": "eyJpZCI6InJlbHBlcm0tYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcmVscGVybS1ib2IifQ=="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "relation_permissions_cross_project_database_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relperm-db/tables/relperm-parents/rows/relperm-parent",
+      "headers": {
+        "x-appwrite-project": "parity-relperm-b",
+        "x-appwrite-key": "standard_synthetic_parity-relperm-b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "database_not_found"
+      }
+    }
+  ]
+}

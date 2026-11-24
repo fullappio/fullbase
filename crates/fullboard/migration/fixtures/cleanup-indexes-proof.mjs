@@ -11,7 +11,7 @@
 //     predicate, and no identical access path existed before it;
 //   * every scheduled cleanup statement that used to scan its table now has a
 //     range seek, using the exact index the migration names;
-//   * the outbox sweep keeps the `0134_worker_cron.sql` index, the webhook
+//   * the outbox sweep keeps the worker-cron migration's index, the webhook
 //     prune keeps the `0106_webhooks.sql` index and the event log keeps its
 //     primary key, so 0132 does not repeat them;
 //   * the cleanup statements still execute against a fresh schema;
@@ -301,7 +301,7 @@ const outboxSql = `DELETE FROM platform_outbox WHERE id IN (
 const outboxPlan = explain(db, outboxSql, [CUTOFF, 500]);
 assert.ok(
   matches(outboxPlan, /^SEARCH o USING COVERING INDEX platform_outbox_delivered \(/),
-  `the outbox sweep stopped using 0134's index\n${outboxPlan.join("\n")}`,
+  `the outbox sweep stopped using the outbox retention index\n${outboxPlan.join("\n")}`,
 );
 assert.ok(!matches(outboxPlan, /^SCAN o/), `the outbox sweep scans the journal\n${outboxPlan.join("\n")}`);
 

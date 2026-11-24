@@ -1,0 +1,205 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "org_key_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "keyId": "orgkey-created",
+        "name": "Parity Key",
+        "description": "parity",
+        "scopes": [
+          "users.read",
+          "users.write"
+        ]
+      },
+      "capture_json": {
+        "org_key_id": "/$id",
+        "org_key_secret": "/secret"
+      },
+      "expect_json": {
+        "/name": "Parity Key",
+        "/description": "parity",
+        "/expire": "",
+        "/accessedAt": "",
+        "/sdks": []
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "org_key_list_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/keys/0/$id": "orgkey-created"
+      },
+      "expect_json_from_capture": {
+        "/keys/0/secret": "org_key_secret"
+      },
+      "normalize_json_pointers": [
+        "/keys/0/$createdAt",
+        "/keys/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "org_key_get_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys/orgkey-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "orgkey-created",
+        "/name": "Parity Key"
+      },
+      "expect_json_from_capture": {
+        "/secret": "org_key_secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "org_key_update_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Update.php:41:PUT",
+      "method": "PUT",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys/orgkey-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "name": "Parity Key Updated",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/$id": "orgkey-created",
+        "/name": "Parity Key Updated",
+        "/scopes/0": "users.read"
+      },
+      "expect_json_from_capture": {
+        "/secret": "org_key_secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "org_key_create_member_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1tZW1iZXItYSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW9yZ2tleS1tZW1iZXItYSJ9",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "keyId": "orgkey-member",
+        "name": "Denied",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "org_key_cross_org_list_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-orgkey-project-b/keys",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "org_key_cross_org_create_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/organization/projects/parity-orgkey-project-b/keys",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 404,
+      "json_body": {
+        "keyId": "orgkey-cross",
+        "name": "Cross",
+        "scopes": [
+          "users.read"
+        ]
+      },
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "org_key_delete_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys/orgkey-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "org_key_get_after_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/Get.php:31:GET",
+      "method": "GET",
+      "path": "/v1/organization/projects/parity-orgkey-project-a/keys/orgkey-created",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im9yZ2tleS1vd25lci1hIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tb3Jna2V5LW93bmVyLWEifQ==",
+        "x-appwrite-organization": "parity-orgkey-org-a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "key_not_found"
+      }
+    }
+  ]
+}

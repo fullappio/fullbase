@@ -1,0 +1,175 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "impersonation_grant_requires_users_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Users/Http/Users/Impersonator/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/users/imp-ordinary/impersonator",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-key": "standard_synthetic_imp_a_read"
+      },
+      "json_body": {
+        "impersonator": true
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "impersonation_ordinary_caller_ignored",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1vcmRpbmFyeSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1vcmRpbmFyeSJ9",
+        "x-appwrite-impersonate-user-id": "imp-actor"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "ordinary"
+      }
+    },
+    {
+      "id": "impersonation_actor_without_header",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "actor"
+      }
+    },
+    {
+      "id": "impersonation_actor_switches_to_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9",
+        "x-appwrite-impersonate-user-id": "imp-target"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "target"
+      }
+    },
+    {
+      "id": "impersonation_actor_unknown_target_ignored",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9",
+        "x-appwrite-impersonate-user-id": "imp-missing"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "actor"
+      }
+    },
+    {
+      "id": "impersonation_actor_cross_project_target_ignored",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9",
+        "x-appwrite-impersonate-user-id": "imp-foreign"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "actor"
+      }
+    },
+    {
+      "id": "impersonation_http_refuses_blocked_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9",
+        "x-appwrite-impersonate-user-id": "imp-blocked"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "impersonation_refuses_blocked_actor",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1ibG9ja2VkLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24taW1wLWJsb2NrZWQtYWN0b3IifQ==",
+        "x-appwrite-impersonate-user-id": "imp-target"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_blocked"
+      }
+    },
+    {
+      "id": "impersonation_refuses_account_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Update.php:30:PATCH",
+      "method": "PATCH",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "parity-imp-a",
+        "x-appwrite-session": "eyJpZCI6ImltcC1hY3RvciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hY3RvciJ9",
+        "x-appwrite-impersonate-user-id": "imp-target"
+      },
+      "json_body": {
+        "prefs": {
+          "role": "changed"
+        }
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "user_impersonation_read_only"
+      }
+    },
+    {
+      "id": "impersonation_console_actor_without_header",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6ImltcC1hZG1pbiIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hZG1pbiJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "admin-actor"
+      }
+    },
+    {
+      "id": "impersonation_console_actor_switches_to_target",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/account/prefs",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6ImltcC1hZG1pbiIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWltcC1hZG1pbiJ9",
+        "x-appwrite-impersonate-user-id": "imp-admin-target"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/role": "admin-target"
+      }
+    }
+  ]
+}
