@@ -386,9 +386,9 @@ The extension crate is excluded from `cargo test --workspace` because it is a PH
 | `Packages / <name>` ([`.github/workflows/ci.yml:471-547`](../.github/workflows/ci.yml)) | Downloads the artifact when the package `require`s `ext-utopia` (`auth`, `domains`, `emails`, `user-agent`, `validators`; `image` is excluded and runs in the Extension job) or is a linked dependent; installs Composer deps with `--ignore-platform-reqs`; runs `bin/monorepo check` and `bin/monorepo test`. |
 | `Extension` ([`.github/workflows/ci.yml:551-582`](../.github/workflows/ci.yml)) | Builds the toolchain image, runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace --exclude utopia-extension`, builds the development image, runs [`crates/extension/tests/run.sh`](../crates/extension/tests/run.sh). |
 
-The extension path filter is [`packages/image/`, `packages/validators/`, `packages/auth/`,
-`crates/`, `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rustfmt.toml`, `Dockerfile`,
-`.dockerignore`](../.github/ci/e2e.json:23-34).
+The extension path filter is `packages/image/`, `packages/validators/`, `packages/auth/`,
+`crates/`, `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rustfmt.toml`, `Dockerfile`, `.dockerignore`
+([`.github/ci/e2e.json:23-34`](../.github/ci/e2e.json)).
 
 PHPStan without the extension reads the eight stubs from [`phpstan.neon:11-19`](../phpstan.neon).
 `bin/monorepo check` also adds the stubs of a package's installed `utopia-php/*` dependencies

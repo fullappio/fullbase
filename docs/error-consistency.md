@@ -324,7 +324,7 @@ observe, not about internal code quality.
 - **Fix:** route every parameter failure through `invalid_parameter`, and reuse the
   reference validator descriptions for lengths/booleans/enums.
 
-### 4.3 Not found
+### 4.3 Not found and conflict
 
 #### F-08 — `general_conflict` (409) is not in the reference catalogue (32 sites)
 
@@ -359,6 +359,8 @@ observe, not about internal code quality.
 - **Fix:** use 400 everywhere (or change the catalogue entry and all reference call sites
   if 404 is the desired contract — but one status per type).
 
+### 4.4 Upload and credential validation
+
 #### F-10 — `storage_invalid_file` at 400 instead of 403
 
 - **Reference:** `app/config/errors.php` declares **403**; used by
@@ -384,9 +386,9 @@ observe, not about internal code quality.
 - **Fix:** use `password_personal_data` / `password_recently_used` everywhere; add a test
   that every emitted type exists in the catalogue.
 
-### 4.3 Not found and conflict
+### 4.5 Rate limit
 
-#### F-08 — `general_conflict` (409) is not in the reference catalogue (32 sites)
+#### F-12 — Rate-limit headers differ on 429
 
 - **Reference:** `app/controllers/shared/api.php:631-633` sets `X-RateLimit-Limit`,
   `X-RateLimit-Remaining`, `X-RateLimit-Reset` (no `Retry-After`).
@@ -396,8 +398,9 @@ observe, not about internal code quality.
 - **Impact:** clients that read `X-RateLimit-Limit` to back off proportionally get nothing
   exactly when they are limited; `Retry-After` is extra but harmless.
 - **Fix:** add `X-RateLimit-Limit` to the 429 response (the value is already computed) and
-  decide whether `Retry-After` is part of the contract (the reference only sets it on two
-  upload-contention paths, e.g. `Functions/Http/Deployments/Create.php:279`).
+  decide whether `Retry-After` is part of the contract (the reference sets it only on
+  upload-contention paths: the two deployment creates, the storage file create and the
+  site deployment creates, 5 sites in total).
 
 ### 4.6 Unsupported and port boundaries
 

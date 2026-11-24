@@ -271,6 +271,8 @@ record ceiling falls to roughly **2.2 million** (est.).
 - Mutations are ~20% of API requests; each mutation writes ~8 D1 rows including
   indexes, triggers, outbox and ACL (est.).
 - Average Worker CPU is 8 ms per request (est.); builds are separately counted.
+- Function executions are 10,000/month (small), 100,000/month (medium) and
+  1,000,000/month (large); each retains a ~0.7 KB execution row for 14 days.
 - One outbox event per mutation, retained 7 days. One site-log row per static
   pageview and one function-execution row per execution, retained 14 days.
 - "Messages" means messaging messages created per month, not recipients. A
@@ -390,6 +392,12 @@ without bound even though each row is "expired". At 540 B/row, 100k events/day
 adds ~15 MB/day net. At 1 million events/day it adds ~540 MB/day and fills a
 10 GB database in ~18 days (est.). The outbox is also the realtime resume
 journal and the audit trail; deleting faster is not free.
+
+`maintenance.usage_events` has the same shape: 2,000 rows per hour = **48,000
+rows/day** (`workers/maintenance.rs:22,102-116`) for a series retained 180 days.
+Once the missing usage writer lands, a request volume above 48k usage events/day
+makes `platform_usage_events` grow without bound, because the sweep only offsets
+48k rows/day.
 
 **Early signal.** `SELECT count(*) FROM platform_outbox WHERE dispatched_at IS NULL`
 and the daily dispatched count; both should stay under the sweep ceiling.

@@ -375,7 +375,7 @@ the extension build image (`.github/workflows/ci.yml:574`).
 | `utopia-user-agent` | `cargo +1.99.1 test -p utopia-user-agent` | 22 |
 | `utopia-validators` | `cargo +1.99.1 test -p utopia-validators` | 38 |
 | `php-std` | `cargo +1.99.1 test -p php-std` | 96 |
-| `fullboard-worker` | `cargo +1.99.1 test -p fullboard-worker` | 19 (host-side helper tests) |
+| `fullboard-worker` | `cargo +1.99.1 test -p fullboard-worker` | 31 (host-side helper tests) |
 | `fullboard-migration` | `cargo +1.99.1 test -p fullboard-migration` | 0 |
 | whole workspace (CI) | `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | 383 |
 
