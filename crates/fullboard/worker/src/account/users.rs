@@ -25,11 +25,26 @@ const KEY_ACTIVE: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN jso
     WHERE k.project_id = ?1 AND k.secret_digest = ?2 AND s.value = ?3
       AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER)))";
 
-const USER_MODEL: &str = "json_set(account_profile, '$.password', coalesce(password_hash, ''),
-    '$.hash', password_algorithm, '$.hashOptions', json(password_options),
-    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))";
-const REDACTED_MODEL: &str = "json_set(account_profile, '$.password', '', '$.hash', '', '$.hashOptions', json('[]'),
-    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))";
+/// Admin user projection. The verifier never leaves D1 (privacy finding P-01):
+/// `password`, `hash` and `hashOptions` stay in the model for SDK shape
+/// compatibility but are always empty. Push targets are device credentials, so
+/// their identifier is reduced to `push:last4` (privacy finding P-05).
+const USER_MODEL: &str = r#"json_set(
+    json_set(account_profile, '$.targets', (
+        SELECT coalesce(json_group_array(
+            CASE WHEN json_extract(value, '$.providerType') = 'push'
+                 THEN json_set(value, '$.identifier',
+                      'push:' || substr(json_extract(value, '$.identifier'), -4))
+                 ELSE json(value) END), json('[]'))
+        FROM json_each(account_profile, '$.targets'))),
+    '$.password', '',
+    '$.hash', '',
+    '$.hashOptions', json('[]'),
+    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))"#;
+/// Event projection for every admin user event. Targets carry e-mail, phone and
+/// push device credentials, none of which belong in webhook or function
+/// payloads (privacy findings P-04/P-05).
+pub(super) const EVENT_PAYLOAD: &str = "json_remove(account_profile, '$.targets')";
 
 pub(crate) enum Route<'a> {
     Create(create::Format),
@@ -62,7 +77,7 @@ impl Grant {
     }
 
     fn read_model(&self) -> &'static str {
-        if self.show_credentials { USER_MODEL } else { REDACTED_MODEL }
+        USER_MODEL
     }
 }
 
@@ -204,7 +219,7 @@ async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
         .prepare(format!(
         "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
          SELECT ?1, '', 'users.' || ?5 || '.delete', 'user.delete', 'user/' || ?5,
-                account_profile, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                {EVENT_PAYLOAD}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          FROM platform_users WHERE {where_clause}",
     ))
         .bind_refs(fixed.iter().chain([&parameter]))?;
@@ -218,7 +233,13 @@ async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
     if removed.results::<Value>()?.is_empty() {
         return missing();
     }
-    Ok(Response::empty()?.with_status(204))
+    no_content()
+}
+
+pub(super) fn no_content() -> Result<Response> {
+    let mut response = Response::empty()?.with_status(204);
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
 }
 
 fn missing() -> Result<Response> {

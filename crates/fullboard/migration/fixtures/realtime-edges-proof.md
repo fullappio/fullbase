@@ -3,15 +3,15 @@
 Local evidence for the realtime gaps listed in `docs/e2e-coverage.md` §4.1:
 connection limits and slot reuse, guest policy, minimum-factor enforcement,
 subscription query validation and limits, frame limits and message rate, presence
-release on disconnect and revocation, and console live-tail authorization.
+release on disconnect and revocation, and the console live tail.
 
 ## Fixtures
 
 | File | Contents |
 | --- | --- |
-| `realtime-edges-state.sql` | `parity-realtime-edges` (guests allowed), `parity-realtime-edges-deny` (`realtimeGuests`), `parity-realtime-edges-guest-limit`, users, sessions and the `standard_parity_realtime_edges` key |
-| `realtime-edges-proof.sql` | Post-run D1 checks: no presence rows or holds, two presence delete events, revoked session gone, no console-tail rows |
-| `realtime-edges-proof.mjs` | Boots Miniflare on a migrated and seeded D1 database, runs the seven manifests through `fullboard-migration realtime-proof`, then checks invalid JSON/binary frames, the 120-message rate limit, the 128-guest cap and minimum-factor enforcement raised mid-session |
+| `realtime-edges-state.sql` | `parity-realtime-edges` (guests allowed), `parity-realtime-edges-deny` (`realtimeGuests`), `parity-realtime-edges-guest-limit`, `parity-realtime-tail` (console-owned, admin mode only) with its organization, console membership, ordinary user and empty database/collection, users, sessions and the `standard_parity_realtime_edges` key |
+| `realtime-edges-proof.sql` | Post-run D1 checks: no presence rows or holds, two presence delete events, revoked session gone, no `console.tail` producer rows, tail project events |
+| `realtime-edges-proof.mjs` | Boots Miniflare on a migrated and seeded D1 database, runs the eight manifests through `fullboard-migration realtime-proof`, then checks invalid JSON/binary frames, the 120-message rate limit, the 128-guest cap, minimum-factor enforcement raised mid-session, the tail metadata shape and event families, and tail termination |
 
 For the cross-engine campaign, seed the reference with the same IDs, users,
 sessions, key digest (SHA-256 of `standard_parity_realtime_edges`) and project
@@ -54,14 +54,19 @@ Candidate-only (the frozen reference differs or has no equivalent):
    when the socket closes; deleting the backing session closes the socket with
    `401`/`1008` and releases presence too.
 8. `realtime-console-tail-proof.json` — `console.tail.<projectId>` is refused on
-   a project socket (message and URL forms) and also on a console connection
-   whose session is valid.
+   a project socket (message and URL forms) and on a console connection whose
+   session is valid; it is accepted on an admin-mode console connection to the
+   project it administers, refused for an ordinary project user and for a tail
+   naming another project, and it delivers the project's user and schema events
+   with the reference's compact metadata.
 
 `realtime-edges-proof.mjs` additionally covers what the manifest runner cannot
 express: invalid JSON, a binary frame, the 120-message minute budget
 (`1013` + close `1013`), the 128-guest per-address cap and its slot reuse, the
-absence of presence rows and holds after release, and raising `minimum_factors`
-mid-session.
+absence of presence rows and holds after release, raising `minimum_factors`
+mid-session, the exact tail metadata key set (no payload body or credential),
+the schema event family, and tail termination with `401`/`1008` on project
+transfer and on membership removal.
 
 ## Running the proof
 
@@ -84,9 +89,10 @@ scenario. Last run: 33/33 passed on 2026-11-24.
 
 ## What stays out
 
-Console live tail **termination** is not implemented. The Worker has no
-`/v1/realtime/tail` contract and no `console.tail` registry; `realtime/protocol.rs`
-refuses every `console.tail` channel before a subscription is stored. The proof
-therefore pins the authorization refusals only and leaves the reference's
-authorized tail plus its revoke-on-membership/project/role-change behaviour
-unproven. This is a feature gap, not a defect in an existing path.
+The reference tails any project from a single `console` connection because its
+event bus is global. A project Durable Object only owns one project's outbox, so
+the Worker's tail is scoped to the connection's own project: the Console opens
+`/v1/realtime?project=<projectId>` with `x-appwrite-mode: admin` and the console
+session for each project it tails. Tailing the `console` project itself, and the
+reference's per-tail token bucket with `console.tail.stats` frames, are not
+implemented; the Worker streams every pending outbox row of the tailed project.

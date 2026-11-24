@@ -83,16 +83,18 @@ grouping used below.
 
 | Class | Families | Route sources | Notes |
 |---|---:|---:|---|
-| Cloud-only | 20 | 143 | 31.0% of UI sources; all call a Cloud control-plane service |
+| Cloud-only | 20 | 143 | 31.0% of the 462 UI sources; all call a Cloud control-plane service |
 | Frontend-only | 5 | 77 | Marketing, docs, debug previews, internal previews, misc |
 | Non-UI handlers | 1 | 50 | 30 `_api/**` plus 20 content/export handlers; no Worker contract |
 | Wired product routes | - | 241 | The usable Console surface; not the subject of this plan |
 | Missing placeholder | - | 1 | `/projects/$projectId/advisor` |
 | **Total** | **31** | **512** | 143 + 77 + 50 + 241 + 1; the 25 feature-gated sources are inside the 241, their 5 families inside the 31 |
 
-The 241 wired sources include the 25 feature-gated sources from the S1-S6
+The 241 wired sources include the 25 feature-gated sources from the S1-S5
 records: those routes exist and dispatch, but the feature is off in one or both
-profiles. They are counted once, in the 241, not again in the 143.
+profiles. They are counted once, in the 241, not again in the 143. Native MongoDB
+is a zero-route surface and is covered in the feature matrix (5.1), not counted
+as a route family.
 
 Of the 1,565 Console API call sites in
 [`console-api-coverage.md`](console-api-coverage.md), 1,011 are served and 554
@@ -240,9 +242,9 @@ that the route does not exist.
 
 ### C3. Organization apps/distribution (11 sources)
 
-**Routes.** `_public/organizations.$orgId.apps.tsx` plus 10
-`apps.$appId.*` children (branding, index, installations, keys, legal, oauth,
-secrets, settings, support).
+**Routes.** `_public/organizations.$orgId.apps.tsx`, `apps.index.tsx`,
+`apps.$appId.tsx`, and the eight `apps.$appId.*` tabs other than support
+(branding, index, installations, keys, legal, oauth, secrets, settings).
 
 **Current behavior on self-hosted.** The parent route
 `routes/_public/organizations.$orgId.apps.tsx` has a `beforeLoad` that
@@ -458,6 +460,11 @@ The index route only runs the check when the pathname is exactly the index,
 `apps` runs it in its own loader, and `settings` is a pure redirect. Correct
 for the three routes.
 
+**Correct gate.** Keep `isCloudProfile()` inside
+`canShowProjectOAuth2Server` and keep the per-route
+`canAccessProjectOAuth2Server` calls. Do not move the check to the tab or the
+component; the route loader is what keeps the Cloud API from being called.
+
 **Worker capability.** Partial, and the partial is easy to misread. The Worker
 serves `GET /v1/project/oauth2` and `PATCH /v1/project/oauth2/:id`
 (`crates/fullboard/worker/src/project/oauth2.rs`). Those are **project identity
@@ -485,6 +492,10 @@ this HEAD.
 **Doc delta.** `console-ui-coverage.md` §4.3 and §5 row 1 say there is no cloud
 gate and the route is directly addressable. That was true at `9ec63348e2`; the
 current layout has the guard. Update the audit on its next refresh.
+
+**Correct gate.** Keep `isCloudProfile()` in the layout `beforeLoad`; the two
+child routes inherit it. Do not replace it with a `comingSoon` sidebar flag,
+which only hides the link and leaves the URL reachable.
 
 **Worker capability.** No. There is no app distribution API.
 
@@ -747,11 +758,10 @@ change can expose a Worker route that is only partially implemented.
 | ID | Family | Routes | Current gate | Worker state | Decision |
 |---|---|---|---:|---|---|
 | S1 | Monitors/alerts | 3 | `features.alerts` (false both) | Routes served, no scheduled evaluation (`alerts.rs`; no Cron caller) | Keep off until a scheduler exists |
-| S2 | Reviews | 6 | `features.reviews` plus `_APP_REVIEWS_ENABLED` | Routes served, no review engine/CI integration | Keep off |
+| S2 | Reviews | 6 | `features.reviews` plus `_APP_REVIEWS_ENABLED` | Routes served; a review engine landed in the Worker tree during this snapshot, parity unproven | Keep off until engine parity is proven |
 | S3 | Videos | 14 | `features.videos` (false both) | Routes served, no transcoder; renditions stay pending | Keep off |
 | S4 | Account notifications | 1 | `features.browserAlerts` (false both) | `notifications` routes served (5 call sites) | Can enable later |
 | S5 | Organization partners/API keys | 1 | `features.orgApiKeys` (false both) | `tokens` routes served (3 call sites) | Can enable later |
-| S6 | Native MongoDB | 0 routes (database create/list surface) | `isCloudProfile() && features.nativeDbsMongo` | No Mongo service in the Worker | Keep off; no self-hosted path |
 
 ### 5.1 Profile feature matrix
 
@@ -779,7 +789,7 @@ self-hosted profile disables it. This is the completeness check for
 | `databaseBackups` | Off | Backup tabs/modals | Feature check; backups route guarded | C8 replication only |
 | `databasePitrRestore` | Off | PITR restore controls | Feature check | None |
 | `databaseSpecifications` | Off | Specification tab and compute card | Loader check | C8 replication only |
-| `nativeDbsMongo` | Off | Mongo database surface | `isCloudProfile() && features.nativeDbsMongo` | None; see S6 |
+| `nativeDbsMongo` | Off | Mongo database surface | `isCloudProfile() && features.nativeDbsMongo` | None; zero-route surface, no Worker Mongo service |
 | `videos` | Off | 14 video routes | `beforeLoad` | None; see S3 |
 | `reviews` | Off | 6 review routes | `beforeLoad` plus `_APP_REVIEWS_ENABLED` | None; see S2 |
 | `alerts` | Off | 3 monitor routes | `beforeLoad` | None; see S1 |
@@ -798,6 +808,32 @@ Note on `usageStats`: self-hosted keeps it on by default and follows
 `usage.rs`, but metrics without a local source return an empty series. That is
 a data-completeness issue, not a Cloud-only gate; see
 `console-api-coverage.md` "Remaining behavioural gaps".
+
+### L1. Local SSR/content handlers (50 sources)
+
+**Routes.** 30 `_api/**` handlers (ask/A2A, OG images, generator cover/diagram,
+blog/changelog RSS, changelog JSON, sitemap/news, schemamap, debug IP, hello,
+references API, Bird and Resend proxies, OpenAPI JSON) and 20 content/export
+handlers (`.md` exports, `llms.txt`, `robots.txt`, `sitemap.xml`, CLI install
+scripts, icon sprite).
+
+**Current behavior on self-hosted.** Served by the Console server, not the
+Worker. `selfHostedRoutesMiddleware` only redirects **document** requests
+(`isPreLaunchDocumentRequest`); fetch/XHR calls to `_api/**` can still execute
+if the route is invoked directly. The Bird and Resend proxy handlers talk to
+third-party services with deployment secrets. That is unnecessary attack
+surface for a self-hosted console.
+
+**Correct gate.** Build-time exclusion is better than a runtime gate: do not
+ship marketing/docs/generator/Bird/Resend handlers in the self-hosted image.
+If they must stay for the Cloud build, require an authenticated console
+session and a Cloud profile for the third-party proxies. The content exports
+and CLI installers are harmless but unused on self-hosted.
+
+**Worker capability.** N/A. These are Console server handlers with no Worker
+contract.
+
+**Requirement.** None; build exclusion.
 
 ## 6. Self-hosted boundary mechanics
 
@@ -1053,6 +1089,10 @@ Expected summary line:
 families=30 cloud=143 frontend=77 feature=25 local=50 unguarded=0 violations=0
 ```
 
+`families` counts the 30 UI families (20 C + 5 F + 5 S). `local=50` covers L1,
+which is checked by the build-exclusion rule rather than a route guard. The
+document as a whole therefore has 31 families, 30 of them UI.
+
 ### 8.4 Worker boundary checks
 
 Run against a self-hosted Worker, not a build:
@@ -1201,9 +1241,10 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
 7. **Unify profile resolution (section 6.1).** One resolver in the route
    guards and both middlewares, plus a startup warning when the profile is
    ambiguous. This prevents redirect timing from depending on which layer runs.
-8. **Quarantine preview surfaces (F3, F4, F5).** Put debug and internal
-   previews behind a flag that defaults off, remove the scaffold, and take
-   `/debug` out of the self-hosted allowlist unless the flag is on.
+8. **Quarantine preview and non-product surfaces (F3, F4, F5, L1).** Put
+   debug and internal previews behind a flag that defaults off, remove the
+   scaffold, take `/debug` out of the self-hosted allowlist unless the flag is
+   on, and exclude the Bird/Resend proxy handlers from the self-hosted build.
 9. **Remove or gate the placeholders (7.1 rows 17-20 and the two cleanups
    below that table).** Advisor, Imagine, sales, the logs/errors "soon" items
    and the organization-domain lookup on the project domains page are small

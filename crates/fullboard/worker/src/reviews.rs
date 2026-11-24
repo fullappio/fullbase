@@ -212,6 +212,9 @@ impl<'a> Route<'a> {
             Self::DeleteRepository(id) => repository::delete(env, grant, id).await,
             Self::UpdateInstallation(id) => repository::update_installation(request, env, grant, id).await,
             Self::ListReviews => review::list(request, env, grant).await,
+            Self::CreateReview => review::create(request, env, grant).await,
+            Self::UpdateReview(id) => review::update(request, env, grant, id).await,
+            Self::DeleteReview(id) => review::delete(env, grant, id).await,
             Self::GetReview(id) => review::get(env, grant, id).await,
             Self::ListReviewEvents(id) => review::list_events(request, env, grant, id).await,
             Self::ListAuthors => review::authors(request, env, grant).await,
@@ -219,10 +222,12 @@ impl<'a> Route<'a> {
             Self::ListLearnings => learning::list(request, env, grant).await,
             Self::DeleteLearning(id) => learning::delete(env, grant, id).await,
             Self::ListReports => report::list(request, env, grant).await,
+            Self::CreateReport => report::create(request, env, grant).await,
             Self::GetReport(id) => report::get(env, grant, id).await,
             Self::DeleteReport(id) => report::delete(env, grant, id).await,
             Self::ListInsights(id) => report::list_insights(request, env, grant, id).await,
             Self::GetInsight(id, insight) => report::get_insight(env, grant, id, insight).await,
+            Self::UpdateInsightStatus(id, insight) => report::update_insight_status(request, env, grant, id, insight).await,
             _ => unreachable!("service routes are dispatched elsewhere"),
         }
     }
@@ -400,6 +405,12 @@ pub(crate) fn collection(key: &str, page: query::Page) -> Result<Response> {
 
 pub(crate) fn no_content() -> Result<Response> {
     Ok(Response::empty()?.with_status(204))
+}
+
+pub(crate) fn created(value: impl serde::Serialize) -> Result<Response> {
+    let mut response = document(value)?.with_status(201);
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
 }
 
 pub(crate) async fn project_body(

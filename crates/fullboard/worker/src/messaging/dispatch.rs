@@ -1,4 +1,5 @@
 mod mqtt;
+mod network;
 mod recipients;
 
 use serde::{Deserialize, Serialize};
@@ -31,8 +32,11 @@ const PAGES_PER_WAKE: u8 = 4;
 //   again. A publication that disappears before finalization (retention or a topic delete) is
 //   counted as missing evidence, never as a delivery.
 //
-// Non-MQTT adapters are not wired into this worker yet; when they are, their provider errors
-// must use the same three outcomes (retry only throttling/rate/quota/5xx/timeout phrasing).
+// Network adapters (`network.rs`) reuse the same three outcomes: only transport failures,
+// throttling, rate limits, quota refusals, timeouts and 5xx answers stay pending long enough
+// to retry; an explicit refusal or an adapter this Worker does not implement is terminal.
+// Every queued recipient reaches `recorded` or `failed`, and the message reaches
+// `sent`/`failed` only once the MQTT publication evidence and the network rows agree.
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Wake {
@@ -82,28 +86,23 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
             .await?
             .results::<Wake>()?;
         wakes.extend(pending.into_iter().map(|wake| (wake, 0)));
-        let native = db
+        // A ready plan stays announced until its message is terminal. The consumer
+        // leases the plan, drains one page of MQTT and network recipients, and the
+        // finalizer needs a wake to run even when the last page found no pending
+        // row (for example after a crash between the send and the summary write).
+        let ready = db
             .prepare(
                 "SELECT p.project_id,p.message_id,CAST(p.message_sequence AS TEXT) AS message_sequence
                  FROM platform_messaging_delivery_plans p
                  JOIN platform_messaging_messages m
                    ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
-                 WHERE p.phase='ready' AND m.status='processing' AND (
-                   EXISTS (
-                     SELECT 1 FROM platform_messaging_delivery_recipients r
-                     WHERE (r.project_id,r.message_id,r.message_sequence)=(p.project_id,p.message_id,p.message_sequence)
-                     AND r.mqtt_state='pending' AND r.kind IN ('mqtt-topic','mqtt-user')
-                   ) OR NOT EXISTS (
-                     SELECT 1 FROM platform_messaging_delivery_recipients r
-                     WHERE (r.project_id,r.message_id,r.message_sequence)=(p.project_id,p.message_id,p.message_sequence)
-                     AND r.kind NOT IN ('mqtt-topic','mqtt-user') AND r.mode='full'
-                   )
-                 ) ORDER BY p.touched_at_ms,p.project_id,p.message_id LIMIT 32",
+                 WHERE p.phase='ready' AND m.status='processing'
+                 ORDER BY p.touched_at_ms,p.project_id,p.message_id LIMIT 32",
             )
             .all()
             .await?
             .results::<Wake>()?;
-        wakes.extend(native.into_iter().map(|wake| (wake, 0)));
+        wakes.extend(ready.into_iter().map(|wake| (wake, 0)));
     }
     events::send_message_plans(env, wakes).await
 }

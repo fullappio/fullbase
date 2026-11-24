@@ -18,9 +18,7 @@ use worker::{
     url::Host,
 };
 
-use super::{
-    Fallible, Query, absolute_url, avatar_not_found, image_not_found, invalid, remote_url_failed, segment, unsupported,
-};
+use super::{Fallible, Query, absolute_url, image_not_found, invalid, remote_url_failed, segment, unsupported};
 use crate::{
     access::{self, Access, Denial, Scope},
     http,
@@ -223,12 +221,15 @@ async fn throttle(request: &Request, env: &Env, route: &str) -> Result<Option<Re
 }
 
 /// The bundled artwork sets all take the same parameters and answer with PNG.
+///
+/// `:code` is the route's `WhiteList` parameter: an unknown code is a
+/// `general_argument_invalid` (400), not a missing avatar.
 fn artwork(request: &Request, set: &[(&str, &[u8])], code: &str) -> Fallible {
-    let query = Query::parse(request)?;
     let code = segment(code).unwrap_or_default().to_lowercase();
     let Some((_, bytes)) = set.iter().find(|(key, _)| *key == code) else {
-        return Ok(avatar_not_found()?);
+        return Ok(invalid("code"));
     };
+    let query = Query::parse(request)?;
     let width = query.number("width", 100, 0..=2000)?;
     let height = query.number("height", 100, 0..=2000)?;
     let quality = query.number("quality", -1, -1..=100)?;
@@ -267,9 +268,27 @@ pub(super) fn transform(
     canvas.apply(Transform { width, height, ..Transform::default() })?.encode(output, quality)
 }
 
+/// The 501 a format this build cannot read or write deserves, carrying the
+/// image library's own message (`HEIC input is not available`, `AVIF output is
+/// not available`, …). `None` means the failure is a damaged, unsupported or
+/// oversized picture, which the route reports with its usual 404.
+///
+/// HEIC needs libheif and an HEVC decoder, neither of which is a pure-Rust
+/// dependency, so the Worker cannot silently pass a HEIC picture through as if
+/// it had been rendered.
+fn unavailable(error: &ImageError) -> Result<Option<Response>> {
+    let ImageError::UnsupportedFormat(message) = error else { return Ok(None) };
+    if !message.ends_with("input is not available") && !message.ends_with("output is not available") {
+        return Ok(None);
+    }
+    Ok(Some(unsupported(message)?))
+}
+
 fn initials(request: &Request, session: Option<&SessionUser>) -> Fallible {
     let query = Query::parse(request)?;
-    let name = query.text("name", 1, 128)?;
+    // `Text(128)` accepts an empty name; the reference then falls back to the
+    // signed-in user's name or email.
+    let name = query.text("name", 0, 128)?.filter(|name| !name.is_empty());
     let width = query.number("width", 500, 0..=2000)?;
     let height = query.number("height", 500, 0..=2000)?;
     let background = query.text("background", 1, 6)?.unwrap_or_default();
@@ -457,7 +476,12 @@ async fn image(request: &Request) -> Fallible {
     }
     let data = match transform(&fetched.body, width as u32, height as u32, OutputFormat::Png, Some(80)) {
         Ok(data) => data,
-        Err(_) => return Ok(image_not_found()?),
+        Err(error) => {
+            if let Some(response) = unavailable(&error)? {
+                return Ok(response);
+            }
+            return Ok(image_not_found()?);
+        }
     };
     Ok(picture(data, "image/png", CACHE_MONTH)?)
 }
@@ -495,7 +519,12 @@ async fn favicon(request: &Request) -> Fallible {
     }
     match transform(&icon.body, 56, 56, OutputFormat::Png, Some(80)) {
         Ok(data) => Ok(picture(data, "image/png", CACHE_MONTH)?),
-        Err(_) => Ok(http::error(404, "avatar_icon_not_found", "The requested favicon could not be found.")?),
+        Err(error) => {
+            if let Some(response) = unavailable(&error)? {
+                return Ok(response);
+            }
+            Ok(http::error(404, "avatar_icon_not_found", "The requested favicon could not be found.")?)
+        }
     }
 }
 
@@ -710,16 +739,36 @@ fn qr_png(text: &str, size: u32, margin: usize) -> std::result::Result<Vec<u8>, 
         .encode(OutputFormat::Png, Some(90))
 }
 
+/// The configured browser service, or the response that says why a screenshot
+/// cannot be rendered.
+///
+/// `_APP_BROWSER_HOST` is trusted configuration like the reference's own
+/// default (`http://appwrite-browser:3000/v1`), so an internal hostname is
+/// allowed; it must still be an absolute `http(s)` URL. A missing service is
+/// the documented `404 avatar_remote_url_failed`; an unusable value is a
+/// capability error, not a bad request and not a 500.
+fn browser_service(env: &Env) -> Result<std::result::Result<String, Response>> {
+    let Some(host) = env.var("_APP_BROWSER_HOST").ok().map(|value| value.to_string()).filter(|value| !value.is_empty())
+    else {
+        return Ok(Err(http::error(
+            404,
+            "avatar_remote_url_failed",
+            "Screenshot generation failed: no browser service is configured (_APP_BROWSER_HOST).",
+        )?));
+    };
+    let usable = Url::parse(&host).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some());
+    if !usable {
+        return Ok(Err(unsupported(
+            "Screenshot generation is unavailable: _APP_BROWSER_HOST must be an absolute http(s) URL.",
+        )?));
+    }
+    Ok(Ok(host))
+}
+
 async fn screenshot(request: &Request, env: &Env) -> Fallible {
     let query = Query::parse(request)?;
     let url = query.required_text("url", 1, 2048)?;
     let Some(url) = public_url(url) else { return Ok(invalid("url")) };
-    // Validate the redirect chain here rather than trusting the browser
-    // service to apply a destination policy this repository cannot see.
-    let url = match screenshot_destination(&url).await? {
-        Ok(url) => url,
-        Err(response) => return Ok(response),
-    };
     let headers = screenshot_headers(&query)?;
     let viewport_width = query.number("viewportWidth", 1280, 1..=1920)?;
     let viewport_height = query.number("viewportHeight", 720, 1..=1080)?;
@@ -759,19 +808,21 @@ async fn screenshot(request: &Request, env: &Env) -> Fallible {
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
     if output == "heic" {
-        return Ok(unsupported("Screenshots cannot be encoded as HEIC: this platform has no HEVC encoder.")?);
+        return Ok(unsupported(HEIC_OUTPUT)?);
     }
 
-    // The browser service is a separate deployment, as in the reference. It is
-    // the only component that can render a page, and it owns the destination
-    // policy; this action only forwards content negotiation.
-    let Some(host) = env.var("_APP_BROWSER_HOST").ok().map(|value| value.to_string()).filter(|value| !value.is_empty())
-    else {
-        return Ok(http::error(
-            404,
-            "avatar_remote_url_failed",
-            "Screenshot generation failed: no browser service is configured (_APP_BROWSER_HOST).",
-        )?);
+    // The browser service is a separate deployment, as in the reference. Check
+    // it before any outbound request so an unconfigured deployment answers
+    // deterministically without probing the target URL first.
+    let host = match browser_service(env)? {
+        Ok(host) => host,
+        Err(response) => return Ok(response),
+    };
+    // Validate the redirect chain here rather than trusting the browser
+    // service to apply a destination policy this repository cannot see.
+    let url = match screenshot_destination(&url).await? {
+        Ok(url) => url,
+        Err(response) => return Ok(response),
     };
     let mut config = Map::new();
     config.insert("url".into(), json!(url.as_str()));
@@ -857,7 +908,12 @@ async fn screenshot(request: &Request, env: &Env) -> Fallible {
     };
     let data = match transform(&screenshot, width as u32, height as u32, output, quality_of(quality)) {
         Ok(data) => data,
-        Err(_) => return Ok(image_not_found()?),
+        Err(error) => {
+            if let Some(response) = unavailable(&error)? {
+                return Ok(response);
+            }
+            return Ok(image_not_found()?);
+        }
     };
     let mut response = picture(data, media_type(output), CACHE_MONTH)?;
     if negotiated {

@@ -34,11 +34,10 @@
 //     and are one-shot: a second run would drop the index 0137 adds to the
 //     outbox and the triggers 0134 adds to the relation table.
 //
-// Counts re-measured on 2026-11-24 after 0132–0138 (the record-search mapping
-// table, the batch previous snapshot, the relation validation triggers, the
-// cleanup indexes, the upload envelope, the worker lease columns and the
-// schedule claims): 123 migrations, 151 logical tables, 13 FTS5 tables with 64
-// shadow tables, 21 views, 178 triggers and 190 explicit indexes.
+// Counts re-measured on 2026-11-24 after 0139-0140 (the project-scoped IDs
+// rebuild and the compute deployment lookup index): 126 migrations, 152
+// logical tables, 13 FTS5 tables with 64 shadow tables, 21 views, 178 triggers
+// and 198 explicit indexes.
 //
 // The proof needs no Worker bundle, Wrangler or Cloudflare account.
 
@@ -53,19 +52,19 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-24 over the 123 migrations in the tree. `platform_record_search`
+// Measured on 2026-11-24 over the 126 migrations in the tree. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 123,
-  plainTables: 151,
+  migrations: 126,
+  plainTables: 152,
   ftsTables: 13,
   shadowTables: 64,
   views: 21,
   triggers: 178,
-  indexes: 190,
+  indexes: 198,
 };
 
 // Migrations whose statements are written to survive a second application:

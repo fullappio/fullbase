@@ -97,7 +97,8 @@ async fn list(
         return missing_target(db, project, bucket).await;
     };
     let source = format!(
-        "SELECT id AS cursor_key, {TOKEN_MODEL} AS response, coalesce(source_sequence, rowid) AS sequence, 1 AS eligible
+        "SELECT id AS cursor_key, {TOKEN_MODEL} AS response,
+                CAST(coalesce(source_sequence, rowid) AS INTEGER) AS sequence, 1 AS eligible
          FROM platform_file_tokens WHERE project_id = ?1 AND bucket_id = ?2 AND file_id = ?3 AND object_key = ?4"
     );
     match catalog_page::read(request, db, Catalog::FileTokens, &source, &[project, bucket, file, &object], "File token")

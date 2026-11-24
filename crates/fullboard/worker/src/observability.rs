@@ -47,16 +47,19 @@ mod context;
 mod logs;
 mod redaction;
 
+#[allow(unused_imports)]
 pub use context::{
     APPWRITE_REQUEST_ID_HEADER, CF_RAY_HEADER, LEGACY_REQUEST_ID_HEADER, REQUEST_ID_HEADER, REQUEST_ID_MAX_LEN,
     REQUEST_ID_MIN_LEN, REQUEST_ID_PREFIX, RequestContext, Sampler, Timer, Trace, UNKNOWN_REQUEST_ID,
     incoming_request_id, incoming_request_id_from, is_safe_cf_ray, is_safe_request_id, new_request_id, request_id,
     request_id_from, span_id, trace_id,
 };
+#[allow(unused_imports)]
 pub use logs::{
     ErrorCategory, LogConfig, LogLevel, MetricLabels, MetricName, MetricUnit, QueueOutcome, access_log, error_log,
     http_span, is_server_error, level_for_status, metric_log, queue_log, queue_span, safe_label,
 };
+#[allow(unused_imports)]
 pub use redaction::{
     REDACTED, REDACTED_EMAIL, REDACTED_PHONE, REDACTED_TOKEN, REDACTED_URL, is_sensitive_header, loggable_header,
     redact_email, redact_header, redact_headers, redact_phone, redact_route, redact_text, redact_token, redact_url,

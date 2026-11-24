@@ -3,8 +3,8 @@
 **Status: static validation plus limited execution, snapshot 2026-11-24 23:33 UTC.**
 This report covers every shell script, JavaScript proof and SQL proof query under
 `crates/fullboard/migration/`, the local campaign runner, and the harnesses that
-sit outside its inventory. No source, migration, fixture, scenario, proof, RFC or
-existing document was modified; this file is the only addition.
+sit outside its inventory. This validation changed no file other than this
+report; the working tree contains concurrent changes from other work.
 
 The working tree moved during the run (the runner inventory grew from 124 to 137
 artifacts, and `0139_project_scoped_ids.sql` was briefly broken and fixed at

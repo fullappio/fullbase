@@ -252,13 +252,18 @@ impl<'a> Route<'a> {
                 Some(Self::UpdateMetadata(metadata::Field::Labels, Some(project)))
             }
             (Method::Patch, Some((project, "oauth2"))) if !project.is_empty() => Some(Self::OAuth2Legacy(project)),
-            (Method::Patch, Some((project, action))) if !project.is_empty() => {
-                if let Some(policy) = action.strip_prefix("auth/").and_then(policies::legacy) {
-                    return Some(Self::UpdatePolicy(policy, Some(project)));
-                }
-                controls::Control::legacy(action).map(|control| Self::UpdateControl(control, Some(project)))
-            }
             (_, Some((project, action))) if !project.is_empty() => {
+                // Policies and controls own their legacy `PATCH /v1/projects/:id`
+                // aliases, but every other family keeps its alias on the same
+                // method as its primary route.
+                if *method == Method::Patch {
+                    if let Some(policy) = action.strip_prefix("auth/").and_then(policies::legacy) {
+                        return Some(Self::UpdatePolicy(policy, Some(project)));
+                    }
+                    if let Some(control) = controls::Control::legacy(action) {
+                        return Some(Self::UpdateControl(control, Some(project)));
+                    }
+                }
                 if let Some(route) = templates::Route::lookup(method, action) {
                     return Some(Self::EmailTemplate(route, Some(project)));
                 }

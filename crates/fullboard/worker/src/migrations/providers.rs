@@ -220,7 +220,7 @@ async fn validate(provider: Provider, values: &Map<String, Value>, names: Names)
                 return Err(response(invalid_parameter("serviceAccount")));
             };
             if !valid_service_account(&service_account) {
-                return Err(response(provider_error("Invalid Service Account JSON")?));
+                return Err(response(provider_error("Invalid Service Account JSON")));
             }
         }
         Provider::NHost | Provider::Supabase => {
@@ -265,7 +265,7 @@ async fn destination(values: &Map<String, Value>, field: &str) -> std::result::R
             400,
             "general_argument_invalid",
             "The source endpoint must be a public http or https URL.",
-        )?));
+        )));
     };
     match outbound::pin(&url).await {
         Ok(outbound::Pinned { url: pinned, host }) => {
@@ -273,7 +273,7 @@ async fn destination(values: &Map<String, Value>, field: &str) -> std::result::R
             Ok(url)
         }
         Err(outbound::Refusal::Unresolved(_)) => Ok(url),
-        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message())?)),
+        Err(refusal) => Err(http::error(400, "general_argument_invalid", refusal.message())?),
     }
 }
 
@@ -289,7 +289,7 @@ async fn destination_host(values: &Map<String, Value>, field: &str) -> std::resu
             400,
             "general_argument_invalid",
             "The source database host must be a public hostname or address.",
-        )?));
+        )));
     }
     match outbound::resolve_address(&host).await {
         Ok(address) => {
@@ -297,7 +297,7 @@ async fn destination_host(values: &Map<String, Value>, field: &str) -> std::resu
             Ok(())
         }
         Err(outbound::Refusal::Unresolved(_)) => Ok(()),
-        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message())?)),
+        Err(refusal) => Err(http::error(400, "general_argument_invalid", refusal.message())?),
     }
 }
 

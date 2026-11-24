@@ -157,6 +157,7 @@ impl DurableObject for MqttBroker {
                     remaining = &remaining[len..];
                 }
                 Ok(None) => break,
+                Err(packet::Invalid::Oversize) => return self.disconnect(&ws, &id, 0x95, socket.version).await,
                 Err(_) => return self.disconnect(&ws, &id, 0x81, socket.version).await,
             }
         }
@@ -283,7 +284,15 @@ async fn handle_packet(
     let filters =
         variable(env, "_APP_LIMIT_MQTT_FILTERS").and_then(|value| value.parse::<usize>().ok()).unwrap_or(100).max(1);
     match header {
-        0xc0 if body.is_empty() => send(&[0xd0, 0]).await?,
+        0xc0 if body.is_empty() => {
+            // PINGREQ is the one packet an idle device sends on its keep-alive, so re-check the
+            // credential here: a revoked session or device closes the connection at the next
+            // ping instead of waiting for the periodic lease sweep.
+            if !identity.active(db).await? {
+                return Ok(Some(0x87));
+            }
+            send(&[0xd0, 0]).await?;
+        }
         0xe0 => return Ok(Some(0)),
         0xf0 => {
             // AUTH is an MQTT 5.0 packet; 3.1.1 has no re-authentication exchange.
@@ -292,6 +301,11 @@ async fn handle_packet(
             }
             let Ok(incoming) = packet::authenticate(body) else { return Ok(Some(0x82)) };
             if incoming.project != identity.project {
+                return Ok(Some(0x87));
+            }
+            // Re-authentication refreshes the credential of the identity resolved at CONNECT;
+            // it never switches user, project or method.
+            if incoming.method != identity.method {
                 return Ok(Some(0x87));
             }
             let Some(renewed) =
@@ -371,14 +385,18 @@ async fn handle_packet(
             send(&packet::acknowledgment(0xb0, packet, &reasons, socket.version)).await?;
         }
         0x40 => {
-            let Ok(packet_id) = packet::puback(body) else { return Ok(Some(0x81)) };
-            subscriptions::ack(db, socket, packet_id).await?;
+            let Ok((packet_id, reason)) = packet::puback(body) else { return Ok(Some(0x81)) };
+            subscriptions::ack(db, socket, packet_id, reason).await?;
         }
-        header if header >> 4 == 3 => {
-            if packet::incoming_publish(header, body, socket.version).is_err() {
-                return Ok(Some(0x82));
-            }
-        }
+        header if header >> 4 == 3 => match packet::incoming_publish(header, body, socket.version) {
+            // Appwrite is server -> client push: an inbound QoS 0 publish is discarded, a QoS 1
+            // publish is acknowledged as having no matching subscribers (nothing is routed), and
+            // QoS 2 is refused because the broker grants at most QoS 1.
+            Ok(packet::Incoming::Qos0) => {}
+            Ok(packet::Incoming::Qos1(id)) => send(&packet::puback(id, 0x10, socket.version)).await?,
+            Ok(packet::Incoming::Qos2(_)) => return Ok(Some(0x9b)),
+            Err(_) => return Ok(Some(0x82)),
+        },
         _ => return Ok(Some(0x82)),
     }
     Ok(None)

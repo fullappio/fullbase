@@ -1,0 +1,248 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "health_version",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Version/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/version",
+      "expected_status": 200,
+      "expect_json_patterns": {
+        "/version": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      }
+    },
+    {
+      "id": "health_http",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health",
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "http",
+        "/status": "pass",
+        "/ping": 0
+      }
+    },
+    {
+      "id": "health_database",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/DB/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/db",
+      "expected_status": 200,
+      "expect_json": {
+        "/statuses/0/name": "Console.DB (PLATFORM)",
+        "/statuses/0/status": "pass",
+        "/total": 1
+      },
+      "normalize_json_pointers": [
+        "/statuses/0/ping"
+      ]
+    },
+    {
+      "id": "health_cache",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Cache/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/cache",
+      "expected_status": 200,
+      "expect_json": {
+        "/statuses/0/name": "Cache",
+        "/statuses/0/status": "pass",
+        "/total": 1
+      },
+      "normalize_json_pointers": [
+        "/statuses/0/ping"
+      ]
+    },
+    {
+      "id": "health_pubsub",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/PubSub/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/pubsub",
+      "expected_status": 200,
+      "expect_json": {
+        "/statuses/0/name": "PubSub (realtime)",
+        "/statuses/0/status": "pass",
+        "/total": 1
+      },
+      "normalize_json_pointers": [
+        "/statuses/0/ping"
+      ]
+    },
+    {
+      "id": "health_time",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Time/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/time",
+      "expected_status": 200,
+      "expect_json": {
+        "/diff": 0
+      },
+      "expect_json_patterns": {
+        "/remoteTime": "^[0-9]+$",
+        "/localTime": "^[0-9]+$"
+      }
+    },
+    {
+      "id": "health_certificate_unconfigured",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Certificate/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/certificate",
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "health_invalid_host"
+      }
+    },
+    {
+      "id": "health_storage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Storage/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/storage",
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "",
+        "/status": "pass"
+      },
+      "normalize_json_pointers": [
+        "/ping"
+      ]
+    },
+    {
+      "id": "health_storage_local",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Storage/Local/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/storage/local",
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "",
+        "/status": "pass"
+      },
+      "normalize_json_pointers": [
+        "/ping"
+      ]
+    },
+    {
+      "id": "health_antivirus_disabled",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/AntiVirus/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/anti-virus",
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "disabled",
+        "/version": ""
+      }
+    },
+    {
+      "id": "health_queue_videos_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Queue/Videos/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/queue/videos",
+      "expected_status": 200,
+      "expect_json": {
+        "/size": 0
+      }
+    },
+    {
+      "id": "health_queue_failed_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Queue/Failed/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/queue/failed/v1-functions",
+      "expected_status": 200,
+      "expect_json": {
+        "/size": 0
+      }
+    },
+    {
+      "id": "health_queue_failed_invalid_name",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Queue/Failed/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/queue/failed/not-a-queue",
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "health_usage_key_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Usage/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/usage",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "health_stats_key_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Stats/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/stats",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_manager_a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "health_usage_console_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Usage/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/usage",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/statuses/0/name": "Usage.D1",
+        "/statuses/0/status": "pass",
+        "/total": 1
+      },
+      "normalize_json_pointers": [
+        "/statuses/0/ping"
+      ]
+    },
+    {
+      "id": "health_stats_console_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Stats/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/stats",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/storage/partitionFree": "",
+        "/cache/uptime": 0,
+        "/cache/clients": 0,
+        "/cache/hits": 0,
+        "/cache/misses": 0,
+        "/cache/memory_used_peak": 0
+      },
+      "normalize_json_pointers": [
+        "/storage/used",
+        "/storage/partitionTotal",
+        "/cache/memory_used",
+        "/cache/memory_used_human",
+        "/cache/memory_used_peak_human"
+      ]
+    },
+    {
+      "id": "health_unknown_route",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Health/Http/Health/Get.php:20:GET",
+      "method": "GET",
+      "path": "/v1/health/not-a-probe",
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "general_route_not_found"
+      }
+    }
+  ]
+}

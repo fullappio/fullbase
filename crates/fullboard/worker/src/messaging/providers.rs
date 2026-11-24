@@ -155,9 +155,7 @@ struct Provider {
 
 impl Provider {
     fn credentials(&self, env: &Env, project: &str) -> Result<Map<String, Value>> {
-        let Some(sealed) = &self.sealed else { return Ok(Map::new()) };
-        let value = auth_secrets::open(env, project, "", "messaging-provider", &self.id, sealed)?;
-        Ok(serde_json::from_str(&value)?)
+        credentials(env, project, &self.id, self.sealed.as_deref())
     }
 
     fn model(&self, mut credentials: Map<String, Value>) -> Map<String, Value> {
@@ -174,6 +172,56 @@ impl Provider {
         .expect("provider response is an object")
         .clone()
     }
+}
+
+/// The provider row a queued delivery resolves to.
+///
+/// Planning stores the provider a recipient was addressed through and the
+/// message's default provider. The dispatcher re-reads that row because the
+/// credentials and options can change between planning and the send, and
+/// because a provider disabled after planning must not keep delivering.
+pub(super) struct Selection {
+    pub(super) id: String,
+    pub(super) provider: String,
+    pub(super) channel: String,
+    pub(super) options: Map<String, Value>,
+    sealed: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn parse(
+        id: String,
+        provider: String,
+        channel: String,
+        options: &str,
+        sealed: Option<String>,
+    ) -> Result<Self> {
+        Ok(Self { id, provider, channel, options: serde_json::from_str(options)?, sealed })
+    }
+
+    pub(super) fn credentials(&self, env: &Env, project: &str) -> Result<Map<String, Value>> {
+        credentials(env, project, &self.id, self.sealed.as_deref())
+    }
+
+    /// Reply-to precedence matches the reference: the message wins, then the provider option.
+    pub(super) fn reply_to(&self, message: Option<&str>) -> Option<String> {
+        message
+            .filter(|value| !value.is_empty() && *value != "0")
+            .map(str::to_owned)
+            .or_else(|| {
+                self.options
+                    .get("replyToEmail")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty() && *value != "0")
+                    .map(str::to_owned)
+            })
+    }
+}
+
+fn credentials(env: &Env, project: &str, id: &str, sealed: Option<&str>) -> Result<Map<String, Value>> {
+    let Some(sealed) = sealed else { return Ok(Map::new()) };
+    let value = auth_secrets::open(env, project, "", "messaging-provider", id, sealed)?;
+    Ok(serde_json::from_str(&value)?)
 }
 
 async fn read(db: &D1Database, grant: &Grant, id: &str) -> Result<Option<Provider>> {
@@ -233,12 +281,25 @@ async fn test(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant, 
         None => delivery::defaults(&input).1.to_owned(),
     };
     let credentials = provider.credentials(env, &grant.project)?;
-    let message = delivery::Message { to, subject: &subject, content: &content };
-    match delivery::send(env, &provider, &credentials, &message).await {
-        Ok(()) => Ok(Response::empty()?.with_status(204)),
-        Err(delivery::Failure::Unsupported(message)) => http::error(501, "general_not_implemented", &message),
-        Err(delivery::Failure::Permanent(message)) => http::error(400, "general_provider_failure", &message),
-        Err(delivery::Failure::Transient(message)) => http::error(502, "general_provider_failure", &message),
+    let message = delivery::Message::simple(to, &subject, &content);
+    let selection = Selection {
+        id: provider.id.clone(),
+        provider: provider.provider.clone(),
+        channel: provider.channel.clone(),
+        options: provider.options.clone(),
+        sealed: None,
+    };
+    match delivery::send(env, &selection, &credentials, &message).await {
+        Ok(_) => Ok(Response::empty()?.with_status(204)),
+        Err(failure @ delivery::Failure::Unsupported(_)) => {
+            http::error(501, "general_not_implemented", failure.message())
+        }
+        Err(failure @ delivery::Failure::Permanent(_)) => {
+            http::error(400, "general_provider_failure", failure.message())
+        }
+        Err(failure @ delivery::Failure::Transient(_)) => {
+            http::error(502, "general_provider_failure", failure.message())
+        }
     }
 }
 

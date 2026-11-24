@@ -22,7 +22,7 @@ const REPOSITORY_FIELDS: &[query::Field] = &[
 const REPOSITORIES: query::Source =
     query::Source { view: "platform_review_repository_catalog", entity: "Repository", fields: REPOSITORY_FIELDS };
 
-const STRENGTHS: &[&str] = &["basic", "normal", "expert"];
+pub(crate) const STRENGTHS: &[&str] = &["basic", "normal", "expert"];
 
 #[derive(Deserialize)]
 pub(crate) struct Repository {

@@ -396,6 +396,10 @@ try {
         frame.data.events?.[0] === "console.tail" &&
         frame.data.payload?.some((entry) => entry.event === event),
     );
+  const tailedEvent = (frame, event) =>
+    frame.type === "event" &&
+    frame.data.events?.[0] === "console.tail" &&
+    frame.data.payload.some((entry) => entry.event === event);
   const createTailUser = async (id) =>
     api(
       tailProject,
@@ -463,6 +467,11 @@ try {
   assert.equal(transferError.data.code, 401);
   await transferred.untilClosed();
   assert.equal(transferred.state.closeCode, 1008);
+  assert.equal(
+    transferred.inbox.some((frame) => tailedEvent(frame, "users.tail-transfer-1.create")),
+    false,
+    "the tail kept streaming after the project was transferred",
+  );
   await stmt(
     "UPDATE platform_projects SET project_metadata=json_set(project_metadata, '$.teamId', ?) WHERE id=?",
     tailTeam,
@@ -486,7 +495,7 @@ try {
   await revoked.untilClosed();
   assert.equal(revoked.state.closeCode, 1008);
   assert.equal(
-    revoked.inbox.some((frame) => frame.data?.events?.[0] === "console.tail"),
+    revoked.inbox.some((frame) => tailedEvent(frame, "users.tail-revoke-2.create")),
     false,
     "the tail kept streaming after its membership was removed",
   );

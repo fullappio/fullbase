@@ -84,6 +84,7 @@ async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) 
             let (len, header, body) = match packet::frame(&buffer[consumed..], maximum) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => break,
+                Err(packet::Invalid::Oversize) => return Ok(Some((0x95, socket.version))),
                 Err(_) => return Ok(Some((0x81, socket.version))),
             };
             if let Some(reason) = handle_packet(env, db, &mut send, id, &mut socket, header, body).await? {

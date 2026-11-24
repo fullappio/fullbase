@@ -577,7 +577,7 @@ try {
   const providerList = await listMigrations([query("equal", "status", ["failed"])]);
   assert.ok(providerList.migrations.some((migration) => migration.$id === provider.$id));
 
-  const report = await call("GET", "/migrations/appwrite/report?resources%5B%5D=user", {
+  const report = await call("GET", "/migrations/appwrite/report?resources[]=user", {
     status: 501,
     headers: {
       "x-appwrite-migration-credentials": JSON.stringify({
@@ -917,18 +917,18 @@ try {
     });
     assert.equal(denied.type, "general_argument_invalid");
   }
-  const mappedReport = await call(
-    "GET",
-    "/migrations/appwrite/report?" +
-      new URLSearchParams({
-        "resources[]": "user",
+  const mappedReport = await call("GET", "/migrations/appwrite/report?resources[]=user", {
+    status: 400,
+    headers: {
+      "x-appwrite-migration-credentials": JSON.stringify({
         endpoint: "https://[::ffff:7f00:1]/v1",
         projectID: "source-project",
         key: "source-key",
-      }).toString(),
-    { status: 400 },
-  );
+      }),
+    },
+  });
   assert.equal(mappedReport.type, "general_argument_invalid");
+  assert.match(mappedReport.message, /public http or https URL/);
   const mappedDatabase = await call("POST", "/migrations/supabase", {
     status: 400,
     json: {
@@ -1104,8 +1104,144 @@ try {
   assert.equal(adminAllowed.status, 200, await adminAllowed.text());
   passed("admin_flag_gate");
 
+  // 16a. Security review 10/12: every provider destination must be public. Loopback,
+  // private, link-local, CGNAT, documentation, multicast and the IPv6 forms that carry an
+  // IPv4 destination (mapped, compatible, translated, 6to4) are refused before a request is
+  // made, and a public destination still creates the job (the positive control runs against
+  // this local Worker).
+  const privateDestinations = [
+    "http://0.0.0.0/v1",
+    "http://127.0.0.1/v1",
+    "http://127.0.0.53/v1",
+    "http://10.12.0.4/v1",
+    "http://172.20.0.1/v1",
+    "http://192.168.1.9/v1",
+    "http://100.64.0.1/v1",
+    "http://169.254.169.254/v1",
+    "http://192.0.0.8/v1",
+    "http://198.18.0.1/v1",
+    "http://224.0.0.1/v1",
+    "http://[::1]/v1",
+    "http://[::]/v1",
+    "http://[fd00::1]/v1",
+    "http://[fe80::1]/v1",
+    "http://[::ffff:127.0.0.1]/v1",
+    "http://[::ffff:7f00:1]/v1",
+    "http://[::ffff:10.0.0.1]/v1",
+    "http://[64:ff9b::a00:1]/v1",
+    "http://[2002:7f00:1::]/v1",
+    "http://localhost/v1",
+    "http://source.internal/v1",
+  ];
+  for (const endpoint of privateDestinations) {
+    const denied = await call("POST", "/migrations/appwrite", {
+      status: 400,
+      json: { resources: ["user"], endpoint, projectId: "source-project", apiKey: "source-key" },
+    });
+    assert.equal(denied.type, "general_argument_invalid", endpoint);
+    assert.match(denied.message, /public http or https URL|private or reserved/, endpoint);
+  }
+  for (const databaseHost of ["127.0.0.1", "10.0.0.8", "169.254.169.254", "::1", "::ffff:10.0.0.1", "fd00::1", "localhost"]) {
+    const denied = await call("POST", "/migrations/supabase", {
+      status: 400,
+      json: {
+        resources: ["user"],
+        endpoint: "https://source.example.com",
+        apiKey: "source-key",
+        databaseHost,
+        username: "postgres",
+        password: "secret",
+      },
+    });
+    assert.equal(denied.type, "general_argument_invalid", databaseHost);
+    assert.match(denied.message, /public hostname or address|private or reserved/, databaseHost);
+  }
+  // An unresolved public name is kept for the connection-time check, like the reference; a
+  // public literal database address is accepted. Both reach the honest failed job because
+  // provider outbound access is disabled in this deployment.
+  const publicSource = await call("POST", "/migrations/supabase", {
+    status: 202,
+    json: {
+      resources: ["user"],
+      endpoint: "https://source.example.com",
+      apiKey: "source-key",
+      databaseHost: "93.184.216.34",
+      username: "postgres",
+      password: "secret",
+    },
+  });
+  assert.equal(publicSource.status, "failed");
+  assert.equal(publicSource.source, "Supabase");
+  assert.match(JSON.parse(publicSource.errors[0]).message, /Unable to connect to the migration source/);
+  passed("provider_destination_policy");
+
+  // 16b. Security review 18: provider credentials never travel in the query string. The report
+  // reads them from x-appwrite-migration-credentials; a source parameter in the URL gets the
+  // reference validation error instead, and the POST body remains the only create channel.
+  const reportCredentials = {
+    endpoint: "https://source.example.com/v1",
+    projectID: "source-project",
+    key: "source-key",
+  };
+  const queryCredentials = await call(
+    "GET",
+    "/migrations/appwrite/report?" +
+      new URLSearchParams({ "resources[]": "user", ...reportCredentials }).toString(),
+    { status: 400 },
+  );
+  assert.equal(queryCredentials.type, "general_argument_invalid");
+  assert.match(queryCredentials.message, /Invalid `endpoint` param/);
+  assert.match(queryCredentials.message, /query string/);
+
+  const missingCredentials = await call("GET", "/migrations/appwrite/report?resources[]=user", { status: 400 });
+  assert.equal(missingCredentials.type, "general_argument_invalid");
+  assert.match(missingCredentials.message, /Invalid `endpoint` param/);
+
+  const headerReport = await call("GET", "/migrations/appwrite/report?resources[]=user", {
+    status: 501,
+    headers: { "x-appwrite-migration-credentials": JSON.stringify(reportCredentials) },
+  });
+  assert.equal(headerReport.type, "general_service_unsupported");
+  assert.match(headerReport.message, /outbound network access/);
+
+  const headerPrivate = await call("GET", "/migrations/appwrite/report?resources[]=user", {
+    status: 400,
+    headers: {
+      "x-appwrite-migration-credentials": JSON.stringify({ ...reportCredentials, endpoint: "http://169.254.169.254/v1" }),
+    },
+  });
+  assert.equal(headerPrivate.type, "general_argument_invalid");
+  assert.match(headerPrivate.message, /public http or https URL|private or reserved/);
+
+  const headerInvalid = await call("GET", "/migrations/appwrite/report?resources[]=user", {
+    status: 400,
+    headers: { "x-appwrite-migration-credentials": JSON.stringify({ ...reportCredentials, projectID: "not a valid id" }) },
+  });
+  assert.equal(headerInvalid.type, "general_argument_invalid");
+  assert.match(headerInvalid.message, /Invalid `projectID` param/);
+
+  const queryString = new URLSearchParams({
+    endpoint: "https://source.example.com/v1",
+    projectId: "source-project",
+    apiKey: "source-key",
+  }).toString();
+  const postWithQueryCredentials = await call("POST", "/migrations/appwrite?" + queryString, {
+    status: 400,
+    json: { resources: ["user"], endpoint: "https://source.example.com/v1", projectId: "source-project", apiKey: "source-key" },
+  });
+  assert.equal(postWithQueryCredentials.type, "general_argument_invalid");
+  assert.match(postWithQueryCredentials.message, /query string/);
+
+  const postQueryOnly = await call("POST", "/migrations/appwrite?" + queryString, {
+    status: 400,
+    json: { resources: ["user"] },
+  });
+  assert.equal(postQueryOnly.type, "general_argument_invalid");
+  assert.match(postQueryOnly.message, /query string/);
+  passed("provider_credentials_post_only");
+
   const afterAll = await listMigrations([query("limit", undefined, [50])]);
-  assert.equal(afterAll.total, 15);
+  assert.equal(afterAll.total, 16);
 
   // 17. P-05: the total follows the reference 5,000-row cap instead of counting an unbounded set.
   await db

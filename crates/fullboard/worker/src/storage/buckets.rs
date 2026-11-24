@@ -64,7 +64,8 @@ pub(super) async fn respond(
         // match it. The filter is inside the page/count source so hidden
         // buckets never affect the cursor or `total`.
         let read = actor.role_permissions("read")?;
-        let source = r#"SELECT b.id AS cursor_key, b.response, coalesce(b.source_sequence, b.rowid) AS sequence, 1 AS eligible
+        let source = r#"SELECT b.id AS cursor_key, b.response,
+                        CAST(coalesce(b.source_sequence, b.rowid) AS INTEGER) AS sequence, 1 AS eligible
                       FROM platform_storage_buckets b
                       WHERE b.project_id = ?1
                         AND (?2 = '1' OR EXISTS (

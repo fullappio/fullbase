@@ -1,3 +1,5 @@
+pub(crate) mod protocol;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use worker::{Env, Method, Request, Response, Result, Url};

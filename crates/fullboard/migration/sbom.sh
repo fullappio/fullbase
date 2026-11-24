@@ -7,6 +7,7 @@
 # so no registry or network access happens.
 #
 #   bash crates/fullboard/migration/sbom.sh --output /tmp/opencode/fullboard-worker-sbom.json
+#   bash crates/fullboard/migration/sbom.sh --deterministic --output crates/fullboard/migration/fullboard-sbom.json
 #
 # Without --output the JSON is written to stdout.
 
@@ -16,16 +17,22 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 WORKER_DIR="$REPO_ROOT/crates/fullboard/worker"
 OUTPUT=""
+DETERMINISTIC=0
 
 usage() {
     cat <<'EOF'
-Usage: sbom.sh [--output PATH]
+Usage: sbom.sh [--deterministic] [--output PATH]
 
-Emit a deterministic JSON SBOM for the fullboard Worker.
+Emit a deterministic JSON SBOM for the fullboard Worker and the
+fullboard-migration tool.
 
 Options:
-  -o, --output PATH  Write the JSON to PATH instead of stdout.
-  -h, --help         Show this help.
+  -o, --output PATH    Write the JSON to PATH instead of stdout.
+      --deterministic  Dependency-only document: no git state, mtimes,
+                       artifact hashes or detected tool versions. Two runs
+                       on the same lockfiles produce byte-identical output.
+                       Requires cargo metadata (--locked --offline).
+  -h, --help           Show this help.
 
 Reads Cargo.lock and crates/fullboard/worker/package-lock.json. Uses
 cargo metadata/tree with --locked --offline when cargo is available.
@@ -41,6 +48,10 @@ while [ "$#" -gt 0 ]; do
             fi
             OUTPUT=$2
             shift 2
+            ;;
+        --deterministic)
+            DETERMINISTIC=1
+            shift
             ;;
         -h|--help)
             usage
@@ -107,7 +118,12 @@ if [ "$MODE" = "cargo-metadata" ]; then
     fi
 fi
 
-python3 - "$REPO_ROOT" "$WORKER_DIR" "$MODE" "$METADATA_PATH" "$TREE_PATH" "$OUTPUT" <<'PY'
+if [ "$DETERMINISTIC" = "1" ] && [ "$MODE" != "cargo-metadata" ]; then
+    echo "sbom: --deterministic requires cargo metadata (--locked --offline)" >&2
+    exit 1
+fi
+
+python3 - "$REPO_ROOT" "$WORKER_DIR" "$MODE" "$METADATA_PATH" "$TREE_PATH" "$OUTPUT" "$DETERMINISTIC" <<'PY'
 import hashlib
 import json
 import os
@@ -125,6 +141,7 @@ MODE = sys.argv[3]
 METADATA_PATH = Path(sys.argv[4]) if sys.argv[4] else None
 TREE_PATH = Path(sys.argv[5]) if sys.argv[5] else None
 OUTPUT = sys.argv[6]
+DETERMINISTIC = sys.argv[7] == "1"
 
 
 def die(message):
@@ -223,6 +240,89 @@ def license_families(expression):
         if token in expression and label not in families:
             families.append(label)
     return families or ["Other"]
+
+
+# Policy: what the deployment accepts without review. Keep this list in sync
+# with docs/sbom-report.md; it is the machine-checked allow-list.
+ALLOWED_LICENSES = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-4-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+]
+# Permissive or weak-copyleft identifiers outside the allow-list. They are not
+# forbidden, but each one is listed for a human decision.
+REVIEW_LICENSES = [
+    "0BSD",
+    "MIT-0",
+    "Unlicense",
+    "CC0-1.0",
+    "BSL-1.0",
+    "IJG",
+    "NCSA",
+    "CDLA-Permissive-2.0",
+    "bzip2-1.0.6",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+]
+FORBIDDEN_PREFIXES = ("GPL-", "AGPL-", "SSPL-")
+FORBIDDEN_EXACT = {"GPL", "AGPL", "SSPL"}
+ALLOWED_SET = set(ALLOWED_LICENSES)
+REVIEW_SET = set(REVIEW_LICENSES)
+
+
+def license_identifiers(expression):
+    """Split an SPDX expression into license identifiers.
+
+    Accepts the deprecated slash form ("MIT/Apache-2.0") as a disjunction and
+    drops the exception operand of `WITH`, which is not a license.
+    """
+    if not expression:
+        return []
+    text = expression.replace("(", " ").replace(")", " ").replace("/", " OR ")
+    identifiers = []
+    consume_exception = False
+    for token in text.split():
+        marker = token.upper()
+        if marker == "WITH":
+            consume_exception = True
+            continue
+        if marker in ("AND", "OR"):
+            continue
+        if consume_exception:
+            consume_exception = False
+            continue
+        identifiers.append(token)
+    return identifiers
+
+
+def license_category(expression):
+    """Return (category, identifiers) for one SPDX expression."""
+    if not expression:
+        return "missing", []
+    identifiers = license_identifiers(expression)
+    if not identifiers:
+        return "unknown", []
+    if any(
+        identifier in FORBIDDEN_EXACT or identifier.startswith(FORBIDDEN_PREFIXES)
+        for identifier in identifiers
+    ):
+        return "forbidden", identifiers
+    if any(
+        identifier not in ALLOWED_SET and identifier not in REVIEW_SET
+        for identifier in identifiers
+    ):
+        return "unknown", identifiers
+    if any(identifier in REVIEW_SET for identifier in identifiers):
+        return "review", identifiers
+    return "allowed", identifiers
 
 
 def sorted_counts(counter):
@@ -407,6 +507,23 @@ reachable_ids = set()
 wasm_keys = set()
 classification = "cargo-tree-normal-without-proc-macro"
 worker_version = None
+migration_version = None
+product_ids = {}
+product_versions = {}
+
+
+def reachable_from(start):
+    seen = set()
+    pending = [start]
+    while pending:
+        package_id = pending.pop()
+        if package_id in seen:
+            continue
+        seen.add(package_id)
+        for dependency in nodes.get(package_id, {}).get("deps", []):
+            pending.append(dependency["pkg"])
+    return seen
+
 
 if MODE == "cargo-metadata":
     if METADATA_PATH is None or not METADATA_PATH.is_file():
@@ -421,14 +538,14 @@ if MODE == "cargo-metadata":
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     worker_node = nodes[worker_id]
     direct_ids = {dependency["pkg"] for dependency in worker_node.get("deps", [])}
-    pending = [worker_id]
-    while pending:
-        package_id = pending.pop()
-        if package_id in reachable_ids:
+    reachable_ids = reachable_from(worker_id)
+    for product, crate in (("worker", "fullboard-worker"), ("migration", "fullboard-migration")):
+        package = next((pkg for pkg in metadata_packages if pkg["name"] == crate), None)
+        if package is None:
             continue
-        reachable_ids.add(package_id)
-        for dependency in nodes.get(package_id, {}).get("deps", []):
-            pending.append(dependency["pkg"])
+        product_ids[product] = reachable_from(package["id"])
+        product_versions[product] = package["version"]
+    migration_version = product_versions.get("migration")
     if TREE_PATH is not None and TREE_PATH.is_file():
         wasm_keys, _ = parse_cargo_tree(TREE_PATH.read_text(encoding="utf-8"))
         if not wasm_keys:

@@ -574,6 +574,19 @@ mod tests {
     }
 
     #[test]
+    fn query_authentication_rejects_duplicates_and_partial_sets() {
+        assert_eq!(
+            super::query_authentication("X-Amz-Date=a&X-Amz-Date=b"),
+            Err("Duplicate AWS Signature V4 authentication parameter.")
+        );
+        assert_eq!(
+            super::query_authentication("X-Amz-Date=a"),
+            Err("Incomplete AWS Signature V4 query authentication.")
+        );
+        assert_eq!(super::query_authentication("prefix=docs"), Ok(None));
+    }
+
+    #[test]
     fn canonical_query_reserved_characters() {
         assert_eq!(uri_encode("a b/c+d"), "a%20b%2Fc%2Bd");
         assert_eq!(uri_encode("a-._~"), "a-._~");

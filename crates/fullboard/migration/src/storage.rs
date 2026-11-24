@@ -633,8 +633,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn media_root(root: &str) -> Result<PathBuf> {
-    let root = fs::canonicalize(root).map_err(|error| {
-        MediaFailure { code: 2, message: format!("media blob root {root} is not readable: {error}") }
+    let root = fs::canonicalize(root).map_err(|error| MediaFailure {
+        code: 2,
+        message: format!("media blob root {root} is not readable: {error}"),
     })?;
     if !root.is_dir() {
         return malformed(format!("media blob root {} is not a directory", root.display()));
@@ -684,15 +685,17 @@ fn media_text(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
 }
 
 fn media_text_value(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| map.get(*key).filter(|value| !value.is_null()).and_then(Value::as_str).map(str::to_owned))
+    keys.iter()
+        .find_map(|key| map.get(*key).filter(|value| !value.is_null()).and_then(Value::as_str).map(str::to_owned))
 }
 
 fn media_integer_value(value: &Value) -> Option<i64> {
     match value {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
-            .or_else(|| number.as_f64().filter(|value| value.is_finite() && value.fract() == 0.0).map(|value| value as i64)),
+        Value::Number(number) => {
+            number.as_i64().or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok())).or_else(|| {
+                number.as_f64().filter(|value| value.is_finite() && value.fract() == 0.0).map(|value| value as i64)
+            })
+        }
         Value::String(text) => text.parse().ok(),
         _ => None,
     }
@@ -734,7 +737,12 @@ fn take_media_project(map: &mut Map<String, Value>, kind: &str, record: usize) -
     }
 }
 
-fn take_media_object(map: &mut Map<String, Value>, key: &str, kind: &str, record: usize) -> Result<Option<Map<String, Value>>> {
+fn take_media_object(
+    map: &mut Map<String, Value>,
+    key: &str,
+    kind: &str,
+    record: usize,
+) -> Result<Option<Map<String, Value>>> {
     match map.remove(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(document)) => Ok(Some(document)),
@@ -742,7 +750,12 @@ fn take_media_object(map: &mut Map<String, Value>, key: &str, kind: &str, record
     }
 }
 
-fn take_media_objects(map: &mut Map<String, Value>, key: &str, kind: &str, record: usize) -> Result<Vec<Map<String, Value>>> {
+fn take_media_objects(
+    map: &mut Map<String, Value>,
+    key: &str,
+    kind: &str,
+    record: usize,
+) -> Result<Vec<Map<String, Value>>> {
     match map.remove(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(values)) => values
@@ -795,8 +808,8 @@ fn media_timestamp(
 }
 
 fn media_times(map: &Map<String, Value>, kind: &str, record: usize) -> Result<(String, String)> {
-    let created =
-        media_timestamp(map, &["$createdAt", "createdAt"], kind, record, "creation", true)?.expect("required timestamp");
+    let created = media_timestamp(map, &["$createdAt", "createdAt"], kind, record, "creation", true)?
+        .expect("required timestamp");
     let updated = media_timestamp(map, &["$updatedAt", "updatedAt"], kind, record, "update", false)?
         .unwrap_or_else(|| created.clone());
     Ok((created, updated))
@@ -873,8 +886,7 @@ fn blob_under(root: &Path, relative: &str, limit: u64) -> std::result::Result<Bl
         return Err(format!("blob path {relative:?} must not contain empty, . or .. segments"));
     }
     let path = root.join(relative);
-    let canonical =
-        fs::canonicalize(&path).map_err(|_| format!("blob {relative} is missing under the blob root"))?;
+    let canonical = fs::canonicalize(&path).map_err(|_| format!("blob {relative} is missing under the blob root"))?;
     if !canonical.starts_with(root) {
         return Err(format!("blob {relative} resolves outside the blob root"));
     }
@@ -1083,8 +1095,6 @@ struct VideoMeta {
 struct RenditionMeta {
     video_id: String,
     status: String,
-    revision: i64,
-    updated_at: String,
     size: u64,
     streams: BTreeSet<i64>,
 }
@@ -1199,13 +1209,11 @@ fn read_video_catalog(input: &str) -> Result<VideoCatalog> {
             if revision < 0 || size < 0 {
                 return manifest_error(KIND, record, "rendition revision and size must not be negative");
             }
-            let (_, updated_at) = media_times(&rendition, KIND, record)?;
+            media_times(&rendition, KIND, record)?;
             let metadata = rendition.get("metadata").cloned().unwrap_or(Value::Null);
             let meta = RenditionMeta {
                 video_id,
                 status,
-                revision,
-                updated_at,
                 size: u64::try_from(size).expect("non-negative size"),
                 streams: media_streams(&metadata),
             };
@@ -1249,8 +1257,7 @@ fn read_video_catalog(input: &str) -> Result<VideoCatalog> {
             if !valid_id(&video_id) {
                 return manifest_error(KIND, record, "caption videoId is not a valid identifier");
             }
-            let status =
-                media_enum(&caption, &["status"], CAPTION_STATUSES, Some("pending"), KIND, record, "status")?;
+            let status = media_enum(&caption, &["status"], CAPTION_STATUSES, Some("pending"), KIND, record, "status")?;
             let revision = media_integer(&caption, &["revision", "$revision"]).unwrap_or(0);
             let size = media_integer(&caption, &["size"]).unwrap_or(0);
             if revision < 0 || size < 0 {
@@ -1343,10 +1350,7 @@ fn read_video_catalog(input: &str) -> Result<VideoCatalog> {
     }
     for ((project, id), timeline) in &catalog.timelines {
         if !catalog.videos.contains_key(&(project.clone(), timeline.video_id.clone())) {
-            return malformed(format!(
-                "videos manifest: timeline {id} references unknown video {}",
-                timeline.video_id
-            ));
+            return malformed(format!("videos manifest: timeline {id} references unknown video {}", timeline.video_id));
         }
     }
     Ok(catalog)
@@ -1390,18 +1394,8 @@ struct ArtifactInput {
     object_path: Option<String>,
 }
 
-const ARTIFACT_FIELDS: &[&str] = &[
-    "projectId",
-    "family",
-    "videoId",
-    "rowId",
-    "blob",
-    "sha256",
-    "size",
-    "mimeType",
-    "output",
-    "objectPath",
-];
+const ARTIFACT_FIELDS: &[&str] =
+    &["projectId", "family", "videoId", "rowId", "blob", "sha256", "size", "mimeType", "output", "objectPath"];
 
 fn parse_artifact(raw: &str, record: usize) -> Result<ArtifactInput> {
     const KIND: &str = "artifacts manifest";
@@ -1436,7 +1430,9 @@ fn parse_artifact(raw: &str, record: usize) -> Result<ArtifactInput> {
                 return manifest_error(
                     KIND,
                     record,
-                    format_args!("family {family} is not importable: use family manifest with output and objectPath at the canonical outputs/ key"),
+                    format_args!(
+                        "family {family} is not importable: use family manifest with output and objectPath at the canonical outputs/ key"
+                    ),
                 );
             }
             "thumbnail" | "thumbnails" | "sprite" | "sprites" => {
@@ -1484,7 +1480,10 @@ fn parse_artifact(raw: &str, record: usize) -> Result<ArtifactInput> {
     };
     let sha256 = match map.remove("sha256") {
         None => None,
-        Some(Value::String(digest)) if digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) => {
+        Some(Value::String(digest))
+            if digest.len() == 64
+                && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) =>
+        {
             Some(digest)
         }
         Some(_) => return manifest_error(KIND, record, "sha256 must be 64 lowercase hex characters"),
@@ -1514,7 +1513,11 @@ fn parse_artifact(raw: &str, record: usize) -> Result<ArtifactInput> {
     match family {
         Family::Manifest => {
             if row.is_some() {
-                return manifest_error(KIND, record, "manifest must not carry rowId: no row addresses a packaged master");
+                return manifest_error(
+                    KIND,
+                    record,
+                    "manifest must not carry rowId: no row addresses a packaged master",
+                );
             }
             if output.is_none() || object_path.is_none() {
                 return manifest_error(KIND, record, "manifest requires output and objectPath");
@@ -1572,9 +1575,8 @@ fn manifest_object_key(
     object_path: &str,
 ) -> std::result::Result<String, String> {
     let prefix = format!("{video}/outputs/{output}/");
-    let rest = object_path
-        .strip_prefix(&prefix)
-        .ok_or_else(|| format!("manifest objectPath must start with {prefix}"))?;
+    let rest =
+        object_path.strip_prefix(&prefix).ok_or_else(|| format!("manifest objectPath must start with {prefix}"))?;
     let canonical = match (output, rest) {
         ("hls", "master.m3u8") | ("cmaf", "master.m3u8") | ("cmaf", "master.mpd") | ("dash", "master.mpd") => true,
         ("hls", rest) => rest.starts_with("renditions/") && rest.ends_with("/playlist.m3u8"),
@@ -1592,7 +1594,11 @@ fn manifest_object_key(
     Ok(key)
 }
 
-fn artifact_mime(input: &ArtifactInput, allowed: &[&str], default: &'static str) -> std::result::Result<String, String> {
+fn artifact_mime(
+    input: &ArtifactInput,
+    allowed: &[&str],
+    default: &'static str,
+) -> std::result::Result<String, String> {
     match input.mime.as_deref() {
         Some(mime) if allowed.contains(&mime) => Ok(mime.to_owned()),
         Some(mime) => Err(format!("mimeType {mime:?} is not allowed for family {}", input.family.as_str())),
@@ -1607,7 +1613,9 @@ fn rendition_segment_mime(input: &ArtifactInput, is_init: bool) -> std::result::
         Some("mp4") if is_init => "video/mp4",
         _ if is_init => "video/mp4",
         _ => {
-            return Err("mimeType is required because the segment extension does not identify the content type".to_owned());
+            return Err(
+                "mimeType is required because the segment extension does not identify the content type".to_owned()
+            );
         }
     };
     let mime = artifact_mime(input, RENDITION_SEGMENT_MIME_TYPES, default)?;
@@ -1660,7 +1668,6 @@ struct ResolvedArtifact {
 struct AcceptedArtifact {
     family: &'static str,
     project: String,
-    video: String,
     row: String,
     owner: Option<String>,
     stream: Option<i64>,
@@ -1699,10 +1706,7 @@ fn accept_artifact(
                 .get(&(project.clone(), segment.owner_id.clone()))
                 .ok_or_else(|| format!("rendition {} does not exist in the videos manifest", segment.owner_id))?;
             if rendition.video_id != *video_id {
-                return Err(format!(
-                    "rendition segment {row} belongs to video {}, not {video_id}",
-                    rendition.video_id
-                ));
+                return Err(format!("rendition segment {row} belongs to video {}, not {video_id}", rendition.video_id));
             }
             ResolvedArtifact {
                 object_key: video_object_key(project, &segment.path, Some(&segment.file_name))?,
@@ -1751,10 +1755,7 @@ fn accept_artifact(
                 .get(&(project.clone(), segment.owner_id.clone()))
                 .ok_or_else(|| format!("caption {} does not exist in the videos manifest", segment.owner_id))?;
             if caption.video_id != *video_id {
-                return Err(format!(
-                    "caption segment {row} belongs to video {}, not {video_id}",
-                    caption.video_id
-                ));
+                return Err(format!("caption segment {row} belongs to video {}, not {video_id}", caption.video_id));
             }
             ResolvedArtifact {
                 object_key: video_object_key(project, &segment.path, Some(&segment.file_name))?,
@@ -1830,7 +1831,6 @@ fn accept_artifact(
     let row = resolved.row_id.clone().map(|row| AcceptedArtifact {
         family: input.family.as_str(),
         project: input.project.clone(),
-        video: input.video.clone(),
         row,
         owner: resolved.owner_id.clone(),
         stream: resolved.stream_id,
@@ -1949,38 +1949,18 @@ fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle:
             }
         }
         if media_rows == 0 {
-            bundle.missing.push(CoverageRow::new(
-                "renditionSegment",
-                project,
-                Some(&rendition.video_id),
-                id,
-            ));
+            bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
         }
         if init_rows > 0 && !init_renditions.contains(&(project.clone(), id.clone())) {
-            bundle.missing.push(CoverageRow::new(
-                "renditionSegment",
-                project,
-                Some(&rendition.video_id),
-                id,
-            ));
+            bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
         }
         for stream in &rendition.streams {
             if streams_with_rows.contains(stream) && !streams_with_media.contains(stream) {
-                bundle.missing.push(CoverageRow::new(
-                    "renditionSegment",
-                    project,
-                    Some(&rendition.video_id),
-                    id,
-                ));
+                bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
                 break;
             }
             if streams_with_rows.contains(stream) && !media_streams.contains(&(project.clone(), id.clone(), *stream)) {
-                bundle.missing.push(CoverageRow::new(
-                    "renditionSegment",
-                    project,
-                    Some(&rendition.video_id),
-                    id,
-                ));
+                bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
                 break;
             }
         }
@@ -1991,7 +1971,7 @@ fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle:
                 rendition.video_id,
                 id,
                 rendition.size,
-                (sum as i64) - rendition.size
+                (sum as i64) - (rendition.size as i64)
             ));
         }
     }
@@ -2018,7 +1998,10 @@ fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle:
         "captionsReady".to_owned(),
         catalog.captions.values().filter(|caption| caption.status == "ready").count(),
     );
-    bundle.rows.insert("timelines".to_owned(), catalog.timelines.values().filter(|timeline| !timeline.path.is_empty()).count());
+    bundle.rows.insert(
+        "timelines".to_owned(),
+        catalog.timelines.values().filter(|timeline| !timeline.path.is_empty()).count(),
+    );
 }
 
 pub fn videos_objects(args: &[String]) -> Result<()> {

@@ -399,7 +399,8 @@ try {
   assert.equal((await request("GET", "/avatars/flags/unknown")).status, 404);
   {
     const missing = await request("GET", "/avatars/flags/unknown");
-    assert.equal(JSON.parse(missing.bytes).type, "avatar_not_found");
+    assert.equal(missing.status, 400, "an unknown code is a WhiteList parameter error");
+    assert.equal(JSON.parse(missing.bytes).type, "general_argument_invalid");
     const invalid = await request("GET", "/avatars/flags/us?width=2001");
     assert.equal(invalid.status, 400);
     assert.equal(JSON.parse(invalid.bytes).type, "general_argument_invalid");

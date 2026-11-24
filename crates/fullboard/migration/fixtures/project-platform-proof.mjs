@@ -44,6 +44,32 @@ const runtime = new Miniflare(
 );
 
 const digest = (secret) => createHash("sha256").update(secret).digest("hex");
+function splitSql(sql) {
+  const statements = [];
+  let buffer = [];
+  let trigger = false;
+  for (const raw of sql.split("\n")) {
+    const line = raw.replace(/--.*$/, "").trimEnd();
+    if (!line.trim()) continue;
+    buffer.push(line);
+    if (/^\s*CREATE TRIGGER/i.test(line)) trigger = true;
+    const joined = buffer.join("\n");
+    if (trigger) {
+      if (/\bEND;\s*$/i.test(joined)) {
+        statements.push(joined);
+        buffer = [];
+        trigger = false;
+      }
+    } else if (/;\s*$/.test(line)) {
+      statements.push(joined);
+      buffer = [];
+    }
+  }
+  if (buffer.length) statements.push(buffer.join("\n"));
+  return statements;
+}
+
+
 const cookie = (id) =>
   "a_session_console=" +
   Buffer.from(JSON.stringify({ id, secret: "synthetic-session-" + id })).toString("base64");
@@ -95,7 +121,9 @@ let db;
 try {
   db = await runtime.getD1Database("PLATFORM");
   for (const file of readdirSync(migrations).filter((file) => file.endsWith(".sql")).sort()) {
-    await db.exec(readFileSync(resolve(migrations, file), "utf8"));
+    for (const statement of splitSql(readFileSync(resolve(migrations, file), "utf8"))) {
+      await db.exec(statement);
+    }
   }
 
   await db.batch([

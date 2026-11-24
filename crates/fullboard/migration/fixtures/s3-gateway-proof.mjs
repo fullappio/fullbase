@@ -805,6 +805,23 @@ try {
   assert.equal(multipartModel.mimeType, "text/plain");
   assert.equal(multipartModel.compression, "none");
   assert.equal(multipartModel.encryption, false);
+  // STORAGE-API-ONLY-START
+  const multipartView = await runtime.dispatchFetch(
+    `http://${host}/v1/storage/buckets/${bucket}/files/${multipartModel.$id}/view`,
+    {
+      headers: {
+        "x-appwrite-project": project,
+        "x-appwrite-key": secret,
+        "accept-encoding": "identity",
+      },
+    },
+  );
+  assert.equal(multipartView.status, 200, await multipartView.clone().text());
+  assert.ok(
+    Buffer.from(await multipartView.arrayBuffer()).equals(partBody),
+    "Storage API serves a multipart object",
+  );
+  // STORAGE-API-ONLY-END
   const completedAgain = await signed({
     method: "POST",
     path: `/v1/s3/${bucket}/${multipartKey}`,
@@ -1021,7 +1038,7 @@ try {
     "AWS Signature V4 timestamp is outside the allowed time window.",
   );
   const duplicate = await runtime.dispatchFetch(
-    `http://${host}${presignedGet(`/${bucket}/docs/hello.txt`)}&X-Amz-Date=${amzDate()}`,
+    `http://${host}${presignedGet(`/${bucket}/docs/hello.txt`)}&X-Amz-Date=19990101T000000Z`,
     { headers: { "accept-encoding": "identity" } },
   );
   assert.equal(duplicate.status, 403, await duplicate.clone().text());

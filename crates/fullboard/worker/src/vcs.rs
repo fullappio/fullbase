@@ -937,56 +937,130 @@ fn open_sealed(env: &Env, project: &str, installation: &str, value: &str) -> Res
     auth_secrets::open(env, project, "", TOKEN_PURPOSE, installation, value)
 }
 
-async fn installation_token(
+/// A provider token Compute can use without reading VCS tables itself.
+///
+/// `access_token` is the opened GitHub App token or the sealed OAuth token
+/// after a refresh; it is never logged and must not be persisted outside this
+/// module.
+pub struct InstallationAccess {
+    pub provider: String,
+    pub provider_installation_id: String,
+    pub access_token: String,
+}
+
+/// Resolve an installation token for a project and installation id.
+///
+/// Returns `Ok(None)` when the installation does not belong to the project,
+/// names an unknown provider, has no stored token, or an expired token could
+/// not be refreshed. This is the public entry point for Compute deployments:
+/// it opens the sealed token and refreshes it when the stored expiry has
+/// passed and the provider supports a refresh grant. A foreign or missing
+/// installation is indistinguishable from an unusable one, so a caller cannot
+/// probe another project's installation ids.
+pub async fn installation_token(env: &Env, project: &str, installation_id: &str) -> Result<Option<String>> {
+    Ok(installation_access(env, project, installation_id).await?.map(|access| access.access_token))
+}
+
+/// Resolve the installation, its provider and a usable token in one pass.
+///
+/// Compute needs the provider key and provider installation id to build an
+/// archive URL; returning them here keeps provider tables inside the VCS
+/// module.
+pub async fn installation_access(
+    env: &Env,
+    project: &str,
+    installation_id: &str,
+) -> Result<Option<InstallationAccess>> {
+    if installation_id.is_empty() {
+        return Ok(None);
+    }
+    let db = env.d1("PLATFORM")?;
+    let Some(installation) = installation_row(&db, project, installation_id).await? else {
+        return Ok(None);
+    };
+    let Some(token) = valid_token(env, &db, project, &installation).await? else {
+        return Ok(None);
+    };
+    Ok(Some(InstallationAccess {
+        provider: installation.provider,
+        provider_installation_id: installation.provider_installation_id,
+        access_token: token,
+    }))
+}
+
+/// Endpoint-facing wrapper: every existing VCS route needs the provider error
+/// response, while the public helpers only distinguish "usable" from "not".
+async fn installation_access_token(
     env: &Env,
     db: &D1Database,
     project: &str,
     installation: &Installation,
 ) -> Result<std::result::Result<String, Response>> {
+    match valid_token(env, db, project, installation).await? {
+        Some(token) => Ok(Ok(token)),
+        None => Ok(Err(provider_failure(&format!(
+            "The {} installation token is unavailable. Reconnect the installation and try again.",
+            Provider::parse(&installation.provider).map_or("VCS", Provider::name)
+        ))?)),
+    }
+}
+
+/// Open and, when needed, refresh the provider token. `None` means the caller
+/// must reinstall: the row has no sealed token, the provider is unknown, the
+/// stored token is expired with no refresh token, or the refresh failed.
+async fn valid_token(
+    env: &Env,
+    db: &D1Database,
+    project: &str,
+    installation: &Installation,
+) -> Result<Option<String>> {
     let Some(provider) = Provider::parse(&installation.provider) else {
-        return Ok(Err(provider_failure("The installation names an unknown provider.")?));
+        return Ok(None);
     };
     if provider == Provider::GitHub && installation.personal == 0 {
-        return match github_app_token(env, &installation.provider_installation_id).await {
-            Ok(token) => Ok(Ok(token)),
-            Err(error) => Ok(Err(provider_failure(&error)?)),
-        };
+        return Ok(github_app_token(env, &installation.provider_installation_id).await.ok().filter(|token| !token.is_empty()));
     }
     let mut token = open_sealed(env, project, &installation.id, &installation.access_token)?;
     if token.is_empty() {
-        return Ok(Err(provider_failure("The installation has no access token.")?));
+        return Ok(None);
     }
     let expiring = installation.access_token_expiry_ms.is_some_and(|expiry| expiry > 0 && expiry <= now_ms() + 60_000);
-    if expiring && !installation.refresh_token.is_empty() {
-        let refresh = open_sealed(env, project, &installation.id, &installation.refresh_token)?;
-        if !refresh.is_empty()
-            && let Ok(tokens) = refresh_token(env, provider, &refresh).await
-        {
-            token = tokens.access_token.clone();
-            let sealed_access = seal(env, project, &installation.id, &tokens.access_token)?;
-            let sealed_refresh = seal(env, project, &installation.id, &tokens.refresh_token)?;
-            let expiry = (tokens.expires_in > 0).then_some(now_ms() + tokens.expires_in * 1000);
-            let _ = db
-                .prepare(
-                    "UPDATE platform_vcs_installations SET access_token=?3, refresh_token=?4,
-                     access_token_expiry_ms=?5, updated_at=?6 WHERE project_id=?1 AND id=?2",
-                )
-                .bind_refs(
-                    [
-                        D1Type::Text(project),
-                        D1Type::Text(&installation.id),
-                        D1Type::Text(&sealed_access),
-                        D1Type::Text(&sealed_refresh),
-                        expiry.map_or(D1Type::Null, |value| D1Type::Real(value as f64)),
-                        D1Type::Text(&stamp()?),
-                    ]
-                    .iter(),
-                )?
-                .run()
-                .await;
-        }
+    if !expiring {
+        return Ok(Some(token));
     }
-    Ok(Ok(token))
+    if installation.refresh_token.is_empty() {
+        return Ok(None);
+    }
+    let refresh = open_sealed(env, project, &installation.id, &installation.refresh_token)?;
+    if refresh.is_empty() {
+        return Ok(None);
+    }
+    let Ok(tokens) = refresh_token(env, provider, &refresh).await else {
+        return Ok(None);
+    };
+    token = tokens.access_token;
+    let sealed_access = seal(env, project, &installation.id, &tokens.access_token)?;
+    let sealed_refresh = seal(env, project, &installation.id, &tokens.refresh_token)?;
+    let expiry = (tokens.expires_in > 0).then_some(now_ms() + tokens.expires_in * 1000);
+    let _ = db
+        .prepare(
+            "UPDATE platform_vcs_installations SET access_token=?3, refresh_token=?4,
+             access_token_expiry_ms=?5, updated_at=?6 WHERE project_id=?1 AND id=?2",
+        )
+        .bind_refs(
+            [
+                D1Type::Text(project),
+                D1Type::Text(&installation.id),
+                D1Type::Text(&sealed_access),
+                D1Type::Text(&sealed_refresh),
+                expiry.map_or(D1Type::Null, |value| D1Type::Real(value as f64)),
+                D1Type::Text(&stamp()?),
+            ]
+            .iter(),
+        )?
+        .run()
+        .await;
+    Ok((!token.is_empty()).then_some(token))
 }
 
 // ---------------------------------------------------------------------------
@@ -1382,20 +1456,14 @@ async fn store_pkce(db: &D1Database, state: &State, provider: Provider, verifier
     Ok(())
 }
 
-async fn take_pkce(db: &D1Database, state: &State, provider: Provider) -> Result<Option<String>> {
-    let verifier = db
-        .prepare(
-            "SELECT verifier FROM platform_vcs_pkce
-             WHERE project_id=?1 AND nonce=?2 AND provider=?3",
-        )
-        .bind_refs([state.project_id.as_str(), state.nonce.as_str(), provider.key()].map(D1Type::Text).iter())?
-        .first::<String>(Some("verifier"))
-        .await?;
-    db.prepare("DELETE FROM platform_vcs_pkce WHERE project_id=?1 AND nonce=?2 AND provider=?3")
-        .bind_refs([state.project_id.as_str(), state.nonce.as_str(), provider.key()].map(D1Type::Text).iter())?
-        .run()
-        .await?;
-    Ok(verifier)
+async fn peek_pkce(db: &D1Database, state: &State, provider: Provider) -> Result<Option<String>> {
+    db.prepare(
+        "SELECT verifier FROM platform_vcs_pkce
+         WHERE project_id=?1 AND nonce=?2 AND provider=?3",
+    )
+    .bind_refs([state.project_id.as_str(), state.nonce.as_str(), provider.key()].map(D1Type::Text).iter())?
+    .first::<String>(Some("verifier"))
+    .await
 }
 
 async fn authorize_redirect(request: &Request, env: &Env, provider: Provider, caller: &Caller) -> Result<Response> {
@@ -1605,7 +1673,7 @@ async fn callback(request: &mut Request, env: &Env, provider: Provider) -> Resul
         };
         return failure_redirect(&redirect_failure, &message);
     }
-    let code_verifier = take_pkce(&db, &state, provider).await?;
+    let code_verifier = peek_pkce(&db, &state, provider).await?;
     if pkce_enabled(provider) && code_verifier.is_none() {
         return failure_redirect(
             &redirect_failure,
@@ -2044,6 +2112,14 @@ async fn persist_installation(
     let event = format!("vcs.installations.{id}.create");
     let resource = format!("installation/{id}");
     let payload = json!({"$id": id, "provider": provider.key()}).to_string();
+    statements.push(
+        db.prepare(
+            "DELETE FROM platform_vcs_pkce WHERE project_id=?1 AND nonce=?2 AND provider=?3",
+        )
+        .bind_refs(
+            [D1Type::Text(project), D1Type::Text(&state.nonce), D1Type::Text(provider.key())].iter(),
+        )?,
+    );
     statements.push(
         db.prepare(
             "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
@@ -3260,7 +3336,7 @@ async fn list_namespaces(request: &Request, env: &Env, db: &D1Database, caller: 
     let mut namespaces = Vec::new();
     let mut count = 0;
     if matches!(provider, Provider::GitLab | Provider::Bitbucket)
-        && let Ok(token) = installation_token(env, db, &caller.project, &installation).await?
+        && let Ok(token) = installation_access_token(env, db, &caller.project, &installation).await?
         && let Ok((items, total)) =
             provider_namespaces(env, provider, &installation, &token, page, limit, &search).await
     {
@@ -3423,7 +3499,7 @@ async fn list_repositories(
         return invalid_parameter("type", "Value must be one of (runtime, framework)");
     }
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -3506,7 +3582,7 @@ async fn get_repository(
         Err(response) => return Ok(response),
     };
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -3567,7 +3643,7 @@ async fn list_branches(
         Err(response) => return Ok(response),
     };
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -3654,7 +3730,7 @@ async fn repository_contents(
         Err(response) => return Ok(response),
     };
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -3702,7 +3778,7 @@ async fn create_repository(
         Err(response) => return Ok(response),
     };
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -3809,7 +3885,7 @@ async fn update_external_deployment(
             "external": true
         });
         if provider == Provider::GitHub {
-            let token = match installation_token(env, db, &caller.project, &installation).await? {
+            let token = match installation_access_token(env, db, &caller.project, &installation).await? {
                 Ok(token) => token,
                 Err(_) => String::new(),
             };
@@ -3982,7 +4058,7 @@ async fn detect(
         Err(response) => return Ok(response),
     };
     let provider = Provider::parse(&installation.provider).unwrap_or(Provider::GitHub);
-    let token = match installation_token(env, db, &caller.project, &installation).await? {
+    let token = match installation_access_token(env, db, &caller.project, &installation).await? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };

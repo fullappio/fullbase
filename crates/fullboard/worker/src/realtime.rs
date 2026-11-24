@@ -707,7 +707,7 @@ impl Realtime {
                     && socket.admin.is_some()
                 {
                     for (slot, subscription) in subscriptions.iter().enumerate() {
-                        if subscription.tails(project_id) {
+                        if subscription.tails(project_id) && subscription.filters_match(metadata) {
                             tails.entry((index, slot)).or_default().push(metadata.clone());
                         }
                     }

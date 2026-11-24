@@ -61,8 +61,14 @@ impl Subscription {
     pub fn matches(&self, id: u64, channels: &[String], payload: &Value) -> bool {
         id > cursor(&self.from)
             && self.channels.iter().any(|channel| channels.contains(channel))
-            && (self.filters.iter().any(|query| query.method == Operator::Select)
-                || self.filters.iter().all(|query| query.matches(payload)))
+            && self.filters_match(payload)
+    }
+
+    /// Whether the subscription's queries accept a payload. The console tail
+    /// reuses them against the compact metadata, as the reference does.
+    pub fn filters_match(&self, payload: &Value) -> bool {
+        self.filters.iter().any(|query| query.method == Operator::Select)
+            || self.filters.iter().all(|query| query.matches(payload))
     }
 
     /// Whether this subscription tails `project`. The reference keys tails

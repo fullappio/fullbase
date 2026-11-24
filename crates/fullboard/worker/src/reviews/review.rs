@@ -8,8 +8,8 @@ use worker::{
 };
 
 use super::{
-    Grant, collection, document, invalid_parameter, no_content, object_array, optional_string, project_body, query,
-    require_id, required, string_param,
+    Grant, collection, created, document, engine, invalid_parameter, no_content, object_array, optional_string,
+    project_body, query, repository, require_id, required, string_param,
 };
 use crate::{http, identifiers};
 
@@ -36,6 +36,7 @@ const EVENTS: query::Source =
     query::Source { view: "platform_review_event_catalog", entity: "Event", fields: EVENT_FIELDS };
 
 const STATUSES: &[&str] = &["queued", "processing", "completed", "skipped", "failed", "superseded"];
+const TRIGGERS: &[&str] = &["opened", "synchronize", "retry", "mention", "manual"];
 const OPEN_STATUSES: &str = "('queued', 'processing')";
 const SEVERITIES: &[&str] = &["info", "minor", "major", "critical"];
 const VERDICTS: &[&str] = &["approve", "request_changes", "comment"];
@@ -155,10 +156,400 @@ pub(crate) async fn get(env: &Env, grant: &Grant, raw: &str) -> Result<Response>
     let Some(review) = get_by_id(&db, &grant.project, &id).await? else {
         return missing();
     };
+    document(model_with_findings(&db, &grant.project, &review).await?)
+}
+
+async fn model_with_findings(db: &D1Database, project: &str, review: &Review) -> Result<Value> {
     let mut model = review.model()?;
-    let findings = super::learning::for_review(&db, &grant.project, review.sequence).await?;
+    let findings = super::learning::for_review(db, project, review.sequence).await?;
     model["findings"] = Value::Array(findings);
-    document(model)
+    Ok(model)
+}
+
+/// Creates a review from the project's schema (the local deterministic engine) and moves it
+/// through the reference lifecycle (`queued` -> `processing` -> `completed`) in one call.
+///
+/// The request mirrors the attributes a review is queued with: `repositoryId` optionally ties it
+/// to a review repository, `providerPullRequestId`/`providerCommitHash` record the pull request
+/// it belongs to, `trigger` defaults to `manual`, and `strength` defaults to the repository's or
+/// `normal`. The analysis always covers the project schema, never the pull request's code.
+pub(crate) async fn create(request: &mut Request, env: &Env, grant: &Grant) -> Result<Response> {
+    let body = match super::json_body(request).await? {
+        Ok(body) => body,
+        Err(response) => return Ok(response),
+    };
+    let db = env.d1("PLATFORM")?;
+
+    let repository = match optional_string(&body, "repositoryId")? {
+        Ok(Some(raw)) if !raw.is_empty() => {
+            let id = match require_id("repositoryId", &raw)? {
+                Ok(id) => id,
+                Err(response) => return Ok(response),
+            };
+            match repository::get(&db, &grant.project, &id).await? {
+                Some(repository) => Some(repository),
+                None => return repository::missing(),
+            }
+        }
+        Ok(_) => None,
+        Err(response) => return Ok(response),
+    };
+
+    let provider_pull_request_id = match bounded(&body, "providerPullRequestId", 20)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    if !provider_pull_request_id.is_empty() && !provider_pull_request_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return invalid_parameter("providerPullRequestId", "Value must be a numeric pull request number");
+    }
+    let provider_pull_request_author = match bounded(&body, "providerPullRequestAuthor", 255)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    let provider_commit_hash = match bounded(&body, "providerCommitHash", 64)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    let provider_base_commit_hash = match bounded(&body, "providerBaseCommitHash", 64)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    let provider_repository_owner = match bounded(&body, "providerRepositoryOwner", 255)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    let provider_repository_name = match bounded(&body, "providerRepositoryName", 255)? {
+        Ok(value) => value.unwrap_or_default(),
+        Err(response) => return Ok(response),
+    };
+    let trigger = match optional_string(&body, "trigger")? {
+        Ok(Some(trigger)) => trigger,
+        Ok(None) => "manual".to_owned(),
+        Err(response) => return Ok(response),
+    };
+    if !TRIGGERS.contains(&trigger.as_str()) {
+        return invalid_parameter("trigger", "Value must be one of: opened, synchronize, retry, mention, manual");
+    }
+    let strength = match optional_string(&body, "strength")? {
+        Ok(Some(strength)) => strength,
+        Ok(None) => repository.as_ref().map(|repository| repository.strength.clone()).unwrap_or_else(|| "normal".to_owned()),
+        Err(response) => return Ok(response),
+    };
+    if !super::repository::STRENGTHS.contains(&strength.as_str()) {
+        return invalid_parameter("strength", "Value must be one of: basic, normal, expert");
+    }
+
+    let provider_repository_id = match &repository {
+        Some(repository) => repository.provider_repository_id.clone(),
+        None => match bounded(&body, "providerRepositoryId", 255)? {
+            Ok(value) => value.unwrap_or_default(),
+            Err(response) => return Ok(response),
+        },
+    };
+    let (repository_id, repository_sequence) = match &repository {
+        Some(repository) => (repository.id.clone(), repository.sequence),
+        None => (String::new(), 0),
+    };
+
+    // The engine reads only local schema, so the analysis is deterministic and needs no service.
+    let analysis = engine::analyze(&db, &grant.project).await?;
+    let now = query::now()?;
+    let id = identifiers::unique()?;
+    let walkthrough = serde_json::to_string(&analysis.walkthrough)?;
+
+    db.prepare(
+        "INSERT INTO platform_review_reviews
+            (project_id, id, repository_id, repository_sequence, provider_repository_id,
+             provider_repository_owner, provider_repository_name, provider_pull_request_id,
+             provider_pull_request_author, provider_commit_hash, provider_base_commit_hash,
+             trigger, status, strength, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'queued', ?13, ?14, ?14)",
+    )
+    .bind_refs([
+        &D1Type::Text(&grant.project),
+        &D1Type::Text(&id),
+        &D1Type::Text(&repository_id),
+        &D1Type::Real(repository_sequence as f64),
+        &D1Type::Text(&provider_repository_id),
+        &D1Type::Text(&provider_repository_owner),
+        &D1Type::Text(&provider_repository_name),
+        &D1Type::Text(&provider_pull_request_id),
+        &D1Type::Text(&provider_pull_request_author),
+        &D1Type::Text(&provider_commit_hash),
+        &D1Type::Text(&provider_base_commit_hash),
+        &D1Type::Text(&trigger),
+        &D1Type::Text(&strength),
+        &D1Type::Text(&now),
+    ])?
+    .run()
+    .await?;
+
+    let sequence = db
+        .prepare("SELECT sequence FROM platform_review_reviews WHERE project_id=?1 AND id=?2")
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&id)])?
+        .first::<i64>(Some("sequence"))
+        .await?
+        .ok_or_else(|| worker::Error::RustError("review disappeared after insert".to_owned()))?;
+
+    let mut statements = Vec::new();
+    for kind in ["review.queued", "review.processing"] {
+        statements.push(event_statement(&db, &grant.project, &id, sequence, kind, "{}", &now)?);
+    }
+    for finding in &analysis.findings {
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_review_findings
+                    (project_id, id, review_id, review_sequence, path, start_line, end_line,
+                     severity, category, title, body, suggestion, status, drop_reason,
+                     provider_comment_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'posted', '', '', ?13)",
+            )
+            .bind_refs([
+                &D1Type::Text(&grant.project),
+                &D1Type::Text(&identifiers::unique()?),
+                &D1Type::Text(&id),
+                &D1Type::Real(sequence as f64),
+                &D1Type::Text(&finding.path),
+                &D1Type::Real(finding.line as f64),
+                &D1Type::Real(finding.line as f64),
+                &D1Type::Text(finding.severity),
+                &D1Type::Text(finding.category),
+                &D1Type::Text(&finding.title),
+                &D1Type::Text(&finding.body),
+                &D1Type::Text(&finding.suggestion),
+                &D1Type::Text(&now),
+            ])?,
+        );
+    }
+    statements.push(
+        db.prepare(
+            "UPDATE platform_review_reviews
+             SET status='completed', verdict=?3, tier=?4, tier_reason=?5, summary=?6,
+                 walkthrough=?7, started_at=?8, completed_at=?8, updated_at=?8
+             WHERE project_id=?1 AND id=?2",
+        )
+        .bind_refs([
+            &D1Type::Text(&grant.project),
+            &D1Type::Text(&id),
+            &D1Type::Text(analysis.verdict),
+            &D1Type::Text(analysis.tier),
+            &D1Type::Text(&analysis.tier_reason),
+            &D1Type::Text(&analysis.summary),
+            &D1Type::Text(&walkthrough),
+            &D1Type::Text(&now),
+        ])?,
+    );
+    let completed = json!({
+        "verdict": analysis.verdict,
+        "tier": analysis.tier,
+        "findings": analysis.findings.len(),
+    })
+    .to_string();
+    statements.push(event_statement(&db, &grant.project, &id, sequence, "review.completed", &completed, &now)?);
+    db.batch(statements).await?;
+
+    let Some(review) = get_by_id(&db, &grant.project, &id).await? else {
+        return missing();
+    };
+    created(model_with_findings(&db, &grant.project, &review).await?)
+}
+
+fn event_statement(
+    db: &D1Database,
+    project: &str,
+    review_id: &str,
+    sequence: i64,
+    kind: &str,
+    data: &str,
+    now: &str,
+) -> Result<worker::d1::D1PreparedStatement> {
+    db.prepare(
+        "INSERT INTO platform_review_events
+            (project_id, id, review_id, review_sequence, type, time, data, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)",
+    )
+    .bind_refs([
+        &D1Type::Text(project),
+        &D1Type::Text(&identifiers::unique()?),
+        &D1Type::Text(review_id),
+        &D1Type::Real(sequence as f64),
+        &D1Type::Text(kind),
+        &D1Type::Text(now),
+        &D1Type::Text(data),
+    ])
+}
+
+fn bounded(
+    body: &Map<String, Value>,
+    name: &str,
+    max: usize,
+) -> Result<std::result::Result<Option<String>, Response>> {
+    match optional_string(body, name)? {
+        Ok(Some(value)) if value.len() > max => {
+            Ok(Err(invalid_parameter(name, &format!("Value must be at most {max} characters"))?))
+        }
+        Ok(value) => Ok(Ok(value)),
+        Err(response) => Ok(Err(response)),
+    }
+}
+
+/// Updates the presentation fields of a review. Status transitions keep their reference path,
+/// `PATCH /v1/reviews/:reviewId/status`, so a console edit cannot reopen or end a review.
+pub(crate) async fn update(request: &mut Request, env: &Env, grant: &Grant, raw: &str) -> Result<Response> {
+    let id = match require_id("reviewId", raw)? {
+        Ok(id) => id,
+        Err(response) => return Ok(response),
+    };
+    let body = match super::json_body(request).await? {
+        Ok(body) => body,
+        Err(response) => return Ok(response),
+    };
+    let db = env.d1("PLATFORM")?;
+    let review = match require_review(&db, &grant.project, &id).await? {
+        Ok(review) => review,
+        Err(response) => return Ok(response),
+    };
+    if super::body_field(&body, "status").is_some() {
+        return invalid_parameter(
+            "status",
+            "A status transition goes through PATCH /v1/reviews/:reviewId/status",
+        );
+    }
+    let summary = match optional_string(&body, "summary")? {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
+    let verdict = match optional_string(&body, "verdict")? {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
+    let tier = match optional_string(&body, "tier")? {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
+    let tier_reason = match optional_string(&body, "tierReason")? {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
+    let reason = match optional_string(&body, "reason")? {
+        Ok(value) => value,
+        Err(response) => return Ok(response),
+    };
+    let walkthrough = if super::body_field(&body, "walkthrough").is_some() {
+        match walkthrough(&body)? {
+            Ok(value) => Some(value),
+            Err(response) => return Ok(response),
+        }
+    } else {
+        None
+    };
+    if let Some(summary) = &summary {
+        if summary.len() > 65_535 {
+            return invalid_parameter("summary", "Value must be at most 65535 characters");
+        }
+    }
+    if let Some(verdict) = &verdict {
+        if !VERDICTS.contains(&verdict.as_str()) {
+            return invalid_parameter("verdict", "Value must be one of: approve, request_changes, comment");
+        }
+        if verdict.len() > 32 {
+            return invalid_parameter("verdict", "Value must be at most 32 characters");
+        }
+    }
+    if let Some(tier) = &tier {
+        if !TIERS.contains(&tier.as_str()) {
+            return invalid_parameter("tier", "Value must be one of: S, A, B, C, D, F");
+        }
+    }
+    if let Some(tier_reason) = &tier_reason {
+        if tier_reason.len() > 2048 {
+            return invalid_parameter("tierReason", "Value must be at most 2048 characters");
+        }
+    }
+    if let Some(reason) = &reason {
+        if reason.len() > 2048 {
+            return invalid_parameter("reason", "Value must be at most 2048 characters");
+        }
+    }
+    let presentation = summary.is_some()
+        || verdict.is_some()
+        || tier.is_some()
+        || tier_reason.is_some()
+        || walkthrough.is_some();
+    if presentation && review.status != "completed" {
+        return http::error(
+            409,
+            "review_status_invalid",
+            &format!("Review is {}, only a completed review has a verdict, tier or summary.", review.status),
+        );
+    }
+    if !presentation && reason.is_none() {
+        return http::error(
+            400,
+            "general_argument_invalid",
+            "Provide at least one of summary, verdict, tier, tierReason, walkthrough or reason.",
+        );
+    }
+
+    let now = query::now()?;
+    let mut assignments = Vec::new();
+    let mut args: Vec<D1Type<'_>> = vec![D1Type::Text(&grant.project), D1Type::Text(&review.id)];
+    if let Some(value) = &summary {
+        assignments.push(format!("summary=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    if let Some(value) = &verdict {
+        assignments.push(format!("verdict=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    if let Some(value) = &tier {
+        assignments.push(format!("tier=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    if let Some(value) = &tier_reason {
+        assignments.push(format!("tier_reason=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    if let Some(value) = &walkthrough {
+        assignments.push(format!("walkthrough=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    if let Some(value) = &reason {
+        assignments.push(format!("reason=?{}", args.len() + 1));
+        args.push(D1Type::Text(value));
+    }
+    assignments.push(format!("updated_at=?{}", args.len() + 1));
+    args.push(D1Type::Text(&now));
+
+    db.prepare(format!(
+        "UPDATE platform_review_reviews SET {} WHERE project_id=?1 AND id=?2 RETURNING id",
+        assignments.join(", ")
+    ))
+    .bind_refs(args.iter())?
+    .first::<String>(Some("id"))
+    .await?;
+
+    let Some(review) = get_by_id(&db, &grant.project, &id).await? else {
+        return missing();
+    };
+    document(model_with_findings(&db, &grant.project, &review).await?)
+}
+
+pub(crate) async fn delete(env: &Env, grant: &Grant, raw: &str) -> Result<Response> {
+    let id = match require_id("reviewId", raw)? {
+        Ok(id) => id,
+        Err(response) => return Ok(response),
+    };
+    let db = env.d1("PLATFORM")?;
+    let removed = db
+        .prepare("DELETE FROM platform_review_reviews WHERE project_id=?1 AND id=?2 RETURNING id")
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&id)])?
+        .first::<String>(Some("id"))
+        .await?;
+    if removed.is_none() {
+        return missing();
+    }
+    no_content()
 }
 
 pub(crate) async fn list_events(request: &mut Request, env: &Env, grant: &Grant, raw: &str) -> Result<Response> {

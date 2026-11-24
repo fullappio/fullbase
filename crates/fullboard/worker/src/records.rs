@@ -23,6 +23,7 @@ use crate::{
 
 mod cache;
 pub(crate) mod numbers;
+pub(crate) mod pattern;
 pub(crate) mod schema;
 pub(crate) mod writes;
 pub(crate) use writes::stage_operation;

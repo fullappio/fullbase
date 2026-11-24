@@ -45,12 +45,23 @@ ORDER BY user_id;
 -- edge-user     | edge-user-session
 -- (no edge-revoke-session)
 
--- 5. The sessionless connections left no state behind: no console.tail
---    channel is ever stored (the Worker refuses the channel).
+-- 5. The console tail is a read path: it never writes `console.tail` events of
+--    its own, while the project events it streamed are in the outbox.
 SELECT count(*) AS tails FROM platform_outbox
-WHERE project_id IN ('parity-realtime-edges','console')
-  AND event LIKE 'console.tail%';
+WHERE project_id = 'parity-realtime-tail' AND event LIKE 'console.tail%';
 -- 0
+
+SELECT event FROM platform_outbox
+WHERE project_id = 'parity-realtime-tail'
+  AND (event LIKE 'users.%' OR event LIKE 'databases.%')
+ORDER BY id;
+-- databases.tail-db.collections.tail-items.attributes.title.create
+-- users.tail-created.create
+-- users.tail-shape-1.create
+-- databases.tail-db.collections.tail-items.attributes.note.create
+-- users.tail-transfer-1.create
+-- users.tail-revoke-1.create
+-- users.tail-revoke-2.create
 
 -- 6. The 128-guest cap did not leave presence or socket rows in its project.
 SELECT count(*) AS rows FROM platform_presences WHERE project_id = 'parity-realtime-edges-guest-limit';

@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
   Check,
@@ -15,8 +14,6 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Models } from '@appwrite.io/console'
-import { ServiceHeader } from '../../shared/ServiceHeader'
-import { DetailResourceHeaderTitle } from '@/components/global/shared/ResourceTitleSwitcher'
 import { ConfirmActionDialog } from '@/components/global/shared/ConfirmActionDialog'
 import { DateTooltip } from '@/components/global/shared/DateTooltip'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -43,7 +40,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useUser } from '@/lib/react-query/hooks/users'
 import {
   useCreateUserMFARecoveryCodes,
   useDeleteUserPasskey,
@@ -52,108 +48,48 @@ import {
   useUserMFARecoveryCodes,
   useUserPasskeys,
 } from '@/lib/react-query/hooks/user-security'
-import { getErrorMessage } from '@/lib/utils/error-formatting'
+import {
+  getErrorMessage,
+  isAppwriteHttpStatus,
+} from '@/lib/utils/error-formatting'
 import { useT } from '@/lib/i18n/translate'
 
 const HEAD_CLASS =
   'px-4 py-3 text-[12px] font-semibold text-muted-foreground uppercase tracking-wider'
 
-interface SecurityViewProps {
+interface SecurityTabProps {
   projectId: string
   userId: string
+  mfaEnabled: boolean
 }
 
 /**
- * Admin view of a project user's security material: registered passkeys and
- * MFA recovery codes.
+ * Admin security tab for a project user: registered passkeys and MFA recovery
+ * codes.
  *
  * Passkey registration stays a self-service flow in the app (`/account/passkeys`
  * for the console account, the SDK passkey ceremony for a project user).
  * Admins can inspect, rename and revoke existing passkeys, and generate or
  * rotate recovery codes.
  */
-export function SecurityView({ projectId, userId }: SecurityViewProps) {
+export function SecurityTab({
+  projectId,
+  userId,
+  mfaEnabled,
+}: SecurityTabProps) {
   const t = useT()
-  const navigate = useNavigate()
-  const {
-    data: user,
-    isLoading: userLoading,
-    error: userError,
-  } = useUser(projectId, userId)
-
-  const handleBack = () => {
-    navigate({
-      to: '/projects/$projectId/auth/users/$userId',
-      params: { projectId, userId },
-    })
-  }
-
-  if (userLoading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  if (userError || !user) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="rounded-lg border border-border bg-card px-6 py-12 text-center">
-          <p className="mb-2 text-[13px] text-destructive">
-            {t('Error loading user')}
-          </p>
-          <p className="text-[12px] text-muted-foreground">
-            {userError instanceof Error
-              ? userError.message
-              : t('User not found')}
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  const displayName = user.name || user.email || user.phone || t('Anonymous')
 
   return (
-    <div className="flex flex-col">
-      <ServiceHeader
-        title={
-          <DetailResourceHeaderTitle
-            kind="user"
-            label={displayName}
-            resourceId={user.$id}
-            projectId={projectId}
-            back={{
-              onClick: handleBack,
-              'aria-label': t('Back to user'),
-            }}
-          />
-        }
-        titleRightContent={
-          <Badge variant="info" className="text-[11px]">
-            {t('Security')}
-          </Badge>
-        }
-        showFilters={false}
-        hideToolbar
-        fullWidthBorder
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted-foreground">
+        {t('Manage the passkeys and MFA recovery codes issued for this user.')}
+      </p>
+      <PasskeysCard projectId={projectId} userId={userId} />
+      <RecoveryCodesCard
+        projectId={projectId}
+        userId={userId}
+        mfaEnabled={mfaEnabled}
       />
-      <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-6">
-        <div className="space-y-4">
-          <p className="text-[13px] text-muted-foreground">
-            {t(
-              'Manage the passkeys and MFA recovery codes issued for this user.',
-            )}
-          </p>
-          <PasskeysCard projectId={projectId} userId={userId} />
-          <RecoveryCodesCard
-            projectId={projectId}
-            userId={userId}
-            mfaEnabled={!!user.mfa}
-          />
-        </div>
-      </div>
     </div>
   )
 }

@@ -511,7 +511,7 @@ function evaluateProbe(monitorId, nowMs) {
       resolved = true;
     }
   }
-  db.prepare("UPDATE platform_monitors SET status='ok',evaluated_at=?,alert_id='',result=?,latency_ms=?,code=? WHERE project_id=? AND id=?")
+  db.prepare("UPDATE platform_monitors SET status='ok',evaluated_at=?,alert_id='',result=?,latency=?,code=? WHERE project_id=? AND id=?")
     .run(evaluatedAt, signal.result, signal.latency_ms, signal.code, project, monitorId);
   return { opened: false, resolved };
 }

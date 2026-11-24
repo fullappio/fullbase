@@ -586,7 +586,7 @@ pass("relation import is idempotent and skips a missing endpoint");
 // 8. Upgrade path: migrations before 0131 accept dangling edges; 0131 keeps
 //    the valid edges, drops the ones that cannot satisfy the foreign keys.
 // ---------------------------------------------------------------------------
-const legacy = openDatabase(migrationFiles.filter((name) => name !== integrityMigration));
+const legacy = openDatabase(migrationFiles.filter((name) => name < integrityMigration));
 assert.equal(
   scalar(legacy, "SELECT strict FROM pragma_table_list WHERE name='platform_record_relations'"),
   0,

@@ -9,6 +9,7 @@ use crate::{
     compute_models,
     databases::{Family, valid_id},
     http,
+    records::pattern::{self, Pattern},
 };
 
 #[derive(Clone, Copy)]
@@ -71,6 +72,9 @@ impl<'a> Catalog<'a> {
 enum ValueKind {
     Text,
     TextArray,
+    /// A scalar or mixed array attribute. Only the containment methods and
+    /// `isNull`/`isNotNull` apply, as the reference array rule says.
+    Array,
     Integer,
     Boolean,
     Real,
@@ -94,6 +98,10 @@ impl ValueKind {
             Self::Vector(size) => Some(size),
             _ => None,
         }
+    }
+
+    fn array(self) -> bool {
+        matches!(self, Self::TextArray | Self::Array)
     }
 }
 

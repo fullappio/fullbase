@@ -25,12 +25,22 @@ pub(super) struct Subscription {
     sent: u64,
     replay_after: u64,
     replay_to: u64,
+    /// The lowest sequence the client refused with a PUBACK failure reason. The cursor stays
+    /// below it so a later session replays the message instead of treating it as delivered.
+    #[serde(default)]
+    failed: Option<u64>,
     pending: VecDeque<Pending>,
 }
 
 impl Subscription {
     pub(super) fn replaying(&self) -> bool {
         self.qos > 0 && self.replay_after < self.replay_to
+    }
+
+    /// Advances the durable cursor to `sequence`, never past a refused delivery.
+    fn advance(&mut self, sequence: u64) {
+        let ceiling = self.failed.map_or(sequence, |failed| failed.saturating_sub(1));
+        self.cursor = self.cursor.max(sequence.min(ceiling));
     }
 
     pub(super) async fn authorized(&self, db: &D1Database, identity: &Identity, wire: &str) -> Result<bool> {
@@ -141,6 +151,7 @@ pub(super) async fn open(
         sent: floor,
         replay_after: floor,
         replay_to: tail,
+        failed: None,
         pending: VecDeque::new(),
     };
     persist(db, identity, client, wire, &result).await?;
@@ -301,6 +312,7 @@ pub(super) async fn flush(
             // The implicit user topic can be provisioned after SUBSCRIBE.
             sub.generation = topic.generation;
             sub.pending.clear();
+            sub.failed = None;
             sub.cursor = 0;
             sub.sent = 0;
             sub.replay_after = 0;
@@ -334,7 +346,7 @@ pub(super) async fn flush(
         }
         if replaying && sub.pending.is_empty() {
             let floor = rows.first().map_or(sub.replay_to, |row| number(&row.sequence).saturating_sub(1));
-            sub.cursor = sub.cursor.max(floor);
+            sub.advance(floor);
             sub.sent = sub.sent.max(floor);
         }
         let count = rows.len();
@@ -375,7 +387,7 @@ pub(super) async fn flush(
             sub.replay_after = sub.replay_to;
         }
         if sub.pending.is_empty() {
-            sub.cursor = sub.cursor.max(sub.sent);
+            sub.advance(sub.sent);
         }
         if sub.cursor > start || count > 0 {
             persist(db, &identity, &socket.client, wire, sub).await?;
@@ -387,24 +399,33 @@ pub(super) async fn flush(
     Ok(None)
 }
 
-pub(super) async fn ack(db: &D1Database, socket: &mut Socket, id: u16) -> Result<()> {
+/// Applies a client PUBACK. A success reason moves the durable cursor; a failure reason keeps
+/// the delivery unacknowledged so a later session replays it instead of dropping it. The
+/// reference ignores the reason entirely, so this is a deliberate reliability improvement: a
+/// negative acknowledgement must not be recorded as a delivery.
+pub(super) async fn ack(db: &D1Database, socket: &mut Socket, id: u16, reason: u8) -> Result<()> {
+    let accepted = matches!(reason, 0 | 0x10);
     let Some(identity) = &socket.identity else { return Ok(()) };
     for (wire, sub) in &mut socket.filters {
-        if let Some(pending) = sub.pending.iter_mut().find(|pending| pending.id == id) {
-            pending.ack = true;
-            let cursor = sub.cursor;
+        let Some(index) = sub.pending.iter().position(|pending| pending.id == id) else { continue };
+        let cursor = sub.cursor;
+        if accepted {
+            sub.pending[index].ack = true;
             while sub.pending.front().is_some_and(|pending| pending.ack) {
                 let pending = sub.pending.pop_front().expect("checked cursor queue head");
-                sub.cursor = sub.cursor.max(pending.sequence);
+                sub.advance(pending.sequence);
             }
             if sub.pending.is_empty() {
-                sub.cursor = sub.cursor.max(sub.sent);
+                sub.advance(sub.sent);
             }
-            if sub.cursor > cursor {
-                persist(db, identity, &socket.client, wire, sub).await?;
-            }
-            break;
+        } else {
+            let refused = sub.pending.remove(index).expect("checked pending index").sequence;
+            sub.failed = Some(sub.failed.map_or(refused, |current| current.min(refused)));
         }
+        if sub.cursor > cursor {
+            persist(db, identity, &socket.client, wire, sub).await?;
+        }
+        break;
     }
     Ok(())
 }

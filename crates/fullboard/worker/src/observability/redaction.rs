@@ -314,15 +314,6 @@ fn placeholder(value: &str, marker: &str) -> String {
     if value.trim().is_empty() { String::new() } else { marker.to_owned() }
 }
 
-fn safe_method(value: &str) -> &'static str {
-    for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE", "REPORT"] {
-        if value.trim().eq_ignore_ascii_case(method) {
-            return method;
-        }
-    }
-    "UNKNOWN"
-}
-
 fn redact_word(word: &str) -> String {
     if word.contains("://") || word.starts_with('/') {
         return redact_url(word);
@@ -433,7 +424,8 @@ fn secret_assignment(word: &str) -> Option<&str> {
             .map(|position| position + 1)
             .unwrap_or(0);
         let key = &word[key_start..index];
-        let rest = &word[index + 1..];
+        let rest = word[index + 1..].trim_start();
+        let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
         let value_end = rest
             .find(|character: char| matches!(character, '&' | ',' | ';' | '}' | '"' | '\''))
             .unwrap_or(rest.len());
@@ -541,9 +533,11 @@ fn is_token(word: &str) -> bool {
     if lower.starts_with("eyj") && candidate.matches('.').count() >= 2 {
         return true;
     }
-    candidate.len() >= 32
-        && candidate.chars().any(|character| character.is_ascii_digit())
-        && candidate.chars().any(|character| character.is_ascii_alphabetic())
+    let long_base64 = candidate.len() >= 32 && candidate.ends_with('=');
+    (long_base64
+        || candidate.len() >= 32
+            && candidate.chars().any(|character| character.is_ascii_digit())
+            && candidate.chars().any(|character| character.is_ascii_alphabetic()))
         && candidate
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '+' | '/' | '='))

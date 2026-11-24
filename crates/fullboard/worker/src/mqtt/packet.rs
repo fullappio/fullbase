@@ -175,7 +175,13 @@ pub(super) fn connect(body: &[u8]) -> Read<Connect<'_>> {
     let version = input.byte()?;
     let flags = input.byte()?;
     let will = flags & 4 != 0;
-    if !matches!(version, 4 | 5) || flags & 1 != 0 || (!will && flags & 0x38 != 0) || flags & 0x18 == 0x18 {
+    // 3.1.1 §3.1.2.9 and 5.0 §3.1.2.9: the Password Flag may only be set with the User Name Flag.
+    if !matches!(version, 4 | 5)
+        || flags & 1 != 0
+        || (!will && flags & 0x38 != 0)
+        || flags & 0x18 == 0x18
+        || flags & 0x40 != 0 && flags & 0x80 == 0
+    {
         return Err(Invalid::Malformed);
     }
     let keep_alive = input.word()?;
@@ -289,7 +295,7 @@ fn packet_id(input: &mut Reader<'_>) -> Read<u16> {
     (id != 0).then_some(id).ok_or(Invalid::Malformed)
 }
 
-pub(super) fn puback(body: &[u8]) -> Read<u16> {
+pub(super) fn puback(body: &[u8]) -> Read<(u16, u8)> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
     let reason = if input.0.is_empty() { 0 } else { input.byte()? };
@@ -300,24 +306,35 @@ pub(super) fn puback(body: &[u8]) -> Read<u16> {
         input.properties()?;
     }
     input.end()?;
-    Ok(id)
+    Ok((id, reason))
 }
 
-pub(super) fn incoming_publish(header: u8, body: &[u8], version: u8) -> Read<()> {
+/// A client PUBLISH is accepted structurally but never routed: the broker is push-only, as in
+/// the reference. The packet identifier is returned so the matching acknowledgement can carry
+/// it; a QoS 2 publish is refused by the caller because the broker grants at most QoS 1.
+pub(super) enum Incoming {
+    Qos0,
+    Qos1(u16),
+    Qos2(u16),
+}
+
+pub(super) fn incoming_publish(header: u8, body: &[u8], version: u8) -> Read<Incoming> {
     let mut input = Reader(body);
     let topic = input.text()?;
     let qos = (header >> 1) & 3;
-    if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 {
+    if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 || header & 0x0f > 1 {
         return Err(Invalid::Malformed);
     }
-    if qos > 0 {
-        packet_id(&mut input)?;
-    }
+    let id = if qos > 0 { Some(packet_id(&mut input)?) } else { None };
     if version >= 5 {
         input.properties()?;
     }
     // The payload follows the variable header and is intentionally not validated here.
-    Ok(())
+    Ok(match id {
+        None => Incoming::Qos0,
+        Some(id) if qos == 1 => Incoming::Qos1(id),
+        Some(id) => Incoming::Qos2(id),
+    })
 }
 
 fn push_length(out: &mut Vec<u8>, mut value: usize) {
@@ -394,6 +411,7 @@ pub(super) fn close_packet(reason: u8, version: u8) -> Vec<u8> {
     let diagnostic = match reason {
         0x87 => Some(UNAUTHORIZED),
         0x96 => Some(RATE_LIMITED),
+        0x9b => Some("The broker accepts at most QoS 1; QoS 2 publish is not supported."),
         _ => None,
     };
     disconnect(reason, diagnostic, version)
@@ -410,6 +428,17 @@ pub(super) fn acknowledgment(header: u8, id: u16, reasons: &[u8], version: u8) -
     }
     // 3.1.1 UNSUBACK is the packet id alone.
     packet(header, &body)
+}
+
+/// A PUBACK for an inbound QoS 1 publish. 3.1.1 has no reason code, so only the packet id is
+/// echoed there; MQTT 5 carries the reason and an empty property block when it is not success.
+pub(super) fn puback(id: u16, reason: u8, version: u8) -> Vec<u8> {
+    let mut body = Vec::from(id.to_be_bytes());
+    if version >= 5 && reason != 0 {
+        body.push(reason);
+        body.push(0);
+    }
+    packet(0x40, &body)
 }
 
 pub(super) fn auth_success(method: &str) -> Vec<u8> {

@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{Grant, KEY_ACTIVE, create::valid_phone, missing};
+use super::{EVENT_PAYLOAD, Grant, KEY_ACTIVE, create::valid_phone, missing};
 use crate::{
     account::{
         authenticate::{contact_target, email_policy, valid_email},
@@ -326,6 +326,34 @@ impl<'a> Mutation<'a> {
                 .bind_refs(self.claim().iter().chain([&D1Type::Text(&previous)]))?,
             );
         }
+        if is_email && !previous.is_empty() && !previous.eq_ignore_ascii_case(address) {
+            // A corrected address must stop owning the old one (privacy finding
+            // P-14). The legacy import row is removed first; its trigger and the
+            // explicit release below drop the owner row unless an OAuth identity
+            // still claims the address.
+            effects.push(
+                db.prepare(format!(
+                    "DELETE FROM platform_legacy_identity_emails
+                     WHERE project_id = ?1 AND user_id = ?2 AND lower(email) = lower(?4)
+                       AND EXISTS ({CLAIMED})",
+                ))
+                .bind_refs(self.claim().iter().chain([&D1Type::Text(&previous)]))?,
+            );
+            effects.push(
+                db.prepare(format!(
+                    "DELETE FROM platform_identity_email_owners
+                     WHERE project_id = ?1 AND user_id = ?2 AND email = lower(?4)
+                       AND NOT EXISTS (SELECT 1 FROM platform_legacy_identity_emails l
+                                        WHERE l.project_id = ?1 AND l.user_id = ?2
+                                          AND lower(l.email) = lower(?4))
+                       AND NOT EXISTS (SELECT 1 FROM platform_identities i
+                                        WHERE i.project_id = ?1 AND i.user_id = ?2
+                                          AND lower(i.provider_email) = lower(?4))
+                       AND EXISTS ({CLAIMED})",
+                ))
+                .bind_refs(self.claim().iter().chain([&D1Type::Text(&previous)]))?,
+            );
+        }
         let result = self.commit(db, change, effects, field).await?;
         if result.status_code() != 409 || address.is_empty() {
             return Ok(result);
@@ -381,7 +409,8 @@ impl<'a> Mutation<'a> {
     ) -> Result<Response> {
         let event = db.prepare(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-             SELECT ?1, '', 'users.' || ?2 || '.update.' || ?4, 'user.update', 'user/' || ?2, account_profile, ?5
+             SELECT ?1, '', 'users.' || ?2 || '.update.' || ?4, 'user.update', 'user/' || ?2,
+                    {EVENT_PAYLOAD}, ?5
              FROM platform_users WHERE project_id = ?1 AND id = ?2 AND security_mutation_id = ?3",
         ).bind_refs(self.claim().iter().chain([&D1Type::Text(field), &D1Type::Text(&self.stamp)]))?;
         let mut writes = vec![change, event];

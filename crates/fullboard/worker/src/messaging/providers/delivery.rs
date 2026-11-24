@@ -8,12 +8,18 @@
 //! The reference reaches SMTP over raw sockets and APNs/FCM over their signed
 //! APIs; those are not ported here. They answer `Unsupported` instead of
 //! pretending to deliver.
+//!
+//! A successful send returns the provider's own message identifier when the
+//! provider exposes one. The queued dispatcher stores it on the recipient row
+//! so a provider-side trace can be recovered later; the provider test route
+//! ignores it.
 
 use std::net::IpAddr;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use worker::{
     AbortSignal, Env, Error, Fetch, Headers, Method, Request, RequestInit, RequestRedirect, Result, Url,
     url::form_urlencoded,
@@ -21,10 +27,11 @@ use worker::{
 
 use crate::origin;
 
-use super::Provider;
+use super::Selection;
 
 const TIMEOUT_MS: u32 = 10_000;
 const MAX_RESPONSE_BYTES: usize = 65_536;
+const MAX_RECEIPT_CHARS: usize = 256;
 const DEFAULT_SUBJECT: &str = "Test message";
 const DEFAULT_CONTENT: &str = "This is a test message from Appwrite.";
 
@@ -32,6 +39,30 @@ pub(super) struct Message<'a> {
     pub to: &'a str,
     pub subject: &'a str,
     pub content: &'a str,
+    pub html: bool,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub reply_to: Option<&'a str>,
+    /// The push payload. Email and SMS adapters ignore it.
+    pub push: Option<&'a Map<String, Value>>,
+    /// Stable provider-side deduplication key for adapters that support one.
+    pub idempotency_key: Option<&'a str>,
+}
+
+impl<'a> Message<'a> {
+    pub(super) fn simple(to: &'a str, subject: &'a str, content: &'a str) -> Self {
+        Self {
+            to,
+            subject,
+            content,
+            html: false,
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: None,
+            push: None,
+            idempotency_key: None,
+        }
+    }
 }
 
 pub(super) enum Failure {
@@ -43,14 +74,27 @@ pub(super) enum Failure {
     Unsupported(String),
 }
 
+impl Failure {
+    pub(super) fn message(&self) -> &str {
+        match self {
+            Self::Permanent(message) | Self::Transient(message) | Self::Unsupported(message) => message,
+        }
+    }
+}
+
 pub(super) async fn send(
     env: &Env,
-    provider: &Provider,
+    provider: &Selection,
     credentials: &Map<String, Value>,
     message: &Message<'_>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<String>, Failure> {
     match (provider.provider.as_str(), provider.channel.as_str()) {
-        ("mock", _) => mock(env, provider, message).await,
+        ("mock", "email" | "sms") => mock(env, provider, message).await,
+        ("mock", "push") => mock_push(env, provider, message).await,
+        ("mock", _) => Err(Failure::Unsupported(format!(
+            "Delivery through the mock {} provider is not implemented in this worker.",
+            provider.channel
+        ))),
         ("resend", "email") => resend(env, credentials, &provider.options, message).await,
         ("mailgun", "email") => mailgun(env, credentials, &provider.options, message).await,
         ("sendgrid", "email") => sendgrid(env, credentials, &provider.options, message).await,
@@ -66,7 +110,82 @@ pub(super) fn defaults<'a>(input: &'a Map<String, Value>) -> (&'a str, &'a str) 
     (text("subject").unwrap_or(DEFAULT_SUBJECT), text("content").unwrap_or(DEFAULT_CONTENT))
 }
 
-async fn mock(env: &Env, provider: &Provider, message: &Message<'_>) -> std::result::Result<(), Failure> {
+/// Stable key for providers that deduplicate retries themselves (Resend's
+/// `Idempotency-Key`). It is scoped by message and recipient so two messages
+/// with the same destination never collapse into one delivery.
+pub(super) fn idempotency(message: &str, recipient: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{message}:{recipient}").as_bytes()))
+}
+
+async fn mock(
+    env: &Env,
+    provider: &Selection,
+    message: &Message<'_>,
+) -> std::result::Result<Option<String>, Failure> {
+    let url = mock_endpoint(env, provider)?;
+    let body = if provider.channel == "sms" {
+        json!({
+            "to": message.to,
+            "message": message.content,
+            "from": text(&provider.options, "from").unwrap_or(""),
+            "provider": provider.provider,
+            "channel": provider.channel,
+        })
+    } else {
+        json!({
+            "to": message.to,
+            "subject": message.subject,
+            "content": message.content,
+            "provider": provider.provider,
+            "channel": provider.channel,
+        })
+    };
+    let answer = post(&url, &json_headers(), &body.to_string()).await?;
+    if (200..300).contains(&answer.status) {
+        Ok(receipt(&answer.body, &["/id"]))
+    } else {
+        Err(classify(&provider.provider, &answer))
+    }
+}
+
+async fn mock_push(
+    env: &Env,
+    provider: &Selection,
+    message: &Message<'_>,
+) -> std::result::Result<Option<String>, Failure> {
+    let url = mock_endpoint(env, provider)?;
+    let mut body = Map::new();
+    body.insert("to".into(), json!([message.to]));
+    for key in [
+        "title",
+        "body",
+        "data",
+        "action",
+        "sound",
+        "image",
+        "icon",
+        "color",
+        "tag",
+        "badge",
+        "contentAvailable",
+        "critical",
+        "priority",
+        "channelId",
+        "mutableContent",
+    ] {
+        if let Some(value) = message.push.and_then(|data| data.get(key)).filter(|value| !value.is_null()) {
+            body.insert(key.into(), value.clone());
+        }
+    }
+    let answer = post(&url, &json_headers(), &Value::Object(body).to_string()).await?;
+    if (200..300).contains(&answer.status) {
+        Ok(receipt(&answer.body, &["/id"]))
+    } else {
+        Err(classify(&provider.provider, &answer))
+    }
+}
+
+fn mock_endpoint(env: &Env, provider: &Selection) -> std::result::Result<Url, Failure> {
     if !development(env) {
         return Err(Failure::Unsupported("The mock provider is only available in development.".into()));
     }
@@ -77,15 +196,7 @@ async fn mock(env: &Env, provider: &Provider, message: &Message<'_>) -> std::res
     if !loopback(&url) || url.scheme() != "http" {
         return Err(Failure::Permanent("The mock provider endpoint must be a loopback HTTP URL.".into()));
     }
-    let body = json!({
-        "to": message.to,
-        "subject": message.subject,
-        "content": message.content,
-        "provider": provider.provider,
-        "channel": provider.channel,
-    });
-    let answer = post(&url, &json_headers(), &body.to_string()).await?;
-    if (200..300).contains(&answer.status) { Ok(()) } else { Err(classify(&provider.provider, &answer)) }
+    Ok(url)
 }
 
 async fn resend(
@@ -93,23 +204,35 @@ async fn resend(
     credentials: &Map<String, Value>,
     options: &Map<String, Value>,
     message: &Message<'_>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<String>, Failure> {
     let api_key = required(credentials, "apiKey", "Resend API key")?;
     let from = sender(options, "Resend sender email")?;
-    let mut body = json!({
-        "from": from,
-        "to": [message.to],
-        "subject": message.subject,
-        "text": message.content,
-    });
-    if let Some(reply) = address(options, "replyToEmail", "replyToName") {
-        body["reply_to"] = json!([reply]);
+    let mut body = Map::new();
+    body.insert("from".into(), json!(from));
+    body.insert("to".into(), json!([message.to]));
+    body.insert("subject".into(), json!(message.subject));
+    body.insert(if message.html { "html".into() } else { "text".into() }, json!(message.content));
+    if !message.cc.is_empty() {
+        body.insert("cc".into(), json!(message.cc));
+    }
+    if !message.bcc.is_empty() {
+        body.insert("bcc".into(), json!(message.bcc));
+    }
+    if let Some(reply) = message.reply_to.filter(|value| !value.is_empty() && *value != "0") {
+        body.insert("reply_to".into(), json!([reply]));
     }
     let mut headers = json_headers();
     headers.push(("Authorization".into(), format!("Bearer {api_key}")));
+    if let Some(key) = message.idempotency_key {
+        headers.push(("Idempotency-Key".into(), key.to_owned()));
+    }
     let url = endpoint(env, Url::parse("https://api.resend.com/emails").map_err(Error::from))?;
-    let answer = post(&url, &headers, &body.to_string()).await?;
-    if (200..300).contains(&answer.status) { Ok(()) } else { Err(classify("Resend", &answer)) }
+    let answer = post(&url, &headers, &Value::Object(body).to_string()).await?;
+    if (200..300).contains(&answer.status) {
+        Ok(receipt(&answer.body, &["/id", "/data/0/id"]))
+    } else {
+        Err(classify("Resend", &answer))
+    }
 }
 
 async fn mailgun(
@@ -117,7 +240,7 @@ async fn mailgun(
     credentials: &Map<String, Value>,
     options: &Map<String, Value>,
     message: &Message<'_>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<String>, Failure> {
     let api_key = required(credentials, "apiKey", "Mailgun API key")?;
     let domain = required(credentials, "domain", "Mailgun domain")?;
     let from = sender(options, "Mailgun sender email")?;
@@ -127,16 +250,26 @@ async fn mailgun(
     form.append_pair("from", &from);
     form.append_pair("to", message.to);
     form.append_pair("subject", message.subject);
-    form.append_pair("text", message.content);
-    if let Some(reply) = address(options, "replyToEmail", "replyToName") {
-        form.append_pair("h:Reply-To", &reply);
+    form.append_pair(if message.html { "html" } else { "text" }, message.content);
+    if !message.cc.is_empty() {
+        form.append_pair("cc", &message.cc.join(","));
+    }
+    if !message.bcc.is_empty() {
+        form.append_pair("bcc", &message.bcc.join(","));
+    }
+    if let Some(reply) = message.reply_to.filter(|value| !value.is_empty() && *value != "0") {
+        form.append_pair("h:Reply-To", reply);
     }
     let headers = vec![
         ("Authorization".into(), format!("Basic {}", STANDARD.encode(format!("api:{api_key}")))),
         ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
     ];
     let answer = post(&url, &headers, &form.finish()).await?;
-    if (200..300).contains(&answer.status) { Ok(()) } else { Err(classify("Mailgun", &answer)) }
+    if (200..300).contains(&answer.status) {
+        Ok(receipt(&answer.body, &["/id"]))
+    } else {
+        Err(classify("Mailgun", &answer))
+    }
 }
 
 async fn sendgrid(
@@ -144,21 +277,31 @@ async fn sendgrid(
     credentials: &Map<String, Value>,
     options: &Map<String, Value>,
     message: &Message<'_>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<String>, Failure> {
     let api_key = required(credentials, "apiKey", "Sendgrid API key")?;
     let email = required(options, "fromEmail", "Sendgrid sender email")?;
     let mut from = json!({"email": email});
     if let Some(name) = text(options, "fromName") {
         from["name"] = json!(name);
     }
+    let mut personalization = json!({"to": [{"email": message.to}], "subject": message.subject});
+    if !message.cc.is_empty() {
+        personalization["cc"] = json!(message.cc.iter().map(|email| json!({"email": email})).collect::<Vec<_>>());
+    }
+    if !message.bcc.is_empty() {
+        personalization["bcc"] = json!(message.bcc.iter().map(|email| json!({"email": email})).collect::<Vec<_>>());
+    }
     let mut body = json!({
-        "personalizations": [{"to": [{"email": message.to}]}],
+        "personalizations": [personalization],
         "from": from,
         "subject": message.subject,
-        "content": [{"type": "text/plain", "value": message.content}],
+        "content": [{
+            "type": if message.html { "text/html" } else { "text/plain" },
+            "value": message.content,
+        }],
     });
-    if let Some(reply) = address(options, "replyToEmail", "replyToName") {
-        body["reply_to"] = json!([reply]);
+    if let Some(reply) = message.reply_to.filter(|value| !value.is_empty() && *value != "0") {
+        body["reply_to"] = json!([{"email": reply}]);
     }
     let mut headers = json_headers();
     headers.push(("Authorization".into(), format!("Bearer {api_key}")));
@@ -166,7 +309,7 @@ async fn sendgrid(
     let answer = post(&url, &headers, &body.to_string()).await?;
     // Sendgrid answers 202 Accepted; any other status is a refusal even when it is a 2xx.
     if answer.status == 202 {
-        Ok(())
+        Ok(answer.message_id)
     } else if (200..300).contains(&answer.status) {
         Err(Failure::Permanent(format!("Sendgrid returned HTTP {}.", answer.status)))
     } else {
@@ -179,10 +322,14 @@ async fn twilio(
     credentials: &Map<String, Value>,
     options: &Map<String, Value>,
     message: &Message<'_>,
-) -> std::result::Result<(), Failure> {
+) -> std::result::Result<Option<String>, Failure> {
     let account_sid = required(credentials, "accountSid", "Twilio account SID")?;
     let auth_token = required(credentials, "authToken", "Twilio auth token")?;
-    let from = required(options, "from", "Twilio sender")?;
+    let from = text(options, "from");
+    let service = text(credentials, "messagingServiceSid");
+    if from.is_none() && service.is_none() {
+        return Err(Failure::Permanent("The provider is missing its Twilio sender.".into()));
+    }
     let url = endpoint(
         env,
         Url::parse(&format!("https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"))
@@ -190,19 +337,29 @@ async fn twilio(
     )?;
     let mut form = form_urlencoded::Serializer::new(String::new());
     form.append_pair("Body", message.content);
-    form.append_pair("From", from);
+    if let Some(from) = from {
+        form.append_pair("From", from);
+    }
+    if let Some(service) = service {
+        form.append_pair("MessagingServiceSid", service);
+    }
     form.append_pair("To", message.to);
     let headers = vec![
         ("Authorization".into(), format!("Basic {}", STANDARD.encode(format!("{account_sid}:{auth_token}")))),
         ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
     ];
     let answer = post(&url, &headers, &form.finish()).await?;
-    if (200..300).contains(&answer.status) { Ok(()) } else { Err(classify("Twilio", &answer)) }
+    if (200..300).contains(&answer.status) {
+        Ok(receipt(&answer.body, &["/sid"]))
+    } else {
+        Err(classify("Twilio", &answer))
+    }
 }
 
 struct Answer {
     status: u16,
     body: String,
+    message_id: Option<String>,
 }
 
 async fn post(url: &Url, headers: &[(String, String)], body: &str) -> std::result::Result<Answer, Failure> {
@@ -223,6 +380,14 @@ async fn post(url: &Url, headers: &[(String, String)], body: &str) -> std::resul
         .await
         .map_err(|_| Failure::Transient(format!("The provider did not answer within {}s.", TIMEOUT_MS / 1000)))?;
     let status = response.status_code();
+    // Sendgrid reports its identifier in a header instead of the body.
+    let message_id = response
+        .headers()
+        .get("x-message-id")
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty())
+        .map(|value| truncate(&value));
     let mut bytes = Vec::new();
     let mut stream = response.stream().map_err(|error| Failure::Transient(error.to_string()))?;
     while let Some(chunk) = stream.next().await {
@@ -232,7 +397,15 @@ async fn post(url: &Url, headers: &[(String, String)], body: &str) -> std::resul
         }
         bytes.extend(chunk);
     }
-    Ok(Answer { status, body: String::from_utf8_lossy(&bytes).into_owned() })
+    Ok(Answer { status, body: String::from_utf8_lossy(&bytes).into_owned(), message_id })
+}
+
+fn receipt(body: &str, pointers: &[&str]) -> Option<String> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    pointers
+        .iter()
+        .find_map(|pointer| value.pointer(pointer).and_then(Value::as_str).filter(|id| !id.is_empty()))
+        .map(truncate)
 }
 
 fn classify(provider: &str, answer: &Answer) -> Failure {
@@ -256,7 +429,7 @@ fn provider_error(body: &str) -> Option<String> {
 }
 
 fn truncate(value: &str) -> String {
-    value.chars().take(256).collect()
+    value.chars().take(MAX_RECEIPT_CHARS).collect()
 }
 
 fn json_headers() -> Vec<(String, String)> {

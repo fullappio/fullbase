@@ -1,49 +1,51 @@
-use utopia_auth::secrets::{Sealed, associated_data};
-use worker::{Env, Error, Result};
+//! Versioned envelope encryption for every credential stored at rest.
+//!
+//! One format covers project keys, provider credentials, transfer secrets,
+//! webhook secrets, SMTP/LDAP passwords, VCS installation tokens and the
+//! account material (identity, passkey, TOTP, email token) sealed by the
+//! worker: an AES-256-GCM ciphertext with a fresh 96-bit nonce, bound to the
+//! record it belongs to by associated data:
+//!
+//! ```text
+//! {"version":<n>,"nonce":"<base64>","data":"<base64>"}
+//! ```
+//!
+//! The associated data is `["<project>","<user>","<purpose>","<record>"]`
+//! serialized as JSON. `purpose` names the resource kind, `record` the field or
+//! row, so a value sealed for one project, purpose or record cannot be moved to
+//! another: `auth_secrets::open` refuses it. A stored value that names version
+//! `0`, is truncated, is tampered with, or is larger than [`MAX_SEALED_LEN`] is
+//! refused instead of being parsed.
+//!
+//! The instance key is `_APP_OPENSSL_KEY_V{version}`; new values use
+//! `_APP_OPENSSL_KEY_CURRENT` (1 when unset). Rotation is additive: keep the old
+//! version configured while rows still name it, add the new version, move
+//! `_APP_OPENSSL_KEY_CURRENT`, and let `reseal` rewrite rows at read time. A
+//! missing, empty or shipped-placeholder key fails closed; nothing is ever
+//! stored in clear as a fallback.
+//!
+//! `sealed:unavailable` is the documented placeholder for a credential that an
+//! import could not carry. It is not an envelope: `open` refuses it with its own
+//! message so a caller can tell "rotate this" from "corrupt or foreign value".
+//!
+//! Project metadata (SMTP `password`, LDAP `bindPassword`) keeps its sealed
+//! value in a sibling field; see [`project`].
 
-/// A sealed authentication secret is a few hundred bytes; anything larger is a
-/// corrupt or hostile row, and decrypting it would only allocate for nothing.
-const MAX_SEALED_LEN: usize = 16 * 1024;
+mod envelope;
+pub(crate) mod project;
+
+use worker::{Env, Result};
+
+pub(crate) use envelope::{SEALED_UNAVAILABLE, current_version, is_sealed, is_unavailable, reseal};
 
 pub fn seal(env: &Env, project: &str, user: &str, purpose: &str, record: &str, value: &str) -> Result<String> {
-    let version = current_version(env);
-    let context = associated_data(project, user, purpose, record);
-    let sealed = Sealed::seal(version, &instance_key(env, version)?, &context, value.as_bytes())
-        .ok_or_else(|| Error::RustError("could not encrypt authentication secret".into()))?;
-    Ok(serde_json::to_string(&sealed)?)
+    envelope::seal(env, project, user, purpose, record, value)
 }
 
 pub fn open(env: &Env, project: &str, user: &str, purpose: &str, record: &str, value: &str) -> Result<String> {
-    if value.len() > MAX_SEALED_LEN {
-        return Err(invalid());
-    }
-    let sealed: Sealed = serde_json::from_str(value).map_err(|_| invalid())?;
-    // Versions start at 1; a sealed value that names version 0 was not written
-    // by this platform and must not select an unexpected instance key.
-    if sealed.version == 0 {
-        return Err(invalid());
-    }
-    let context = associated_data(project, user, purpose, record);
-    let value = sealed.open(&instance_key(env, sealed.version)?, &context).ok_or_else(invalid)?;
-    String::from_utf8(value.to_vec()).map_err(|_| invalid())
+    envelope::open(env, project, user, purpose, record, value)
 }
 
 pub(crate) fn instance_key(env: &Env, version: u32) -> Result<String> {
-    env.secret(&format!("_APP_OPENSSL_KEY_V{version}"))
-        .ok()
-        .map(|key| key.to_string())
-        .filter(|key| !key.is_empty() && key != "your-secret-key")
-        .ok_or_else(|| Error::RustError("authentication encryption key is unavailable".into()))
-}
-
-fn current_version(env: &Env) -> u32 {
-    env.var("_APP_OPENSSL_KEY_CURRENT")
-        .ok()
-        .and_then(|value| value.to_string().parse().ok())
-        .filter(|version| *version > 0)
-        .unwrap_or(1)
-}
-
-fn invalid() -> Error {
-    Error::RustError("invalid encrypted authentication secret".into())
+    envelope::instance_key(env, version)
 }

@@ -644,6 +644,18 @@ impl Options {
         Ok(Self { width: width as u32, height: height as u32, quality: Some(quality), output })
     }
 
+    /// The size `process()` resizes to, as the reference computes it: both zero
+    /// keeps the source size, and a single zero side falls back to 256 while the
+    /// other keeps what the caller asked for.
+    fn target(&self) -> (u32, u32) {
+        if self.width == 0 && self.height == 0 {
+            return (0, 0);
+        }
+        let width = if self.width > 0 { self.width } else { DEFAULT_WIDTH as u32 };
+        let height = if self.height > 0 { self.height } else { DEFAULT_HEIGHT as u32 };
+        (width, height)
+    }
+
     fn format(&self) -> utopia_image::OutputFormat {
         match self.output {
             "jpg" => utopia_image::OutputFormat::Jpeg,
@@ -678,7 +690,7 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     {
         return Ok(invalid("emailHash"));
     }
-    let name = query.text("name", 1, 128)?.unwrap_or_default();
+    let name = query.text("name", 0, 128)?.unwrap_or_default();
     let current = user_id.is_empty() && email_hash.is_none() && name.is_empty();
     if !current && !user_id.is_empty() && user_id != "current()" && !valid_id(user_id) {
         return Ok(invalid("userId"));
@@ -736,7 +748,8 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     }
     if !email_hash.is_empty() {
         for base in ["https://www.gravatar.com/avatar/", "https://seccdn.libravatar.org/avatar/"] {
-            let size = options.width.max(options.height).max(1);
+            let requested = options.width.max(options.height);
+            let size = if requested > 0 { requested } else { 256 };
             let url = format!("{base}{email_hash}?s={size}&d=404&r={rating}");
             if let Some(bytes) = fetch_picture(&url).await?
                 && let Some(response) = render(bytes, &options)
@@ -813,7 +826,8 @@ async fn team_picture(
 /// Resizes one provider result; `None` when it does not decode, so the caller
 /// can fall through to the next provider.
 fn render(bytes: Vec<u8>, options: &Options) -> Option<Fallible> {
-    let data = transform(&bytes, options.width, options.height, options.format(), options.quality).ok()?;
+    let (width, height) = options.target();
+    let data = transform(&bytes, width, height, options.format(), options.quality).ok()?;
     Some((|| {
         let mut response = picture(data, options.content_type(), "private, no-store")?;
         response.headers_mut().set("Cache-Control", "private, no-store")?;
