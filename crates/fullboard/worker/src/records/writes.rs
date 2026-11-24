@@ -11,6 +11,7 @@ use worker::{
 
 mod bulk;
 mod mutations;
+mod nested;
 mod numeric;
 mod operations;
 pub(crate) mod relations;
@@ -82,30 +83,44 @@ struct Schema {
 }
 
 const RECORD_KEY: &str = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
-pub(crate) fn same_schema(revision: &str) -> String {
+pub(crate) fn same_schema_using(database: &str, collection: &str, revision: &str) -> String {
     format!(
         "SELECT 1 FROM platform_collection_catalog
-         WHERE project_id = ?1 AND database_id = ?2 AND id = ?3
+         WHERE project_id = ?1 AND database_id = {database} AND id = {collection}
            AND (coalesce(source_sequence, rowid) || ':' || schema_revision) = {revision}"
     )
 }
 
-pub(crate) fn create_target(family: Family) -> String {
+pub(crate) fn same_schema(revision: &str) -> String {
+    same_schema_using("?2", "?3", revision)
+}
+
+pub(crate) fn create_target_using(
+    family: Family,
+    database: &str,
+    collection: &str,
+    proofs: &str,
+    grants: &str,
+) -> String {
     let types = family.allowed_types();
     let authorized = privileged_gate();
     format!(
         r#"
-    SELECT coalesce(s.last_sequence, 0) + 1 AS sequence
+    SELECT coalesce(seq.last_sequence, 0) + 1 AS sequence
     FROM platform_collection_catalog c
     JOIN platform_database_catalog d ON d.project_id = c.project_id AND d.id = c.database_id
-    LEFT JOIN platform_record_sequences s
-      ON s.project_id = c.project_id AND s.database_id = c.database_id AND s.collection_id = c.id
-    WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND d.type IN {types}
-      AND ({authorized} OR (json_extract(?5, '$.scopes') IS NULL
+    LEFT JOIN platform_record_sequences seq
+      ON seq.project_id = c.project_id AND seq.database_id = c.database_id AND seq.collection_id = c.id
+    WHERE c.project_id = ?1 AND c.database_id = {database} AND c.id = {collection} AND d.type IN {types}
+      AND ({authorized} OR (json_extract({proofs}, '$.scopes') IS NULL
         AND json_extract(d.response, '$.enabled') AND json_extract(c.response, '$.enabled') AND
-        EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each(?4) a ON a.value = p.value)))
+        EXISTS (SELECT 1 FROM json_each(c.response, '$."$permissions"') p JOIN json_each({grants}) a ON a.value = p.value)))
 "#
     )
+}
+
+pub(crate) fn create_target(family: Family) -> String {
+    create_target_using(family, "?2", "?3", "?5", "?4")
 }
 
 // The target's unique index can contain several attributes. A different
@@ -139,12 +154,12 @@ struct IdRow {
     id: String,
 }
 
-struct NestedDocument {
-    collection: String,
-    id: String,
-    revision: String,
-    permissions: Vec<String>,
-    payload: Map<String, Value>,
+pub(crate) struct NestedDocument {
+    pub(crate) collection: String,
+    pub(crate) id: String,
+    pub(crate) revision: String,
+    pub(crate) permissions: Vec<String>,
+    pub(crate) payload: Map<String, Value>,
 }
 
 fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
@@ -282,15 +297,24 @@ impl Target<'_> {
             if let Some(transaction) = transaction {
                 let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
                 let permissions = permissions.unwrap_or_default();
+                let mut data = data;
+                nested::assign_ids(&schema, &mut data)?;
+                let now = String::from(JsDate::from(Date::now()).to_iso_string());
                 let supplied = data.clone();
+                // The pending view keeps the nested objects so callers see the full documents, while the
+                // plan replaces them with their ids for the staged parent and the commit.
                 let mut pending = data.clone();
                 schema::strip_generated_fields(&mut pending);
                 self.stamp_create(&mut pending, id, permissions.clone());
-                let mut data = data;
+                let (nested, nested_error) = match nested::plan(self, &schema, &mut data, &now, &permissions).await {
+                    Ok(planned) => planned,
+                    Err(problem) => return problem.response(item),
+                };
                 let validation_error = match self.prepare_staged_create(&mut data, id, permissions, &schema) {
                     Ok(error) => error,
                     Err(problem) => return problem.response(item),
-                };
+                }
+                .or(nested_error);
                 // Appwrite stages the raw descriptor and parses it at commit. Keep the pending view raw while
                 // storing the value the commit will write.
                 let mut parsed = data.clone();
@@ -323,6 +347,7 @@ impl Target<'_> {
                         patch: None,
                         view_patch,
                         relations: &relation_actions,
+                        nested: &nested,
                         special: StagedAction::Write,
                     },
                 )
@@ -330,7 +355,6 @@ impl Target<'_> {
                 if let Some(rejected) = result {
                     return Ok(rejected);
                 }
-                let mut pending = pending;
                 pending.entry("$createdAt".to_owned()).or_insert_with(|| Value::from(""));
                 pending.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(""));
                 pending.insert("$sequence".to_owned(), Value::from(""));

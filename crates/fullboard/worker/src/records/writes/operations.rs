@@ -1,5 +1,5 @@
 use serde_json::{Map, Number, Value};
-use worker::{Env, Error, Response, Result, d1::D1Database};
+use worker::{Date, Env, Error, Response, Result, d1::D1Database, js_sys::Date as JsDate};
 
 use super::{Schema, Target, numeric::number, object_data, schema, staged};
 use crate::{
@@ -99,14 +99,23 @@ pub(crate) async fn stage_operation(
                 return Denial::Unauthorized.response();
             }
             let permissions = permissions.unwrap_or_default();
+            super::nested::assign_ids(&schema, &mut data)?;
+            let now = String::from(JsDate::from(Date::now()).to_iso_string());
             let supplied = data.clone();
             let mut pending = data.clone();
             schema::strip_generated_fields(&mut pending);
             target.stamp_create(&mut pending, id, permissions.clone());
+            // The plan replaces the nested objects with their ids before the parent is validated.
+            let (nested, nested_error) =
+                match super::nested::plan(&target, &schema, &mut data, &now, &permissions).await {
+                    Ok(planned) => planned,
+                    Err(problem) => return problem.response(target.item()),
+                };
             let invalid = match target.prepare_staged_create(&mut data, id, permissions, &schema) {
                 Ok(invalid) => invalid,
                 Err(problem) => return problem.response(target.item()),
-            };
+            }
+            .or(nested_error);
             let mut parsed = data.clone();
             let operator_error =
                 schema::parse_nested_fields(&schema.attributes, &mut parsed).err().map(staged::operator_error);
@@ -135,6 +144,7 @@ pub(crate) async fn stage_operation(
                     patch: None,
                     view_patch,
                     relations: &relation_actions,
+                    nested: &nested,
                     special: StagedAction::Write,
                 },
             )

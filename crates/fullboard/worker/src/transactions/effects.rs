@@ -13,6 +13,7 @@ use super::{
 use crate::records::{numbers, writes::relations};
 
 mod bulk;
+mod nested;
 mod numeric;
 mod operators;
 mod query;
@@ -129,6 +130,7 @@ pub(crate) struct StagedWrite<'a> {
     pub patch: Option<&'a Map<String, Value>>,
     pub view_patch: Option<StagedView<'a>>,
     pub relations: &'a [crate::records::writes::relations::Action],
+    pub nested: &'a [crate::records::writes::NestedDocument],
     pub special: StagedAction<'a>,
 }
 
@@ -159,12 +161,27 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     let numeric_error = error.map(serde_json::to_string).transpose()?;
     let patch = stage.patch.map(serde_json::to_string).transpose()?;
     let view_patch = stage.view_patch.as_ref().map(|view| serde_json::to_string(view.patch)).transpose()?;
+    let nested_specs = stage
+        .nested
+        .iter()
+        .enumerate()
+        .map(|(ordinal, document)| {
+            serde_json::json!({
+                "ordinal": ordinal,
+                "collection": document.collection,
+                "record": document.id,
+                "revision": document.revision,
+                "definition": document.payload,
+            })
+        })
+        .collect::<Vec<_>>();
+    let nested_specs = serde_json::to_string(&nested_specs)?;
     let upsert_spec = if let StagedAction::Upsert { spec, .. } = stage.special {
         Some((serde_json::to_string(&spec)?, spec.validation_error))
     } else {
         None
     };
-    if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
+    if payload.len() + nested_specs.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
         || patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
         || view_patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
         || upsert_spec.as_ref().is_some_and(|(definition, _)| definition.len() + 512 > 2_000_000)
@@ -294,6 +311,18 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
                  WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.token=?3",
             )
             .bind_refs([stage.args[0], stage.transaction, &token, &actions].map(D1Type::Text).iter())?,
+        );
+    }
+    if !stage.nested.is_empty() {
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_transaction_nested_specs(project_id,transaction_id,position,ordinal,operation_index,database_id,collection_id,record_id,schema_revision,definition)
+                 SELECT o.project_id,o.transaction_id,o.position,json_extract(item.value,'$.ordinal'),coalesce(o.operation_index,o.position),o.database_id,
+                        json_extract(item.value,'$.collection'),json_extract(item.value,'$.record'),json_extract(item.value,'$.revision'),json_extract(item.value,'$.definition')
+                 FROM platform_transaction_operations o CROSS JOIN json_each(?4) item
+                 WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.token=?3",
+            )
+            .bind_refs([stage.args[0], stage.transaction, &token, &nested_specs].map(D1Type::Text).iter())?,
         );
     }
     if let Some(patch) = &patch {
@@ -574,10 +603,17 @@ async fn commit_batch(
     let transition_index = batch.len();
     batch.push(transition);
     let relation_statements = relations::publish(db, args, &token).await?;
-    replay(db, &bindings[..4], count, &mut batch, relation_statements)?;
+    let nested_statements = nested::publish(db, args, &token, grants, family).await?;
+    replay(db, &bindings[..4], count, &mut batch, relation_statements, nested_statements)?;
     batch.push(
         db.prepare(format!(
             "DELETE FROM platform_transaction_relations WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
+        ))
+        .bind_refs(bindings[..4].iter())?,
+    );
+    batch.push(
+        db.prepare(format!(
+            "DELETE FROM platform_transaction_nested_specs WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
         ))
         .bind_refs(bindings[..4].iter())?,
     );
@@ -597,7 +633,13 @@ async fn commit_batch(
     if let Some(draft) = draft {
         batch.push(draft.remove_statement(db, args[0])?);
     }
-    let result = db.batch(batch).await?;
+    let result = match db.batch(batch).await {
+        Ok(result) => result,
+        Err(error) => {
+            worker::console_log!("commit batch failed: {error:?}");
+            return Err(error);
+        }
+    };
     let Some((old, finalized)) = result.first().zip(result.get(transition_index)) else {
         return Err(Error::RustError("invalid transaction commit result".into()));
     };
@@ -651,6 +693,7 @@ fn replay(
     count: u32,
     batch: &mut Vec<worker::d1::D1PreparedStatement>,
     mut relations: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
+    mut nested: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
 ) -> Result<()> {
     let write = db.prepare(format!(r#"
         WITH staged AS MATERIALIZED (
@@ -694,6 +737,10 @@ fn replay(
     ));
     for operation in 1..=count {
         let index = D1Type::Integer(operation as i32);
+        // Nested documents must exist before their parent and its relations reference them.
+        if let Some(statements) = nested.remove(&operation) {
+            batch.extend(statements);
+        }
         for statement in [&write, &capture, &delete] {
             batch.push(statement.bind_refs(scope.iter().chain([&index]))?);
         }

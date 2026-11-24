@@ -101,6 +101,7 @@ impl Target<'_> {
                     .as_ref()
                     .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
                 relations: &relation_actions,
+                nested: &[],
                 special: if operators { StagedAction::OperatorPatch } else { StagedAction::Write },
             },
         )
@@ -158,6 +159,7 @@ impl Target<'_> {
                 patch: None,
                 view_patch: None,
                 relations: &[],
+                nested: &[],
                 special: StagedAction::Write,
             },
         )

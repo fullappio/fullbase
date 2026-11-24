@@ -350,7 +350,7 @@ impl<'a> Route<'a> {
                     let Some(mut record) = documents.pop() else {
                         return missing_record(&id);
                     };
-                    record_model(&mut record, &columns, self.tables());
+                    record_model(&mut record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
                     default_relations(&mut record, &columns);
                     let mut response = http::json_response(&record)?;
@@ -364,7 +364,7 @@ impl<'a> Route<'a> {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, mut documents } => {
                 for record in &mut documents {
-                    record_model(record, &columns, self.tables());
+                    record_model(record, &columns, self.tables(), staged);
                     populate_relations(&db, &project, &database, &collection, &columns, record, staged).await?;
                     default_relations(record, &columns);
                 }
@@ -555,7 +555,7 @@ fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn]) 
     }
 }
 
-fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool) {
+fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool, staged: bool) {
     record.remove("$tenant");
     record.remove("$collection");
     if tables && let Some(id) = record.remove("$collectionId") {
@@ -565,8 +565,11 @@ fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], table
         if !column.available() {
             record.remove(&column.key);
         } else if column.kind == "relationship"
+            && !staged
             && let Some(value) = record.get_mut(&column.key)
         {
+            // A pending view keeps the nested documents the client submitted; committed
+            // records only ever store the related ids.
             store_relation_ids(value);
         }
     }

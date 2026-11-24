@@ -213,6 +213,7 @@ impl Target<'_> {
                     patch: (input != view).then_some(&input),
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
                     relations: &relation_actions,
+                    nested: &[],
                     special: StagedAction::Upsert {
                         unchanged,
                         operators,

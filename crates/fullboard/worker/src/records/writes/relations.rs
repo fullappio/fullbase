@@ -83,10 +83,10 @@ pub(super) fn plan(
     actions
 }
 
-const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
+pub(crate) const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
     WHERE project_id=?1 AND id=?3 AND finalization_token=?4 AND status='committed')";
 
-fn effective(index: usize) -> String {
+pub(crate) fn effective(index: usize) -> String {
     format!(
         "EXISTS(SELECT 1 FROM platform_transaction_operations effective
           WHERE effective.project_id=?1 AND effective.transaction_id=?3
@@ -94,6 +94,25 @@ fn effective(index: usize) -> String {
             AND effective.action IN ('create','update') AND effective.skip_write=0 AND effective.resolution<>1
             AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
               WHERE replacement.project_id=?1 AND replacement.transaction_id=?3
+                AND replacement.replaces_position=effective.position))"
+    )
+}
+
+pub(crate) fn committed_at(transaction: &str, token: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM platform_transactions
+         WHERE project_id=?1 AND id={transaction} AND finalization_token={token} AND status='committed')"
+    )
+}
+
+pub(crate) fn effective_at(index: usize, transaction: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM platform_transaction_operations effective
+          WHERE effective.project_id=?1 AND effective.transaction_id={transaction}
+            AND coalesce(effective.operation_index,effective.position)=?{index}
+            AND effective.action IN ('create','update') AND effective.skip_write=0 AND effective.resolution<>1
+            AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+              WHERE replacement.project_id=?1 AND replacement.transaction_id={transaction}
                 AND replacement.replaces_position=effective.position))"
     )
 }
@@ -147,9 +166,6 @@ pub(crate) async fn publish(
                        AND json_extract(response,?7) IS NOT ?6
                        AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
                        AND {gate}"
-                );
-                worker::console_log!(
-                    "relation scalar collection={collection} record={record} key={key} ids={ids} index={index}"
                 );
                 list.push(db.prepare(unset).bind_refs(bindings.iter())?);
                 list.push(db.prepare(set).bind_refs(bindings.iter())?);

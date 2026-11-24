@@ -268,7 +268,13 @@ async fn rollback_transaction(db: &D1Database, args: [&str; 3], selection: &str)
             SELECT 1 FROM platform_transactions WHERE project_id=?1 AND id=?3 AND finalization_token=?4)",
         )
         .bind_refs(bindings.iter().chain([&D1Type::Text(&token)]))?;
-    let batch = db.batch(vec![status_query(db, args, selection)?, transition, cleanup, relations]).await?;
+    let nested = db
+        .prepare(
+            "DELETE FROM platform_transaction_nested_specs WHERE project_id=?1 AND transaction_id=?3 AND EXISTS(
+            SELECT 1 FROM platform_transactions WHERE project_id=?1 AND id=?3 AND finalization_token=?4)",
+        )
+        .bind_refs(bindings.iter().chain([&D1Type::Text(&token)]))?;
+    let batch = db.batch(vec![status_query(db, args, selection)?, transition, cleanup, relations, nested]).await?;
     let [old, new, ..] = batch.as_slice() else {
         return Err(worker::Error::RustError("invalid rollback result".into()));
     };
