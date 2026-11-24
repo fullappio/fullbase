@@ -10,12 +10,12 @@ configuration, scenarios, the RFC or any existing document.
 - **Candidate snapshot:** HEAD `e209303ebd19163b7ecb0ca30e99782508de5fce` plus the
   in-flight working tree; worker `src/` SHA-256
   `65343a66ed09412012b51533daa14d0cf9c3c01ac815e3413907749fb363d5da`.
-- **The tree was being written while this review ran.** The docs set grew from 20 to 32
-  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc`, `2c1b2476`, `2db9504e`
-  and `e209303e`, and several worker modules were committed between 22:00Z and 23:04Z.
-  A documented gap can therefore close between two reads. Every finding below was
-  re-verified against the cited source at the snapshot above; re-check the line before
-  acting.
+- **The tree was being written while this review ran.** The docs set grew from 20 to 42
+  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc`, `2c1b2476`, `2db9504e`,
+  `e209303e` and later commits, and several worker modules were committed between 22:00Z
+  and 23:07Z. A documented gap can therefore close between two reads. Every finding
+  below was re-verified against the cited source at the snapshot above; re-check the line
+  before acting.
 - **Not run:** the Worker was not built or deployed, no request was sent to a running
   instance, and no A/B scenario was executed. This is static source analysis. The
   existing local proofs are the only runtime evidence.
@@ -157,9 +157,11 @@ are no longer gaps:
 ## 3. (b) Documented / intentional limits
 
 These are real gaps, but each is already named somewhere in the tree. They are kept in
-one place so the final campaign does not rediscover them as "new". "Docs" names the file
-that already records the gap. **B1 (the 15 missing routes) closed during this review;
-all 851 declarations now have an arm, so it is reported in §9 instead of here.**
+one place so the final campaign does not rediscover them as "new". For each row, the
+reference declaration is the one linked from the "Docs" column and the Rust owner is the
+file named in "Evidence"; the reference commit is the one at the top of this document.
+**B1 (the 15 missing routes) closed during this review; all 851 declarations now have an
+arm, so it is reported in §9 instead of here.**
 
 | ID | Gap | Evidence | Docs |
 |---|---|---|---|

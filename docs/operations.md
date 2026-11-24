@@ -37,7 +37,7 @@ fullboard-avatars-local                fullboard-avatars
 
 The stable binding names are `PLATFORM`, `FILES`, `FUNCTIONS`, `SITES`,
 `BUILDS`, `AVATARS`, `COMPUTE_LOADER`, `AUTH_EMAIL`, `EVENTS`, `REALTIME` and
-`MQTT` (`crates/fullboard/worker/wrangler.toml:34-95`). Use the binding where
+`MQTT` (`crates/fullboard/worker/wrangler.toml:34-96`). Use the binding where
 Wrangler accepts it; use the database/bucket/queue name where it does not.
 
 Run Wrangler from the Worker directory so it finds `wrangler.toml`,
