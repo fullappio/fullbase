@@ -29,15 +29,15 @@ Status legend:
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
 | 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:970-991`, `migrations/providers.rs:336-356` |
 | 11 | Low | S3 signed-header rules | **Partially fixed** | `s3/auth.rs:127-138`, `266-282`; `s3.rs:1601-1617` |
-| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:884-916` |
-| 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:775-814` |
+| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
+| 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4356-4377`, call at `:4318`; `vcs-proof.mjs:874-879` |
-| 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:513-526` |
+| 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:518-531` |
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
 | 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
 | 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
 | 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:824-833`, `919-921` |
-| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:844-882` |
+| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:843-880` |
 
 **Counts:** 14 Fixed, 3 Partially fixed, 3 Open, 0 Not reproducible.
 
@@ -293,14 +293,14 @@ Scenario: `authorize_state_pkce_and_redirect_hardening`.
 
 **Status: Fixed.**
 
-**Code path.** `vcs.rs:4235-4256` `read_limited_body` now:
+**Code path.** `vcs.rs:4356-4377` `read_limited_body` now:
 
-1. parses `Content-Length` and returns `413 general_payload_too_large` before reading if it exceeds the cap (`:4236-4240`);
-2. otherwise streams the body and checks each chunk against the remaining budget (`:4242-4254`), so a missing/lying `Content-Length` is still bounded.
+1. parses `Content-Length` and returns `413 general_payload_too_large` before reading if it exceeds the cap (`:4357-4361`);
+2. otherwise streams the body and checks each chunk against the remaining budget (`:4363-4375`), so a missing/lying `Content-Length` is still bounded.
 
-The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `:4201`) **before** signature verification (`:4205`) and before UTF-8 conversion/parsing (`:4216`).
+The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `:4318`) **before** signature verification (`:4322`) and before UTF-8 conversion/parsing (`:4337`).
 
-**Proof.** `vcs-proof.mjs:856-861` posts a 1,048,577-byte unsigned GitHub body and asserts `413`. Scenario: `webhook_body_size_enforced_before_buffering`.
+**Proof.** `vcs-proof.mjs:874-879` posts a 1,048,577-byte unsigned GitHub body and asserts `413`. Scenario: `webhook_body_size_enforced_before_buffering`.
 
 ---
 
@@ -310,7 +310,7 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Code path.** `webhooks/delivery.rs:381-402` now treats **any** status `>= 300` as `Outcome::Failed`, records the status and (bounded) response body, and leaves the delivery pending for retry. Only statuses `< 300` reach `Outcome::Delivered` (`:403`). `RequestRedirect::Manual` remains at `:376`, so the payload is not forwarded to the redirect target.
 
-**Proof.** `webhooks-proof.mjs:513-526` configures a webhook that returns `302`, then asserts the delivery row is `pending`, `response_status = 302`, the log matches `Status code: 302`, and the webhook remains enabled. Scenario: `redirect_is_a_delivery_failure`.
+**Proof.** `webhooks-proof.mjs:518-531` configures a webhook that returns `302`, then asserts the delivery row is `pending`, `response_status = 302`, the log matches `Status code: 302`, and the webhook remains enabled. Scenario: `redirect_is_a_delivery_failure`.
 
 ---
 
@@ -318,9 +318,9 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Fixed.**
 
-**Code path.** `avatars/generated.rs:477-485` serves sanitized favicon SVG with `Content-Security-Policy: default-src 'none'; sandbox` in addition to the existing `X-Content-Type-Options: nosniff` from `picture()`.
+**Code path.** `avatars/generated.rs:485-493` serves sanitized favicon SVG with `Content-Security-Policy: default-src 'none'; sandbox` in addition to the existing `X-Content-Type-Options: nosniff` from `picture()`.
 
-**Proof.** `avatars-proof.mjs:414-418` requests a favicon whose page contains a `<script>`/`onclick` SVG, asserts `content-type: image/svg+xml`, and asserts the exact CSP header. The same block asserts the sanitizer removed the script/handler.
+**Proof.** `avatars-proof.mjs:450-459` requests a favicon whose page contains a `<script>`/`onclick` SVG, asserts `content-type: image/svg+xml`, and asserts the exact CSP header. The same block asserts the sanitizer removed the script/handler.
 
 **Residual / new issue.** The header is applied only to the favicon SVG path in this module. Storage-delivered SVG already uses `Content-Disposition: attachment` and a CSP (`storage/files/delivery.rs:182-203`); the notifications logo is server-generated static SVG (`notifications.rs:698-702`) and is not attacker-controlled.
 
@@ -330,17 +330,16 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Partially fixed.**
 
-**What changed.** `avatars/generated.rs:176-226` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:40-41`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:111-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:215-224`).
+**What changed.** `avatars/generated.rs:178-223` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:42-43`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:117-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:212-221`). Only the edge-provided `cf-connecting-ip` keys the bucket; `X-Forwarded-For` is ignored and requests without the edge header share one bucket (`:179-186`). The decode path also caps a source image at 8 megapixels (`DECODE_PIXELS`, `:40`, checked at `:262-264`).
 
-**Proof.** `avatars-proof.mjs:706-732` sends 61 screenshot requests from the same `cf-connecting-ip`, asserts the first 60 are 200 and the 61st is 429 with `X-RateLimit-Limit: 60`.
+**Proof.** `avatars-proof.mjs:770-811` has two scenarios: rotating `X-Forwarded-For` for 61 requests still returns 429 on the 61st (`rate_limit_ignores_forwarded_for`), and 61 screenshot requests from the same `cf-connecting-ip` return 429 on the 61st with `X-RateLimit-Limit: 60` (`rate_limit`).
 
-**Residual bypass (flagged).**
+**Residual / new issue.**
 
-- The caller address comes from `cf-connecting-ip`, else the **first** `x-forwarded-for` entry (`:176-185`). In a deployment where the Worker is not behind a trusted proxy that overwrites `X-Forwarded-For`, an attacker can rotate that header and reset the quota. `cf-connecting-ip` is trustworthy on Cloudflare; the fallback is not.
-- `_APP_OPTIONS_ABUSE=disabled` turns the throttle off entirely (`:173-175`).
-- There is still no cap on concurrent decode work and no caching/allowlisting; the 10 MB fetch limit and 32 MiB image memory limit remain (`:38`, `:256`). A distributed attacker can still consume substantial CPU/memory within the quota.
+- There is still no explicit cap on concurrent decode work and no caching/allowlisting; the 10 MB fetch limit and 8 MP source cap remain (`:38`, `:262-264`). A distributed attacker can still consume substantial CPU/memory within the quota.
+- Requests without `cf-connecting-ip` share the `direct` bucket, so on a non-Cloudflare deployment one client can exhaust the common quota for all direct clients (a DoS, not a bypass).
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:176-226`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:178-223`.
 
 ---
 
@@ -358,15 +357,15 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Open.**
 
-`avatars/generated.rs:820-829` still returns raw fetch/browser error text to the caller:
+`avatars/generated.rs:824-833` still returns raw fetch/browser error text to the caller:
 
 ```rust
 Err(error) => return screenshot_failed(&error.to_string()),
 ```
 
-`screenshot_failed` (`:911-913`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:859-909`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
+`screenshot_failed` (`:919-921`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:867-917`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:820-829`, `:911-913`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:824-833`, `:919-921`.
 
 ---
 
@@ -391,12 +390,12 @@ Err(error) => return screenshot_failed(&error.to_string()),
 
 No fix introduced a new cross-tenant or authentication bypass. The following are the remaining gaps, ordered by impact:
 
-1. **Screenshot subresource SSRF (Finding 4).** Top-level redirects are now worker-validated, but the browser service still resolves and fetches subresources and performs a second DNS resolution. The only control is the `allowRedirects:false` field and deployment policy, neither of which is enforced in this repository. A deployment that exposes the browser service on a network with metadata/internal services remains exposed.
+1. **Screenshot subresource SSRF (Finding 4).** Top-level redirects are now worker-validated and the browser POST uses `RequestRedirect::Error`, but the browser service still resolves and fetches subresources and performs a second DNS resolution. The only control there is the `allowRedirects:false` field and deployment policy, neither of which is enforced in this repository. A deployment that exposes the browser service on a network with metadata/internal services remains exposed.
 2. **S3 unsigned streaming payloads (Finding 11).** `STREAMING-UNSIGNED-PAYLOAD-TRAILER` and similar forms are accepted for header-authenticated requests (`s3/auth.rs:272`, `s3.rs:1601-1617`). The SigV4 signature does not bind the chunked body.
-3. **Avatar rate-limit bypass (Finding 17).** The `X-Forwarded-For` fallback is caller-controlled when no trusted proxy overwrites it; rotating it resets the 60/min quota. `_APP_OPTIONS_ABUSE=disabled` also disables the control.
+3. **Avatar resource exhaustion (Finding 17).** The quota and 8 MP decode cap are in place, but there is no explicit concurrency cap or cache. Requests without `cf-connecting-ip` share one `direct` bucket, so a non-Cloudflare deployment can have its common quota exhausted by one client.
 4. **Export policy edge (Finding 6).** If the default bucket is `encryption=true` but the instance key is removed later, exports are written plaintext with `encryption:false`; normal uploads fail closed. The bucket policy is not honored by the export path.
 5. **VCS session predicate divergence (Finding 7).** The inline SQL omits the `teamInternalId`/project-team binding from `project::GRANTED`. It requires an explicit `$permissions` grant for the same team, so this is not a cross-tenant path, but it is weaker than the shared predicate.
-6. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1827` keys the one-time lock on `state.project_id` plus the receipt ID. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
+6. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1905` keys the one-time lock on `receipt-<sha256(full receipt)>` in the project-scoped `platform_vcs_state_locks` table. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
 7. **Webhook delivery depends on the Cron Trigger (Finding 5).** `events.rs:54` is the only drain call. A deployment without the scheduled handler will never deliver. The 20 s budget is checked before the next claim, so a pass can exceed it by one 15 s delivery.
 
 Operational note: rejecting the placeholder key also makes objects already encrypted with `your-secret-key` unreadable (500 on delivery). This is fail-closed and intentional, but it needs an upgrade note for any deployment that used the default `.env` value.
@@ -424,14 +423,14 @@ Operational note: rejecting the placeholder key also makes objects already encry
 
 | # | Status | Severity | Owner / file | Why it is open |
 |---|--------|----------|--------------|----------------|
-| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:760-816`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
-| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:962-983`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
+| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:765-834`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
+| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:970-991`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
 | 11 | Partially fixed | Low | `crates/fullboard/worker/src/s3/auth.rs:266-282`; `crates/fullboard/worker/src/s3.rs:1601-1617` | `STREAMING-*` unsigned payloads are accepted; no keyed chunk-signature verification |
-| 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:176-226` | `X-Forwarded-For` fallback is spoofable; no concurrency cap; abuse kill switch disables the quota |
+| 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:178-223` | No concurrency cap or cache; requests without `cf-connecting-ip` share one quota bucket |
 | 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-292` | Provider credentials are still read from GET query strings (reports return 501) |
-| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:820-829` | Raw browser/fetch error text is returned to the caller |
+| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:824-833` | Raw browser/fetch error text is returned to the caller |
 | 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1389-1394`, `:1453` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
 | 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:51-61` | Inline session predicate omits the `teamInternalId` / project-team binding |
-| 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1827` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
+| 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1903-1908` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
 | 5 | Residual | Low | `crates/fullboard/worker/src/events.rs:54`; `crates/fullboard/worker/src/webhooks/delivery.rs:34-35` | Delivery requires the Cron Trigger; budget can overshoot by one 15 s delivery |
 | 13 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1342-1344` | Bitbucket authorization-code flow has no PKCE; provider support not established in-tree |

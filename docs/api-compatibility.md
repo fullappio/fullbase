@@ -201,7 +201,7 @@ whole legacy chain if they are used.
 | `X-Appwrite-Key` | `standard_`, `ephemeral_`, `dynamic_`, `account_`, `organization_`, or unprefixed | `standard_`, `ephemeral_`, `dynamic_`, or unprefixed (`access.rs:506-520`) | `account_` / `organization_` rejected with 501 |
 | `X-Appwrite-JWT` | HS256, current + older `_APP_OPENSSL_KEY_V*` | same (`jwt.rs`, `access.rs:625-645`) | Works, including legacy no-`projectId` session-bound tokens |
 | `X-Appwrite-Session` | SSR session header | same (`session.rs:254`) | Works |
-| `X-Fallback-Cookies` | JSON cookie map | same (`session.rs:190-204, 254-271`) | Works |
+| `X-Fallback-Cookies` | JSON cookie map | same (`session.rs:192-204, 258-275`) | Works |
 | `X-Appwrite-Device` / `a_device_<project>` | account-switch device | same (`account/devices.rs`) | Works |
 | `a_session_<project>` | primary session cookie | same (`session.rs:216-243`) | Works |
 | `a_session_<project>_legacy` | legacy cookie twin | same (`session.rs:230,256`) | Works |
@@ -252,7 +252,7 @@ reference can import:
 | `phpass` | `password.rs:154-160, 171-186` | `$P$`/`$H$`, or bcrypt fallback |
 
 Email/password login rehashes a non-current hash to Argon2id
-(`account/authenticate.rs:358-370`). The imported-hash proof in
+(`account/authenticate.rs:317-339`). The imported-hash proof in
 `crates/fullboard/migration/fixtures/users-admin-proof.mjs:250-340` exercises
 all seven algorithms. The one incompatibility is the verification cap: the
 reference accepts Argon2 memory up to 262144 KiB and parallelism up to 16
@@ -401,7 +401,7 @@ would be sending, based on the changelog corpus.
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Response/Filters/V26.php:25-45` applies to `MODEL_PROJECT` and `MODEL_PROJECT_LIST`; registered at `general.php:1138` |
-| **Rust** | `crates/fullboard/worker/src/project/directory.rs:332-340` calls `project.view` + `format.shape` only; `legacy_project` lives only in `project/model.rs:82-101,218-295` and is called for `Self::Get` in `project.rs:352` |
+| **Rust** | `crates/fullboard/worker/src/project/directory.rs:334-340` calls `project.view` + `format.shape` only; `legacy_project` lives only in `project/model.rs:82-101,218-295` and is called for `Self::Get` in `project.rs:389` |
 | **Affected SDK/version** | Any client of `/v1/projects`, `/v1/projects/:projectId`, create/update project, project team/mocks with format `< 1.9.5` — notably old Console and 1.x SDKs. |
 | **Impact** | Missing `authLimit`, `authDuration`, `authSessionsLimit`, password/session policy booleans, `keys`, `platforms`, `webhooks`, `oAuthProviders` (or `providers` below 1.5), description/legal fields, and `domains` below 1.4. Old project settings screens render empty or fail to deserialize. |
 | **Fix** | Make `legacy_project` reusable (or move it to `Project::response`) and call it from `project_model` for `< 1.9.5`, loading platforms/keys/webhooks as `Project::response` already does. Apply the same to the `directory/write.rs`, `directory/team.rs`, `directory/mocks.rs`, and `transfers.rs` responses. |
@@ -618,7 +618,7 @@ means the specific contract named, not full endpoint parity.
 - **Current API version.** `2.7.2` in `app/init/constants.php:116` and
   `crates/fullboard/worker/src/http.rs:5`; `GET /v1/health/version` and the
   error body `version` field use the same value.
-- **Current project model.** `project/model.rs:104-175` emits all 44 rules of
+- **Current project model.** `project/model.rs:107-179` emits all 44 rules of
   `Model/Project.php` (including `authMethods`, `services`, `protocols`,
   `blocks`, `consoleAccessedAt`, `wafEnabled`) for the current format.
 - **Project filters 2.3–2.7.2.** `Format::shape` removes `passkey` below 2.4.0,
@@ -659,11 +659,11 @@ means the specific contract named, not full endpoint parity.
 - **Unprefixed and `dynamic_` keys.** Accepted (`access.rs:506,519`), and the
   development-only unprefixed-key route is served (`mock.rs:63`).
 - **Old password hashes.** Seven algorithms plus rehash-on-login
-  (`account/password.rs`, `account/authenticate.rs:358-370`; proof
+  (`account/password.rs`, `account/authenticate.rs:317-339`; proof
   `users-admin-proof.mjs:250-340`), with the R19 cap caveat.
 - **Session and Device models.** `Session` fields are filled from
   `SESSION_FIELDS` plus `userId`/`userName`/`current`/`secret`
-  (`account/sessions.rs:26-45,448-467`); the `Device` model matches
+  (`account/sessions.rs:26-45,467-487`); the `Device` model matches
   `Model/Device.php`.
 - **GraphQL.** Both endpoints, GET/POST, `x-sdk-graphql`, `application/graphql`,
   form and multipart transports are implemented; neither schema emits
@@ -674,7 +674,7 @@ means the specific contract named, not full endpoint parity.
   `X-Appwrite-Timestamp` are read and validated
   (`storage/files/upload.rs`, `records/writes.rs`).
 - **Fallback cookie payload.** `X-Fallback-Cookies` uses the same JSON map and
-  cookie name (`session.rs:190-204`), and deletion uses an empty value with
+  cookie name (`session.rs:192-204`), and deletion uses an empty value with
   `Max-Age=0`.
 - **2.0 execution model.** Current `resourceId`/`resourceType` matches the 2.0
   SDK, even though `V27` is missing for 1.9.5 (R7).

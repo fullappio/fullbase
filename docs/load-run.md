@@ -46,6 +46,9 @@ those responsibilities remain proposals in `docs/performance.md` §5.4.
   `crates/fullboard/worker/node_modules`.
 - The `fullboard-migration` binary (for `*-sql` generation):
   `cargo +1.99.1 build --locked --offline -p fullboard-migration`.
+- A local `.dev.vars` copied from
+  `crates/fullboard/worker/.dev.vars.example` if the local Worker requires one.
+  Never commit it and never put a real key in it.
 - Free disk >= 30 GB before a large seed (`df -h ~`). Do not run two
   `worker-build` processes at once (`docs/migration-status.md`).
 - A local D1 state already migrated with
@@ -76,7 +79,11 @@ The seed creates two independent tenants, each with:
 
 Default ids: `perf-load-a` and `perf-load-b`. The `noisy` profile sends 80% of
 its traffic to `perf-load-a` and 20% to `perf-load-b`, matching the
-hot-tenant/small-tenant reduction described in `docs/performance.md` §3.1.
+hot-tenant/small-tenant reduction described in `docs/performance.md` §3.1. Both
+tenants receive the same row and file count by default; the noisy profile's
+asymmetry is traffic weight, not physical data size. Raise `--records` for a
+more realistic hot collection, or treat the default noisy run as a traffic-weight
+isolation probe rather than a full 100,000-row hot-tenant reproduction.
 
 ### 3.1 Build and migrate
 

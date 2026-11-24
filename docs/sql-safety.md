@@ -83,7 +83,7 @@ The one place where a value-shaped token reaches SQL is the **parameter index**:
 | Aggregate / `HAVING` aliases | `Wire.alias` | `valid_alias` (≤128, first alnum, then alnum `_- .`) + `quote_alias` doubles `"` | Safe |
 | FTS table names | `search()` match arms | `&'static str` | Safe |
 | `IN` lists | `json_each(?N)` | Bound JSON array | Safe |
-| Object keys (R2) | `identifiers::mutation_token()` / `unique()` or project prefix | See finding 2 | Safe for SQL; see R2 section |
+| Object keys (R2) | `identifiers::mutation_token()` / `unique()` or project prefix | See H9 | Safe for SQL; see H9 |
 | `LIMIT` / `OFFSET` | `i32` from `integer()` | `as_i64`, `i32::try_from` | Safe |
 
 ### 1.3 JSON paths and `json_extract`
@@ -116,7 +116,7 @@ Counts are approximate; they overlap where a statement touches two domains. "Pro
 | Accounts / auth | 17 | 256 | 232 | Scoped by `project_id` + `user_id`; global cleanup statements are worker-only |
 | Projects / console | 5 | 171 | 105 | `platform_projects.id` **is** the tenant key; `GRANTED`/team checks on every write |
 | Teams / memberships | 5 | 64 | 56 | Scoped by `project_id`; invitation/acceptance paths scoped |
-| Databases / records | 11 | 188 | 160 | `RECORD_KEY`, `RECORD_SCOPE`, `ADDRESS`, `ENTRY` all carry project; see finding 1 for migration import |
+| Databases / records | 11 | 188 | 160 | `RECORD_KEY`, `RECORD_SCOPE`, `ADDRESS`, `ENTRY` all carry project; see §3.1 for migration import |
 | Storage | 6 | 81 | 46 | File/bucket/token rows scoped; GC and parts are global by key (server-generated) |
 | Compute | 18 | 121 | 105 | Resources/deployments/variables scoped; global GC tables keyed by server-generated object key |
 | Messaging | 14 | 73 | 70 | Every delivery plan/recipient/target join carries `project_id` |
@@ -126,7 +126,7 @@ Counts are approximate; they overlap where a statement touches two domains. "Pro
 | Alerts / notifications | 5 | 40 | 39 | Monitors/alerts scoped; evaluator is a global worker that writes back to each monitor's project |
 | Videos | 8 | 43 | 41 | Videos/renditions/captions/timelines all scoped by `project_id` |
 | Proxy | 5 | 40 | 28 | Rules/hostnames scoped; hostname table is globally unique by domain and ownership-token gated |
-| Migrations | 2 | 19 | 14 | Provider jobs scoped; import write-target bug (finding 1) |
+| Migrations | 2 | 19 | 14 | Provider jobs scoped; import write-target bug (§3.1) |
 | Outbox / events | 3 | 137 | 123 | Outbox has `project_id`; global integer IDs are worker-only |
 | Infra / workers | 10 | 47 | 25 | Cleanup/GC/worker tables are global by design |
 
@@ -163,7 +163,7 @@ Every `console_proof()` call site was traced to its downstream authorization:
 | Usage (`usage.rs:177`) | Explicit membership query (`usage.rs:190-204`) | Scoped |
 | Embeddings (`embeddings.rs:165`) | Explicit membership query (`embeddings.rs:173-190`) | Scoped |
 | Project directory (`project/directory.rs`) | `team_access` (member/writer/owner) and `CAN_READ` | Scoped |
-| Health (`lib.rs:262-269`) | `Scope::HealthRead`, no project data except aggregates | Finding 4 |
+| Health (`lib.rs:262-269`) | `Scope::HealthRead`, no project data except aggregates | §3.2 |
 
 `GRANTED` (`project.rs:42-72`) is not just "console session": it requires a confirmed membership in the target project's team, a permitted role, the project `$permissions` grant, an enabled console user, MFA factors, and an unexpired session. A console session with no membership gets the same `project_not_found`/`unauthorized` answer as a foreign project. This closes the obvious "any console account is global admin" concern.
 
@@ -302,7 +302,7 @@ Unbounded R2 storage consumption outside the bucket's `totalSize` accounting and
 
 ### H7 — Global GC/build tables rely on server-generated keys
 
-`platform_storage_gc`, `platform_storage_parts`, `platform_storage_upload_gc` and `platform_compute_build_objects` have no project column. They are safe because every key is either a 128-bit `mutation_token()` or a project-prefixed key (`site-deployments/{project}/...`, `worker-deployments/{project}/...`, `compute-output/{project}/...`, `function-execution-inputs/{project}/...`). Keep that invariant: never accept an object key from an HTTP body and store it in these tables.
+`platform_storage_gc`, `platform_storage_parts` and `platform_storage_upload_gc` have no project column; `platform_compute_build_objects` carries `project_id` but its uniqueness key is global `(bucket, object_key)`. They are safe because every key is either a 128-bit `mutation_token()` or a project-prefixed key (`site-deployments/{project}/...`, `worker-deployments/{project}/...`, `compute-output/{project}/...`, `function-execution-inputs/{project}/...`). Keep that invariant: never accept an object key from an HTTP body and store it in these tables.
 
 ### H8 — S3 bucket totals are updated in a second batch
 
@@ -310,7 +310,7 @@ Unbounded R2 storage consumption outside the bucket's `totalSize` accounting and
 
 ### H9 — Object keys without a project prefix
 
-See finding 2. Affected families: `_photos/{user_id}/{photo}` and `_photos_teams/{team_id}/{photo}` (`avatars/photo.rs:404-408`), `{video_id}/outputs/...` (`videos/playback.rs:299,605,782`), `fullboard/migrations/{id}` (`migrations/transfer.rs:1384`), `compute-source/{unique}` (`project/compute/uploads.rs:154`, `duplicates.rs:127`, `remote.rs:411`). `identifiers::unique()` is time-prefixed with 7 hex random chars (28 bits), so it is an identifier, not a secret.
+Affected families: `_photos/{user_id}/{photo}` and `_photos_teams/{team_id}/{photo}` (`avatars/photo.rs:404-408`), `{video_id}/outputs/...` (`videos/playback.rs:299,605,782`), `fullboard/migrations/{id}` (`migrations/transfer.rs:1384`), `compute-source/{unique}` (`project/compute/uploads.rs:154`, `duplicates.rs:127`, `remote.rs:411`). `identifiers::unique()` is time-prefixed with 7 hex random chars (28 bits), so it is an identifier, not a secret.
 
 **Fix:** prefix with `projects/{project}/` (or a per-project hash) in the key builder. This makes a leaked key non-transferable across tenants and removes reliance on ID entropy. Keep the D1 row lookup as the authorization check regardless.
 
@@ -376,7 +376,7 @@ Ranked by practical impact, not by likelihood alone. "Confirmed" means the code 
 - No SQL injection.
 - No cross-tenant record read through the records, databases, collections or transaction APIs.
 - No console session that can read another tenant's data without team membership; `GRANTED` enforces it.
-- No tenant-less `UPDATE`/`DELETE` reachable from an HTTP route except the migration import write target (finding 1).
+- No tenant-less write reachable from an HTTP route except the migration import write target (§3.1).
 - No SQL echoed in an error response.
 
 ---

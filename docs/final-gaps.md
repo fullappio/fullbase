@@ -192,7 +192,7 @@ all 851 declarations now have an arm, so it is reported in §9 instead of here.*
 | **B18** | **Project transfer rows have no expiry sweep**: `platform_project_transfers` stores a secret and expiry but no scheduled cleanup. | `data-model.md:103-104`; no transfer sweep in `workers/` | `data-model.md` §3.2 |
 | **B19** | **No DLQ consumer**: the queue has retry configuration but no dead-letter consumer; recovery relies on the outbox/Cron. | `observability.md` §5.3 | `observability.md` |
 | **B20** | **`POST /v1/jobs/event` is a signed no-op**: it verifies HMAC and returns 204 but never enqueues or applies a jobs event, because the build pipeline is native. | `project/compute/jobs.rs:10-38` | module note only |
-| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 32 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:340-341`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
+| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 32 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:347-348`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
 
 ---
 
@@ -254,7 +254,7 @@ here because they are client-visible and were re-verified in source.
 
 | Finding | Verified site | Mismatch |
 |---|---|---|
-| F-01 | `access.rs:340-341` | Any non-empty `Authorization` header (or `mode=admin` on a non-admin route) returns **501 `user_auth_method_unsupported`** instead of being ignored/401 |
+| F-01 | `access.rs:347-348` | Any non-empty `Authorization` header (or `mode=admin` on a non-admin route) returns **501 `user_auth_method_unsupported`** instead of being ignored/401 |
 | F-08 | 32 sites, e.g. `project/smtp.rs:145` | **409 `general_conflict`** is not a reference type |
 | F-09 | `notifications.rs:149-153`, `catalog_page.rs:119-122` | `general_cursor_not_found` is **404** in 9 sites while the reference declares 400 and other Worker sites use 400 |
 | F-10 | `storage/files/upload.rs:440`, `avatars/photo.rs:347` | `storage_invalid_file` is **400**; reference is **403** |
@@ -357,12 +357,13 @@ Areas checked exhaustively enough to say "no undiscovered code gap" at this snap
    the working tree (`project/{smtp,ldap,videos}.rs`, `account/users/{mfa,passkeys}.rs`,
    `project/compute/{templates,jobs,remote}.rs`, `webhooks.rs:99-121`,
    `avatars.rs:31-45`, `catalog_writes/indexes.rs:69-115`).
-2. **SDK surface.** Every locked method except the four `documentsDB`/`vectorsDB` index
-   methods maps to a route arm. The 26-method count in `sdk-api-coverage.md` is stale.
+2. **SDK surface.** Every locked method, including the four `documentsDB`/`vectorsDB`
+   index methods, maps to a route arm. The 26-method count in `sdk-api-coverage.md` is
+   stale.
 3. **SDK-visible create/delete statuses.** Spot checks of account, session, team, bucket,
    database, document, function, site, messaging provider/topic/message and schedule
-   creates return 201; deletes return 204; SMTP/LDAP tests return 204 (the false-success
-   problem is A1/A2, not the status code). No new status mismatch beyond
+   creates return 201; deletes return 204; SMTP/LDAP tests now return 501 instead of the
+   earlier false-success 204 (A1/A2). No new status mismatch beyond
    `error-consistency.md` was found.
 4. **Config catalogues.** The two documented mismatches are fixed: `rows.read` and
    `documents.read` are present in `project/keys/scopes.rs` (lines 39 and 46), and

@@ -6,9 +6,9 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24 (refreshed 22:57 UTC) |
+| Audited on | 2026-11-24 (refreshed 23:00 UTC) |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `7a2965edc6`, working tree under active edit; line numbers and counts verified at 2026-11-24 22:57 UTC |
+| Commit | `84cf8ede66`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:00 UTC |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
 | Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`) + `cargo check -p fullboard-worker`. No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |
@@ -97,7 +97,7 @@ unchanged cannot work.
 - The consumer declares `max_retries = 5` and `dead_letter_queue =
   "fullboard-events-dlq-local"`, but neither queue exists; create both before
   deploying. The outbox/recovery cron remains the authoritative safety net.
-- Migration numbering has 16 gaps (see [§4](#4-d1-and-migrations)); harmless for
+- Migration numbering has 15 gaps (see [§4](#4-d1-and-migrations)); harmless for
   Wrangler, worth confirming no remote state references them.
 - Production config has no `[env.production]` section, so `wrangler deploy` ships
   the local resource names. Queue blocks do not inherit into an environment
@@ -181,20 +181,20 @@ machine must build; nothing is committed to upload.
 - Numbering gaps: **0102, 0113, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it). The tree was still adding migrations during this refresh; re-count before use.
 - Content uses D1-supported features: `STRICT` tables in 87 files, `CREATE TRIGGER` in 58 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs:104-117`).
-- The newest files are the service/ledger batches: `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then the outbox, relation-integrity and batch-guard repairs `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql` and `0133_record_batch_previous.sql`.
-- The local database is **18 migrations behind**:
+- The newest files are the service/ledger batches: `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then the outbox, relation-integrity, storage-envelope and batch-guard repairs `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_storage_upload_envelope.sql` and `0133_record_batch_previous.sql`.
+- The local database is **19 migrations behind**:
 
   | Local state | Value |
   |---|---|
   | Applied | 99 (`d1_migrations` last row `0099_list_cache.sql`) |
-  | Pending | `0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131`, `0133` |
+  | Pending | `0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`–`0133` |
   | Observed | 167 tables, 165 of them `platform_*` |
 
-  Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, the worker-job matrix, the relation-integrity constraints and the batch previous-state guard fail with `no such table` or keep their pre-0131/0133 behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
+  Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, the worker-job matrix, the relation-integrity constraints, the storage upload envelope and the batch previous-state guard fail with `no such table` or keep their pre-0131/0133 behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
 
 **Production:** create the database, put the real `database_id` in the config,
 then `wrangler d1 migrations apply PLATFORM --remote`. No remote state exists
-for this deployment, so the first apply runs all 117 files.
+for this deployment, so the first apply runs all 118 files.
 
 Capacity note: one database serves every project and tenant; D1's per-database
 limit applies to the whole platform, including `platform_data_records`,
@@ -582,7 +582,7 @@ removing an old version makes those objects unreadable.
 | F11 | `APP_PROXY_*` variables break the `_APP_` prefix convention used by every other setting. | `crates/fullboard/worker/src/project/proxy/edge.rs:50-93` | Naming |
 | F12 | `_APP_AUTOGRAVITY_HOST` is dead: it exists only in an error message; auto-gravity returns 400. | `crates/fullboard/worker/src/storage/files/preview.rs:152-156` | Stale name |
 | F13 | `_APP_DOMAIN_ENABLED`, `_APP_REVIEWS_ENABLED`, `_APP_VCS_ENABLED`, `_APP_VCS_PROVIDERS*`, `_APP_DB_ADAPTER` are response keys, not inputs. | `crates/fullboard/worker/src/console.rs:222-232` | Stale name |
-| F14 | Local D1 is 18 migrations behind; the cron, recent routes and the 0131/0133 guards are not active until applied. | local `d1_migrations` = 99 rows | Ops |
+| F14 | Local D1 is 19 migrations behind; the cron, recent routes and the 0131–0133 guards are not active until applied. | local `d1_migrations` = 99 rows | Ops |
 | F15 | Build artifacts predate 93 source files (bundle 20:49, sources 21:20); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
 | F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore:1-3`, root `.gitignore`, `git ls-files .env` | Security hygiene |
 | F17 | **Resolved in config** — `[observability]` enables Workers Logs and traces (10% sampling, query strings redacted); persistence requires Workers Paid and there is still no alerting or external destination. | `crates/fullboard/worker/wrangler.toml:16-32` | Ops |
@@ -590,7 +590,7 @@ removing an old version makes those objects unreadable.
 | F19 | `[[send_email]]` has no sender/destination restrictions; the dry-run prints "unrestricted". | dry-run output | Hardening |
 | F20 | Console UI is not hosted by this Worker; `apps/console` is not built. | `crates/fullboard/worker/src/console/redirects.rs:28-60` | Product gap |
 | F21 | MQTT TCP `connect` handler has no ingress configuration. | `crates/fullboard/worker/src/lib.rs:65-68`, `crates/fullboard/worker/src/mqtt/tcp.rs:19-35` | Product gap |
-| F22 | Migration numbering has 16 gaps; harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
+| F22 | Migration numbering has 15 gaps; harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
 
 ---
 
@@ -637,7 +637,7 @@ _APP_OPTIONS_FORCE_HTTPS=disabled
 request host is `localhost`/`127.0.0.1`, CORS allows the loopback host
 (`crates/fullboard/worker/src/origin.rs:150-162`).
 
-### 14.3 Apply local migrations (18 pending at audit time)
+### 14.3 Apply local migrations (19 pending at audit time)
 
 ```sh
 cd crates/fullboard/worker
@@ -742,8 +742,8 @@ Because the file currently contains local names and a placeholder id, the
 deploy is blocked until these are replaced — preferably by adding an
 `[env.production]` section and deploying with `--env production`, so local dev
 keeps working (`[build]` and the Durable Object `[[migrations]]` stay top-level;
-`[vars]` and `[observability]` inherit, but queue blocks do **not** and must be
-repeated):
+`[observability]` inherits, but `[vars]` and the queue blocks do **not** and must
+be repeated in the environment section):
 
 - `[[d1_databases]].database_id` → real UUID; `database_name` → `fullboard-platform`
 - R2 `bucket_name` values → the five production buckets (`files`, `functions`,
@@ -864,19 +864,20 @@ and environment prerequisites.
 
 ## Appendix A — migration inventory
 
-117 files, `0001`–`0133`, gaps at 0102, 0113, 0115–0117, 0120–0129 and 0132.
+118 files, `0001`–`0133`, gaps at 0102, 0113, 0115–0117 and 0120–0129.
 
 Applied locally (99): `0001`–`0099`.
-Pending locally (18): `0100_messaging_delivery_metrics.sql`,
+Pending locally (19): `0100_messaging_delivery_metrics.sql`,
 `0101_target_sequences.sql`, `0103_record_query_operators.sql`,
 `0104_identity_email_ownership.sql`, `0105_avatar_photos.sql`,
 `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`,
 `0109_reviews.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`,
 `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`,
 `0119_worker_jobs.sql`, `0130_outbox_autoincrement.sql`,
-`0131_relation_integrity.sql`, `0133_record_batch_previous.sql`.
+`0131_relation_integrity.sql`, `0132_storage_upload_envelope.sql`,
+`0133_record_batch_previous.sql`.
 
-`npx wrangler d1 migrations list PLATFORM --local` reports the 18 pending
+`npx wrangler d1 migrations list PLATFORM --local` reports the 19 pending
 files above; `wrangler d1 migrations list PLATFORM --remote` must report none
 after [§15.5](#155-apply-d1-migrations-before-the-worker-serves-traffic).
 
