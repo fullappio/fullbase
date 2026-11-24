@@ -1,0 +1,2014 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "txn_bulk_upsert_legacy_capture_unchanged_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "capture_json": {
+        "legacy_unchanged_updated_at": "/$updatedAt"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_open_legacy_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_batch_upsert": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_creation_for_dependency",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "batch-dependent",
+        "data": {
+          "tag": "dependent"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/tag": "dependent"
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_mixed_upserts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-dependent",
+            "$permissions": [
+              "read(\"any\")",
+              "update(\"any\")"
+            ]
+          },
+          {
+            "$id": "batch-change",
+            "tag": "after"
+          },
+          {
+            "$id": "batch-unchanged",
+            "tag": "same"
+          },
+          {
+            "$id": "batch-new",
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "tag": "new"
+          },
+          {
+            "tag": "ignored-without-id"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 5,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_two_logical_operations",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/databases/transactions/{{legacy_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_outside_preserves_old_value",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "before"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_inside_shows_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-change?transactionId={{legacy_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_inside_preserves_required_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-dependent?transactionId={{legacy_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_patch_of_new_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "patched"
+        }
+      },
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_empty_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_commit_legacy_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_commit_updates_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_commit_preserves_nonprovided_required_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-dependent",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_commit_preserves_dependent_patch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_noop_keeps_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$updatedAt": "legacy_unchanged_updated_at"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_open_legacy_bulk_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk_duplicate": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-duplicate",
+            "tag": "first"
+          },
+          {
+            "$id": "batch-duplicate",
+            "tag": "second"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk_duplicate"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_reject_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk_duplicate}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "transaction_conflict"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_roll_back_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-duplicate",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_open_legacy_bulk_missing_required",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk_missing_required": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_missing_required",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-valid-sibling",
+            "tag": "never"
+          },
+          {
+            "$id": "batch-invalid",
+            "$permissions": [
+              "read(\"any\")"
+            ]
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk_missing_required"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_reject_missing_required",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk_missing_required}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_roll_back_missing_required",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-valid-sibling",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_open_legacy_bulk_race",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk_race": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_stage_race",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Upsert.php:53:PUT",
+      "method": "PUT",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-change",
+            "tag": "staged"
+          },
+          {
+            "$id": "batch-canceled",
+            "tag": "canceled"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk_race"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_external_update_after_queue",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "winner",
+          "$updatedAt": "2090-01-01T00:00:00.000+00:00"
+        }
+      },
+      "expect_json": {
+        "/tag": "winner"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_reject_race",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk_race}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "transaction_conflict"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_roll_back_race_insert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-canceled",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_legacy_winner_remains",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "winner"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_capture_unchanged_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "capture_json": {
+        "tables_unchanged_updated_at": "/$updatedAt"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_open_tables_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "tables_batch_upsert": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_stage_creation_for_dependency",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "batch-dependent",
+        "data": {
+          "tag": "dependent"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/tag": "dependent"
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_stage_mixed_upserts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "batch-dependent",
+            "$permissions": [
+              "read(\"any\")",
+              "update(\"any\")"
+            ]
+          },
+          {
+            "$id": "batch-change",
+            "tag": "after"
+          },
+          {
+            "$id": "batch-unchanged",
+            "tag": "same"
+          },
+          {
+            "$id": "batch-new",
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "tag": "new"
+          },
+          {
+            "tag": "ignored-without-id"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 5,
+        "/rows": []
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_tables_two_logical_operations",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tables_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_outside_preserves_old_value",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "before"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_inside_shows_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-change?transactionId={{tables_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_inside_preserves_required_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-dependent?transactionId={{tables_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_patch_of_new_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "patched"
+        }
+      },
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_stage_empty_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 0,
+        "/rows": []
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_tables_commit_tables_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tables_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_commit_updates_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_commit_preserves_nonprovided_required_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-dependent",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_commit_preserves_dependent_patch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_tables_noop_keeps_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$updatedAt": "tables_unchanged_updated_at"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_capture_unchanged_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "capture_json": {
+        "documents_unchanged_updated_at": "/$updatedAt"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_open_documents_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "documents_batch_upsert": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_stage_creation_for_dependency",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "batch-dependent",
+        "data": {
+          "tag": "dependent"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/tag": "dependent"
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_stage_mixed_upserts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Upsert.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-dependent",
+            "$permissions": [
+              "read(\"any\")",
+              "update(\"any\")"
+            ]
+          },
+          {
+            "$id": "batch-change",
+            "tag": "after"
+          },
+          {
+            "$id": "batch-unchanged",
+            "tag": "same"
+          },
+          {
+            "$id": "batch-new",
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "tag": "new"
+          },
+          {
+            "tag": "ignored-without-id"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 5,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_two_logical_operations",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/transactions/{{documents_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_outside_preserves_old_value",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "before"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_inside_shows_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-change?transactionId={{documents_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_inside_preserves_required_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-dependent?transactionId={{documents_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_patch_of_new_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "patched"
+        }
+      },
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_stage_empty_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Upsert.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_commit_documents_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{documents_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_commit_updates_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_commit_preserves_nonprovided_required_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-dependent",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_commit_preserves_dependent_patch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "patched"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_noop_keeps_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "same"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$updatedAt": "documents_unchanged_updated_at"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_tenant_isolated",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "blue"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_open_documents_query_then_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "documents_query_then_upsert": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_queue_query_before_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "phase": "from-query"
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"batch-composed\"]}"
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 0
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_query_then_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_stage_queue_upsert_after_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Upsert.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-composed",
+            "tag": "from-upsert"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 1,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_query_then_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_documents_pending_does_not_predict_live_query_selection",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-composed?transactionId={{documents_query_then_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "from-upsert",
+        "/phase": "before"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_commit_documents_query_then_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{documents_query_then_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_documents_upsert_preserves_same_transaction_query_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/batch-composed",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "from-upsert",
+        "/phase": "from-query"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_capture_unchanged_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "same"
+      },
+      "capture_json": {
+        "vectors_unchanged_updated_at": "/$updatedAt"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_open_vectors_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "vectors_batch_upsert": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_stage_creation_for_dependency",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "documentId": "batch-dependent",
+        "data": {
+          "embeddings": [
+            0,
+            0,
+            1
+          ],
+          "metadata": {
+            "label": "dependent"
+          }
+        },
+        "permissions": [
+          "read(\"any\")"
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/metadata/label": "dependent"
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_stage_mixed_upserts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Upsert.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$id": "batch-dependent",
+            "$permissions": [
+              "read(\"any\")",
+              "update(\"any\")"
+            ]
+          },
+          {
+            "$id": "batch-change",
+            "embeddings": [
+              1,
+              0,
+              0
+            ],
+            "metadata": {
+              "label": "after"
+            }
+          },
+          {
+            "$id": "batch-unchanged",
+            "embeddings": [
+              1,
+              0,
+              0
+            ],
+            "metadata": {
+              "label": "same"
+            }
+          },
+          {
+            "$id": "batch-new",
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "embeddings": [
+              1,
+              0,
+              0
+            ],
+            "metadata": {
+              "label": "new"
+            }
+          },
+          {
+            "embeddings": [
+              1,
+              0,
+              0
+            ],
+            "metadata": {
+              "label": "ignored-without-id"
+            }
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 5,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_two_logical_operations",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/transactions/{{vectors_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_outside_preserves_old_value",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "before"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_inside_shows_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-change?transactionId={{vectors_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_inside_preserves_required_fields",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-dependent?transactionId={{vectors_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_patch_of_new_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "metadata": {
+            "label": "patched"
+          }
+        }
+      },
+      "expect_json": {
+        "/metadata/label": "patched"
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_batch_upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_stage_empty_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Bulk/Upsert.php:33:PUT",
+      "method": "PUT",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_batch_upsert"
+      }
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_commit_vectors_batch_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/transactions/{{vectors_batch_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_commit_updates_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-change",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "after",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_commit_preserves_nonprovided_required_data",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-dependent",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "dependent",
+        "/$permissions": [
+          "read(\"any\")",
+          "update(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_commit_preserves_dependent_patch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "patched"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_upsert_vectors_noop_keeps_timestamp",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/batch-unchanged",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "same"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json_from_capture": {
+        "/$updatedAt": "vectors_unchanged_updated_at"
+      }
+    }
+  ]
+}
