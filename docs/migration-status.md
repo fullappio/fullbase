@@ -97,6 +97,14 @@ Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne l
   les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Le Worker sert
   les redirections et les API console.
 
+## Sécurité
+
+L’audit statique [`security-review.md`](security-review.md) a confirmé une faille critique
+d’autorisation VCS en mode admin (tout compte console pouvait atteindre les installations d’un
+autre projet), une clé de chiffrement Storage qui acceptait le placeholder livré, et une
+vérification SigV4 S3 qui rejetait toute signature valide. Les correctifs sont en cours dans les
+modules concernés ; tant qu’ils ne sont pas prouvés, la migration n’est pas déclarée terminée.
+
 ## Limites connues
 
 - `zstd` reste en 501 faute de codec natif ; l'antivirus est désactivé et le prouve.
