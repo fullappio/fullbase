@@ -1,0 +1,68 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_record_attribute_operator_update",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "reader",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=databases.bulk-legacy.collections.operator-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.bulk-legacy.collections.operator-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[1.5]}"
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.operator-items.documents.operator-main.update",
+            "/data/payload/$id": "operator-main",
+            "/data/payload/tag": "seed",
+            "/data/payload/count": 7
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0",
+            "/data/payload/eventAt"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "reader",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}

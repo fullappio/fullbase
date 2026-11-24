@@ -80,15 +80,22 @@ pub(in crate::records) fn apply_operators(
             Some(Value::Array(values)) => values,
             Some(value) => return Err(operation.syntax("values", "an array", value)),
         };
-        if attribute.is_none() && family != Family::Documents {
-            return Err(Problem::Invalid(format!("Unknown attribute: \"{field}\"")));
-        }
-        if attribute.is_some_and(|attribute| attribute.encrypt) {
-            return Err(operation.invalid(format!("cannot be used on encrypted attribute '{field}'")));
+        let Some(attribute) = attribute else {
+            return Err(Problem::Invalid(if family == Family::Documents {
+                format!("Attribute '{field}' does not exist in collection")
+            } else {
+                format!("Unknown attribute: \"{field}\"")
+            }));
+        };
+        if attribute.encrypt {
+            return Err(Problem::Invalid(format!(
+                "Cannot apply {} operator to encrypted attribute '{field}'",
+                operation.name
+            )));
         }
         let current = match previous {
             Some(document) => document.get(field),
-            None => attribute.map(|attribute| &attribute.default),
+            None => Some(&attribute.default),
         }
         .unwrap_or(&Value::Null);
         let result = operation.evaluate(values, attribute, current, now)?;
@@ -106,17 +113,10 @@ struct Operator<'a> {
 
 impl Operator<'_> {
     fn syntax(&self, parameter: &str, expected: &str, received: &Value) -> Problem {
-        let kind = match received {
-            Value::Null => "NULL",
-            Value::Bool(_) => "boolean",
-            Value::Number(number) if number.is_f64() => "double",
-            Value::Number(_) => "integer",
-            Value::String(_) => "string",
-            Value::Array(_) | Value::Object(_) => "array",
-        };
         Problem::OperatorSyntax(format!(
-            "Invalid operator for attribute \"{}\": Invalid operator {parameter}. Must be {expected}, got {kind}",
-            self.field
+            "Invalid operator for attribute \"{}\": Invalid operator {parameter}. Must be {expected}, got {}",
+            self.field,
+            value_kind(received)
         ))
     }
 
@@ -124,10 +124,14 @@ impl Operator<'_> {
         Problem::Invalid(format!("Cannot apply {} operator: {description}", self.name))
     }
 
+    fn wrong_target(&self, expected: &str) -> Problem {
+        Problem::Invalid(format!("Cannot apply {} operator to non-{expected} field '{}'", self.name, self.field))
+    }
+
     fn evaluate(
         &self,
         values: &[Value],
-        attribute: Option<&Attribute>,
+        attribute: &Attribute,
         current: &Value,
         now: &str,
     ) -> Result<Option<Value>, Problem> {
@@ -138,18 +142,17 @@ impl Operator<'_> {
             }
             ArrayAppend | ArrayPrepend | ArrayInsert | ArrayRemove | ArrayUnique | ArrayIntersect | ArrayDiff
             | ArrayFilter => {
-                if attribute.is_some_and(|attribute| !attribute.array) || !(current.is_array() || current.is_null()) {
-                    return Err(self.invalid(format!("non-array field '{}'", self.field)));
+                if !attribute.array || !(current.is_array() || current.is_null()) {
+                    return Err(self.wrong_target("array"));
                 }
                 Value::Array(self.array(values, current.as_array().map(Vec::as_slice).unwrap_or_default())?)
             }
             StringConcat | StringReplace => {
-                if attribute.is_some_and(|attribute| {
-                    attribute.array
-                        || !matches!(attribute.kind.as_str(), "string" | "varchar" | "text" | "mediumtext" | "longtext")
-                }) || !(current.is_string() || current.is_null())
+                if attribute.array
+                    || !matches!(attribute.kind.as_str(), "string" | "varchar" | "text" | "mediumtext" | "longtext")
+                    || !(current.is_string() || current.is_null())
                 {
-                    return Err(self.invalid(format!("non-string field '{}'", self.field)));
+                    return Err(self.wrong_target("string"));
                 }
                 let text = current.as_str().unwrap_or_default();
                 let result = if matches!(self.method, StringConcat) {
@@ -157,7 +160,7 @@ impl Operator<'_> {
                         .first()
                         .and_then(Value::as_str)
                         .ok_or_else(|| self.invalid("requires a string value"))?;
-                    if let Some(maximum) = attribute.and_then(|attribute| attribute.size).filter(|size| *size > 0)
+                    if let Some(maximum) = attribute.size.filter(|size| *size > 0)
                         && text.len() + suffix.len() > maximum
                     {
                         return Err(self.invalid(format!("result would exceed maximum length of {maximum} characters")));
@@ -181,17 +184,17 @@ impl Operator<'_> {
                 Value::String(result)
             }
             Toggle => {
-                if attribute
-                    .is_some_and(|attribute| attribute.array || !matches!(attribute.kind.as_str(), "bool" | "boolean"))
+                if attribute.array
+                    || !matches!(attribute.kind.as_str(), "bool" | "boolean")
                     || !(current.is_boolean() || current.is_null())
                 {
-                    return Err(self.invalid(format!("non-boolean field '{}'", self.field)));
+                    return Err(self.wrong_target("boolean"));
                 }
                 Value::Bool(!current.as_bool().unwrap_or(false))
             }
             DateAddDays | DateSubDays | DateSetNow => {
-                if attribute.is_some_and(|attribute| attribute.array || attribute.kind != "datetime") {
-                    return Err(self.invalid(format!("non-datetime field '{}'", self.field)));
+                if attribute.array || attribute.kind != "datetime" {
+                    return Err(self.wrong_target("datetime"));
                 }
                 if matches!(self.method, DateSetNow) {
                     Value::from(now)
@@ -200,10 +203,11 @@ impl Operator<'_> {
                         .first()
                         .and_then(Value::as_i64)
                         .ok_or_else(|| self.invalid("requires an integer number of days"))?;
-                    if current.is_null() && attribute.is_some() {
+                    if current.is_null() {
                         return Ok(Some(Value::Null));
                     }
-                    let date = if current.is_null() { Some(now) } else { current.as_str() }
+                    let date = current
+                        .as_str()
                         .and_then(parse_timestamp)
                         .ok_or_else(|| self.invalid("current value is not a datetime"))?;
                     let shifted = TimeDelta::try_days(days)
@@ -219,24 +223,12 @@ impl Operator<'_> {
         Ok(Some(result))
     }
 
-    fn numeric(
-        &self,
-        values: &[Value],
-        attribute: Option<&Attribute>,
-        current: &Value,
-    ) -> Result<Option<Value>, Problem> {
+    fn numeric(&self, values: &[Value], attribute: &Attribute, current: &Value) -> Result<Option<Value>, Problem> {
         use Method::*;
-        let domain = match attribute {
-            Some(attribute) => {
-                attribute.number_domain().ok_or_else(|| self.invalid(format!("non-numeric field '{}'", self.field)))?
-            }
-            None => Domain::Dynamic,
-        };
-        let default_amount = Value::from(1);
+        let domain = attribute.number_domain().ok_or_else(|| self.wrong_target("numeric"))?;
         let amount = values
             .first()
             .filter(|value| !value.is_null())
-            .or_else(|| matches!(domain, Domain::Dynamic).then_some(&default_amount))
             .ok_or_else(|| self.invalid("value must be numeric, got NULL"))?;
         let bound = values.get(1).filter(|value| !value.is_null());
         let zero = Value::from(0);
@@ -253,7 +245,7 @@ impl Operator<'_> {
             let (minimum, maximum) = (i128::from(min), i128::from(max));
             let delta = delta
                 .filter(|delta| (minimum..=maximum).contains(delta))
-                .ok_or_else(|| self.invalid("value must be numeric and within the attribute range"))?;
+                .ok_or_else(|| self.invalid(format!("value must be numeric, got {}", value_kind(amount))))?;
             if adjust && delta == 0 && finite_number(amount).is_some_and(|amount| amount != 0.0) {
                 return Ok(None);
             }
@@ -317,9 +309,6 @@ impl Operator<'_> {
             return Ok(Some(Value::from(i64::try_from(value).map_err(|_| valid_result())?)));
         }
         let non_numeric = || self.invalid("value must be numeric");
-        if matches!(domain, Domain::Dynamic) && !current.is_number() {
-            return Err(self.invalid("current value is not numeric"));
-        }
         let current_number = finite_number(current).ok_or_else(|| self.invalid("current value is not numeric"))?;
         let amount_number = finite_number(amount).ok_or_else(non_numeric)?;
         let threshold = bound.map(|bound| finite_number(bound).ok_or_else(non_numeric)).transpose()?;
@@ -334,35 +323,6 @@ impl Operator<'_> {
             } else {
                 "modulo by zero"
             }));
-        }
-        if matches!(domain, Domain::Dynamic)
-            && !matches!(self.method, Divide)
-            && let Some(stored) = exact_integer(current)
-            && let Some(delta) = exact_integer(amount)
-        {
-            let exact = match self.method {
-                Increment => stored.checked_add(delta),
-                Decrement => stored.checked_sub(delta),
-                Multiply => stored.checked_mul(delta),
-                Modulo => stored.checked_rem(delta),
-                Power => integer_power(stored, delta),
-                _ => unreachable!(),
-            };
-            if let Some(exact) = exact.and_then(|result| i64::try_from(result).ok()) {
-                return Ok(Some(
-                    if bound.is_some_and(|bound| {
-                        let comparison = exact_integer(bound).map_or_else(
-                            || (exact as f64).partial_cmp(&threshold.expect("validated bound")).expect("finite values"),
-                            |bound| i128::from(exact).cmp(&bound),
-                        );
-                        (upper && comparison.is_gt()) || (lower && comparison.is_lt())
-                    }) {
-                        current.clone()
-                    } else {
-                        Value::from(exact)
-                    },
-                ));
-            }
         }
         let result = match self.method {
             Increment => current_number + amount_number,
@@ -466,6 +426,17 @@ impl Operator<'_> {
             }
             _ => unreachable!(),
         })
+    }
+}
+
+fn value_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "NULL",
+        Value::Bool(_) => "boolean",
+        Value::Number(number) if number.is_f64() => "double",
+        Value::Number(_) => "integer",
+        Value::String(_) => "string",
+        Value::Array(_) | Value::Object(_) => "array",
     }
 }
 

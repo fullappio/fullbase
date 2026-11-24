@@ -1,0 +1,719 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "operator_legacy_round_and_append",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"increment\",\"attribute\":\"tag\",\"values\":[1.5]}",
+          "tokens": "{\"method\":\"arrayAppend\",\"attribute\":\"\",\"values\":[\"c\"]}",
+          "active": "{\"method\":\"toggle\",\"attribute\":\"\",\"values\":[]}",
+          "tag": "{\"method\":\"stringConcat\",\"attribute\":\"\",\"values\":[\"!\"]}",
+          "eventAt": "{\"method\":\"dateAddDays\",\"attribute\":\"\",\"values\":[2]}"
+        }
+      },
+      "expect_json": {
+        "/count": 7,
+        "/tokens": [
+          "b",
+          "a",
+          "b",
+          "c"
+        ],
+        "/active": true,
+        "/tag": "seed!"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json_patterns": {
+        "/eventAt": "^2026-02-03T00:00:00\\.000(Z|\\+00:00)$"
+      }
+    },
+    {
+      "id": "operator_legacy_decrement_prepend_and_replace",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": {
+            "method": "decrement",
+            "attribute": "",
+            "values": [
+              0.5
+            ]
+          },
+          "tokens": "{\"method\":\"arrayPrepend\",\"attribute\":\"\",\"values\":[\"x\"]}",
+          "tag": "{\"method\":\"stringReplace\",\"attribute\":\"\",\"values\":[\"seed\",\"edited\"]}",
+          "eventAt": "{\"method\":\"dateSubDays\",\"attribute\":\"\",\"values\":[1]}"
+        }
+      },
+      "expect_json": {
+        "/count": 6,
+        "/tokens": [
+          "x",
+          "b",
+          "a",
+          "b",
+          "c"
+        ],
+        "/tag": "edited!"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json_patterns": {
+        "/eventAt": "^2026-02-02T00:00:00\\.000(Z|\\+00:00)$"
+      }
+    },
+    {
+      "id": "operator_legacy_bound_and_insert",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[9,8.5]}",
+          "tokens": "{\"method\":\"arrayInsert\",\"attribute\":\"\",\"values\":[2,\"z\"]}"
+        }
+      },
+      "expect_json": {
+        "/count": 6,
+        "/tokens": [
+          "x",
+          "b",
+          "z",
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "capture_json": {
+        "operator_unchanged_updated": "/$updatedAt"
+      }
+    },
+    {
+      "id": "operator_legacy_rounded_zero_preserves_date",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[0.4,5]}"
+        }
+      },
+      "expect_json": {
+        "/count": 6
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json_from_capture": {
+        "/$updatedAt": "operator_unchanged_updated"
+      }
+    },
+    {
+      "id": "operator_legacy_multiply_and_remove",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"multiply\",\"attribute\":\"\",\"values\":[2]}",
+          "tokens": "{\"method\":\"arrayRemove\",\"attribute\":\"\",\"values\":[\"b\"]}"
+        }
+      },
+      "expect_json": {
+        "/count": 12,
+        "/tokens": [
+          "x",
+          "z",
+          "a",
+          "c"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_legacy_divide_and_intersect",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"divide\",\"attribute\":\"\",\"values\":[2]}",
+          "tokens": "{\"method\":\"arrayIntersect\",\"attribute\":\"\",\"values\":[\"z\",\"a\"]}"
+        }
+      },
+      "expect_json": {
+        "/count": 6,
+        "/tokens": [
+          "z",
+          "a"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_legacy_modulo_and_diff",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"modulo\",\"attribute\":\"\",\"values\":[4]}",
+          "tokens": "{\"method\":\"arrayDiff\",\"attribute\":\"\",\"values\":[\"z\"]}"
+        }
+      },
+      "expect_json": {
+        "/count": 2,
+        "/tokens": [
+          "a"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_legacy_power_filter_and_set_now",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"power\",\"attribute\":\"\",\"values\":[3]}",
+          "ranks": "{\"method\":\"arrayFilter\",\"attribute\":\"\",\"values\":[\"greaterThan\",5]}",
+          "eventAt": "{\"method\":\"dateSetNow\",\"attribute\":\"\",\"values\":[]}"
+        }
+      },
+      "expect_json": {
+        "/count": 8,
+        "/ranks": [
+          10
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json_patterns": {
+        "/eventAt": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}(Z|\\+00:00)$"
+      }
+    },
+    {
+      "id": "operator_legacy_seed_duplicates",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tokens": [
+            "a",
+            "a"
+          ]
+        }
+      },
+      "expect_json": {
+        "/tokens": [
+          "a",
+          "a"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_legacy_unique",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tokens": "{\"method\":\"arrayUnique\",\"attribute\":\"\",\"values\":[]}"
+        }
+      },
+      "expect_json": {
+        "/tokens": [
+          "a"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_legacy_reject_fractional_integer_factor",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"multiply\",\"attribute\":\"\",\"values\":[1.5]}",
+          "tag": "would-change"
+        }
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_legacy_reject_invalid_array_index",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "tokens": "{\"method\":\"arrayInsert\",\"attribute\":\"\",\"values\":[100,\"d\"]}"
+        }
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_legacy_reject_invalid_envelope",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "count": {
+            "method": "increment",
+            "values": "bad"
+          }
+        }
+      },
+      "expect_json": {
+        "/type": "general_bad_request"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_legacy_rolled_back",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "edited!",
+        "/count": 8,
+        "/tokens": [
+          "a"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_float",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "fraction": "{\"method\":\"multiply\",\"attribute\":\"\",\"values\":[1.5]}"
+        }
+      },
+      "expect_json": {
+        "/fraction": 3.75
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_upsert_existing",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "unit",
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+        }
+      },
+      "expect_json": {
+        "/count": 6,
+        "/tag": "unit"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_upsert_default",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-unit-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "created",
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/count": 5,
+        "/tag": "created"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_batch_goes_row_by_row",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "operator-main",
+            "tag": "batch",
+            "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[5]}"
+          },
+          {
+            "$id": "operator-bulk-new",
+            "tag": "batch-new",
+            "count": "{\"method\":\"multiply\",\"attribute\":\"\",\"values\":[4]}",
+            "$permissions": [
+              "read(\"any\")"
+            ]
+          }
+        ]
+      },
+      "expect_json": {
+        "/total": 2,
+        "/rows/0/count": 11,
+        "/rows/1/count": 12
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$updatedAt",
+        "/rows/0/$sequence",
+        "/rows/0/eventAt",
+        "/rows/1/$createdAt",
+        "/rows/1/$updatedAt",
+        "/rows/1/$sequence",
+        "/rows/1/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_batch_rejects_all",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "expected_status": 400,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "operator-main",
+            "tag": "would-change",
+            "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[4]}"
+          },
+          {
+            "$id": "operator-bulk-new",
+            "tag": "would-fail",
+            "count": "{\"method\":\"divide\",\"attribute\":\"\",\"values\":[0]}"
+          }
+        ]
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_tables_batch_rolled_back",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "batch",
+        "/count": 11
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_tables_bulk_new",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-bulk-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "batch-new",
+        "/count": 12
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ]
+    },
+    {
+      "id": "operator_documents_unknown_method_is_data",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php:34:PATCH",
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "descriptor": {
+            "method": "plain-value",
+            "values": [
+              1
+            ]
+          }
+        }
+      },
+      "expect_json": {
+        "/descriptor/method": "plain-value"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "operator_documents_cannot_apply_operator_without_attribute",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php:34:PATCH",
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+        }
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_documents_same_id_blue",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "expected_status": 200,
+      "expect_json": {
+        "/count": 91,
+        "/title": "plain"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "operator_vectors_reject_array_operator_on_vector",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Update.php:34:PATCH",
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "embeddings": "{\"method\":\"arrayAppend\",\"attribute\":\"\",\"values\":[1]}"
+        }
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "operator_vectors_unchanged",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/operator-items/documents/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "expected_status": 200,
+      "expect_json": {
+        "/embeddings": [
+          1,
+          0,
+          0
+        ],
+        "/metadata/label": "vector"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    }
+  ]
+}
