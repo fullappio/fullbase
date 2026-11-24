@@ -19,7 +19,7 @@ use crate::{
 
 mod compression;
 mod delivery;
-mod encryption;
+pub(crate) mod encryption;
 mod multipart;
 mod preview;
 mod upload;

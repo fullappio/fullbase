@@ -42,16 +42,16 @@ use worker::{
 use crate::public_keys::subtle;
 
 /// Cipher name, written beside the object and checked on read.
-pub(super) const CIPHER: &str = "aes-256-gcm-segmented";
+pub(crate) const CIPHER: &str = "aes-256-gcm-segmented";
 
 /// Plaintext bytes per segment.
-pub(super) const SEGMENT: u64 = 65_536;
+pub(crate) const SEGMENT: u64 = 65_536;
 
 const NONCE: usize = 12;
 const TAG: usize = 16;
 
 /// Bytes every segment adds to the object: nonce and authentication tag.
-pub(super) const OVERHEAD: u64 = (NONCE + TAG) as u64;
+pub(crate) const OVERHEAD: u64 = (NONCE + TAG) as u64;
 
 const VERSION: u8 = 1;
 
@@ -60,22 +60,22 @@ const METADATA_KEY: &str = "open-ssl-key";
 const METADATA_VERSION: &str = "open-ssl-version";
 
 /// Number of segments a plaintext of `size` bytes occupies; an empty file is one segment.
-pub(super) fn segments(size: u64) -> u64 {
+pub(crate) fn segments(size: u64) -> u64 {
     size.div_ceil(SEGMENT).max(1)
 }
 
 /// Encrypted size of a plaintext of `size` bytes, as recorded in `sizeActual`.
-pub(super) fn size(size: u64) -> u64 {
+pub(crate) fn size(size: u64) -> u64 {
     size + segments(size) * OVERHEAD
 }
 
 /// Encrypted offset of segment `index`.
-pub(super) fn offset(index: u64) -> u64 {
+pub(crate) fn offset(index: u64) -> u64 {
     index * (SEGMENT + OVERHEAD)
 }
 
 /// Instance key version new objects are encrypted with.
-pub(super) fn current_version(env: &Env) -> String {
+pub(crate) fn current_version(env: &Env) -> String {
     env.var("_APP_OPENSSL_KEY_CURRENT")
         .ok()
         .map(|value| value.to_string())
@@ -86,7 +86,7 @@ pub(super) fn current_version(env: &Env) -> String {
 /// The current instance key, as the reference derives it: the SHA-256 digest of
 /// `_APP_OPENSSL_KEY_V{version}`. `None` when the deployment has no key, which
 /// the reference reports as a server error instead of storing plaintext.
-pub(super) fn master_key(env: &Env) -> Option<(String, Vec<u8>)> {
+pub(crate) fn master_key(env: &Env) -> Option<(String, Vec<u8>)> {
     let version = current_version(env);
     let master = master_key_for(env, &version)?;
     Some((version, master))
@@ -105,7 +105,7 @@ fn master_key_for(env: &Env, version: &str) -> Option<Vec<u8>> {
 }
 
 /// Error message the reference returns when encryption is requested without a key.
-pub(super) fn key_missing_message(env: &Env) -> String {
+pub(crate) fn key_missing_message(env: &Env) -> String {
     format!(
         "Encryption key is not configured. Please configure _APP_OPENSSL_KEY_V{} in .env file.",
         current_version(env)
@@ -113,7 +113,7 @@ pub(super) fn key_missing_message(env: &Env) -> String {
 }
 
 /// A file key and the envelope stored beside its object.
-pub(super) struct Envelope {
+pub(crate) struct Envelope {
     key: Vec<u8>,
     wrapped: String,
     version: String,
@@ -121,7 +121,7 @@ pub(super) struct Envelope {
 
 impl Envelope {
     /// A new file key, wrapped with the current instance key.
-    pub(super) async fn create(env: &Env) -> Result<Self> {
+    pub(crate) async fn create(env: &Env) -> Result<Self> {
         let Some((version, master)) = master_key(env) else {
             return Err(Error::RustError(key_missing_message(env)));
         };
@@ -132,7 +132,7 @@ impl Envelope {
     }
 
     /// The envelope of a stored object, or `None` for a plaintext object.
-    pub(super) async fn open(env: &Env, metadata: &HashMap<String, String>) -> Result<Option<Self>> {
+    pub(crate) async fn open(env: &Env, metadata: &HashMap<String, String>) -> Result<Option<Self>> {
         let Some(stored) = metadata.get(METADATA_CIPHER) else { return Ok(None) };
         if stored != CIPHER {
             return Err(Error::RustError(format!("unsupported stored cipher `{stored}`")));
@@ -149,7 +149,7 @@ impl Envelope {
     }
 
     /// The custom metadata that marks the object as encrypted.
-    pub(super) fn fields(&self) -> HashMap<String, String> {
+    pub(crate) fn fields(&self) -> HashMap<String, String> {
         HashMap::from([
             (METADATA_CIPHER.to_owned(), CIPHER.to_owned()),
             (METADATA_KEY.to_owned(), self.wrapped.clone()),
@@ -158,7 +158,7 @@ impl Envelope {
     }
 
     /// Encrypt data that starts at segment `index`.
-    pub(super) async fn encrypt(&self, data: &[u8], index: u64, last: bool) -> Result<Vec<u8>> {
+    pub(crate) async fn encrypt(&self, data: &[u8], index: u64, last: bool) -> Result<Vec<u8>> {
         let (subtle, key) = self.session().await?;
         let cipher = Cipher { subtle: &subtle, key: &key };
         let count = segments(data.len() as u64);
@@ -178,7 +178,7 @@ impl Envelope {
     }
 
     /// Decrypt whole segments that start at segment `index`.
-    pub(super) async fn decrypt(&self, data: &[u8], index: u64, last: bool) -> Result<Vec<u8>> {
+    pub(crate) async fn decrypt(&self, data: &[u8], index: u64, last: bool) -> Result<Vec<u8>> {
         let (subtle, key) = self.session().await?;
         let cipher = Cipher { subtle: &subtle, key: &key };
         let block = SEGMENT as usize + NONCE + TAG;
@@ -201,7 +201,7 @@ impl Envelope {
     }
 
     /// Decrypt a whole stored object.
-    pub(super) async fn decrypt_all(&self, data: &[u8]) -> Result<Vec<u8>> {
+    pub(crate) async fn decrypt_all(&self, data: &[u8]) -> Result<Vec<u8>> {
         self.decrypt(data, 0, true).await
     }
 

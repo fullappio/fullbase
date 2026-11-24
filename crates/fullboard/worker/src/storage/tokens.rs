@@ -143,7 +143,11 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
     .as_object()
     .cloned()
     .expect("token model is an object");
-    let stored = serde_json::to_string(&token)?;
+    // The reference response model has no internal resource id. Keep it in the
+    // column for signing, never in the stored model that events and reads reuse.
+    let mut stored = token.clone();
+    stored.remove("resourceInternalId");
+    let stored = serde_json::to_string(&stored)?;
     attach_secret(&keys, project, &mut token)?;
     let now = clock.to_string();
     let issued_at = (clock / 1000).to_string();
@@ -220,9 +224,8 @@ async fn change(
     let row = db
         .prepare(format!(
             r#"UPDATE platform_file_tokens SET expires_at_ms = CAST(?6 AS INTEGER),
-                  response = CASE WHEN expires_at_ms IS CAST(?6 AS INTEGER) THEN response
-                    ELSE json_set(response, '$.expire', ?7, '$."$updatedAt"', ?8) END
-                  , revision = revision + 1
+                  response = json_set(response, '$.expire', ?7, '$."$updatedAt"', ?8),
+                  revision = revision + 1
            WHERE {target} RETURNING {TOKEN_MODEL} AS response"#,
         ))
         .bind_refs(args.iter().chain([
