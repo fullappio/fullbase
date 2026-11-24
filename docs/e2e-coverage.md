@@ -306,7 +306,7 @@ unless Appendix B marks its area `recorded`.
 | Reviews | Proof only | `tests/e2e/Services/Reviews/ReviewsConsoleClientTest.php` — 1 / 11 | 0 | `reviews` | Repository/review/finding/learning lifecycle and `/v1/reports` proofed; no manifest. External repository token still 501 and review chats are not stored. |
 | Sites | Partial | `tests/e2e/Services/Sites/SitesCustomServerTest.php` — 3 / 84 | 48 / 48 | `static-sites`, `compute-execution` | CRUD, catalog/framework/specs, deployments, downloads, duplicates, cancellation, native builds and logs registered. Templates are routed; screenshots, SSR streaming, adapter detection/mismatch and retention are absent. |
 | Storage | Partial | `tests/e2e/Services/Storage/StorageBase.php` — 4 / 90 | 51 / 48 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy`, `s3-gateway`, `object-keys` | ACL is now registered (30 scenarios). Upload policy, encryption, compression, tokens, object keys and the simple S3 gateway are proofed. Bucket CRUD, previews/cache, chunked/multipart ordering, antivirus and S3 multipart/copy/folder markers remain open. |
-| TablesDB | Partial | `tests/e2e/Services/TablesDB/DatabasesStringTypesTest.php` — 13 / 32 | 800 / 778 | Shared DB/record proofs incl. `database-relation-permissions`, `database-relation-join` | Tables/rows/relationships/cascades/transactions covered; relation permissions are now registered (13). The dedicated string/numeric type suite is unrepresented; spatial is candidate-only. |
+| TablesDB | Partial | `tests/e2e/Services/TablesDB/DatabasesStringTypesTest.php` — 13 / 32 | 800 / 778 | Shared DB/record proofs incl. `database-relation-permissions`, `database-relation-join` | Tables/rows/relationships/cascades/transactions covered; relation permissions are now registered (13). The dedicated string/numeric type suite is unrepresented; the spatial manifest is candidate-only, though the spatial operators are proofed. |
 | Teams | Partial | `tests/e2e/Services/Teams/TeamsBase.php` — 3 / 44 | 21 / 21 | `teams-lifecycle` | CRUD, memberships, invitations, prefs, role changes and storage ACL registered. Privacy defaults, concurrent last-owner removal, pending-owner counting and organization-header isolation are proof-only. |
 | Tokens | Partial | `tests/e2e/Services/Tokens/TokensBase.php` — 3 / 12 | 1 / 1 | `storage-tokens` | One registered token create/download scenario in `storage-acl`; the proof covers create/read/list/update/access, expiry and revocation. Console variants and remaining CRUD paths are unproven. |
 | Usage | Proof only | `tests/e2e/Services/Usage/UsageCustomServerTest.php` — 2 / 17 | 0 | `notifications-usage` | Events, gauges, producers, empty series, range aliases and scopes proofed; no manifest. Metrics with no local source return an empty series. |
@@ -348,10 +348,9 @@ existence filters (with the joined row's ACL) and `count`/`countDistinct`/`sum`/
 with `groupBy`/`having` for record lists; `database-relation-join-proof.mjs` covers the inner
 join ACL path. Left/outer/cross joins, joined projection, `Query.regex`, `orderRandom`,
 `groupByTimeBucket` and aggregate-with-relation shapes still return 501.
-Embeddings now have a proof (`embeddings-proof.mjs`); `database-spatial.json` remains
-candidate-only and spatial query execution is still 501 per the RFC.
-`database-query-operators-proof.mjs` covers `search`/`notSearch` and the spatial operator path
-that is implemented.
+Embeddings now have a proof (`embeddings-proof.mjs`). Spatial operators are implemented and
+covered by `database-query-operators-proof.mjs`; the 28-scenario `database-spatial.json` still
+is not registered. `database-query-operators-proof.mjs` also covers `search`/`notSearch`.
 
 **Functions.** CRUD, deployments, uploads/downloads/duplicates, cancellation, variables,
 sync/async executions, recurring dispatch and events are registered. Function and site template
@@ -423,8 +422,9 @@ Templates and template/VCS deployment routes exist but have no parity scenario; 
 lifecycle (capture, move with project team, deletion, capture failure), SSR streaming, adapter
 detection/mismatch and deployment retention are absent.
 
-**Storage.** 48 registered scenarios: upload policy (9), storage ACL (30, one token path),
-team-role reads and messaging uploads. Proofs cover ACL matrices, encryption, gzip compression,
+**Storage.** 48 registered storage scenarios: upload policy (9), storage ACL (29 storage paths;
+the 30th ACL scenario creates a `/v1/tokens` file token), team-role reads (2) and messaging
+uploads (8). Proofs cover ACL matrices, encryption, gzip compression,
 tokens, object-key namespacing, upload policy and the simple S3 gateway. Compression has an
 unregistered 3-scenario manifest. No scenario for bucket CRUD, previews/cache, chunked/multipart
 upload ordering/resume, antivirus quarantine, S3 multipart/signed copy/folder markers or the
@@ -499,7 +499,7 @@ an evidence gap, not an absence claim:
 | Sites | Screenshot capture/move/delete, SSR streaming, adapter detection/mismatch, retention | No screenshot service; deployment fields are preserved as imported |
 | Storage | Chunked/multipart ordering and resume, antivirus quarantine, S3 multipart/signed copy/folder markers | S3 gateway proof covers simple PUT/GET/HEAD/DELETE/copy; multipart returns 501 |
 | Realtime | Console tail authorization/termination, 15 query-with-message tests | `console.tail*` is refused; candidate tail manifest asserts refusal |
-| Databases | Left/outer joins, joined projection, aggregate-with-relation shapes, `Query.regex`, `orderRandom`, `groupByTimeBucket`, spatial execution | Inner joins on record lists are proofed and aggregates are compiled but unproven; the remaining shapes return 501; spatial manifest candidate-only |
+| Databases | Left/outer joins, joined projection, aggregate-with-relation shapes, `Query.regex`, `orderRandom`, `groupByTimeBucket` | Inner joins and spatial operators are proofed and aggregates are compiled but unproven; the remaining shapes return 501; the spatial manifest is candidate-only |
 | Locale | Continents, currencies, languages, phones, fallback, client IP | Only `/v1/locale/countries` scenarios |
 | GraphQL | Route-wide field matrix, batch/content-type matrix | 48 scenarios against 304 methods; adapter proof only |
 | Account | OAuth verified-email linking / unverified-credential revocation | `account-flow-proof.mjs` only; no scenario |
@@ -556,7 +556,7 @@ reference assertions and the remaining evidence gap, not a measured defect.
 | 8 | Project SMTP/LDAP/video profile/template/stage behaviour | A / D / High | `Project/SMTPBase.php` (59), `LDAPBase.php` (24), `TemplatesBase.php`, `StagesBase.php` | Routes exist; tests return 501; no proof or scenario |
 | 9 | Schedules CRUD and consumption | D / High | `FunctionsSchedule/FunctionsScheduleTest.php` (10), `SchedulesConsoleClientTest.php` | Routes exist; schedules are never consumed; no proof |
 | 10 | Functions/Sites template deployments and deployment retention | D / High | `FunctionsConsoleClientTest.php`: retention; template create views | Connected-repository template deploy 501; retention absent |
-| 11 | Left/outer joins, joined projection, aggregate-with-relation shapes, `Query.regex`, `orderRandom`, spatial execution | P / High | `Queries/JoinPermissions.php` (27), `JoinCombos.php` (23), `StatisticalAggregates.php`, `DottedPaths.php` | Inner equality joins on record lists are proofed by `database-relation-join-proof.mjs`; the remaining shapes return 501 and have no scenario |
+| 11 | Left/outer joins, joined projection, aggregate-with-relation shapes, `Query.regex`, `orderRandom` | P / High | `Queries/JoinPermissions.php` (27), `JoinCombos.php` (23), `StatisticalAggregates.php`, `DottedPaths.php` | Inner equality joins and spatial operators are proofed; the remaining shapes return 501 and have no scenario |
 | 12 | Project transfer, multi-DB deletion and pending-import cleanup | D / High | `ProjectsConsoleClientTest.php`: `testTransferProjectTeam*`, `testDeleteProjectWithMultiDB`, `testDeleteProjectRemovesPendingImports` | Organization transfers are covered; project-level flow is not |
 | 13 | Sites screenshots, SSR streaming, adapter detection, retention | D / High | `SitesCustomServerTest.php`; `SitesConsoleClientTest.php` | No screenshot service; fields preserved as imported |
 | 14 | Locale non-country endpoints | — / Medium | `LocaleBase.php` | Only countries exercised |
