@@ -453,8 +453,8 @@ observe, not about internal code quality.
 #### F-16 — Reference 503/408 categories collapse into 500
 
 - **Reference:** `general_cache_unavailable` 503 (mapped from
-  `Utopia\Cache\Exception\Unavailable`, `general.php:1442`), `database_timeout` 408
-  (mapped from `Utopia\Database\Exception\Timeout`, `general.php:1434`),
+  `Utopia\Cache\Exception\Unavailable`, `general.php:1436-1437`), `database_timeout` 408
+  (mapped from `Utopia\Database\Exception\Timeout`, `general.php:1433-1434`),
   `general_pwned_passwords_unavailable` 503, `general_usage_not_ready` 503.
 - **Worker:** none of `general_cache_unavailable`, `database_timeout`,
   `general_usage_not_ready` is emitted. A failing cache probe returns 500
@@ -527,7 +527,7 @@ observe, not about internal code quality.
 | Field | Reference | Worker | Verdict |
 |---|---|---|---|
 | `version` | `2.7.2` (`app/init/constants.php:116`) | `2.7.2` (`http.rs:5`) | **Identical** |
-| `type` naming | snake_case catalogue key | Same convention, 236/243 in catalogue | 7 unknown types (F-08, F-11, F-12, F-13, F-06) |
+| `type` naming | snake_case catalogue key | Same convention, 236/243 in catalogue | 7 unknown types (F-06, F-08, F-11, F-13, F-14) |
 | `type` presence | always set; `general_unknown` catch-all | always set; no `general_unknown` | F-05 |
 | `code` | JSON number (model says string, no filter) | JSON number | Identical on the wire; spec mismatch is §8 |
 | `code` vs status | equal except allowlist coercion (500/502) | equal except `http::error` clamp to 500 | F-04, §8 |
@@ -578,7 +578,7 @@ Ranked by breadth (sites/clients affected) and by whether a client branches on t
 | 11 | F-11 | `user_password_*` type names do not exist | 3 | Unknown types on password policy failures |
 | 12 | F-18 | 426 `realtime_policy_violation` on HTTP (catalogue: 1008) | 1 | Type/status pair absent from the catalogue |
 | 13 | F-12 | `X-RateLimit-Limit` missing on 429 | 1 site (all limited requests) | Backoff cannot read the cap |
-| 14 | F-21 | Five catalogue messages drift (case, wording, truncation) | 6 | Console/support text and message-based tests |
+| 14 | F-21 | Five catalogue messages drift (case, wording, truncation) | ≥6 | Console/support text and message-based tests |
 | 15 | F-20 | S3 contention returns 500 `InternalError` instead of 503 `SlowDown` | S3 write/read paths | AWS SDKs do not retry |
 
 Additional, lower-impact: F-02 (admin mode 501), F-05 (`general_unknown` absent), F-07
@@ -609,8 +609,9 @@ Areas checked and found consistent, with the evidence:
    `user_more_factors_required` 401, `user_jwt_invalid` 401, `user_jwt_and_cookie_set` 403,
    `project_key_expired` 401, `project_id_missing` 403, `general_api_disabled` 403,
    `general_service_disabled` 403: status and type identical to the catalogue.
-9. **`project_not_found` ordering** — both resolve the project before credentials; the 404
-   is not used to hide an existing project from an unauthenticated caller.
+9. **`project_not_found` ordering** — both return 404 `project_not_found` for an unknown
+   project before evaluating credentials, so the status does not depend on the caller's
+   authentication state.
 10. **Validation envelope** — `invalid_parameter` produces the reference's
     ``Invalid `field` param: …`` string and `400 general_argument_invalid`; 46 literal
     sites follow it (outliers are F-07).
@@ -622,16 +623,18 @@ Areas checked and found consistent, with the evidence:
     as REST-shaped errors (as the reference does when the action throws before execution).
 13. **GraphQL result envelope** — 200 with `{errors:[…]}`, `locations`/`path` preserved,
     `data` omitted when null (the Worker removes the null key explicitly, `graphql.rs:137`),
-    no `extensions` from resolver errors (neither side attaches them).
+    no `extensions` from resolver errors (neither side attaches them; syntax errors are
+    the exception, F-17).
 14. **WebSocket frame shape** — `{"type":"error","data":{"code","message"}}` matches
-    `app/realtime.php:1197-1204`; policy/invalid/messages codes 1008/1003/1013 are used,
+    `app/realtime.php:1200-1206`; policy/invalid/messages codes 1008/1003/1013 are used,
     and unauthorized connections send the same `user_unauthorized` message.
 15. **S3 error document** — `<Error>` with `Code`, `Message`, `Resource`, `RequestId` in
     the same order and same `application/xml` type; `NoSuchBucket` 404, `NoSuchKey` 404,
     `AccessDenied` 403, `BucketNotEmpty` 409, `BucketAlreadyOwnedByYou` 409,
     `PreconditionFailed` 412, `InvalidRange` 416, `NotImplemented` 501,
     `InvalidRequest` 400, `InternalError` 500 all line up with the reference's
-    `mapError`/`mapStatus` and explicit `S3Xml::error` sites.
+    `mapError`/`mapStatus` and explicit `S3Xml::error` sites; only `SlowDown` is absent
+    (F-20).
 16. **416 / 410 / 424 / 451** — where emitted, status and type match
     (`storage_invalid_range`, `transaction_expired`/`transfer_expired`,
     `user_oauth2_provider_error`/`user_ldap_directory_error`, `general_region_access_denied`).

@@ -366,15 +366,15 @@ the extension build image (`.github/workflows/ci.yml:574`).
 | Crate | Command | Tests |
 |---|---|---:|
 | `utopia-auth` | `cargo +1.99.1 test -p utopia-auth` | 59 |
-| `utopia-domains` | `cargo +1.99.1 test -p utopia-domains` | 4 |
-| `utopia-dsn` | `cargo +1.99.1 test -p utopia-dsn` | 3 |
+| `utopia-domains` | `cargo +1.99.1 test -p utopia-domains` | 13 |
+| `utopia-dsn` | `cargo +1.99.1 test -p utopia-dsn` | 14 |
 | `utopia-emails` | `cargo +1.99.1 test -p utopia-emails` | 14 |
-| `utopia-image` | `cargo +1.99.1 test -p utopia-image` | 27 |
-| `utopia-image` (all codecs) | `cargo +1.99.1 test -p utopia-image --all-features` | 27; needs libheif/libwebp |
-| `utopia-locale` | `cargo +1.99.1 test -p utopia-locale` | 13 |
+| `utopia-image` | `cargo +1.99.1 test -p utopia-image` | 50 |
+| `utopia-image` (all codecs) | `cargo +1.99.1 test -p utopia-image --all-features` | 50; needs libheif/libwebp |
+| `utopia-locale` | `cargo +1.99.1 test -p utopia-locale` | 14 |
 | `utopia-user-agent` | `cargo +1.99.1 test -p utopia-user-agent` | 22 |
 | `utopia-validators` | `cargo +1.99.1 test -p utopia-validators` | 38 |
-| `php-std` | `cargo +1.99.1 test -p php-std` | 96 |
+| `php-std` | `cargo +1.99.1 test -p php-std` | 128 |
 | `fullboard-worker` | `cargo +1.99.1 test -p fullboard-worker` | 31 (host-side helper tests) |
 | `fullboard-migration` | `cargo +1.99.1 test -p fullboard-migration` | 0 |
 | whole workspace (CI) | `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | 383 |

@@ -164,17 +164,43 @@ Source: <https://developers.cloudflare.com/email-service/platform/limits/>.
 
 Source: <https://developers.cloudflare.com/dynamic-workers/platform/limits/>.
 
+The retrieved page publishes the concurrency limits only; bundle size/count and a
+separate price are not published there. The parent isolate's 128 MB and the
+four-concurrent-worker limit are therefore the planning caps for guest
+execution, plus the guest CPU limit configured per invocation. [CF]/[E]
+
 ### 1.9 What is *not* a limit
 
 - **No per-tenant quota exists in the Worker.** One D1 database, one queue, one
   Worker and one R2 namespace serve every project. `project_id` is the only
   tenant key; there is no database-level row security. [architecture.md §5.1](architecture.md#51-d1-topology-and-tenant-model)
 - **No edge cache on API or static-site responses.** The only application cache
-  is `platform_list_cache` in D1, opt-in via `ttl` (0–86,400 s), and it is not
-  invalidated by writes. Static sites are served from R2 through the Worker, not
-  from the Cloudflare cache (`static_sites.rs:70-86`). [architecture.md §5.7](architecture.md#57-cache)
+  is `platform_list_cache` in D1, opt-in via `ttl` (0–86,400 s); record writes
+  do not invalidate it (catalog changes delete the affected rows). Static sites
+  are served from R2 through the Worker, not from the Cloudflare cache
+  (`static_sites.rs:70-86`). [architecture.md §5.7](architecture.md#57-cache)
 - **No per-project Worker or Durable Object shard for MQTT.** `Realtime` is
   per project, but MQTT is 16 global shards (`mqtt.rs:26,90`).
+
+### 1.10 Application-level body limits
+
+These are code constants, not Cloudflare limits; they bound what one request can
+carry before the platform limits above apply. All values **[E]**.
+
+| Surface | Limit | Source |
+|---|---|---|
+| Storage single upload | 20 MB | `storage/files/upload.rs:26` (`SINGLE_UPLOAD_LIMIT`) |
+| Storage multipart part | 5 MB, 10,000 parts | `upload_range.rs:1-2` |
+| Compute source archive | 32 MiB compressed, 40 MiB expanded, 512 paths | `compute_builds/archive.rs:11-13` |
+| Function execution input | 10 MB | `project/function_executions/create.rs:25` |
+| GraphQL input / output / upload | 512 KB / 4 MB / 20 MB | `graphql.rs:26-28` |
+| Realtime frame | 512 KB, 100 subscriptions, 100 channels | `realtime.rs:30,466-478` |
+| Realtime rate | 120 messages/minute/socket | `realtime.rs:291` |
+| S3 PUT / list | 32 MB / 10,000 keys | `s3.rs:38-40` |
+
+These caps mean a request can be well inside the Cloudflare request-body limit
+and still be rejected by the Worker, or buffered at a size that pressures the
+128 MB isolate.
 
 ---
 
@@ -367,8 +393,9 @@ table for every project/database/collection (`0009_data_records.sql`);
 project delete all serialize on the same database. At a 5 ms average query, the
 whole platform is capped near 200 queries/s; because a normal project API
 request performs at least two D1 queries, the request ceiling is roughly
-**50–100 requests/s** before queueing and overload (est.). A 30 s project delete
-that cascades millions of rows blocks or times out other tenants.
+**50–100 requests/s** before queueing and overload (est.). A 30 s project or
+collection delete that cascades millions of rows blocks or times out other
+tenants.
 
 **Early signal.** D1 `overloaded` errors, p95 query latency, database size
 crossing 7 GB.
@@ -391,7 +418,10 @@ default 7 days (`EVENT_RETENTION`). The sweep only deletes rows with
 without bound even though each row is "expired". At 540 B/row, 100k events/day
 adds ~15 MB/day net. At 1 million events/day it adds ~540 MB/day and fills a
 10 GB database in ~18 days (est.). The outbox is also the realtime resume
-journal and the audit trail; deleting faster is not free.
+journal and the audit trail; deleting faster is not free. Because
+`platform_outbox.id` is `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, a fully
+pruned outbox can restart ids and hide events from a client holding an old
+cursor ([`docs/data-model.md` §6.3](data-model.md#63-schema-risks)).
 
 `maintenance.usage_events` has the same shape: 2,000 rows per hour = **48,000
 rows/day** (`workers/maintenance.rs:22,102-116`) for a series retained 180 days.
@@ -892,7 +922,11 @@ relations or triggers can be higher.
 4. **Outbox events.** 10,000 events/day = 900,000 queue operations/month,
    almost the entire included 1 M. 100,000/day = 9 M operations, 9× included.
 5. **D1 storage.** It has no overage: 10 GB is a hard stop, so the cost is
-   operational (sharding or deleting data), not a bill line.
+   operational (sharding or deleting data), not a bill line. At 8 rows per
+   mutation, the 50 M included writes cover ~6.25 M mutations/month (~208k/day,
+   ~2.4/s average); the large profile's 48 M is close. Above that, D1 overage
+   starts at $1 per million rows, but the 10 GB and single-thread limits bind
+   earlier (est.).
 6. **Email.** Daily quota is account-specific; a large onboarding burst can be
    rejected before any cost is incurred.
 

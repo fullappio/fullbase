@@ -376,7 +376,7 @@ The Docker image builds the same cdylib in the `extension-build` stage, strips i
 
 The extension crate is excluded from `cargo test --workspace` because it is a PHP `cdylib`
 ([`.github/workflows/ci.yml:564-575`](../.github/workflows/ci.yml),
-[`docs/unit-test-coverage.md:349-354`](unit-test-coverage.md)).
+[`docs/unit-test-coverage.md:390-391`](unit-test-coverage.md)).
 
 ### 5.2 CI jobs
 
@@ -481,7 +481,7 @@ stubs, tests and the README; they are not measurements.
 
 | Rank | Risk | Impact | Evidence |
 |---:|---|---|---|
-| 1 | No runtime parity run on this machine | All parity claims, including the README's known-difference lists, are unverified here | §6; `docs/unit-test-coverage.md:349-354` |
+| 1 | No runtime parity run on this machine | All parity claims, including the README's known-difference lists, are unverified here | §6; `docs/unit-test-coverage.md:390-391` |
 | 2 | DSN has no corpus/package test and likely misses `Stringable` | `instanceof Stringable`/reflection differences; regressions in a class used by queue, storage and messaging DSN parsing go untested in the extension job | §2.2, §3.3.1; [`tests/run.sh:16-30,39-43`](../crates/extension/tests/run.sh) |
 | 3 | Domain/Email serialization and getter-only properties | `serialize()`/`unserialize()` and subclass writes differ from the removed PHP classes; documented only for DSN/Canvas | §3.3.2, §3.3.5 |
 | 4 | Hand-built methods are internal functions | Caller `strict_types` and reflection (`isInternal`, file/line) can differ for all 43 hand-built classes; only partly compensated | §3.3.8; [`engine.rs:516-591`](../crates/extension/src/classes/engine.rs) |

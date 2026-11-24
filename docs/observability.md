@@ -45,7 +45,9 @@ Deliberate omissions:
 - No `logs.head_sampling_rate`: defaults to `1` (every log line is kept).
 - No `issues`: Cloudflare's real-time Issues feature is not enabled.
 - No `retry_delay` on the consumer: retries use Cloudflare's default backoff.
-- **No consumer on the dead-letter queue** — see §5.3 for the Rust hook this needs.
+- No producer or consumer binding for the dead-letter queue: Cloudflare moves
+  exhausted messages there, the Worker never produces to it, and a consumer
+  would need the Rust guard in §5.3.
 
 **Plan requirement.** Workers Logs is a Workers Paid plan feature. Trace events
 are an account-level capability as well; confirm the account's entitlement
@@ -197,6 +199,10 @@ What this is **not**:
 
 Raise the sampling rate deliberately: 100% tracing increases ingestion cost.
 With `enabled = true` and no sampling set, the default is 1 (100%).
+
+If the account cannot ingest trace events, delete the `[observability.traces]`
+block and redeploy: Wrangler's default for traces is `enabled = false`, so the
+logs configuration keeps working on its own.
 
 ## 5. Queue failure handling
 
