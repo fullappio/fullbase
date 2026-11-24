@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local Wrangler runs. Never commit a real value.
+_APP_OPENSSL_KEY_V1=replace-with-a-32-byte-test-key
+AUTH_EMAIL_FROM=noreply@example.test
+_APP_DOMAIN=localhost
+_APP_CONSOLE_URL=http://localhost
+_APP_CONSOLE_DOMAIN=localhost

@@ -35,6 +35,10 @@ bucket_name = "fullboard-sites-local"
 binding = "BUILDS"
 bucket_name = "fullboard-builds-local"
 
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "fullboard-avatars-local"
+
 [[worker_loaders]]
 binding = "COMPUTE_LOADER"
 
