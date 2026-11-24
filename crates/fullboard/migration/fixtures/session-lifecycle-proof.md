@@ -16,7 +16,7 @@ worker-build --out-dir build -- --locked
 cd ../migration
 rm -rf /tmp/session-proof-data
 node fixtures/session-lifecycle-proof.mjs \
-  ../worker/build /tmp/session-proof-data ../../target/debug/fullboard-migration
+  ../worker/build /tmp/session-proof-data ../../../target/debug/fullboard-migration
 ```
 
 The last argument is the `fullboard-migration` binary (`cargo build -p

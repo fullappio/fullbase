@@ -362,13 +362,20 @@ async fn abandon(env: &Env, db: &D1Database, project: &str, bucket: &str, id: &s
     // records the object for the collector. Record it explicitly as well so
     // the compensation does not depend on trigger behavior, then delete the
     // object (or let the collector retry if this delete is transient).
-    db.prepare(
-        "DELETE FROM platform_storage_files
-                WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?3 AND object_key = ?4 AND state = 'uploading'",
-    )
-    .bind_refs([project, bucket, id, object].map(D1Type::Text).iter())?
-    .run()
-    .await?;
+    let removed = db
+        .prepare(
+            "DELETE FROM platform_storage_files
+                WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?3 AND object_key = ?4 AND state = 'uploading'
+                RETURNING object_key",
+        )
+        .bind_refs([project, bucket, id, object].map(D1Type::Text).iter())?
+        .first::<String>(Some("object_key"))
+        .await?;
+    if removed.is_none() {
+        // Another request completed (or already cleaned) this reservation.
+        // Its object is now referenced by a ready row and must not be deleted.
+        return Ok(());
+    }
     let remove_after = (Date::now().as_millis() + 300_000).to_string();
     let recorded = db
         .prepare(

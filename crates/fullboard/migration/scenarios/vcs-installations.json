@@ -1,0 +1,121 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "vcs_list_installations",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/installations/0/$id": "vcs-installation-a",
+        "/installations/0/provider": "github",
+        "/installations/1/$id": "vcs-installation-spare"
+      }
+    },
+    {
+      "id": "vcs_get_installation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations/vcs-installation-a",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "vcs-installation-a",
+        "/provider": "github",
+        "/organization": "parity-org",
+        "/providerInstallationId": "870101",
+        "/reviewNewRepositories": true
+      }
+    },
+    {
+      "id": "vcs_delete_installation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vcs/installations/vcs-installation-spare",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "vcs_deleted_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations/vcs-installation-spare",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "installation_not_found"
+      }
+    },
+    {
+      "id": "vcs_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations/vcs-installation-missing",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "installation_not_found"
+      }
+    },
+    {
+      "id": "vcs_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations/vcs-installation-a",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-b",
+        "x-appwrite-key": "standard_synthetic_vcs_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "installation_not_found"
+      }
+    },
+    {
+      "id": "vcs_read_only_key_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vcs/installations/vcs-installation-a",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "vcs_invalid_total_param",
+      "contract_id": "http:src/Appwrite/Platform/Modules/VCS/Http/Installations/XList.php:37:GET",
+      "method": "GET",
+      "path": "/v1/vcs/installations?total=maybe",
+      "headers": {
+        "x-appwrite-project": "parity-vcs-a",
+        "x-appwrite-key": "standard_synthetic_vcs_a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    }
+  ]
+}

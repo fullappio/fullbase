@@ -1,0 +1,180 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "tokens_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Buckets/Files/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/tokens/buckets/token-bucket/files/token-file",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/tokens/0/$id": "token-seeded",
+        "/tokens/0/resourceId": "token-bucket:token-file",
+        "/tokens/0/resourceType": "files"
+      },
+      "normalize_json_pointers": [
+        "/tokens/0/$createdAt",
+        "/tokens/0/secret"
+      ]
+    },
+    {
+      "id": "tokens_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/tokens/token-seeded",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "token-seeded",
+        "/resourceId": "token-bucket:token-file",
+        "/resourceType": "files",
+        "/expire": "2099-01-01T00:00:00.000+00:00"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "tokens_update_expire",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tokens/token-seeded",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "json_body": {
+        "expire": "2099-06-01T00:00:00.000+00:00"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "token-seeded",
+        "/expire": "2099-06-01T00:00:00.000+00:00"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "tokens_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/tokens/token-missing",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "token_not_found"
+      }
+    },
+    {
+      "id": "tokens_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/tokens/token-seeded",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-b",
+        "x-appwrite-key": "standard_synthetic_tokens_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "token_not_found"
+      }
+    },
+    {
+      "id": "tokens_read_only_key_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Buckets/Files/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tokens/buckets/token-bucket/files/token-file",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a_read"
+      },
+      "json_body": {
+        "expire": "2099-01-01T00:00:00.000+00:00"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "tokens_expire_in_past_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Buckets/Files/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tokens/buckets/token-bucket/files/token-file",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "json_body": {
+        "expire": "2020-01-01T00:00:00.000+00:00"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "tokens_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Buckets/Files/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tokens/buckets/token-bucket/files/token-file",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "json_body": {
+        "expire": "2099-01-01T00:00:00.000+00:00"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/resourceId": "token-bucket:token-file",
+        "/resourceType": "files",
+        "/expire": "2099-01-01T00:00:00.000+00:00"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "tokens_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Delete.php:31:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tokens/token-seeded",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "tokens_deleted_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/tokens/token-seeded",
+      "headers": {
+        "x-appwrite-project": "parity-tokens-a",
+        "x-appwrite-key": "standard_synthetic_tokens_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "token_not_found"
+      }
+    }
+  ]
+}

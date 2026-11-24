@@ -1,0 +1,164 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "migrations_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/XList.php:32:GET",
+      "method": "GET",
+      "path": "/v1/migrations",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/migrations/0/$id": "migration-a",
+        "/migrations/0/status": "completed",
+        "/migrations/1/$id": "migration-retry"
+      }
+    },
+    {
+      "id": "migrations_get_completed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/migrations/migration-a",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "migration-a",
+        "/status": "completed",
+        "/stage": "finished",
+        "/source": "Appwrite",
+        "/destination": "Appwrite"
+      }
+    },
+    {
+      "id": "migrations_retry_failed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Update.php:28:PATCH",
+      "method": "PATCH",
+      "path": "/v1/migrations/migration-retry",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "migrations_retried_state",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/migrations/migration-retry",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/stage": "init"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "migrations_retry_completed_conflict",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Update.php:28:PATCH",
+      "method": "PATCH",
+      "path": "/v1/migrations/migration-a",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "migration_in_progress"
+      }
+    },
+    {
+      "id": "migrations_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/migrations/migration-drop",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "migrations_deleted_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/migrations/migration-drop",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "migration_not_found"
+      }
+    },
+    {
+      "id": "migrations_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/migrations/migration-missing",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "migration_not_found"
+      }
+    },
+    {
+      "id": "migrations_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/migrations/migration-a",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-b",
+        "x-appwrite-key": "standard_synthetic_migrations_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "migration_not_found"
+      }
+    },
+    {
+      "id": "migrations_read_only_key_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/Delete.php:30:DELETE",
+      "method": "DELETE",
+      "path": "/v1/migrations/migration-a",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a_read"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "migrations_cursor_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Migrations/Http/Migrations/XList.php:32:GET",
+      "method": "GET",
+      "path": "/v1/migrations?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22migration-missing%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-migrations-a",
+        "x-appwrite-key": "standard_synthetic_migrations_a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_cursor_not_found"
+      }
+    }
+  ]
+}

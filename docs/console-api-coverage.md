@@ -3,7 +3,7 @@
 Read-only audit of the calls made by `apps/console` against the routes served by
 `crates/fullboard/worker`.
 
-- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD 1cfa019f8f`. The original call-site
+- **Snapshot:** refreshed 2026-11-24T23:34Z at `HEAD 2c71ca4376`. The original call-site
   enumeration was taken at 2026-11-24T21:16Z; the refresh rechecked every previously missing
   route family against the current worker route tables. The worker tree is still being
   modified, so re-run the commands at the end before treating a line number as stable.
@@ -233,7 +233,7 @@ still fail or degrade.
 | Records | `Query.regex` is rejected (`database_queries.rs` returns `Unsupported` → 501) | `database_queries.rs` | Table-filter "regex" operator (`lib/table-filters/operators.ts:327`) returns 501 |
 | Records | `join`/`innerJoin` and `count`/`sum`/`avg`/`min`/`max` with `groupBy` are compiled; left/outer joins, joined projection and aggregate-with-relation shapes return 501 | `database_queries.rs` | Join/aggregate filters work for the compiled shapes; the unsupported shapes 501 |
 | Records | `search` needs a fulltext index; search over a transaction view is 501 | `records.rs` ~L359 | Search screens degrade where no fulltext index is declared |
-| Vectors | Similarity search / vector ordering not ported (see `rfc/migration-rust-cloudflare.md`) | `records.rs`, `database_queries.rs` | VectorsDB similarity queries are not usable |
+| Vectors | Cosine/euclidean similarity ordering works; a vector query combined with joins or shaped results returns 501 | `records.rs`, `database_queries.rs` | The core similarity screen works; combined vector/join shapes 501 |
 | Storage | `zstd` compression and antivirus scanning return 501 | `storage/files/upload.rs` | Buckets set to zstd/antivirus reject uploads |
 | Usage | A metric with no local source returns an empty series rather than a 501 | `usage.rs` | Dashboard charts that relied on ClickHouse-only metrics render empty |
 | Project model | No `oAuth2Server*` fields (none in the PHP model either) | `project/model.rs` | OAuth2-server settings screen reads defaults; the PATCH route has no reference |
@@ -318,8 +318,9 @@ repository's PHP reference.
   source-resolved, pending runtime proof.
 - **Records:** `Query.select` is supported for records. `join`/`innerJoin`
   existence filters and `count`/`sum`/`avg`/`min`/`max` with `groupBy` are compiled;
-  `regex`, left/outer joins, joined projection, `orderRandom`, `groupByTimeBucket`
-  and vector similarity are not (`database_queries.rs`).
+  `regex`, left/outer joins, joined projection, `orderRandom` and `groupByTimeBucket`
+  are not; a vector query combined with joins or shaped results returns 501
+  (`database_queries.rs`).
 - **Worker tree in flux:** files were being edited during this refresh. Re-run the
   checks before using a line number; counts describe the 23:25Z snapshot.
 - **Counts** are static call-site counts. A helper imported by 158 files (for

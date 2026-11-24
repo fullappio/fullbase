@@ -11,7 +11,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum Route {
+pub(crate) enum Route {
     Update,
     Test,
 }

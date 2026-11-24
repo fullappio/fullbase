@@ -1,0 +1,171 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "notifications_list_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/notifications",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/notifications/0/$id": "notification-unread",
+        "/notifications/0/read": false,
+        "/notifications/1/$id": "notification-read"
+      }
+    },
+    {
+      "id": "notifications_list_unread",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/notifications?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22read%22%2C%22values%22%3A%5Bfalse%5D%7D",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/notifications/0/$id": "notification-unread"
+      }
+    },
+    {
+      "id": "notifications_mark_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/notifications/notification-unread",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "json_body": {
+        "read": true
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "notification-unread",
+        "/read": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "notifications_mark_read_again",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/notifications/notification-unread",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "json_body": {
+        "read": true
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "notification-unread",
+        "/read": true
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "notifications_list_unread_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/notifications?queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22read%22%2C%22values%22%3A%5Bfalse%5D%7D",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0
+      }
+    },
+    {
+      "id": "notifications_invalid_read_param",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/notifications/notification-read",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "json_body": {
+        "read": "yes"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "notifications_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/notifications/notification-missing",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "json_body": {
+        "read": true
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "notifications_foreign_user_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/Update.php:31:PATCH",
+      "method": "PATCH",
+      "path": "/v1/notifications/notification-foreign",
+      "headers": {
+        "x-appwrite-project": "console",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "json_body": {
+        "read": true
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "notifications_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/notifications",
+      "headers": {
+        "x-appwrite-project": "parity-notifications-a",
+        "cookie": "a_session_console=eyJpZCI6Im5vdGlmaWNhdGlvbi1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLW5vdGlmaWNhdGlvbi1vd25lciJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "notifications_guest_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Notifications/Http/Notifications/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/notifications",
+      "headers": {
+        "x-appwrite-project": "console"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    }
+  ]
+}

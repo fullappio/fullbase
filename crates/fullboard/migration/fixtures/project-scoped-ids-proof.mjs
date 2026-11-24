@@ -16,8 +16,14 @@
 //   * deleting the row in one project leaves the other project's row intact;
 //   * the platform host view and its three triggers still work.
 //
-// It needs no Worker bundle, only the local D1 emulator:
+// It boots the Worker bundle for the Miniflare runtime but only uses its D1
+// binding:
 //
+//   cd crates/fullboard/worker
+//   RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true \
+//     worker-build --profile worker --out-dir build -- --locked
+//
+//   cd ../../..
 //   node crates/fullboard/migration/fixtures/project-scoped-ids-proof.mjs \
 //     crates/fullboard/worker/build /tmp/fullboard-project-scoped-ids-state
 //

@@ -674,15 +674,15 @@ try {
     "INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at) VALUES (?,?,?,?,?,?,?,?)",
     outboxId, tenant, "user-8", "users.user-8.create", "user.create", "user/user-8", JSON.stringify({ $id: "user-8" }), stamp,
   ).run();
-  assert.ok(await get(
+  assert.ok((await get(
     "SELECT 1 AS present FROM platform_webhook_deliveries WHERE project_id=? AND outbox_id=?",
     tenant, outboxId,
-  ).present);
+  )).present);
   await stmt("DELETE FROM platform_outbox WHERE id=?", outboxId).run();
-  assert.ok(await get(
+  assert.ok((await get(
     "SELECT 1 AS present FROM platform_webhook_deliveries WHERE project_id=? AND outbox_id=? AND event='users.user-8.create'",
     tenant, outboxId,
-  ).present, "deleting the outbox row deleted its pending delivery");
+  )).present, "deleting the outbox row deleted its pending delivery");
   passed("retention_and_outbox_independence");
 
   // ── Secrets never reach the event payload or logs ───────────────────────

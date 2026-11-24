@@ -14,7 +14,7 @@ use crate::{
 pub(super) const WRITE: &[&str] = &["project.ldap.write"];
 
 #[derive(Clone, Copy)]
-pub(super) enum Route {
+pub(crate) enum Route {
     Update,
     Test,
 }

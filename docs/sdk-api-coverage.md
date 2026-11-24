@@ -6,7 +6,7 @@ Read-only audit of the **published SDK surface** against the routes served by
 counts `apps/console` call sites and deliberately ignores SDK methods the
 Console never calls. This report covers every method the SDK specs publish.
 
-- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD 1cfa019f8f`. The worker tree is
+- **Snapshot:** refreshed 2026-11-24T23:34Z at `HEAD 2c71ca4376`. The worker tree is
   still being modified, so counts describe this snapshot only.
 - **Not run:** the Worker was not built or deployed; no request was sent to a
   running instance. This is static source analysis. PHP is not installed, so
@@ -140,7 +140,7 @@ normal-build surface only; `Preview` is the number hidden in normal builds.
 | usage | 2 | 2 | 0 | 0 | 0 | Complete |
 | users | 53 | 53 | 0 | 0 | 0 | Complete — admin MFA/passkeys served |
 | vcs | 17 | 11 | 0 | 0 | 6 | Complete normal (6 preview) — external deployments served |
-| vectorsDB | 31 | 29 | 2 | 0 | 0 | **Partial** — similarity search |
+| vectorsDB | 31 | 29 | 2 | 0 | 0 | **Partial** — query compiler |
 | videos | 25 | 0 | 0 | 0 | 25 | Preview-only — all served |
 | webhooks | 6 | 6 | 0 | 0 | 0 | Complete |
 | **Total** | **789** | **731** | **14** | **0** | **44** | |
@@ -255,7 +255,7 @@ in the summary table include only the methods named here (14).
 | databases | `listDocuments`, `createQuery` | `join`/`innerJoin` existence filters and `count`/`countDistinct`/`sum`/`avg`/`min`/`max` with `groupBy`/`having` are compiled for record lists. `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins, joined projection and aggregate-with-relation shapes return `Unsupported` (501). `search` needs a declared fulltext index. | `database_queries.rs`, `records.rs` |
 | tablesDB | `listRows`, `createQuery` | Same query compiler. | same |
 | documentsDB | `listDocuments`, `createQuery` | Same query compiler; DocumentsDB has no predefined schema. | same |
-| vectorsDB | `listDocuments`, `createQuery` | Same query compiler plus **no similarity search / vector ordering**. The RFC records this as still to port. | `records.rs`, `database_queries.rs`, `rfc/migration-rust-cloudflare.md` §154 |
+| vectorsDB | `listDocuments`, `createQuery` | Same query compiler. Vector similarity ordering (cosine/euclidean) is implemented and proofed by `database-aggregate-vector-proof.mjs`; vector combined with joins or shaped results still returns 501. | `records.rs`, `database_queries.rs` |
 | project | `createSMTPTest`, `createLDAPTest` | Both return 501: no SMTP/LDAP transport exists. `updateSMTP`/`updateLDAP` store configuration, but mail delivery and LDAP authentication are not wired. | `project/smtp.rs`, `project/ldap.rs` |
 | functions | `createTemplateDeployment` | 501 when the target function is connected to a repository (`providerRepositoryId` set); the open-runtimes jobs service is unavailable. The unconnected template path works. | `project/compute/remote.rs` |
 | sites | `createTemplateDeployment` | Same connected-repository 501. | `project/compute/remote.rs` |
@@ -350,8 +350,8 @@ count is zero; every row below is a behavioural or partial route.
 
 | # | Gap | Methods | Platforms | Why it ranks here | Rust owner |
 |---:|---|---:|---|---|---|
-| 1 | Query regex/left joins/random order | 8 partial (2 per DB service) | client, server, console | `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins and joined projection return 501. Inner joins on record lists and aggregates are compiled; the aggregate matrix is not proofed. | `database_queries.rs` |
-| 2 | VectorsDB similarity search | 2 partial | client, server, console | `createQuery` / `listDocuments` cannot sort or search by vector distance; the core VectorsDB use case degrades to scalar filters | `records.rs`, `database_queries.rs` |
+| 1 | Query regex/left joins/random order | 8 partial (2 per DB service) | client, server, console | `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins and joined projection return 501. Inner joins on record lists, aggregates and vector similarity are proofed; aggregate-with-relation shapes remain 501. | `database_queries.rs` |
+| 2 | VectorsDB vector + join/shaped bounds | 2 partial | client, server, console | Cosine/euclidean ordering works; a vector query combined with joins or shaped results returns 501 | `records.rs`, `database_queries.rs` |
 | 3 | Storage zstd / antivirus | 2 partial | client, server, console | Uploads to buckets configured with `zstd` or antivirus return 501 | `storage/files/upload.rs` |
 | 4 | Project SMTP test | 1 partial | console, server | Test button 501s; custom SMTP settings do not affect mail delivery | `project/smtp.rs` |
 | 5 | Project LDAP test | 1 partial | console, server | Test button 501s; directory sign-in is a stub | `project/ldap.rs` |

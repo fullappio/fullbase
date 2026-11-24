@@ -1,6 +1,7 @@
 mod delivery;
 pub(crate) use delivery::function_event;
 mod protocol;
+mod tail;
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -388,6 +389,9 @@ impl Realtime {
             Ok(data) => data,
             Err(error) => return refuse(error),
         };
+        if let Some(error) = tail_refusal(&channels, authentication.admin.is_some(), &id) {
+            return refuse(error);
+        }
         let policy: Value = serde_json::from_str(&project.auth_policy)?;
         if !authentication.authenticated && !channels.is_empty() && deny_guests(&policy) {
             return refuse(Error::policy("This project does not allow guests to subscribe. Sign in first."));
@@ -477,6 +481,9 @@ impl Realtime {
                     if add.channels.len() > 100 {
                         return Ok(Err(Error::invalid("channels must contain at most 100 channels.")));
                     }
+                    if let Some(error) = tail_refusal(&add.channels, socket.admin.is_some(), &socket.project) {
+                        return Ok(Err(error));
+                    }
                     let validated =
                         match Subscription::new(id.clone(), add.channels, add.queries, &viewer.subscriber, &from) {
                             Ok(subscription) => subscription,
@@ -547,6 +554,9 @@ impl Realtime {
                 }
                 let from = latest(db, &socket.project).await?;
                 for subscription in &mut subscriptions {
+                    // A tail is console-only and this connection is now a
+                    // project viewer, so the tail cannot survive the change.
+                    subscription.raw_channels.retain(|channel| tail::project(channel).is_none());
                     *subscription = match Subscription::new(
                         subscription.id.clone(),
                         subscription.raw_channels.clone(),
@@ -644,10 +654,20 @@ impl Realtime {
         };
         let events = delivery::pending(&db, project_id, oldest).await?;
         let next = if events.len() == delivery::BATCH { Duration::from_millis(200) } else { AUTH_INTERVAL };
+        // One chunk per (socket, subscription) for this pass, flushed through the
+        // reference's batching frame after the ordinary frames.
+        let mut tails = BTreeMap::<(usize, usize), Vec<Value>>::new();
         for row in &events {
             let event = row.project(&db, project_id, &services).await?;
             let id = protocol::cursor(&row.id);
-            for (ws, socket, subscriptions, viewer) in &mut active {
+            let metadata = active
+                .iter()
+                .any(|(_, socket, subscriptions, _)| {
+                    socket.admin.is_some() && subscriptions.iter().any(|sub| sub.tails(project_id))
+                })
+                .then(|| tail::metadata(row))
+                .flatten();
+            for (index, (ws, socket, subscriptions, viewer)) in active.iter_mut().enumerate() {
                 if id <= protocol::cursor(&socket.after) {
                     continue;
                 }
@@ -679,10 +699,32 @@ impl Realtime {
                         }
                     }
                 }
+                // The tail is a project-wide stream: it does not depend on the
+                // payload's audience, so a row whose ACL no longer resolves (or
+                // a schema/functions row, which the project projection skips)
+                // still reaches an authorized tail.
+                if let Some(metadata) = &metadata
+                    && socket.admin.is_some()
+                {
+                    for (slot, subscription) in subscriptions.iter().enumerate() {
+                        if subscription.tails(project_id) {
+                            tails.entry((index, slot)).or_default().push(metadata.clone());
+                        }
+                    }
+                }
                 socket.after.clone_from(&row.id);
                 if ws.serialize_attachment(&socket).is_err() {
                     let _ = ws.close(Some(1011), Some("Connection unavailable"));
                 }
+            }
+        }
+        for ((index, slot), payload) in tails {
+            let (ws, _socket, subscriptions, _) = &mut active[index];
+            let Some(subscription) = subscriptions.get(slot) else { continue };
+            let frame = tail::frame(project_id, &subscription.id, &payload);
+            if ws.send(&frame).is_err() {
+                let _ = ws.close(Some(1011), Some("Event could not be delivered"));
+                subscriptions.clear();
             }
         }
         store.set_alarm(next).await?;
@@ -1262,6 +1304,28 @@ fn room_limit(sockets: &[WebSocket], owner: &str, guest: &str, current: &str) ->
 
 fn deny_guests(policy: &Value) -> bool {
     policy["realtimeGuests"] == true
+}
+
+/// Refuses a `console.tail.<projectId>` channel unless the connection is an
+/// admin-mode console session on that same project.
+///
+/// Admin mode already required a confirmed membership and the project's read
+/// permission to open the socket, and `viewer` recomputes both (with the
+/// project's team) before every delivery, so a removed membership, a role
+/// change or a project transfer ends the tail with the socket. A Durable Object
+/// owns one project's outbox, so a tail can only ever name the socket's own
+/// project: a console socket cannot read another project's stream through it.
+fn tail_refusal(channels: &[String], admin: bool, project: &str) -> Option<Error> {
+    for channel in channels {
+        let Some(target) = tail::project(channel) else { continue };
+        if !admin {
+            return Some(Error::policy("Console live tail is only available on an authorized console connection."));
+        }
+        if target != project {
+            return Some(Error::policy("Console live tail is only available for the connection's own project."));
+        }
+    }
+    None
 }
 
 async fn latest(db: &D1Database, project: &str) -> Result<String> {

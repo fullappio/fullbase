@@ -1,0 +1,160 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "avatars_browser_icon",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Browsers/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/avatars/browsers/ch",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_flag_icon",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Flags/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/avatars/flags/us",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_initials",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Initials/Get.php:33:GET",
+      "method": "GET",
+      "path": "/v1/avatars/initials?name=Avatar%20Alice&width=64&height=64&background=4f4f4f",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_qr",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/QR/Get.php:38:GET",
+      "method": "GET",
+      "path": "/v1/avatars/qr?text=parity&size=100&margin=1",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_team_photo_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Update.php:48:PUT",
+      "method": "PUT",
+      "path": "/v1/avatars/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWF2YXRhci1hbGljZSJ9"
+      },
+      "multipart": {
+        "file": {
+          "field": "file",
+          "filename": "parity.png",
+          "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII="
+        }
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "avatar-team",
+        "/name": "Avatar Team",
+        "/total": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "avatars_team_photo_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/avatars/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWF2YXRhci1hbGljZSJ9"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_team_photo_alias_get",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Get.php:43:GET",
+      "method": "GET",
+      "path": "/v1/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWF2YXRhci1hbGljZSJ9"
+      },
+      "expected_status": 200
+    },
+    {
+      "id": "avatars_team_photo_invalid_file",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Update.php:48:PUT",
+      "method": "PUT",
+      "path": "/v1/avatars/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWF2YXRhci1hbGljZSJ9"
+      },
+      "multipart": {
+        "file": {
+          "field": "file",
+          "filename": "parity.gif",
+          "base64": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+        }
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "storage_file_type_unsupported"
+      }
+    },
+    {
+      "id": "avatars_team_photo_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/avatars/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1hbGljZSIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWF2YXRhci1hbGljZSJ9"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "avatars_team_photo_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Teams/Photo/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/avatars/teams/avatar-team/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-b",
+        "x-appwrite-session": "eyJpZCI6ImF2YXRhci1ib2IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hdmF0YXItYm9iIn0="
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "team_not_found"
+      }
+    },
+    {
+      "id": "avatars_photo_update_requires_session",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Avatars/Http/Photo/Update.php:48:PUT",
+      "method": "PUT",
+      "path": "/v1/avatars/photo",
+      "headers": {
+        "x-appwrite-project": "parity-avatars-a"
+      },
+      "multipart": {
+        "file": {
+          "field": "file",
+          "filename": "parity.png",
+          "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII="
+        }
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    }
+  ]
+}

@@ -1,0 +1,220 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "alerts_list_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/alerts",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/alerts/0/$id": "alert-a",
+        "/alerts/0/status": "firing",
+        "/alerts/1/$id": "alert-resolved",
+        "/alerts/1/status": "resolved"
+      }
+    },
+    {
+      "id": "alerts_get_firing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "alert-a",
+        "/monitorId": "alert-monitor-a",
+        "/status": "firing",
+        "/severity": "warning",
+        "/critical": false,
+        "/acknowledgedAt": null,
+        "/acknowledgedBy": "",
+        "/resourceType": "project",
+        "/resourceId": "parity-alerts-a"
+      }
+    },
+    {
+      "id": "alerts_acknowledge",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "json_body": {
+        "acknowledged": true
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "firing",
+        "/acknowledgedBy": "",
+        "/acknowledgedByName": ""
+      },
+      "normalize_json_pointers": [
+        "/acknowledgedAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "alerts_acknowledge_keeps_first_member",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "json_body": {
+        "acknowledged": true
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "firing",
+        "/acknowledgedBy": ""
+      },
+      "normalize_json_pointers": [
+        "/acknowledgedAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "alerts_unacknowledge",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "json_body": {
+        "acknowledged": false
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "firing",
+        "/acknowledgedAt": null,
+        "/acknowledgedBy": ""
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "alerts_resolved_acknowledge_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/alerts/alert-resolved",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "json_body": {
+        "acknowledged": true
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "alert_resolved"
+      }
+    },
+    {
+      "id": "alerts_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/alerts/alert-missing",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "alert_not_found"
+      }
+    },
+    {
+      "id": "alerts_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-b",
+        "x-appwrite-key": "standard_synthetic_alerts_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "alert_not_found"
+      }
+    },
+    {
+      "id": "alerts_read_only_key_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Alerts/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/alerts/alert-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a_read"
+      },
+      "json_body": {
+        "acknowledged": true
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "monitors_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Monitors/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/monitors/alert-monitor-missing",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "monitor_not_found"
+      }
+    },
+    {
+      "id": "monitors_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Monitors/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/monitors/alert-monitor-a",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-b",
+        "x-appwrite-key": "standard_synthetic_alerts_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "monitor_not_found"
+      }
+    },
+    {
+      "id": "monitors_usage_requires_rules",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Alerts/Http/Monitors/Usage/Create.php:36:POST",
+      "method": "POST",
+      "path": "/v1/monitors/usage",
+      "headers": {
+        "x-appwrite-project": "parity-alerts-a",
+        "x-appwrite-key": "standard_synthetic_alerts_a"
+      },
+      "json_body": {
+        "monitorId": "usage-monitor-new",
+        "name": "New usage monitor"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    }
+  ]
+}

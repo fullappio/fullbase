@@ -1,0 +1,111 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "usage_events_total",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
+      "method": "GET",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "headers": {
+        "x-appwrite-project": "parity-usage-a",
+        "x-appwrite-key": "standard_synthetic_usage_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/interval": "",
+        "/metrics/0/metric": "network.requests",
+        "/metrics/0/points/0/value": 23
+      }
+    },
+    {
+      "id": "usage_events_by_path",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
+      "method": "GET",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
+      "headers": {
+        "x-appwrite-project": "parity-usage-a",
+        "x-appwrite-key": "standard_synthetic_usage_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metrics/0/points/0/path": "/v1/users",
+        "/metrics/0/points/0/value": 20,
+        "/metrics/0/points/1/path": "/v1/storage/files",
+        "/metrics/0/points/1/value": 3
+      }
+    },
+    {
+      "id": "usage_gauges_storage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Gauges/XList.php:75:GET",
+      "method": "GET",
+      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "headers": {
+        "x-appwrite-project": "parity-usage-a",
+        "x-appwrite-key": "standard_synthetic_usage_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/interval": "",
+        "/metrics/0/metric": "storage",
+        "/metrics/0/points/0/value": 4096
+      }
+    },
+    {
+      "id": "usage_events_cross_project_isolated",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
+      "method": "GET",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00&dimensions%5B%5D=path",
+      "headers": {
+        "x-appwrite-project": "parity-usage-b",
+        "x-appwrite-key": "standard_synthetic_usage_b"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metrics/0/points/0/path": "/v1/teams",
+        "/metrics/0/points/0/value": 99
+      }
+    },
+    {
+      "id": "usage_gauges_cross_project_isolated",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Gauges/XList.php:75:GET",
+      "method": "GET",
+      "path": "/v1/usage/gauges?metrics%5B%5D=storage&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "headers": {
+        "x-appwrite-project": "parity-usage-b",
+        "x-appwrite-key": "standard_synthetic_usage_b"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metrics/0/points/0/value": 7
+      }
+    },
+    {
+      "id": "usage_scope_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
+      "method": "GET",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=2026-05-04T00%3A00%3A00.000%2B00%3A00&endAt=2026-05-04T01%3A00%3A00.000%2B00%3A00",
+      "headers": {
+        "x-appwrite-project": "parity-usage-a",
+        "x-appwrite-key": "standard_synthetic_usage_a_plain"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "usage_invalid_start",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Usage/Http/Events/XList.php:101:GET",
+      "method": "GET",
+      "path": "/v1/usage/events?metrics%5B%5D=network.requests&startAt=not-a-date",
+      "headers": {
+        "x-appwrite-project": "parity-usage-a",
+        "x-appwrite-key": "standard_synthetic_usage_a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    }
+  ]
+}

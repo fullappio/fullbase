@@ -21,7 +21,7 @@ const CODECS: &[&str] = &["h264", "hevc", "vp9"];
 const ENABLED: &[&str] = &["h264"];
 
 #[derive(Clone, Copy)]
-pub(super) enum Route<'a> {
+pub(crate) enum Route<'a> {
     List,
     Create,
     Get(&'a str),

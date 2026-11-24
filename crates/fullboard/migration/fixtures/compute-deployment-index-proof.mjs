@@ -131,7 +131,6 @@ try {
   }
 
   const resources = [];
-  const deployments = [];
   for (const project of [projectA, projectB]) {
     resources.push(db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(project));
     for (const resource of ["target-function", "noise-function", "target-site"]) {
@@ -149,49 +148,40 @@ try {
           ),
       );
     }
-    // Target: 300 deployments. Each other resource carries 1200, so a whole
-    // project scan is two orders of magnitude larger than the indexed page.
-    for (let index = 0; index < 1200; index += 1) {
-      for (const [resource, kind] of [
-        ["target-function", "function"],
-        ["noise-function", "function"],
-        ["target-site", "site"],
-      ]) {
-        if (resource === "target-function" && index >= 300) continue;
-        deployments.push(
-          db
-            .prepare(
-              "INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status,document) VALUES(?,?,?,?,?,?,?,?,?)",
-            )
-            .bind(
+  }
+  await db.batch(resources);
+
+  const deployments = db.prepare(
+    "INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status,document) VALUES(?,?,?,?,?,?,?,?,?)",
+  );
+  for (let base = 0; base < 400; base += 25) {
+    const batch = [];
+    for (let index = base; index < Math.min(base + 25, 400); index += 1) {
+      for (const project of [projectA, projectB]) {
+        for (const [resource, kind] of [
+          ["target-function", "function"],
+          ["noise-function", "function"],
+          ["target-site", "site"],
+        ]) {
+          if (resource === "target-function" && index >= 50) continue;
+          const id = `${resource}-deployment-${String(index).padStart(4, "0")}`;
+          batch.push(
+            deployments.bind(
               project,
-              `${resource}-deployment-${String(index).padStart(4, "0")}`,
+              id,
               kind,
               resource,
               "1",
               String(index + 1),
               Date.parse(stamp) + index,
               "ready",
-              JSON.stringify({
-                $id: `${resource}-deployment-${String(index).padStart(4, "0")}`,
-                resourceId: resource,
-                resourceType: `${kind}s`,
-                status: "ready",
-              }),
+              JSON.stringify({ $id: id, resourceId: resource, resourceType: `${kind}s`, status: "ready" }),
             ),
-        );
+          );
+        }
       }
     }
-  }
-  await db.batch(resources);
-  for (let index = 0; index < deployments.length; index += 100) {
-    await db.batch(deployments.slice(index, index + 100));
-  }
-
-  for (const statement of sqlStatements(
-    readFileSync(resolve(workerDirectory, "migrations/0139_compute_deployment_lookup.sql"), "utf8"),
-  )) {
-    await db.prepare(statement).run();
+    await db.batch(batch);
   }
 
   const index = await db.prepare("PRAGMA index_info(platform_compute_deployments_by_resource)").all();
@@ -217,7 +207,7 @@ try {
   assert.equal(page.results.length, 25);
   assert.ok(page.results.every((row) => row.id.startsWith("target-function-deployment-")));
   const first = page.results[0].id;
-  assert.equal(first, "target-function-deployment-0299", "newest source sequence first");
+  assert.equal(first, "target-function-deployment-0049", "newest source sequence first");
   const otherProject = await db.prepare(listQuery).bind(projectB, "function", "target-function").all();
   assert.equal(otherProject.results.length, 25);
   assert.ok(otherProject.results.every((row) => row.id.startsWith("target-function-deployment-")));

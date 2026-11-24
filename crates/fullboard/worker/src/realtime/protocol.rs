@@ -64,6 +64,14 @@ impl Subscription {
             && (self.filters.iter().any(|query| query.method == Operator::Select)
                 || self.filters.iter().all(|query| query.matches(payload)))
     }
+
+    /// Whether this subscription tails `project`. The reference keys tails
+    /// outside the subscription tree; here the compact channel is normalized
+    /// and stored with the subscription, so `unsubscribe` and re-subscribe
+    /// additivity apply to it unchanged.
+    pub fn tails(&self, project: &str) -> bool {
+        self.channels.iter().any(|channel| super::tail::project(channel) == Some(project))
+    }
 }
 
 pub fn cursor(value: &str) -> u64 {
@@ -92,9 +100,6 @@ pub fn channels(channels: &[String], user: &str) -> Result<Vec<String>, Error> {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'*' | b':'))
         {
             return Err(Error::invalid("Invalid channel name."));
-        }
-        if channel == "console.tail" || channel.starts_with("console.tail.") {
-            return Err(Error::policy("Console live tail is only available on an authorized console connection."));
         }
         let mut insert = |name: String| {
             if seen.insert(name.clone()) {

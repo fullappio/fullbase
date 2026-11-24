@@ -14,11 +14,15 @@ pub const BATCH: usize = 4;
 #[derive(Deserialize)]
 pub struct Outbox {
     pub id: String,
-    event: String,
+    pub(crate) event: String,
     audit_event: String,
     audit_resource: String,
-    payload: String,
-    pub created_at: String,
+    pub(crate) payload: String,
+    pub(crate) created_at: String,
+    /// The session user that caused the event, blank for a system trigger. The
+    /// console tail reports it as `userId`, as the reference does.
+    #[serde(default)]
+    pub(crate) actor_id: String,
     parent_acl: Option<String>,
     child_security: Option<u8>,
     resource_version: Option<String>,
@@ -28,7 +32,7 @@ pub struct Outbox {
 pub async fn pending(db: &D1Database, project: &str, after: &str) -> Result<Vec<Outbox>> {
     db.prepare(
         "SELECT CAST(e.id AS TEXT) AS id, e.event, e.audit_event, e.audit_resource, e.payload, e.created_at,
-                a.parent_acl, a.child_security, a.resource_version, a.hidden_fields
+                e.actor_id, a.parent_acl, a.child_security, a.resource_version, a.hidden_fields
          FROM platform_outbox e LEFT JOIN platform_realtime_acl a ON a.outbox_id = e.id
          WHERE e.project_id = ?1 AND e.id > CAST(?2 AS INTEGER) ORDER BY e.id LIMIT ?3",
     )

@@ -1,0 +1,210 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "reviews_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/reviews",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/reviews/0/$id": "reviews-review-a",
+        "/reviews/0/status": "completed",
+        "/reviews/0/findings": []
+      }
+    },
+    {
+      "id": "reviews_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/reviews/reviews-review-a",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "reviews-review-a",
+        "/status": "completed",
+        "/verdict": "request_changes",
+        "/tier": "B",
+        "/providerPullRequestId": "42"
+      }
+    },
+    {
+      "id": "reviews_events_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/Events/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/reviews/reviews-review-a/events",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/events/0/$id": "reviews-event-a",
+        "/events/0/type": "review.completed"
+      }
+    },
+    {
+      "id": "reviews_learnings_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Learnings/XList.php:39:GET",
+      "method": "GET",
+      "path": "/v1/reviews/learnings",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/learnings/0/$id": "reviews-learning-a"
+      }
+    },
+    {
+      "id": "reviews_repositories_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Repositories/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/reviews/repositories",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/repositories/0/$id": "reviews-repository-a",
+        "/repositories/0/strength": "expert"
+      }
+    },
+    {
+      "id": "reports_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Advisor/Http/Reports/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/reports",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/reports/0/$id": "reviews-report-a",
+        "/reports/0/type": "security"
+      }
+    },
+    {
+      "id": "reports_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Advisor/Http/Reports/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/reports/reviews-report-a",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "reviews-report-a",
+        "/type": "security",
+        "/target": "parity-reviews-a"
+      }
+    },
+    {
+      "id": "reports_insights_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Advisor/Http/Insights/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/reports/reviews-report-a/insights",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 2,
+        "/insights/0/$id": "reviews-insight-1",
+        "/insights/1/$id": "reviews-insight-2"
+      }
+    },
+    {
+      "id": "reports_insight_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Advisor/Http/Insights/Get.php:29:GET",
+      "method": "GET",
+      "path": "/v1/reports/reviews-report-a/insights/reviews-insight-1",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "reviews-insight-1",
+        "/reportId": "reviews-report-a"
+      }
+    },
+    {
+      "id": "reviews_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/reviews/reviews-missing",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "review_not_found"
+      }
+    },
+    {
+      "id": "reviews_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/Get.php:30:GET",
+      "method": "GET",
+      "path": "/v1/reviews/reviews-review-a",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-b",
+        "x-appwrite-key": "standard_synthetic_reviews_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "review_not_found"
+      }
+    },
+    {
+      "id": "reviews_read_only_key_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Repositories/Create.php:45:POST",
+      "method": "POST",
+      "path": "/v1/reviews/repositories",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a_read"
+      },
+      "json_body": {
+        "installationId": "reviews-installation-a",
+        "providerRepositoryId": "583127841"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "reviews_cursor_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Reviews/Http/Reviews/XList.php:38:GET",
+      "method": "GET",
+      "path": "/v1/reviews?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22attribute%22%3A%22%24id%22%2C%22values%22%3A%5B%22reviews-missing%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-reviews-a",
+        "x-appwrite-key": "standard_synthetic_reviews_a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_cursor_not_found"
+      }
+    }
+  ]
+}
