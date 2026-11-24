@@ -113,14 +113,14 @@ async fn read_asset(
     let Some(path) = request_path(url.path()) else {
         return not_found(method);
     };
-    if site_paths::withheld(&path) {
+    if !path.is_empty() && (!site_paths::valid_path(&path) || site_paths::withheld(&path)) {
         return not_found(method);
     }
     let mount = Mount { db, site, asset_set };
     match mount.lookup(&path, url).await? {
         Lookup::Directory(location) => redirect(&location, 308),
         Lookup::File(Some(asset)) => {
-            let namespace = site.object_namespace.as_deref().unwrap_or(asset_set);
+            let namespace = site.object_namespace.as_deref().filter(|value| !value.is_empty()).unwrap_or(asset_set);
             delivery::send(request, env, &asset, site, namespace, branded).await
         }
         Lookup::File(None) => not_found(method),
@@ -140,9 +140,11 @@ enum Lookup {
 
 impl Mount<'_> {
     async fn lookup(&self, path: &str, url: &Url) -> Result<Lookup> {
+        let fallback = fallback_path(&self.site.fallback_file).filter(|path| !site_paths::withheld(path));
+        let fallback = fallback.as_deref();
         let index = if path.is_empty() { "index.html".to_owned() } else { format!("{path}/index.html") };
         let clean = format!("{path}.html");
-        let paths = [path, index.as_str(), clean.as_str(), self.site.fallback_file.as_str()];
+        let paths = [path, index.as_str(), clean.as_str(), fallback.unwrap_or_default()];
         let candidates = self
             .db
             .prepare(
@@ -161,7 +163,9 @@ impl Mount<'_> {
             .await?
             .results::<Asset>()?;
         let file = |name: &str| candidates.iter().position(|asset| asset.path == name && asset.directory == 0);
-        let folder = path.is_empty() || candidates.iter().any(|asset| asset.path == path && asset.directory != 0);
+        let indexed = candidates.iter().any(|asset| asset.path == index && asset.directory == 0);
+        let folder =
+            path.is_empty() || indexed || candidates.iter().any(|asset| asset.path == path && asset.directory != 0);
         if folder && !url.path().ends_with('/') {
             // Generate a root-relative, single-authority redirect even for requests with repeated slashes.
             let trailing = format!("/{}/", url.path().trim_matches('/'));
@@ -175,11 +179,12 @@ impl Mount<'_> {
         } else {
             file(path).or_else(|| file(&clean))
         };
-        let chosen = chosen.or_else(|| {
-            let fallback = self.site.fallback_file.as_str();
-            (!fallback.is_empty() && !site_paths::withheld(fallback)).then(|| file(fallback)).flatten()
-        });
-        Ok(Lookup::File(chosen.and_then(|index| candidates.into_iter().nth(index))))
+        let chosen = chosen.or_else(|| fallback.and_then(file));
+        Ok(Lookup::File(
+            chosen
+                .and_then(|index| candidates.into_iter().nth(index))
+                .filter(|asset| site_paths::valid_path(&asset.path) && !site_paths::withheld(&asset.path)),
+        ))
     }
 }
 
@@ -193,6 +198,22 @@ fn request_path(raw: &str) -> Option<String> {
         parts.push(part);
     }
     Some(parts.join("/"))
+}
+
+/// Resolve a user-configured fallback file the way the reference joins it below
+/// the document root: leading and repeated separators are harmless, `..` and
+/// separators inside a component are refused instead of escaping the build.
+fn fallback_path(value: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in value.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return None,
+            _ if site_paths::valid_component(part) => parts.push(part),
+            _ => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn not_found(method: Method) -> Result<Response> {
