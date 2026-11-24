@@ -68,6 +68,7 @@ pub(crate) async fn stage_bulk_upsert(db: &D1Database, stage: BulkUpsert<'_>) ->
             action: "bulk_upsert",
             spec: &spec,
             validation_error: None,
+            operators: false,
         },
         |token| {
             let scope = [stage.args[0], stage.transaction, token].map(D1Type::Text);

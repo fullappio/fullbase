@@ -133,12 +133,14 @@ impl Target<'_> {
             let permissions = data.remove("$permissions");
             if has_operators {
                 if transaction.is_some() {
-                    return unsupported("Deferred attribute mutation operators have not been ported.");
+                    schema::strip_generated_fields(&mut data);
+                    operators = true;
+                } else {
+                    operators = match schema::prepare_bulk_operators(self.family, &schema.attributes, &mut data, &now) {
+                        Ok(operators) => operators,
+                        Err(problem) => return problem.response(item),
+                    };
                 }
-                operators = match schema::prepare_bulk_operators(self.family, &schema.attributes, &mut data, &now) {
-                    Ok(operators) => operators,
-                    Err(problem) => return problem.response(item),
-                };
             } else {
                 match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
                     Err(schema::Problem::Invalid(message)) if transaction.is_some() => validation_error = Some(message),
@@ -186,6 +188,7 @@ impl Target<'_> {
                 filters: &filters,
                 changes: &updates,
                 validation_error: validation_error.as_deref(),
+                operators,
             };
             if let Some(rejected) = transactions::stage_query(self.db, request, &plan).await? {
                 return Ok(rejected);

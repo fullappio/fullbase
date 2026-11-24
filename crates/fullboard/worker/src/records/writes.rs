@@ -17,7 +17,7 @@ mod staged;
 mod upsert;
 pub(super) use mutations::prune_filtered_operators;
 pub(crate) use operations::stage_operation;
-pub(crate) use staged::resolve_operator_patch;
+pub(crate) use staged::{OperatorQuery, resolve_operator_patch};
 
 use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{

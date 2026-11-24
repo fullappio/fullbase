@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     databases::Family,
-    records::resolve_operator_patch,
+    records::{OperatorQuery, resolve_operator_patch},
     transactions::operations::{Draft, copy_resolved},
 };
 
@@ -81,13 +81,15 @@ pub(super) fn publish(db: &D1Database, request: &Expansion<'_>, draft: &Draft) -
     let copy = copy_resolved(db, [project, &draft.id, transaction, request.token])?;
     let errors = db
         .prepare(
-            "UPDATE platform_transaction_operations AS original SET validation_error='query_invalid'
-         WHERE original.project_id=?1 AND original.transaction_id=?2
+            "UPDATE platform_transaction_operations AS original SET validation_error=(
+                SELECT checked.validation_error FROM platform_transaction_operations checked
+                WHERE checked.project_id=?1 AND checked.transaction_id=?3 AND checked.position=original.position)
+         WHERE original.project_id=?1 AND original.transaction_id=?2 AND original.action IN ('query_update','query_delete')
            AND EXISTS(SELECT 1 FROM platform_transactions draft WHERE draft.project_id=?1
                 AND draft.id=?3 AND draft.finalization_token=?4)
            AND EXISTS(SELECT 1 FROM platform_transaction_operations checked WHERE checked.project_id=?1
                 AND checked.transaction_id=?3 AND checked.position=original.position
-                AND checked.validation_error='query_invalid')",
+                AND checked.validation_error IS NOT original.validation_error)",
         )
         .bind_refs([project, transaction, &draft.id, request.token].map(D1Type::Text).iter())?;
     Ok([claim, copy, errors])
@@ -142,7 +144,7 @@ pub(super) async fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32
         Family::from_namespace(&input.database_type)
     }
     .ok_or_else(|| Error::RustError("invalid operator patch database family".into()))?;
-    let now = String::from(JsDate::from(Date::now()).to_iso_string());
+    let now = timestamp();
     let result = resolve_operator_patch(
         db,
         [request.args[0], &input.database_id, &input.collection_id],
@@ -175,4 +177,69 @@ pub(super) async fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32
     .run()
     .await?;
     Ok(())
+}
+
+pub(super) fn timestamp() -> String {
+    String::from(JsDate::from(Date::now()).to_iso_string())
+}
+
+#[derive(Deserialize)]
+struct SelectedRow {
+    position: u64,
+    payload: String,
+}
+
+pub(super) async fn resolve_query(
+    db: &D1Database,
+    request: &Expansion<'_>,
+    index: u32,
+    query: &OperatorQuery,
+    now: &str,
+) -> Result<()> {
+    let [project, _, transaction] = request.args;
+    let scope = [project, transaction, request.token].map(D1Type::Text);
+    let page = db.prepare(
+        "WITH page AS MATERIALIZED (
+            SELECT position,payload FROM platform_transaction_operations
+            WHERE project_id=?1 AND transaction_id=?2 AND token=?3 AND resolution=2
+              AND operation_index=?4 AND position>=?5
+            ORDER BY position LIMIT 128
+         ), sizes AS (
+             SELECT *,sum(length(CAST(payload AS BLOB))) OVER(ORDER BY position) AS bytes FROM page
+         )
+         SELECT position,payload FROM sizes WHERE bytes<=4000000 ORDER BY position",
+    );
+    let update = db.prepare(
+        "UPDATE platform_transaction_operations SET payload=?5,validation_error=?6,skip_write=?7
+         WHERE (project_id,transaction_id,token,position)=(?1,?2,?3,?4) AND resolution=2",
+    );
+    let mut next = 0;
+    loop {
+        let rows = page
+            .bind_refs(scope.iter().chain([&D1Type::Integer(index as i32), &D1Type::Real(next as f64)]))?
+            .all()
+            .await?
+            .results::<SelectedRow>()?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut statements = Vec::with_capacity(rows.len());
+        let mut bytes = 0;
+        for row in rows {
+            next = row.position + 1;
+            let result = query.evaluate(&row.payload, now)?;
+            if bytes + result.payload.len() > 4_000_000 && !statements.is_empty() {
+                db.batch(std::mem::take(&mut statements)).await?;
+                bytes = 0;
+            }
+            bytes += result.payload.len();
+            statements.push(update.bind_refs(scope.iter().chain([
+                &D1Type::Real(row.position as f64),
+                &D1Type::Text(&result.payload),
+                &result.validation_error.as_deref().map_or(D1Type::Null, D1Type::Text),
+                &D1Type::Integer(i32::from(result.unchanged)),
+            ]))?);
+        }
+        db.batch(statements).await?;
+    }
 }

@@ -13,7 +13,7 @@ use crate::{
     database_queries::{Catalog, QueryPlan, STORED_FIELDS},
     databases::Family,
     http, identifiers,
-    records::{columns, create_target, same_schema},
+    records::{OperatorQuery, columns, create_target, same_schema},
 };
 
 pub(crate) const QUERY_PARAMETERS: usize = 12;
@@ -27,6 +27,7 @@ pub(crate) struct QueryMutation<'a> {
     pub filters: &'a [String],
     pub changes: &'a Map<String, Value>,
     pub validation_error: Option<&'a str>,
+    pub operators: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -64,6 +65,7 @@ pub(crate) async fn stage_query(
             action: if request.updating { "query_update" } else { "query_delete" },
             spec: &spec,
             validation_error: request.validation_error,
+            operators: request.operators,
         },
         |token| {
             Ok(vec![bind_selection(
@@ -77,6 +79,7 @@ pub(crate) async fn stage_query(
                     proof: request.args[4],
                     grants: "[]",
                     event_fields: None,
+                    resolve_in_rust: false,
                 },
                 plan,
             )?])
@@ -93,6 +96,7 @@ pub(super) struct DeferredStage<'a> {
     pub action: &'a str,
     pub spec: &'a str,
     pub validation_error: Option<&'a str>,
+    pub operators: bool,
 }
 
 pub(crate) async fn stage_empty_operation(
@@ -104,7 +108,16 @@ pub(crate) async fn stage_empty_operation(
 ) -> Result<Option<Response>> {
     stage_deferred(
         db,
-        DeferredStage { args, family, transaction, revision, action: "noop", spec: "{}", validation_error: None },
+        DeferredStage {
+            args,
+            family,
+            transaction,
+            revision,
+            action: "noop",
+            spec: "{}",
+            validation_error: None,
+            operators: false,
+        },
         |_| Ok(Vec::new()),
     )
     .await
@@ -142,13 +155,16 @@ pub(super) async fn stage_deferred(
             r#"
         INSERT INTO platform_transaction_operations
             (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,
-            database_type,schema_revision,action,payload,validation_error,queued_at_ms)
-        SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?9,?2,?3,'',?8,?7,?10,?11,?12,{NOW}
+            database_type,schema_revision,action,payload,validation_error,queued_at_ms,operator_patch)
+        SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?9,?2,?3,'',?8,?7,?10,?11,?12,{NOW},?13
         FROM platform_transactions t WHERE {gate} AND {matches_family} AND t.status='pending'
           AND t.operations<{MAX_OPERATIONS} AND t.expires_at_ms>={NOW} AND EXISTS({eligible}) AND EXISTS({schema})
     "#
         ))
-        .bind_refs(scope.iter().chain([&request.validation_error.map_or(D1Type::Null, D1Type::Text)]))?;
+        .bind_refs(scope.iter().chain([
+            &request.validation_error.map_or(D1Type::Null, D1Type::Text),
+            &D1Type::Integer(i32::from(request.operators)),
+        ]))?;
     let advance = db
         .prepare(format!(
             "UPDATE platform_transactions SET operations=operations+1,updated_at={TIMESTAMP}
@@ -204,7 +220,8 @@ pub(super) async fn prepare(
     let jobs = db
         .prepare(format!(
             "SELECT o.database_id,o.collection_id,o.database_type,coalesce(o.operation_index,o.position) AS logical_index,
-                CASE WHEN o.operator_patch=1 THEN 'operator_patch'
+                CASE WHEN o.operator_patch=1 AND o.action='query_update' THEN 'operator_query'
+                     WHEN o.operator_patch=1 THEN 'operator_patch'
                      WHEN o.upsert=1 THEN 'unit_upsert' WHEN n.position IS NOT NULL THEN 'numeric'
                      ELSE o.action END AS action,
                 CASE WHEN o.action IN ('query_update','query_delete') THEN o.payload ELSE '{{}}' END AS payload
@@ -266,26 +283,51 @@ pub(super) async fn prepare(
             };
             let family = family.ok_or_else(|| Error::RustError("invalid deferred query database family".into()))?;
             let mut spec: QuerySpec = serde_json::from_str(&job.payload)?;
+            let scope = [project, &job.database_id, &job.collection_id];
             let fields = columns(db, &[project, &job.database_id, &job.collection_id]).await?;
             let plan = match QueryPlan::mutation(&spec.filters, Catalog::Records(&fields, family), QUERY_PARAMETERS) {
                 Ok(plan) if plan.cursor.is_none() => plan,
                 // A new schema revision is checked before any writes. An invalid stored plan also fails closed.
                 _ => {
-                    batch.push(query_error(db, &request, index)?);
+                    batch.push(query_error(db, &request, index, "query_invalid")?);
                     continue;
                 }
             };
             spec.changes.remove("$createdAt");
             spec.changes.remove("$updatedAt");
-            let patch = serde_json::to_string(&spec.changes)?;
-            let action = if job.action == "query_update" { "update" } else { "delete" };
+            let resolve_in_rust = job.action == "operator_query";
+            let mut now = String::new();
+            let operator_query = if resolve_in_rust {
+                if !operator_draft {
+                    return Err(Error::RustError("transaction operators require a private draft".into()));
+                }
+                now = super::operators::timestamp();
+                let Some(query) =
+                    OperatorQuery::prepare(db, scope, family, std::mem::take(&mut spec.changes), &now).await?
+                else {
+                    continue;
+                };
+                if let Some(error) = &query.validation_error {
+                    batch.push(query_error(db, &request, index, error)?);
+                    continue;
+                }
+                if query.patch.is_empty() {
+                    continue;
+                }
+                Some(query)
+            } else {
+                None
+            };
+            let changes = operator_query.as_ref().map_or(&spec.changes, |query| &query.patch);
+            let patch = serde_json::to_string(changes)?;
+            let action = if job.action == "query_delete" { "delete" } else { "update" };
             let event_fields = if plan.selections.is_empty() || plan.selections.iter().any(|key| key == "*") {
                 None
             } else {
                 let keys = plan
                     .selections
                     .iter()
-                    .chain(spec.changes.keys())
+                    .chain(changes.keys())
                     .map(String::as_str)
                     .chain(STORED_FIELDS.iter().copied())
                     .collect::<Vec<_>>();
@@ -302,9 +344,14 @@ pub(super) async fn prepare(
                     proof: owner,
                     grants: request.grants,
                     event_fields: event_fields.as_deref(),
+                    resolve_in_rust,
                 },
                 &plan,
             )?);
+            if let Some(query) = operator_query {
+                db.batch(std::mem::take(batch)).await?;
+                super::operators::resolve_query(db, &request, index, &query, &now).await?;
+            }
         } else if after_query {
             batch.push(rebase_patch(db, &request, index)?);
         }
@@ -321,10 +368,11 @@ struct Selection<'a> {
     proof: &'a str,
     grants: &'a str,
     event_fields: Option<&'a str>,
+    resolve_in_rust: bool,
 }
 
 fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_>) -> Result<D1PreparedStatement> {
-    let Selection { target, index, action, patch, count, proof, grants, event_fields } = selection;
+    let Selection { target, index, action, patch, count, proof, grants, event_fields, resolve_in_rust } = selection;
     let owner = owned("?10", "t");
     let privileged = privileged("?10");
     let preview = index == 0;
@@ -361,7 +409,7 @@ fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_
     } else {
         "p.payload".to_owned()
     };
-    let patched = overlay("records.response", "?8");
+    let patched = if resolve_in_rust { "records.response".to_owned() } else { overlay("records.response", "?8") };
     let sql = format!(
         r#"
         WITH marker AS MATERIALIZED (
@@ -432,21 +480,20 @@ fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_
     )
 }
 
-fn query_error(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<D1PreparedStatement> {
+fn query_error(db: &D1Database, request: &Expansion<'_>, index: u32, error: &str) -> Result<D1PreparedStatement> {
     let [project, owner, transaction] = request.args;
     let gate = request.selection;
     db.prepare(format!(
-        "UPDATE platform_transaction_operations SET validation_error='query_invalid'
+        "UPDATE platform_transaction_operations SET validation_error=?6
          WHERE project_id=?1 AND transaction_id=?3 AND operation_index=?4 AND action IN ('query_update','query_delete')
            AND EXISTS(SELECT 1 FROM platform_transactions t WHERE {gate} AND t.id=?3
                AND t.status='pending' AND t.operations=?5 AND t.expires_at_ms>={NOW})"
     ))
-    .bind_refs(
-        [project, owner, transaction]
-            .map(D1Type::Text)
-            .iter()
-            .chain([&D1Type::Integer(index as i32), &D1Type::Integer(request.count as i32)]),
-    )
+    .bind_refs([project, owner, transaction].map(D1Type::Text).iter().chain([
+        &D1Type::Integer(index as i32),
+        &D1Type::Integer(request.count as i32),
+        &D1Type::Text(error),
+    ]))
 }
 
 fn rebase_patch(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<D1PreparedStatement> {

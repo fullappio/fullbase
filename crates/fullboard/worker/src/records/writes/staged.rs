@@ -188,31 +188,77 @@ pub(crate) async fn resolve_operator_patch(
     let Some(schema) = Schema::load(db, scope).await? else {
         return Ok(OperatorPatchResult { payload: stored.to_owned(), unchanged: true, validation_error: None });
     };
+    evaluate_operator_patch(&schema, family, stored, serde_json::from_str(patch)?, now, false)
+}
+
+pub(crate) struct OperatorQuery {
+    schema: Schema,
+    family: Family,
+    pub patch: Map<String, Value>,
+    pub validation_error: Option<String>,
+}
+
+impl OperatorQuery {
+    pub(crate) async fn prepare(
+        db: &D1Database,
+        scope: [&str; 3],
+        family: Family,
+        mut patch: Map<String, Value>,
+        now: &str,
+    ) -> Result<Option<Self>> {
+        let Some(schema) = Schema::load(db, scope).await? else { return Ok(None) };
+        let permissions = patch.remove("$permissions");
+        let validation_error =
+            schema::prepare_bulk_operators(family, &schema.attributes, &mut patch, now).err().map(operator_error);
+        if let Some(permissions) = permissions {
+            patch.insert("$permissions".to_owned(), permissions);
+        }
+        Ok(Some(Self { schema, family, patch, validation_error }))
+    }
+
+    pub(crate) fn evaluate(&self, stored: &str, now: &str) -> Result<OperatorPatchResult> {
+        evaluate_operator_patch(&self.schema, self.family, stored, self.patch.clone(), now, true)
+    }
+}
+
+fn operator_error(problem: schema::Problem) -> String {
+    match problem {
+        schema::Problem::Invalid(message) => message,
+        schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),
+        schema::Problem::OperatorResultTooLarge => "operator_size:".to_owned(),
+        schema::Problem::Unsupported(message) => format!("operator_unsupported:{message}"),
+    }
+}
+
+fn evaluate_operator_patch(
+    schema: &Schema,
+    family: Family,
+    stored: &str,
+    mut patch: Map<String, Value>,
+    now: &str,
+    bulk: bool,
+) -> Result<OperatorPatchResult> {
     let mut previous: Map<String, Value> = serde_json::from_str(stored)?;
-    let mut patch: Map<String, Value> = serde_json::from_str(patch)?;
     let permissions = patch.remove("$permissions");
-    let evaluated = schema::apply_operators(family, &schema.attributes, &mut patch, Some(&previous), now).and_then(
-        |operator_write| {
-            schema::validate(family, &schema.attributes, &mut patch, Some(&previous), true)?;
-            if let Some(permissions) = permissions {
-                patch.insert("$permissions".to_owned(), permissions);
-            }
-            Ok(operator_write || patch.iter().any(|(key, value)| previous.get(key).unwrap_or(&Value::Null) != value))
-        },
-    );
+    let evaluation = if bulk {
+        schema::apply_bulk_operators(family, &schema.attributes, &mut patch, &previous, now).map(|()| true)
+    } else {
+        schema::apply_operators(family, &schema.attributes, &mut patch, Some(&previous), now)
+    };
+    let evaluated = evaluation.and_then(|operator_write| {
+        schema::validate(family, &schema.attributes, &mut patch, Some(&previous), true)?;
+        if let Some(permissions) = permissions {
+            patch.insert("$permissions".to_owned(), permissions);
+        }
+        Ok(operator_write || patch.iter().any(|(key, value)| previous.get(key).unwrap_or(&Value::Null) != value))
+    });
     let changed = match evaluated {
         Ok(changed) => changed,
         Err(problem) => {
-            let error = match problem {
-                schema::Problem::Invalid(message) => message,
-                schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),
-                schema::Problem::OperatorResultTooLarge => "operator_size:".to_owned(),
-                schema::Problem::Unsupported(message) => format!("operator_unsupported:{message}"),
-            };
             return Ok(OperatorPatchResult {
                 payload: stored.to_owned(),
                 unchanged: true,
-                validation_error: Some(error),
+                validation_error: Some(operator_error(problem)),
             });
         }
     };
