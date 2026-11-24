@@ -65,6 +65,14 @@ Les preuves D1 utilisent le module Python `sqlite3` sur
 Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne lancer qu'un seul
 `worker-build` à la fois.
 
+## Audits de couverture
+
+- Console : 967 / 1 011 appels servis (95,6 %), 44 manquants, 554 surfaces Cloud-only. Détail dans
+  [`console-api-coverage.md`](console-api-coverage.md).
+- E2E : 18 services partiels, 4 couverts par preuve seule, 13 sans scénario dédié. Détail dans
+  [`e2e-coverage.md`](e2e-coverage.md).
+- Les priorités restantes sont listées dans les deux rapports et dans le RFC.
+
 ## Blocages externes
 
 - **Parité A/B** : PHP, Composer, les bases et Docker ne sont pas installés sur cette machine. Les
