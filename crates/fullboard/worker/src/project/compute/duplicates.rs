@@ -15,6 +15,7 @@ use crate::{
     compute_models, compute_runtime,
     databases::valid_id,
     http, identifiers,
+    storage::keys,
 };
 
 #[derive(Serialize)]
@@ -124,7 +125,9 @@ pub(super) async fn respond(
         if bytes.len() as u64 != part.size || format!("{:x}", Sha256::digest(&bytes)) != part.sha256 {
             return compute_runtime::deployment_missing();
         }
-        let object_key = format!("compute-source/{}", identifiers::unique()?);
+        let id = identifiers::unique()?;
+        let object_key = keys::object(grant.project, "compute-source", &[&id])
+            .ok_or_else(|| worker::Error::RustError("the compute source key is invalid".to_owned()))?;
         let expires = Date::now().as_millis() + 15 * 60 * 1000;
         db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
             .bind_refs([&D1Type::Text(&object_key), &D1Type::Real(expires as f64)])?

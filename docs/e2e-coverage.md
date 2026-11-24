@@ -9,13 +9,14 @@ comparison inputs, not results. No Rust file, scenario, fixture, configuration, 
 was modified to produce this report.
 
 The refresh replaces the 2026-11-24T21:23Z snapshot. Between the two snapshots the tree
-gained 15 scenario manifests (155 scenarios), a large proof batch (avatars, webhooks,
+gained 24 scenario manifests (248 scenarios), a large proof batch (avatars, webhooks,
 videos, migrations, reviews/reports, notifications, usage, VCS, S3, alerts, mock, health,
 HTTP core, presences/MQTT, worker scheduler, storage ACL/encryption/compression/tokens,
 services importers, record relations, outbox and relation integrity, CORS/origin, static
 sites and compatibility), and the Users, Organization, Storage-ACL, MFA, session and
 impersonation scenarios. The previous 13-service "not covered" list is now empty: those
-services are proof-only, and the genuinely open items are behavioural (see §5).
+services have proof or registered-scenario evidence, and the genuinely open items are
+behavioural (see §5).
 
 ## How coverage is defined here
 
@@ -69,47 +70,48 @@ neither; at this snapshot that set is empty.
 | Test files carrying those methods | 215 |
 | General suites under `tests/e2e/General/` | 9 classes / 66 methods |
 | Security suite (`tests/e2e/Security/`) | 1 class / 10 probes / 8 attack classes |
-| Rust scenario manifests under `crates/fullboard/migration/scenarios/` | 149 |
-| Scenarios in those manifests | 3,025 |
-| Manifests registered for test-ID attribution | 140 (115 HTTP + 25 realtime) |
-| Registered scenarios | 2,970 (2,924 HTTP + 46 realtime) |
+| Rust scenario manifests under `crates/fullboard/migration/scenarios/` | 158 |
+| Scenarios in those manifests | 3,118 |
+| Manifests registered for test-ID attribution | 149 (124 HTTP + 25 realtime) |
+| Registered scenarios | 3,063 (3,017 HTTP + 46 realtime) |
 | Candidate-only manifests | 9 |
 | Candidate-only scenarios | 55 |
 | Proof-named artifacts under `fixtures/` | 152 at snapshot (20 `.md`, 65 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`); directory still growing |
 | Substantive proof artifacts | 152 at snapshot |
-| Services with at least one registered scenario | 20 |
-| Services with proof artifacts but no registered scenario | 16 |
+| Services with at least one registered scenario | 29 |
+| Services with proof artifacts and/or candidate manifests but no registered scenario | 7 |
 | Services with neither a scenario nor a proof | **0** |
 
 Service status distribution:
 
 | Status | Services | Count |
 |---|---|---:|
-| Covered | Proxy, Users | 2 |
-| Partial | Account, Console, Databases, Functions, FunctionsSchedule, GraphQL, Locale, Messaging, Organization, Presences, Project, Projects, Realtime, Sites, Storage, TablesDB, Teams, Tokens | 18 |
-| Proof only | Advisor, Alerts, Avatars, Health, Migrations, Mqtt, Notifications, ProjectWebhooks, Reviews, Usage, VCSEntire, VCSGitHub, VCSGitea, VCSOrigin, Videos, Webhooks | 16 |
+| Covered | Proxy, Users, Notifications, Tokens | 4 |
+| Partial | Account, Advisor, Alerts, Avatars, Console, Databases, Functions, FunctionsSchedule, GraphQL, Locale, Messaging, Migrations, Organization, Presences, Project, Projects, Realtime, Reviews, Sites, Storage, TablesDB, Teams, Usage, VCSGitHub, Videos | 25 |
+| Proof only | Health, Mqtt, ProjectWebhooks, VCSEntire, VCSGitea, VCSOrigin, Webhooks | 7 |
 | Not covered | — | 0 |
 
 ### Delta from the 21:23Z snapshot
 
 | Metric | Previous | Current | Delta |
 |---|---:|---:|---:|
-| Scenario manifests | 134 | 149 | +15 |
-| Scenarios | 2,870 | 3,025 | +155 |
-| Registered manifests | 130 (108 HTTP + 22 realtime) | 140 (115 HTTP + 25 realtime) | +10 |
-| Registered scenarios | 2,835 | 2,970 | +135 |
+| Scenario manifests | 134 | 158 | +24 |
+| Scenarios | 2,870 | 3,118 | +248 |
+| Registered manifests | 130 (108 HTTP + 22 realtime) | 149 (124 HTTP + 25 realtime) | +19 |
+| Registered scenarios | 2,835 | 3,063 | +228 |
 | Candidate-only manifests | 4 | 9 | +5 |
 | Candidate-only scenarios | 35 | 55 | +20 |
 | Proof artifacts | 81 | 152 at snapshot | +71 |
 | Services with no scenario and no proof | 13 | 0 | −13 |
 
-The 15 new manifests are `account-mfa` (22), `account-session-invalidation` (25),
-`database-relation-permissions` (13), `organization-keys` (9), `organization-transfers` (18),
-`storage-acl` (30), `users-impersonation` (11), `realtime-connection-limits` (1),
-`realtime-guest-policy` (4), `realtime-limits` (2), `realtime-console-tail-proof` (3),
-`realtime-frame-limits-proof` (3), `realtime-minimum-factors-proof` (3),
-`realtime-presence-release-proof` (2) and `realtime-subscription-limits-proof` (9). The first
-ten are registered; the last five are candidate-only.
+The 24 new manifests are the fifteen MFA/session/ACL/organization/realtime manifests
+(`account-mfa`, `account-session-invalidation`, `database-relation-permissions`,
+`organization-keys`, `organization-transfers`, `storage-acl`, `users-impersonation`,
+`realtime-connection-limits`, `realtime-guest-policy`, `realtime-limits`, and the five
+candidate realtime proof manifests) plus nine service suites that are now registered: `alerts-monitors` (12), `avatars` (11), `migrations-jobs` (11), `notifications`
+(10), `reviews-reports` (13), `storage-file-tokens` (10), `usage` (7), `vcs-installations`
+(8) and `videos` (11). The first ten of the original fifteen are registered; the last five
+of that group remain candidate-only.
 
 ## 1. Reference suite inventory
 
@@ -188,7 +190,7 @@ covers the rate-limit matrix separately.
 
 ### 2.1 Registration
 
-`parity_http.rs` registers 115 manifests (2,924 scenarios). `parity_realtime.rs` registers 25
+`parity_http.rs` registers 124 manifests (3,017 scenarios). `parity_realtime.rs` registers 25
 manifests (46 scenarios). Nine manifests are **not** registered:
 
 | Manifest | Scenarios | Kind | Covered by |
@@ -203,14 +205,17 @@ manifests (46 scenarios). Nine manifests are **not** registered:
 | `scenarios/realtime-presence-release-proof.json` | 2 | candidate realtime | `fixtures/realtime-edges-proof.mjs` |
 | `scenarios/realtime-subscription-limits-proof.json` | 9 | candidate realtime | `fixtures/realtime-edges-proof.mjs` |
 
-The full 149-manifest inventory is in Appendix A. Proof artifacts are grouped in Appendix B.
+The full 158-manifest inventory is in Appendix A. Proof artifacts are grouped in Appendix B.
 The five `realtime-*-proof.json` files are candidate manifests named like proofs; they are not
 in the realtime registry. The existing `fixtures/realtime-edges-proof.mjs` covers the same
 behaviours directly against a Worker.
 
 ### 2.2 Proof programs added or refreshed in this snapshot
 
-These are runnable proofs, not manifests. Unless a recorded result is cited, they are
+These are runnable proofs, not manifests. In addition, nine service scenarios are now
+registered (Alerts, Avatars, Migrations jobs, Notifications, Reviews/reports, Usage, VCS
+installations, Videos and file Tokens); their notes in §3 state the residual gaps. Unless a
+recorded result is cited, proofs are
 **candidate and unrun** in this audit:
 
 | Proof | Area | What it checks |
@@ -290,9 +295,9 @@ unless Appendix B marks its area `recorded`.
 | Service | Status | Reference | Scenarios (total / registered) | Proof artifacts | Note |
 |---|---|---|---|---|---|
 | Account | Partial | `tests/e2e/Services/Account/AccountCustomClientTest.php` — 6 / 197 | 436 / 436 | `account-flow`, `session-lifecycle`, `passkey-device`, `access` | MFA (`account-mfa`, 22) and session invalidation (`account-session-invalidation`, 25) are now registered. OAuth verified-email linking/revocation and abuse limits are proof-only. |
-| Advisor | Proof only | `tests/e2e/Services/Advisor/AdvisorCustomServerTest.php` — 1 / 8 | 0 | `reviews` | `/v1/reports` and insights are exercised by the reviews proof; there is no Advisor manifest. |
-| Alerts | Proof only | `tests/e2e/Services/Alerts/EvaluationCustomServerTest.php` — 3 / 29 | 0 | `alerts` | Monitor/alert reads, usage/probe monitor CRUD, ack and usage aggregation are proofed; no manifest. |
-| Avatars | Proof only | `tests/e2e/Services/Avatars/AvatarsBase.php` — 3 / 35 | 0 | `avatars`, `object-keys` | Generated art, photo lifecycle, project-scoped auth, SSRF/rate-limit and object-key isolation are proofed; no manifest. |
+| Advisor | Partial | `tests/e2e/Services/Advisor/AdvisorCustomServerTest.php` — 1 / 8 | 4 / 4 | `reviews` | `reviews-reports` covers report list/get/insights (4 scenarios); the full report/type matrix is proof-only. |
+| Alerts | Partial | `tests/e2e/Services/Alerts/EvaluationCustomServerTest.php` — 3 / 29 | 12 / 12 | `alerts` | `alerts-monitors` covers alert list/get/ack/unack/refusals plus monitor read and usage create (12); full monitor CRUD is proof-only. |
+| Avatars | Partial | `tests/e2e/Services/Avatars/AvatarsBase.php` — 3 / 35 | 10 / 10 | `avatars`, `object-keys` | `avatars` covers browser/flag/initials/QR/team photo and the user-photo session guard (10); the rest of the generated/photo matrix is proof-only. |
 | Console | Partial | `tests/e2e/Services/Console/ConsoleConsoleClientTest.php` — 4 / 7 | 8 / 8 | `console-admin`, `console-admin-access`, `console-key` | Bootstrap variables/scopes/providers/redirects registered; admin access and console keys proofed. Admin-mode termination lifecycle has no scenario. |
 | Databases | Partial | `tests/e2e/Services/Databases/DatabasesBase.php` — 40 / 462 | 774 / 768 | 55 DB/record proofs incl. `catalog-schema`, `database-query-operators`, `database-relation-join`, `record-search-index`, `database-pagination`, `database-bulk-concurrency`, `database-relation-integrity`, `database-transaction-lifecycle`, `embeddings` | Records, transactions, relationships, schema, cache and encryption are strong. Inner joins on record lists are proofed and aggregates are compiled but unproven; left/outer joins, joined projection, `Query.regex`, `orderRandom` and `groupByTimeBucket` remain 501; `database-spatial` is candidate-only. |
 | Functions | Partial | `tests/e2e/Services/Functions/FunctionsCustomServerTest.php` — 3 / 95 | 116 / 116 | `compute-execution`, `runtimes`, `deployment-upload`, `native-build`, `native-build-cleanup` | CRUD, deployments, uploads, variables, sync/async, recurring, events registered. Templates are now routed; retention and reserved-header/JWT matrices are proof/partial. |
@@ -301,9 +306,9 @@ unless Appendix B marks its area `recorded`.
 | Health | Proof only | `tests/e2e/Services/Health/HTTPTest.php` — 9 / 10 | 0 | `health` | Time/cache/pubsub/certificate/queue/geo/usage/stats/storage-local are proofed; antivirus is only the disabled path. |
 | Locale | Partial | `tests/e2e/Services/Locale/LocaleBase.php` — 3 / 11 | 33 / 33 | — | All scenarios use `/v1/locale/countries` for origin/project tests. Continents, currencies, languages, phones, fallback and client IP are unrepresented. |
 | Messaging | Partial | `tests/e2e/Services/Messaging/MessagingBase.php` — 3 / 64 | 118 / 118 | `messaging-providers`, `messaging-dispatch`, `messaging-delivery-hardening`, `messaging-target-sequence` | Provider/topic/target/message CRUD registered; provider delivery and MQTT fan-out are proof-only. Network email/SMS/APNs send is absent. |
-| Migrations | Proof only | `tests/e2e/Services/Migrations/MigrationsBase.php` — 1 / 90 | 0 | `migrations-api`, `migrations-replay` | Import/export, pagination, isolation, idempotence/skip, resume, encrypted round-trip and replay are proofed; no manifest. |
+| Migrations | Partial | `tests/e2e/Services/Migrations/MigrationsBase.php` — 1 / 90 | 11 / 11 | `migrations-api`, `migrations-replay` | `migrations-jobs` covers job list/get/retry/delete/errors (11); import/export, idempotence/skip, resume and replay remain proof-only. |
 | Mqtt | Proof only | `tests/e2e/Services/Mqtt/MqttServerTest.php` — 1 / 48 | 0 | `presences-mqtt` | Transport, QoS 0/1, replay, quotas, cross-project denial, session revocation and publish policy proofed. Blocked/deleted users and push campaigns are not. |
-| Notifications | Proof only | `tests/e2e/Services/Notifications/NotificationsBase.php` — 2 / 11 | 0 | `notifications-usage` | List/get/read/ownership/cursor/total cap and logo token proofed; no manifest. |
+| Notifications | Covered | `tests/e2e/Services/Notifications/NotificationsBase.php` — 2 / 11 | 10 / 10 | `notifications-usage` | `notifications` covers list/unread/mark-read/repeat/errors/ownership/cross-project/guest (10). The logo token is proof-only. |
 | Organization | Partial | `tests/e2e/Services/Organization/KeysBase.php` — 6 / 67 | 43 / 43 | — | Directory (16), organization keys (9) and transfers (18) are registered. Ephemeral-key breadth and scope narrowing remain unproven. |
 | Presences | Partial | `tests/e2e/Services/Presences/PresenceBase.php` — 5 / 38 | 11 / 11 | `presences-mqtt` | HTTP CRUD registered; expiry, permission audience, realtime lease and disconnect/session-revocation release are proof-only. |
 | Project | Partial | `tests/e2e/Services/Project/PoliciesBase.php` — 52 / 612 | 221 / 221 | `project-platform`, `config-coverage` | Policies/platforms/keys/OAuth2/controls/prefs/variables registered. SMTP, LDAP, email templates, video profiles and stages have routes but no parity scenario/proof; SMTP/LDAP tests return 501. |
@@ -311,19 +316,19 @@ unless Appendix B marks its area `recorded`.
 | Projects | Partial | `tests/e2e/Services/Projects/ProjectsConsoleClientTest.php` — 4 / 73 | 28 / 28 | `catalog-projects`, `project-platform` | Directory/create/rename/delete registered. Project transfer, multi-DB deletion and pending-import cleanup remain absent. |
 | Proxy | Covered | `tests/e2e/Services/Proxy/ProxyBase.php` — 2 / 25 | 50 / 50 | `proxy-edge` command | Rule lifecycle, verification and redirect/site/function/API rules covered. Residual: VCS-rule creation, apex/orphan-delete and same-data verification timestamp edges. |
 | Realtime | Partial | `tests/e2e/Services/Realtime/RealtimeCustomClientTest.php` — 6 / 105 | 70 / 46 | `realtime-edges`, `realtime-admin` | 46 registered scenarios cover handshake/auth/revocation, subscribe/merge/unsubscribe, filters, permissions, presences, records/transactions, connection limits, guest policy and URL/channel limits. 24 candidate scenarios and the edges proof cover min factors, frame limits, subscription validation, presence release and tail refusals. Console tail is still refused. |
-| Reviews | Proof only | `tests/e2e/Services/Reviews/ReviewsConsoleClientTest.php` — 1 / 11 | 0 | `reviews` | Repository/review/finding/learning lifecycle and `/v1/reports` proofed; no manifest. External repository token still 501 and review chats are not stored. |
+| Reviews | Partial | `tests/e2e/Services/Reviews/ReviewsConsoleClientTest.php` — 1 / 11 | 9 / 9 | `reviews` | `reviews-reports` covers review list/get/events/learnings and repository list (9); repository create/update/strength/installation and the full lifecycle are proof-only. External repository token is 501. |
 | Sites | Partial | `tests/e2e/Services/Sites/SitesCustomServerTest.php` — 3 / 84 | 48 / 48 | `static-sites`, `compute-execution` | CRUD, catalog/framework/specs, deployments, downloads, duplicates, cancellation, native builds and logs registered. Templates are routed; screenshots, SSR streaming, adapter detection/mismatch and retention are absent. |
-| Storage | Partial | `tests/e2e/Services/Storage/StorageBase.php` — 4 / 90 | 51 / 48 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-pagination`, `storage-tokens`, `storage-upload-policy`, `s3-gateway`, `object-keys` | ACL is now registered (30 scenarios). Upload policy, encryption, compression, pagination, tokens, object keys and the simple S3 gateway are proofed. Bucket CRUD, previews/cache, chunked/multipart ordering, antivirus and S3 multipart/copy/folder markers remain open. |
+| Storage | Partial | `tests/e2e/Services/Storage/StorageBase.php` — 4 / 90 | 52 / 49 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-pagination`, `storage-tokens`, `storage-upload-policy`, `s3-gateway`, `object-keys` | ACL (30) and the videos source upload (1) are registered. Upload policy, encryption, compression, pagination, tokens, object keys and the simple S3 gateway are proofed. Bucket CRUD, previews/cache, chunked/multipart ordering, antivirus and S3 multipart/copy/folder markers remain open. |
 | TablesDB | Partial | `tests/e2e/Services/TablesDB/DatabasesStringTypesTest.php` — 13 / 32 | 800 / 778 | Shared DB/record proofs incl. `database-relation-permissions`, `database-relation-join` | Tables/rows/relationships/cascades/transactions covered; relation permissions are now registered (13). The dedicated string/numeric type suite is unrepresented; the spatial manifest is candidate-only, though the spatial operators are proofed. |
-| Teams | Partial | `tests/e2e/Services/Teams/TeamsBase.php` — 3 / 44 | 21 / 21 | `teams-lifecycle` | CRUD, memberships, invitations, prefs, role changes and storage ACL registered. Privacy defaults, concurrent last-owner removal, pending-owner counting and organization-header isolation are proof-only. |
-| Tokens | Partial | `tests/e2e/Services/Tokens/TokensBase.php` — 3 / 12 | 1 / 1 | `storage-tokens` | One registered token create/download scenario in `storage-acl`; the proof covers create/read/list/update/access, expiry and revocation. Console variants and remaining CRUD paths are unproven. |
-| Usage | Proof only | `tests/e2e/Services/Usage/UsageCustomServerTest.php` — 2 / 17 | 0 | `notifications-usage` | Events, gauges, producers, empty series, range aliases and scopes proofed; no manifest. Metrics with no local source return an empty series. |
+| Teams | Partial | `tests/e2e/Services/Teams/TeamsBase.php` — 3 / 44 | 22 / 22 | `teams-lifecycle` | CRUD, memberships, invitations, prefs, role changes, storage ACL and the team-photo alias (from `avatars`) are registered. Privacy defaults, concurrent last-owner removal, pending-owner counting and organization-header isolation are proof-only. |
+| Tokens | Covered | `tests/e2e/Services/Tokens/TokensBase.php` — 3 / 12 | 11 / 11 | `storage-tokens` | `storage-file-tokens` (10) plus one `storage-acl` token path cover list/get/create/update/delete/expiry/errors; the proof adds revocation and secret non-persistence. |
+| Usage | Partial | `tests/e2e/Services/Usage/UsageCustomServerTest.php` — 2 / 17 | 7 / 7 | `notifications-usage` | `usage` covers events/gauges/isolation/scope/invalid dates (7); producers, empty series and the full metric catalogue remain proof-only. Metrics with no local source return an empty series. |
 | Users | Covered | `tests/e2e/Services/Users/UsersBase.php` — 2 / 73 | 67 / 67 | `users-admin`, `impersonation`, `users-alerts-unsubscribed` | CRUD, targets, identities, sessions, tokens, labels, prefs, password changes and impersonation are registered. Password-hash variants, MFA challenge listing and admin passkey/MFA operations are proof-only. |
 | VCSEntire | Proof only | `tests/e2e/Services/VCSEntire/VCSEntireConsoleClientTest.php` — 1 / 8 | 0 | `vcs` | Entire token/receipt/Installation flow proofed; no manifest. |
-| VCSGitHub | Proof only | `tests/e2e/Services/VCSGitHub/VCSGitHubConsoleClientTest.php` — 3 / 22 | 0 | `vcs` | Installation/repository/branch/content/webhook/detection and external-deployment PATCH proofed against a stub provider; no manifest. |
+| VCSGitHub | Partial | `tests/e2e/Services/VCSGitHub/VCSGitHubConsoleClientTest.php` — 3 / 22 | 8 / 8 | `vcs` | `vcs-installations` covers installation list/get/delete/errors (8); repositories/branches/contents/detection/webhooks and external deployments are proof-only. |
 | VCSGitea | Proof only | `tests/e2e/Services/VCSGitea/VCSGiteaConsoleClientTest.php` — 1 / 34 | 0 | `vcs` | Same proof covers Gitea signature and repository pagination; no manifest. |
 | VCSOrigin | Proof only | `tests/e2e/Services/VCSOrigin/VCSOriginConsoleClientTest.php` — 1 / 5 | 0 | `vcs` | Authorize/PKCE/receipt hardening and redirect token hygiene proofed; no manifest. |
-| Videos | Proof only | `tests/e2e/Services/Videos/VideosCustomServerTest.php` — 2 / 108 | 0 | `videos-api` | Video CRUD, renditions, HLS/DASH/captions/timeline, playback gates and cascade delete proofed. No transcoder; renditions stay pending. |
+| Videos | Partial | `tests/e2e/Services/Videos/VideosCustomServerTest.php` — 2 / 108 | 10 / 10 | `videos-api` | `videos` covers list/get/update/create/delete and source upload (10); renditions, captions, playback, HLS/DASH and timeline remain proof-only. No transcoder; renditions stay pending. |
 | Webhooks | Proof only | `tests/e2e/Services/Webhooks/WebhooksBase.php` — 2 / 75 | 0 | `webhooks` | Lifecycle, signed delivery, rotation, retry/pause, failure accounting, delete cascade, aliases, isolation and retention proofed. Filter/cursor/TLS/basic-auth variants beyond the proof remain. |
 
 ## 4. Uncovered and partial detail
@@ -338,6 +343,20 @@ and foreign-project denial. `account-session-invalidation.json` (25) registers p
 recovery invalidation across sessions, JWTs and MFA challenges. Still proof-only: the OAuth
 verified-email linking / unverified-credential revocation transitions (`account-flow-proof.mjs`)
 and the abuse matrix (`abuse-proof.mjs`, `abuse-writes-proof.mjs`).
+
+**Advisor.** `reviews-reports.json` registers report list/get, report insights list/get and
+missing/cross-project/read-only refusals (4). The full report type/target matrix and report
+delete cascade remain proof-only (`reviews-proof.mjs`).
+
+**Alerts.** `alerts-monitors.json` registers alert list/get, acknowledge/unacknowledge,
+resolved-alert refusal, missing/cross-project/read-only denial, monitor read and usage-monitor
+create validation (12). The full monitor create/update/delete matrix, audit rows and usage
+aggregation remain proof-only (`alerts-proof.mjs`).
+
+**Avatars.** `avatars.json` registers browser/flag/initials/QR generation, team-photo
+update/get/alias/delete, invalid-file and cross-project denial, and the user-photo session guard
+(10). The rest of the generated set (credit card, favicon, image, screenshot) and the full user
+photo lifecycle remain proof-only (`avatars-proof.mjs`, `object-keys-proof.mjs`).
 
 **Console.** `console-bootstrap.json` covers variables, provider/scope catalogues, redirects and
 domain availability. `console-admin-proof.mjs` covers signup/login, organization project read,
@@ -379,6 +398,11 @@ fragments, aliases, directives, partial errors, batching limits, auth and isolat
 content-type matrices and route-wide database/messaging/storage/teams/users fields remain
 unrepresented.
 
+**Migrations.** `migrations-jobs.json` registers job list/get, retry of a failed job, retry
+conflict, delete, missing/cross-project/read-only denial and cursor errors (11). Import/export,
+pagination, idempotence/skip, resume, encrypted round-trip and replay remain proof-only
+(`migrations-api-proof.mjs`, `migrations-replay-proof.mjs`).
+
 **Locale.** All 33 scenarios call `/v1/locale/countries`; they exist to test origins and project
 headers. Continents, currencies, languages, countries-phones, total flags, fallback and client
 IP are unrepresented.
@@ -389,6 +413,10 @@ and `messaging-delivery-hardening-proof.mjs` cover provider readiness, secret ma
 hardening; `messaging-dispatch-proof.mjs` covers MQTT dispatch and recipient order. There is no
 parity manifest for SMTP/FCM/APNs/Twilio/Bird network sends, and the worker has no network
 delivery path.
+
+**Notifications.** `notifications.json` covers owner list, unread filter, mark-read and repeat,
+invalid read parameter, missing/foreign/cross-project/guest denial (10). The logo token and
+total-cap/cursor edge cases are proof-only (`notifications-usage-proof.mjs`).
 
 **Organization.** `catalog-projects.json` covers the project directory; `organization-keys.json`
 (9) covers key create/list/get/update/delete, member denial and cross-organization denial;
@@ -423,6 +451,11 @@ registered scenario: the 15 query-with-message tests, tail authorization/termina
 admin impersonation edge manifest. The worker intentionally rejects `console.tail*`; this is a
 remaining functional gap, not a missing test.
 
+**Reviews.** `reviews-reports.json` registers review list/get, events, learnings and repository
+list (9). Repository create/update/strength/installation, the full review lifecycle, findings
+and `/v1/reports` delete cascade remain proof-only (`reviews-proof.mjs`). External repository
+token is 501 and review chats are not stored.
+
 **Sites.** 48 scenarios cover site CRUD, catalog/framework/specs, deployments, downloads,
 duplicates, cancellation, native builds, logs and preview serving. `static-sites-proof.mjs`
 covers custom-domain/preview resolution and `compute-execution-proof.mjs` covers execution.
@@ -430,9 +463,9 @@ Templates and template/VCS deployment routes exist but have no parity scenario; 
 lifecycle (capture, move with project team, deletion, capture failure), SSR streaming, adapter
 detection/mismatch and deployment retention are absent.
 
-**Storage.** 48 registered storage scenarios: upload policy (9), storage ACL (29 storage paths;
-the 30th ACL scenario creates a `/v1/tokens` file token), team-role reads (2) and messaging
-uploads (8). Proofs cover ACL matrices, encryption, gzip compression, pagination, tokens, object-key
+**Storage.** 49 registered storage scenarios: upload policy (9), storage ACL (29 storage
+paths; the 30th ACL scenario creates a `/v1/tokens` file token), team-role reads (2), messaging
+uploads (8) and the videos source upload (1). Proofs cover ACL matrices, encryption, gzip compression, pagination, tokens, object-key
 namespacing, upload policy and the simple S3 gateway. Compression has an
 unregistered 3-scenario manifest. No scenario for bucket CRUD, previews/cache, chunked/multipart
 upload ordering/resume, antivirus quarantine, S3 multipart/signed copy/folder markers or the
@@ -445,50 +478,45 @@ and `DatabasesNumericTypesTest.php` (integer/bigint/unsigned) exercise type-spec
 creation, update, row defaults and deletion; no scenario path uses those column types.
 `database-spatial.json` is candidate-only.
 
-**Teams.** 21 scenarios cover create/get/list/update/delete, memberships, invitations, prefs,
-role changes and storage ACL. `teams-lifecycle-proof.mjs` covers privacy defaults/writes,
+**Teams.** 22 scenarios cover create/get/list/update/delete, memberships, invitations, prefs,
+role changes, storage ACL and the team-photo alias. `teams-lifecycle-proof.mjs` covers privacy defaults/writes,
 console owner protection, pending-owner counting and concurrent last-owner removal. Those are
 not registered scenarios, and the organization-header isolation matrix is still absent.
 
-**Tokens.** One registered scenario (`storage_acl_file_token_create`) plus
-`storage-tokens-proof.mjs`, which covers create/read/list/update/access, wrong tenant denial,
-expiry, revocation, legacy signature verification and secret non-persistence. The reference
-suite's console variants and any remaining token CRUD paths are unproven.
+**Tokens.** 11 registered scenarios: `storage-acl` contributes the create/download/invalid
+path, and `storage-file-tokens.json` adds list/get/create/update/delete, expiry-in-past refusal,
+missing/cross-project/read-only denial and deleted-missing (10). `storage-tokens-proof.mjs` adds
+revocation, legacy signature verification and secret non-persistence. Console variants are the
+main residual.
+
+**Usage.** `usage.json` registers events total/per-path, gauge storage, cross-project isolation,
+scope refusal and invalid dates (7). The producer matrix, empty series and the full metric
+catalogue remain proof-only (`notifications-usage-proof.mjs`).
+
+**VCSGitHub.** `vcs-installations.json` registers installation list/get/delete, deleted/missing,
+cross-project/read-only denial and invalid total (8). Repositories, branches, contents,
+detection, webhooks and external deployments remain proof-only (`vcs-proof.mjs`). VCSEntire,
+VCSGitea and VCSOrigin remain proof-only.
+
+**Videos.** `videos.json` registers list/get/update, source upload, create validation, missing/
+cross-project/read-only denial and delete/deleted-missing (10). Renditions, captions, playback,
+HLS/DASH and timeline artifacts remain proof-only (`videos-api-proof.mjs`). No transcoder exists,
+so generated renditions stay pending.
 
 ### 4.2 Proof-only services
 
-- **Advisor** — `reviews-proof.mjs` exercises `/v1/reports`, report insights, categories,
-  pagination, isolation, scopes and cascade delete. No Advisor manifest.
-- **Alerts** — `alerts-proof.mjs` drives monitor and alert reads, search/pagination/cursor,
-  usage/probe monitor create/update/delete, audit rows, acknowledgement and usage aggregation.
-- **Avatars** — `avatars-proof.mjs` covers generated art, initials, QR, remote image/favicon,
-  screenshot, account/team photo lifecycle, session/key/admin auth, cross-project denial and
-  SSRF/redirect/rate-limit/SVG controls; `object-keys-proof.mjs` covers R2 key namespacing.
 - **Health** — `health-proof.mjs` covers the `/v1/health/*` route matrix. Anti-virus is only the
   disabled path; there is no positive quarantine proof.
-- **Migrations** — `migrations-api-proof.mjs` covers JSON/CSV import/export, pagination,
-  ownership, scopes, external-provider 501, idempotence/skip, resume, encrypted round-trip and
-  scheduler claim. `migrations-replay-proof.mjs` covers D1 migration replay.
 - **Mqtt** — `presences-mqtt-proof.mjs` covers connect, cross-project denial, QoS 0/1, replay,
   quotas, revocation and publish policy. The 48-method reference suite also covers
   blocked/deleted users, keep-alive, user topics and push campaigns; those are not proofed.
-- **Notifications** — `notifications-usage-proof.mjs` covers list/get/read/ownership/cursor/
-  total cap and the logo token.
 - **ProjectWebhooks** — `webhooks-proof.mjs` covers delivery, aliases, rotation and one project
   mutation event. Per-service event emission across databases, storage, teams, accounts,
   functions and sites is still unproven.
-- **Reviews** — `reviews-proof.mjs` covers repository CRUD/strength, review lifecycle and
-  events, findings, learnings, pagination, isolation and `/v1/reports`. Repository token is
-  501 and review chats are not stored.
-- **Usage** — `notifications-usage-proof.mjs` covers `/v1/usage/events` and `/v1/usage/gauges`,
-  producers, empty series, range aliases and scopes. Metrics with no local source return an
-  empty series rather than a 501.
-- **VCS (all four)** — `vcs-proof.mjs` covers installations, cross-project denial, namespaces,
-  repositories/branches/contents, detection, external-deployment PATCH, webhook signatures and
-  dedupe, Entire token/receipt atomicity and redirect hardening.
-- **Videos** — `videos-api-proof.mjs` covers CRUD, renditions, imported/generated HLS/DASH,
-  captions, timeline artifacts, playback gates and cascade delete. No transcoder exists, so
-  generated renditions stay pending.
+- **VCSEntire** — `vcs-proof.mjs` covers the Entire token/receipt/installation flow; no manifest.
+- **VCSGitea** — `vcs-proof.mjs` covers Gitea signature and repository pagination; no manifest.
+- **VCSOrigin** — `vcs-proof.mjs` covers authorize/PKCE/receipt hardening and redirect token
+  hygiene; no manifest.
 - **Webhooks** — `webhooks-proof.mjs` covers lifecycle, signed delivery, rotation, retry/pause,
   failure accounting, delete cascade, aliases, isolation, retention and project-mutation events.
 
@@ -532,19 +560,24 @@ an evidence gap, not an absence claim:
 | 10 | Storage encryption at rest | `storage-encryption-proof.mjs` (still proof-only) |
 | 14 | Webhook signed delivery, rotation, retry | `webhooks-proof.mjs` (still proof-only) |
 | 15 | Project webhook event emission | `webhooks-proof.mjs` covers one project mutation; cross-service still open |
-| 16 | Migration import idempotence/skip drift | `migrations-api-proof.mjs` covers idempotence/skip; overwrite/orphan-column cleanup still open |
+| 16 | Migration import idempotence/skip drift | `migrations-jobs.json` (11) + `migrations-api-proof.mjs` for import/idempotence; overwrite/orphan-column cleanup still open |
 | 29 | Database join queries under permissions (inner equality) | `database-relation-join-proof.mjs`; left/outer joins and projection remain open |
 | 17 | Organization API keys | `organization-keys.json` (9) |
 | 18 | Organization transfers | `organization-transfers.json` (18) |
 | 20 | Teams concurrent last-owner removal | `teams-lifecycle-proof.mjs` |
 | 21 | Team membership privacy defaults/writes | `teams-lifecycle-proof.mjs` |
-| 22 | VCS installation state/receipt forgery and cross-project authorization | `vcs-proof.mjs` |
+| 22 | VCS installation state/receipt forgery and cross-project authorization | `vcs-installations.json` (8) + `vcs-proof.mjs`; other providers proof-only |
 | 23 | MQTT session isolation/revocation | `presences-mqtt-proof.mjs` (blocked/deleted users still open) |
-| 24 | Notifications failure fan-out/read/logo token | `notifications-usage-proof.mjs` |
-| 25 | Usage metering series/attribution | `notifications-usage-proof.mjs` |
-| 26 | Videos ACL/playback/rendition/delete | `videos-api-proof.mjs` (no transcoder) |
+| 24 | Notifications failure fan-out/read/logo token | `notifications.json` (10) + `notifications-usage-proof.mjs` |
+| 25 | Usage metering series/attribution | `usage.json` (7) + `notifications-usage-proof.mjs` |
+| 26 | Videos ACL/playback/rendition/delete | `videos.json` (10) + `videos-api-proof.mjs` (no transcoder) |
 | 28 | Functions execution header/JWT rules | `compute-execution-proof.mjs`; retention still open |
 | 30 | Console admin-mode access | `console-admin-access-proof.mjs`; termination lifecycle still open |
+| — | Advisor report list/get/insights | `reviews-reports.json` (4) + `reviews-proof.mjs` |
+| — | Alerts alert acknowledgement and monitor read/usage-create | `alerts-monitors.json` (12) + `alerts-proof.mjs` |
+| — | Avatars generated/team-photo/user-photo guard | `avatars.json` (10) + `avatars-proof.mjs` |
+| — | Reviews list/get/events/learnings/repositories list | `reviews-reports.json` (9) + `reviews-proof.mjs` |
+| — | Tokens file-token CRUD | `storage-file-tokens.json` (10) + `storage-acl` (1) + `storage-tokens-proof.mjs` |
 
 ### 5.2 Remaining gaps ranked by risk
 
@@ -576,8 +609,15 @@ reference assertions and the remaining evidence gap, not a measured defect.
 | 20 | Console admin-mode termination lifecycle | A / High | `Console/ModeTest.php`, `RealtimeConsoleClientTest.php` admin-mode tests | Admin access proof only; termination has no scenario |
 | 21 | Sites/function deployment retention and screenshot move/delete | D / Medium | `FunctionsConsoleClientTest.php`, `SitesCustomServerTest.php` | No retention/screenshot code |
 | 22 | Team organization-header isolation | P / Medium | `TeamsConsoleClientTest.php` | Not covered by `teams-lifecycle` |
-| 23 | Tokens console variants and remaining CRUD | D / Medium | `TokensConsoleClientTest.php`, `TokensCustomClientTest.php` | One scenario + token proof |
+| 23 | Tokens console variants | D / Medium | `TokensConsoleClientTest.php`, `TokensCustomClientTest.php` | 11 registered scenarios + token proof cover the server surface; console variants remain |
 | 24 | Docs/catalogue drift after the route wave | — / Medium | `final-gaps.md` §7 | This refresh fixes three reports; other audits still cite pre-22:00 trees |
+| 25 | Advisor full report type/target matrix | — / Medium | `Advisor/AdvisorCustomServerTest.php` (8) | 4 registered report scenarios + proof |
+| 26 | Alerts monitor create/update/delete and audit rows | D / High | `Alerts/EvaluationCustomServerTest.php`, `MonitorsCustomServerTest.php` (29) | 12 registered alert scenarios; monitor CRUD is proof-only |
+| 27 | Avatars remaining generated set and full user-photo lifecycle | D / Medium | `Avatars/AvatarsBase.php` (35) | 10 registered scenarios + proof; credit card/favicon/image/screenshot unregistered |
+| 28 | Reviews repository lifecycle and installation handoff | D / High | `Reviews/ReviewsConsoleClientTest.php` (11) | 9 registered list/get scenarios; create/update/strength/installation proof-only |
+| 29 | VCS repositories/contents/detection and non-GitHub providers | A / High | `VCSGitHub` (22), `VCSGitea` (34), `VCSOrigin` (5), `VCSEntire` (8) | Installations registered for GitHub (8); rest proof-only |
+| 30 | Videos renditions/captions/playback and transcoding | P / D / High | `VideosCustomClientTest.php`, `VideosCustomServerTest.php` (108) | 10 registered CRUD/upload scenarios + proof; no transcoder |
+| 31 | Migrations import/export, idempotence/skip and replay | D / High | `Migrations/MigrationsBase.php` (90) | 11 registered job scenarios; import/export/idempotence proof-only |
 
 ### 5.3 Secondary residual list
 
@@ -599,6 +639,8 @@ do not change the service status.
 | `account-mfa.json` | 22 | http | /v1/account, /v1/project |
 | `account-session-invalidation.json` | 25 | http | /v1/account |
 | `account-tokens.json` | 32 | http | /v1/account, /v1/graphql, /v1/users |
+| `alerts-monitors.json` | 12 | http | /v1/alerts, /v1/monitors |
+| `avatars.json` | 11 | http | /v1/avatars, /v1/teams |
 | `bulk-records.json` | 20 | http | /v1/databases, /v1/documentsdb, /v1/tablesdb, /v1/vectorsdb |
 | `catalog-projects.json` | 22 | http | /v1/organization, /v1/projects |
 | `collection-families.json` | 23 | http | /v1/documentsdb, /v1/vectorsdb |
@@ -662,10 +704,12 @@ do not change the service status.
 | `messaging-providers.json` | 49 | http | /v1/messaging |
 | `messaging-targets.json` | 27 | http | /v1/account, /v1/messaging, /v1/users |
 | `messaging-topics.json` | 28 | http | /v1/messaging |
+| `migrations-jobs.json` | 11 | http | /v1/migrations |
 | `native-build-cleanup.json` | 4 | http | /v1/functions, /v1/sites |
 | `native-build-results.json` | 4 | http | /v1/functions, /v1/sites, non-/v1 |
 | `native-build-uploads.json` | 2 | http | /v1/functions, /v1/sites |
 | `native-oidc.json` | 30 | http | /v1/account, /v1/mock |
+| `notifications.json` | 10 | http | /v1/notifications |
 | `oauth2-callback.json` | 2 | http | /v1/account |
 | `oauth2-fixed.json` | 2 | http | /v1/account |
 | `oauth2-login.json` | 13 | http | /v1/account, /v1/mock |
@@ -726,6 +770,7 @@ do not change the service status.
 | `record-nested-operators.json` | 29 | http | /v1/documentsdb, /v1/vectorsdb |
 | `record-numeric-changes.json` | 70 | http | /v1/databases, /v1/documentsdb, /v1/tablesdb |
 | `record-upserts.json` | 22 | http | /v1/databases, /v1/documentsdb, /v1/tablesdb, /v1/vectorsdb |
+| `reviews-reports.json` | 13 | http | /v1/reports, /v1/reviews |
 | `runtime-keys.json` | 4 | http | /v1/project, /v1/users, non-/v1 |
 | `runtimes.json` | 2 | http | /v1/functions |
 | `session-jwt.json` | 10 | http | /v1/account, /v1/users |
@@ -736,14 +781,18 @@ do not change the service status.
 | `site-static.json` | 17 | http | non-/v1 |
 | `storage-acl.json` | 30 | http | /v1/storage, /v1/tokens |
 | `storage-compression.json` | 3 | **candidate** | /v1/storage |
+| `storage-file-tokens.json` | 10 | http | /v1/tokens |
 | `storage-upload-policy.json` | 9 | http | /v1/storage |
 | `teams.json` | 22 | http | /v1/account, /v1/storage, /v1/teams, /v1/users |
 | `typed-records.json` | 22 | http | /v1/documentsdb, /v1/vectorsdb |
+| `usage.json` | 7 | http | /v1/usage |
 | `users-impersonation.json` | 11 | http | /v1/account, /v1/users |
 | `users.json` | 17 | http | /v1/account, /v1/users |
+| `vcs-installations.json` | 8 | http | /v1/vcs |
+| `videos.json` | 11 | http | /v1/storage, /v1/videos |
 | `worker-runtime.json` | 6 | http | non-/v1 |
 
-Registered: 140 manifests / 2970 scenarios. Candidate-only: 9 manifests / 55 scenarios. Total: 149 manifests / 3025 scenarios.
+Registered: 149 manifests / 3063 scenarios. Candidate-only: 9 manifests / 55 scenarios. Total: 158 manifests / 3118 scenarios.
 
 ### Appendix B — Proof artifacts by area
 

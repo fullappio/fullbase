@@ -27,7 +27,7 @@ mod organization_keys;
 mod schedules;
 mod stages;
 mod team;
-mod transfers;
+pub(crate) mod transfers;
 mod write;
 
 #[derive(Clone, Copy)]

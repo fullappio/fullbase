@@ -2,7 +2,7 @@ use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
-    Date, Env, Request, Response, Result,
+    Date, Request, Response, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -195,19 +195,6 @@ pub(super) async fn update(db: &D1Database, project: &str, model: &Value) -> Res
     Ok(())
 }
 
-pub(super) async fn transition(
-    db: &D1Database,
-    project: &str,
-    model: &mut Value,
-    status: &str,
-    stage: &str,
-) -> Result<()> {
-    set(model, "status", json!(status));
-    set(model, "stage", json!(stage));
-    set(model, "$updatedAt", json!(now()?));
-    update(db, project, model).await
-}
-
 pub(super) fn set(model: &mut Value, field: &str, value: Value) {
     if let Some(object) = model.as_object_mut() {
         object.insert(field.to_owned(), value);
@@ -282,6 +269,9 @@ pub(super) async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Re
     }
     set(&mut model, "status", json!("pending"));
     set(&mut model, "stage", json!("init"));
+    set(&mut model, "statusCounters", json!({}));
+    set(&mut model, "resourceData", json!({}));
+    set(&mut model, "errors", json!([]));
     set(&mut model, "$updatedAt", json!(now()?));
     let payload = serde_json::to_string(&model)?;
     db.prepare(
@@ -341,7 +331,7 @@ pub(super) async fn claim_next(db: &D1Database) -> Result<Option<Claim>> {
         total: u32,
         attempts: u32,
     }
-    let now = Date::now().as_millis() as i64;
+    let now_ms = Date::now().as_millis() as i64;
     let token = identifiers::mutation_token()?;
     let timestamp = now()?;
     let row = db
@@ -362,9 +352,9 @@ pub(super) async fn claim_next(db: &D1Database) -> Result<Option<Claim>> {
         .bind_refs(
             [
                 D1Type::Text(&token),
-                D1Type::Real((now + 120_000) as f64),
+                D1Type::Real((now_ms + 120_000) as f64),
                 D1Type::Text(&timestamp),
-                D1Type::Real(now as f64),
+                D1Type::Real(now_ms as f64),
             ]
             .iter(),
         )?
@@ -384,7 +374,8 @@ pub(super) async fn claim_next(db: &D1Database) -> Result<Option<Claim>> {
 pub(super) async fn save(
     db: &D1Database,
     project: &str,
-    claim: &Claim,
+    id: &str,
+    token: &str,
     model: &mut Value,
     processed: u32,
     total: u32,
@@ -406,8 +397,8 @@ pub(super) async fn save(
         .bind_refs(
             [
                 D1Type::Text(project),
-                D1Type::Text(&claim.id),
-                D1Type::Text(&claim.token),
+                D1Type::Text(id),
+                D1Type::Text(token),
                 D1Type::Text(status),
                 D1Type::Text(stage),
                 D1Type::Text(model.get("$updatedAt").and_then(Value::as_str).unwrap_or_default()),
@@ -730,7 +721,7 @@ pub(super) async fn list(request: &Request, db: &D1Database, grant: &Grant) -> R
             .await?;
         let Some(sort) = sort else {
             return http::error(
-                404,
+                400,
                 "general_cursor_not_found",
                 &format!("Migration '{id}' for the 'cursor' value not found."),
             );
@@ -787,11 +778,15 @@ pub(super) async fn list(request: &Request, db: &D1Database, grant: &Grant) -> R
         for value in &plan.values {
             count_values.push(D1Type::Text(value));
         }
-        db.prepare(format!("SELECT count(*) AS total FROM platform_migrations WHERE project_id = ?1 AND {base_where}"))
-            .bind_refs(count_values.iter())?
-            .first::<u32>(Some("total"))
-            .await?
-            .unwrap_or(0)
+        db.prepare(format!(
+            "SELECT count(*) AS total FROM (
+               SELECT 1 FROM platform_migrations WHERE project_id = ?1 AND {base_where} LIMIT 5000
+             )"
+        ))
+        .bind_refs(count_values.iter())?
+        .first::<u32>(Some("total"))
+        .await?
+        .unwrap_or(0)
     } else {
         0
     };
@@ -841,14 +836,6 @@ pub(super) fn provider_error(model: &mut Value) -> Vec<String> {
     set(model, "resourceData", json!({}));
     vec![error.to_string()]
 }
-
-pub(super) async fn fail_provider(db: &D1Database, project: &str, model: &mut Value) -> Result<()> {
-    let errors = provider_error(model);
-    finish(db, project, model, "failed", json!({}), json!({}), errors).await
-}
-
-/// The value a data reader needs to see an export link. Kept here so the retry gate and the
-/// response redaction use the same scope set.
 
 pub(super) fn resource_missing(kind: &str, id: &str) -> Result<Response> {
     match kind {

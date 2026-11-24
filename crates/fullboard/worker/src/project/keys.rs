@@ -115,7 +115,7 @@ fn may_grant(scopes: &str, expiry: &str) -> String {
     )
 }
 
-fn list_source(identified_only: bool) -> String {
+fn list_source(identified_only: bool, granted: &str) -> String {
     let reveal = may_grant("k.scopes", "k.expires_at_ms");
     let qualified =
         if identified_only { "AND k.id IS NOT NULL" } else { "AND json_type(k.profile,'$.\"$id\"')='text'" };
@@ -124,14 +124,15 @@ fn list_source(identified_only: bool) -> String {
            json_set(k.profile,'$.scopes',json(k.scopes),'$.secret',
              CASE WHEN ?4='1' AND {reveal} THEN coalesce(k.sealed_secret,'') ELSE '' END) AS response,
            1 AS eligible
-      FROM platform_project_keys k WHERE k.project_id=?1 AND k.ephemeral=0 {qualified} AND {GRANTED}"#
+      FROM platform_project_keys k WHERE k.project_id=?1 AND k.ephemeral=0 {qualified} AND {granted}"#
     )
 }
 
 async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>, reveal: bool) -> Result<Response> {
     let scopes = grant.scopes()?;
     let args = [grant.project, grant.proof, &scopes, if reveal { "1" } else { "0" }];
-    match catalog_page::read(request, db, Catalog::ProjectKeys, &list_source(true), &args, "Key").await? {
+    let source = list_source(true, authorization(grant));
+    match catalog_page::read(request, db, Catalog::ProjectKeys, &source, &args, "Key").await? {
         Page::Rejected(response) => Ok(response),
         Page::Rows { total, documents } => {
             let keys = documents
@@ -146,7 +147,10 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>, 
 async fn get(env: &Env, db: &D1Database, grant: &Grant<'_>, id: &str, reveal: bool) -> Result<Response> {
     let scopes = grant.scopes()?;
     let view = db
-        .prepare(format!("SELECT response FROM ({}) WHERE cursor_key=?5 AND eligible", list_source(true)))
+        .prepare(format!(
+            "SELECT response FROM ({}) WHERE cursor_key=?5 AND eligible",
+            list_source(true, authorization(grant))
+        ))
         .bind_refs([grant.project, grant.proof, &scopes, if reveal { "1" } else { "0" }, id].map(D1Type::Text).iter())?
         .first::<String>(Some("response"))
         .await?;
@@ -164,7 +168,7 @@ pub(super) async fn legacy_profiles(env: &Env, db: &D1Database, grant: &Grant<'_
     }
     let scopes = grant.scopes()?;
     let rows = db
-        .prepare(format!("SELECT response FROM ({}) ORDER BY sequence", list_source(false)))
+        .prepare(format!("SELECT response FROM ({}) ORDER BY sequence", list_source(false, authorization(grant))))
         .bind_refs(
             [grant.project, grant.proof, &scopes, if grant.has_jwt { "0" } else { "1" }].map(D1Type::Text).iter(),
         )?
@@ -273,6 +277,7 @@ async fn write(
     let access = grant.scopes()?;
     let bindings = [grant.project, grant.proof, &access, &id, &update].map(D1Type::Text);
     let boundary = may_grant("json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
+    let granted = authorization(grant);
     let (action, statement) = if update_id.is_some() {
         let statement = db
             .prepare(format!(
@@ -281,7 +286,7 @@ async fn write(
             profile=json_set(profile,'$.name',json_extract(?5,'$.name'),'$.expire',json_extract(?5,'$.expire'),
               '$.description',coalesce(json_extract(?5,'$.description'),json_extract(profile,'$.description'),''),
               '$."$updatedAt"',json_extract(?5,'$.updated'))
-            WHERE project_id=?1 AND id=?4 AND ephemeral=0 AND {GRANTED} AND {boundary}
+            WHERE project_id=?1 AND id=?4 AND ephemeral=0 AND {granted} AND {boundary}
             RETURNING {UPDATE_COLUMNS}"#
             ))
             .bind_refs(bindings.iter())?;
@@ -298,7 +303,7 @@ async fn write(
               json_object('$id',?4,'$createdAt',json_extract(?5,'$.updated'),'$updatedAt',json_extract(?5,'$.updated'),
                'name',json_extract(?5,'$.name'),'expire',json_extract(?5,'$.expire'),
                'description',coalesce(json_extract(?5,'$.description'),''),'accessedAt','','sdks',json('[]')),?7
-              WHERE {GRANTED} AND json_extract(?2,'$.key') IS NULL
+              WHERE {granted} AND json_extract(?2,'$.key') IS NULL
             ON CONFLICT DO NOTHING RETURNING {UPDATE_COLUMNS}"#
             ))
             .bind_refs(bindings.iter().chain([&D1Type::Text(&digest), &D1Type::Text(&sealed)]))?;
@@ -325,7 +330,7 @@ async fn write(
         );
     }
     let allowed = db
-        .prepare(format!("SELECT 1 AS allowed WHERE {GRANTED} AND {boundary} AND ?4<>''"))
+        .prepare(format!("SELECT 1 AS allowed WHERE {granted} AND {boundary} AND ?4<>''"))
         .bind_refs(bindings.iter())?
         .first::<u8>(Some("allowed"))
         .await?
@@ -335,10 +340,11 @@ async fn write(
 
 async fn remove(db: &D1Database, grant: &Grant<'_>, id: &str) -> Result<Response> {
     let scopes = grant.scopes()?;
+    let granted = authorization(grant);
     let stamp = iso(Date::now().as_millis() as i64)?;
     let delete = db
         .prepare(format!(
-            "DELETE FROM platform_project_keys WHERE project_id=?1 AND id=?4 AND ephemeral=0 AND {GRANTED} RETURNING id"
+            "DELETE FROM platform_project_keys WHERE project_id=?1 AND id=?4 AND ephemeral=0 AND {granted} RETURNING id"
         ))
         .bind_refs([grant.project, grant.proof, &scopes, id].map(D1Type::Text).iter())?;
     let results = db.batch(vec![delete, event(db, grant, id, "delete", &stamp, true)?]).await?;
@@ -369,6 +375,10 @@ fn event(
          SELECT ?1,?2,?3,?4,?5,{profile},?6 WHERE changes()=1"
     ))
     .bind_refs([grant.project, grant.actor, &name, &audit, &resource, stamp, id].map(D1Type::Text).iter())
+}
+
+fn authorization(grant: &Grant<'_>) -> &'static str {
+    if grant.trusted { "1=1" } else { GRANTED }
 }
 
 fn first(results: &[worker::d1::D1Result]) -> Result<&worker::d1::D1Result> {

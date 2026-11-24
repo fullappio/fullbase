@@ -29,7 +29,7 @@ pub(crate) enum Route<'a> {
     Delete(&'a str),
 }
 
-const TOKEN_MODEL: &str = "json_set(response, '$.resourceInternalId', resource_internal_id)";
+const TOKEN_MODEL: &str = "response";
 const FILE_TARGET: &str = "SELECT f.object_key FROM platform_storage_files f
     WHERE f.project_id = ?1 AND f.bucket_id = ?2 AND f.id = ?3 AND (f.state = 'ready' OR f.multipart = 1)";
 const CHECK_WRITE_KEY: &str = "SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
@@ -97,7 +97,7 @@ async fn list(
         return missing_target(db, project, bucket).await;
     };
     let source = format!(
-        "SELECT id AS cursor_key, {TOKEN_MODEL} AS response, rowid AS sequence, 1 AS eligible
+        "SELECT id AS cursor_key, {TOKEN_MODEL} AS response, coalesce(source_sequence, rowid) AS sequence, 1 AS eligible
          FROM platform_file_tokens WHERE project_id = ?1 AND bucket_id = ?2 AND file_id = ?3 AND object_key = ?4"
     );
     match catalog_page::read(request, db, Catalog::FileTokens, &source, &[project, bucket, file, &object], "File token")
@@ -108,7 +108,18 @@ async fn list(
             if !documents.is_empty() {
                 let keys = Keys::current(env)?;
                 for token in &mut documents {
-                    attach_secret(&keys, project, token)?;
+                    let Some(id) = token.get("$id").and_then(Value::as_str) else {
+                        return token_missing();
+                    };
+                    let internal = db
+                        .prepare(
+                            "SELECT resource_internal_id FROM platform_file_tokens WHERE project_id = ?1 AND id = ?2",
+                        )
+                        .bind_refs([project, id].map(D1Type::Text).iter())?
+                        .first::<String>(Some("resource_internal_id"))
+                        .await?;
+                    let Some(internal) = internal else { return token_missing() };
+                    attach_secret(&keys, project, token, &internal)?;
                 }
             }
             private_response(&json!({ "total": total, "tokens": documents }), 200)
@@ -138,7 +149,7 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
         "resourceType": "files",
         "resourceInternalId": internal,
         "expire": expiry.as_ref().map(|date| date.to_rfc3339_opts(SecondsFormat::Millis, true)),
-        "accessedAt": null,
+        "accessedAt": "",
     })
     .as_object()
     .cloned()
@@ -148,7 +159,7 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
     let mut stored = token.clone();
     stored.remove("resourceInternalId");
     let stored = serde_json::to_string(&stored)?;
-    attach_secret(&keys, project, &mut token)?;
+    attach_secret(&keys, project, &mut token, &internal)?;
     let now = clock.to_string();
     let issued_at = (clock / 1000).to_string();
     let expiry_ms = expiry.map(|date| date.timestamp_millis().to_string());
@@ -181,14 +192,15 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 
 async fn get(env: &Env, db: &D1Database, project: &str, id: &str) -> Result<Response> {
     let row = db
         .prepare(format!(
-            "SELECT {TOKEN_MODEL} AS response FROM platform_file_tokens WHERE project_id = ?1 AND id = ?2"
+            "SELECT {TOKEN_MODEL} AS response, resource_internal_id FROM platform_file_tokens
+             WHERE project_id = ?1 AND id = ?2"
         ))
         .bind_refs([project, id].map(D1Type::Text).iter())?
-        .first::<String>(Some("response"))
+        .first::<TokenRow>(None)
         .await?;
     let Some(row) = row else { return token_missing() };
-    let mut token = serde_json::from_str(&row)?;
-    attach_secret(&Keys::current(env)?, project, &mut token)?;
+    let mut token = serde_json::from_str(&row.response)?;
+    attach_secret(&Keys::current(env)?, project, &mut token, &row.resource_internal_id)?;
     private_response(&token, 200)
 }
 
@@ -226,18 +238,18 @@ async fn change(
             r#"UPDATE platform_file_tokens SET expires_at_ms = CAST(?6 AS INTEGER),
                   response = json_set(response, '$.expire', ?7, '$."$updatedAt"', ?8),
                   revision = revision + 1
-           WHERE {target} RETURNING {TOKEN_MODEL} AS response"#,
+           WHERE {target} RETURNING response, resource_internal_id"#,
         ))
         .bind_refs(args.iter().chain([
             &expiry_ms.as_deref().map_or(D1Type::Null, D1Type::Text),
             &expiry_string.as_deref().map_or(D1Type::Null, D1Type::Text),
             &D1Type::Text(&timestamp),
         ]))?
-        .first::<String>(Some("response"))
+        .first::<TokenRow>(None)
         .await?;
     let Some(row) = row else { return token_missing() };
-    let mut token = serde_json::from_str(&row)?;
-    attach_secret(&keys, project, &mut token)?;
+    let mut token = serde_json::from_str(&row.response)?;
+    attach_secret(&keys, project, &mut token, &row.resource_internal_id)?;
     private_response(&token, 200)
 }
 
@@ -246,6 +258,12 @@ pub(super) enum ReadGrant {
     OtherFile,
     Unavailable,
     File { response: String, object_key: String, preview_name: Option<String> },
+}
+
+#[derive(Deserialize)]
+struct TokenRow {
+    response: String,
+    resource_internal_id: String,
 }
 
 #[derive(Deserialize)]
@@ -326,7 +344,7 @@ pub(super) async fn file_grant(
     })
 }
 
-fn attach_secret(keys: &Keys, project: &str, token: &mut Map<String, Value>) -> Result<()> {
+fn attach_secret(keys: &Keys, project: &str, token: &mut Map<String, Value>, resource_internal_id: &str) -> Result<()> {
     let string = |key: &str| {
         token
             .get(key)
@@ -339,7 +357,7 @@ fn attach_secret(keys: &Keys, project: &str, token: &mut Map<String, Value>) -> 
     let signed = keys.encode(&Claims {
         token_id: string("$id")?,
         resource_id: string("resourceId")?,
-        resource_internal_id: string("resourceInternalId")?,
+        resource_internal_id,
         resource_type: "files",
         project: Some(project),
         iat,
@@ -348,6 +366,9 @@ fn attach_secret(keys: &Keys, project: &str, token: &mut Map<String, Value>) -> 
     })?;
     token.remove("resourceInternalId");
     token.remove("$updatedAt");
+    if token.get("accessedAt").is_none_or(Value::is_null) {
+        token.insert("accessedAt".to_owned(), Value::String(String::new()));
+    }
     token.insert("secret".to_owned(), Value::String(signed));
     Ok(())
 }

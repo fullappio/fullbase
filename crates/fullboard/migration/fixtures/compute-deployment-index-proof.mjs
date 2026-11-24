@@ -113,8 +113,17 @@ try {
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_projects'")
     .first();
   if (!schema) {
+    // Only the schema this proof exercises. The full migration chain is applied
+    // by Wrangler; replaying every file here would also replay unrelated
+    // triggers (and the cross-agent `0139_project_scoped_ids` rebuild).
     const directory = resolve(workerDirectory, "migrations");
-    for (const file of readdirSync(directory).sort()) {
+    for (const file of [
+      "0001_platform.sql",
+      "0038_compute_deployment_catalog.sql",
+      "0039_static_site_assets.sql",
+      "0044_compute_catalog_models.sql",
+      "0140_compute_deployment_lookup.sql",
+    ]) {
       for (const statement of sqlStatements(readFileSync(resolve(directory, file), "utf8"))) {
         await db.prepare(statement).run();
       }

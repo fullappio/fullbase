@@ -129,62 +129,129 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = crate::compute_builds::scheduled(&env).await {
         worker::console_error!("Failed to recover or process native deployment builds: {error}");
     }
+    if let Err(error) = crate::migrations::scheduled(&env).await {
+        worker::console_error!("Failed to process claimed migration jobs: {error}");
+    }
 
-    // Bounded cleanup and aggregation that no queue message owns. Each task is
-    // gated by its own interval in `platform_worker_jobs`, records its outcome
-    // there, and cannot stop the tasks after it.
-    let mut previous = workers::load(&env).await;
-    workers::run(&env, &mut previous, "deletes.sessions", 10 * workers::MINUTE, workers::deletes::sessions(&env)).await;
-    workers::run(&env, &mut previous, "deletes.file_tokens", 10 * workers::MINUTE, workers::deletes::file_tokens(&env))
+    // Bounded cleanup and aggregation that no queue message owns. The
+    // `cron.matrix` lease single-flights this block across overlapping Cron
+    // invocations; each task is gated by its own interval and records its
+    // outcome in `platform_worker_jobs`.
+    if let Some(lease) = workers::acquire(&env).await {
+        let mut previous = workers::load(&env).await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "schedules.run",
+            workers::MINUTE,
+            workers::schedules::scheduled(&env),
+        )
         .await;
-    workers::run(&env, &mut previous, "deletes.exports", workers::HOUR, workers::deletes::exports(&env)).await;
-    workers::run(&env, &mut previous, "deletes.deployments", workers::HOUR, workers::deletes::deployments(&env)).await;
-    workers::run(
-        &env,
-        &mut previous,
-        "deletes.canceled_uploads",
-        workers::HOUR,
-        workers::deletes::canceled_uploads(&env),
-    )
-    .await;
-    workers::run(
-        &env,
-        &mut previous,
-        "database.transactions",
-        10 * workers::MINUTE,
-        workers::database::transactions(&env),
-    )
-    .await;
-    workers::run(&env, &mut previous, "maintenance.outbox", 10 * workers::MINUTE, workers::maintenance::outbox(&env))
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "deletes.sessions",
+            10 * workers::MINUTE,
+            workers::deletes::sessions(&env),
+        )
         .await;
-    workers::run(
-        &env,
-        &mut previous,
-        "maintenance.refresh_nonces",
-        10 * workers::MINUTE,
-        workers::maintenance::refresh_nonces(&env),
-    )
-    .await;
-    workers::run(
-        &env,
-        &mut previous,
-        "maintenance.delivery_plans",
-        workers::HOUR,
-        workers::maintenance::delivery_plans(&env),
-    )
-    .await;
-    workers::run(
-        &env,
-        &mut previous,
-        "maintenance.usage_events",
-        workers::HOUR,
-        workers::maintenance::usage_events(&env),
-    )
-    .await;
-    workers::run(&env, &mut previous, "certificates.hostnames", workers::HOUR, workers::certificates::maintain(&env))
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "deletes.file_tokens",
+            10 * workers::MINUTE,
+            workers::deletes::file_tokens(&env),
+        )
         .await;
-    workers::run(&env, &mut previous, "stats.resources", 10 * workers::MINUTE, workers::stats::resources(&env)).await;
-    workers::run(&env, &mut previous, "mail.backlog", workers::DAY, workers::mail::backlog(&env)).await;
+        workers::run(&env, &mut previous, &lease, "deletes.exports", workers::HOUR, workers::deletes::exports(&env))
+            .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "deletes.deployments",
+            workers::HOUR,
+            workers::deletes::deployments(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "deletes.canceled_uploads",
+            workers::HOUR,
+            workers::deletes::canceled_uploads(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "database.transactions",
+            10 * workers::MINUTE,
+            workers::database::transactions(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "maintenance.outbox",
+            workers::MINUTE,
+            workers::maintenance::outbox(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "maintenance.refresh_nonces",
+            10 * workers::MINUTE,
+            workers::maintenance::refresh_nonces(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "maintenance.delivery_plans",
+            workers::HOUR,
+            workers::maintenance::delivery_plans(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "maintenance.usage_events",
+            workers::HOUR,
+            workers::maintenance::usage_events(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "certificates.hostnames",
+            workers::HOUR,
+            workers::certificates::maintain(&env),
+        )
+        .await;
+        workers::run(
+            &env,
+            &mut previous,
+            &lease,
+            "stats.resources",
+            10 * workers::MINUTE,
+            workers::stats::resources(&env),
+        )
+        .await;
+        workers::run(&env, &mut previous, &lease, "mail.backlog", workers::DAY, workers::mail::backlog(&env)).await;
+        workers::release(&env, &lease).await;
+    }
 }
 
 async fn publish_schema_pending(env: &Env) -> Result<()> {

@@ -90,13 +90,18 @@ pub(super) async fn issue(
     let stamp = iso(now as i64)?;
     let expires_at = exp * 1000;
     let policy = json!({"scopes":scopes,"expires":expires_at,"sequence":sequence}).to_string();
-    let boundary = may_grant("json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
+    let granted = if grant.trusted { "1=1" } else { GRANTED };
+    let boundary = if grant.trusted {
+        "1=1".to_owned()
+    } else {
+        may_grant("json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')")
+    };
     let insert = db
         .prepare(format!(
             r#"INSERT INTO platform_project_keys
         (project_id,secret_digest,scopes,expires_at_ms,ephemeral)
         SELECT id,?4,json_extract(?5,'$.scopes'),json_extract(?5,'$.expires'),1
-        FROM platform_projects WHERE id=?1 AND {GRANTED} AND {boundary}
+        FROM platform_projects WHERE id=?1 AND {granted} AND {boundary}
           AND json_extract(project_metadata,'$.sourceSequence') IS json_extract(?5,'$.sequence')
         RETURNING project_id"#
         ))

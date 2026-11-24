@@ -202,7 +202,8 @@ static SCOPES: LazyLock<Vec<Value>> = LazyLock::new(|| {
 /// stores the plaintext secret. The port still stores a digest plus a sealed
 /// copy so the regular key list can reveal it; authentication is unchanged,
 /// because an unprefixed secret is looked up by digest exactly like a
-/// `standard_` one.
+/// `standard_` one. Only this development-gated route mints such a key, so
+/// production key creation still always yields a `standard_` secret.
 async fn create_api_key(request: &mut Request, env: &Env) -> Result<Response> {
     let params = body_params(request).await?;
     let project_id = match uid_or_error(body_uid(&params, "projectId"), "projectId") {
@@ -329,6 +330,8 @@ async fn installation_id(
     Ok(id)
 }
 
+/// The reference action answers `200` with `{"installationId": ...}`
+/// (`$response->json`); it does not redirect.
 async fn github_callback(request: &Request, env: &Env) -> Result<Response> {
     let installation = query(request, "providerInstallationId")?;
     let installation = match uid_or_error(uid(installation.as_deref()), "providerInstallationId") {
@@ -387,6 +390,8 @@ fn translation(code: &str) -> &'static str {
     }
 }
 
+/// The reference action never sets a content type: Swoole then sends its
+/// default `text/html` (no charset), which is what the suite reads.
 fn locale(request: &Request, env: &Env) -> Result<Response> {
     let requested = match query(request, "locale")? {
         Some(locale) => Some(locale),

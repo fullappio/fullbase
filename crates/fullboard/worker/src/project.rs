@@ -693,6 +693,7 @@ pub async fn prune_sessions(env: &Env) -> Result<()> {
     .run()
     .await?;
     deletions::advance_pending(&db, 4, 4).await?;
+    directory::transfers::seal_legacy(env, &db, 100).await?;
     Ok(())
 }
 

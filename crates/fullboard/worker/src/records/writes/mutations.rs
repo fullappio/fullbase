@@ -253,6 +253,8 @@ impl Target<'_> {
             .join(", ");
         let limit = plan.limit;
         let offset = plan.offset;
+        let mut args: Vec<_> =
+            self.args.into_iter().chain([token.as_str(), &schema.revision, &patch]).map(D1Type::Text).collect();
         args.extend(plan.values.iter().map(|value| D1Type::Text(value)));
         let writes = i32::from(!updating || !updates.is_empty());
         let selection = Selection {

@@ -215,7 +215,7 @@ pub(super) fn passkey_origins(auth: &Value, platforms: &[Value]) -> Vec<String> 
     origins
 }
 
-fn legacy_project(output: &mut Map<String, Value>, auth: &Value, metadata: &Value, format: Format) {
+pub(super) fn legacy_project(output: &mut Map<String, Value>, auth: &Value, metadata: &Value, format: Format) {
     for (group, prefix) in
         [("authMethods", "auth"), ("services", "serviceStatusFor"), ("protocols", "protocolStatusFor")]
     {
@@ -293,7 +293,7 @@ fn legacy_project(output: &mut Map<String, Value>, auth: &Value, metadata: &Valu
     }
 }
 
-fn legacy_platform(platform: &Value, format: Format) -> Value {
+pub(super) fn legacy_platform(platform: &Value, format: Format) -> Value {
     let kind = platforms::canonical(text(&platform["type"]));
     let mut model = json!({"$id": text(&platform["$id"]), "$createdAt": text(&platform["$createdAt"]),
         "$updatedAt": text(&platform["$updatedAt"]), "name": text(&platform["name"]), "type": kind});

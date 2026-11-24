@@ -330,7 +330,7 @@ async fn write(
                 let statement = db
                     .prepare(format!(
                         "INSERT INTO platform_client_registrations(project_id,id,document)
-                    SELECT ?1,?4,?5 WHERE {GRANTED} ON CONFLICT(id) DO NOTHING RETURNING id"
+                    SELECT ?1,?4,?5 WHERE {GRANTED} ON CONFLICT(project_id,id) DO NOTHING RETURNING id"
                     ))
                     .bind_refs(args.iter())?;
                 ("create", statement)

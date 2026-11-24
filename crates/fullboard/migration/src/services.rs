@@ -24,6 +24,7 @@
 //!                    {"projectId":"p","alert":{...}}
 //! monitors-sql       alias of alerts-sql
 //! schedules-sql      {"projectId":"p","schedule":{...}}
+//! project-transfers-sql {"projectId":"p","transfer":{...}}
 //! avatars-sql        {"kind":"user|team","projectId":"p","photo":{ownerId,photoId,mimeType,size,updatedAt}}
 //! vcs-sql            {"projectId":"p","installation":{...}}
 //!                    {"projectId":"p","repository":{...}}
@@ -3926,6 +3927,197 @@ pub fn write_schedules_sql(input: impl BufRead, mut output: impl Write) -> Resul
                resource_updated_at=excluded.resource_updated_at,schedule=excluded.schedule,
                interval_minutes=excluded.interval_minutes,active=excluded.active,data=excluded.data,
                region=excluded.region,created_at=excluded.created_at,updated_at=excluded.updated_at;"
+        )?;
+    }
+    output.flush()?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Project transfers
+// ---------------------------------------------------------------------------
+
+struct TransferRow {
+    project: String,
+    id: String,
+    sender_team_id: String,
+    sender_team_sequence: String,
+    recipient_team_id: String,
+    recipient_team_sequence: String,
+    secret: String,
+    expires_at: String,
+    expires_at_ms: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+fn transfer_sequence(value: String, kind: &str, line: usize, label: &str) -> Result<String> {
+    let parsed =
+        value.parse::<u64>().map_err(|_| format!("{kind} record {line}: {label} must be a positive sequence"))?;
+    if parsed == 0 || value != parsed.to_string() {
+        return Err(format!("{kind} record {line}: {label} must be a positive sequence").into());
+    }
+    Ok(value)
+}
+
+/// Project transfers created by the console (`platform_project_transfers`).
+///
+/// The reference `transfers` collection stores `secret` with the `encrypt`
+/// filter, so an export carries a reference `aes-128-gcm` envelope rather than
+/// the clear value. This importer opens it with its historical instance key and
+/// reseals it with the current one; a plaintext secret is refused, and
+/// `sealed:unavailable` records that the secret was not exported.
+///
+/// # Rotation requirement
+///
+/// `platform_project_transfers.secret` is a bearer credential. After import it
+/// is a Sealed envelope, but `project/directory/transfers.rs` still compares
+/// the stored column with the supplied secret without opening that envelope.
+/// **An imported transfer cannot be claimed.** Delete it and issue a fresh
+/// transfer after the cutover (or after rotating the secret), which returns a
+/// new clear secret from the create response. The imported row keeps the
+/// console history, sender, recipient and expiry visible in the meantime.
+///
+/// The table has no `status` column and the reference document has no status
+/// attribute: a transfer is open while `recipientId` is empty, directed when it
+/// names a recipient, and a claimed transfer is deleted. An optional exported
+/// `status` is checked against that derived state instead of being dropped.
+pub fn write_transfers_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
+    const KIND: &str = "project transfer";
+    let mut rows = Vec::new();
+    let mut identities = BTreeSet::new();
+    for (index, raw) in input.lines().enumerate() {
+        let line = index + 1;
+        let raw = raw?;
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let mut wrapper = parse_object(&raw, KIND, line)?;
+        let project = take_project(&mut wrapper, KIND, line)?;
+        let document = take_object(&mut wrapper, "transfer", KIND, line, true)?.expect("required transfer");
+        let id = identifier(&document, &["$id", "id"], KIND, line, "transfer ID")?;
+        if !identities.insert(id.clone()) {
+            return fail(KIND, line, "duplicate transfer ID");
+        }
+        if let Some(resource_type) = text_field(&document, &["resourceType"], KIND, line, "resourceType")? {
+            if resource_type != "projects" {
+                return fail(KIND, line, "resourceType must be projects");
+            }
+        }
+        if let Some(resource_id) = text_field(&document, &["resourceId"], KIND, line, "resourceId")? {
+            if !resource_id.is_empty() && resource_id != project {
+                return fail(KIND, line, "resourceId does not match projectId");
+            }
+        }
+        if let Some(sender_type) = text_field(&document, &["senderType"], KIND, line, "senderType")? {
+            if sender_type != "teams" {
+                return fail(KIND, line, "senderType must be teams");
+            }
+        }
+        let sender_team_id = identifier(&document, &["senderId", "senderTeamId"], KIND, line, "senderId")?;
+        let sender_team_sequence = transfer_sequence(
+            identifier(&document, &["senderInternalId", "senderTeamSequence"], KIND, line, "senderInternalId")?,
+            KIND,
+            line,
+            "senderInternalId",
+        )?;
+        if let Some(recipient_type) = text_field(&document, &["recipientType"], KIND, line, "recipientType")? {
+            if recipient_type != "teams" {
+                return fail(KIND, line, "recipientType must be teams");
+            }
+        }
+        let recipient_team_id =
+            text_or_empty(&document, &["recipientId", "recipientTeamId"], KIND, line, "recipientId")?;
+        let recipient_team_sequence = text_or_empty(
+            &document,
+            &["recipientInternalId", "recipientTeamSequence"],
+            KIND,
+            line,
+            "recipientInternalId",
+        )?;
+        if recipient_team_id.contains('\0') || recipient_team_sequence.contains('\0') {
+            return fail(KIND, line, "recipient fields must not contain NUL");
+        }
+        if recipient_team_id.is_empty() != recipient_team_sequence.is_empty() {
+            return fail(KIND, line, "recipientId and recipientInternalId must both be empty or both be set");
+        }
+        let recipient_team_sequence = if recipient_team_sequence.is_empty() {
+            recipient_team_sequence
+        } else {
+            transfer_sequence(recipient_team_sequence, KIND, line, "recipientInternalId")?
+        };
+        if let Some(status) = text_field(&document, &["status"], KIND, line, "status")? {
+            let consistent = match status.as_str() {
+                "open" => recipient_team_id.is_empty(),
+                "directed" => !recipient_team_id.is_empty(),
+                "pending" | "expired" => true,
+                _ => return fail(KIND, line, "status must be pending, open, directed or expired"),
+            };
+            if !consistent {
+                return fail(KIND, line, "status does not match the recipient fields");
+            }
+        }
+        let secret = sealed_secret(
+            &project,
+            &id,
+            "project-transfer",
+            secret_input(&document, &["secret"]),
+            true,
+            KIND,
+            line,
+            "secret",
+        )?;
+        if secret.len() > 4096 {
+            return fail(KIND, line, "secret must be at most 4096 bytes");
+        }
+        let (created_at, _) = timestamp_value(&document, &["$createdAt", "createdAt"], KIND, line, "creation", true)?
+            .expect("required creation timestamp");
+        let updated_at = timestamp_value(&document, &["$updatedAt", "updatedAt"], KIND, line, "update", false)?
+            .map_or_else(|| created_at.clone(), |(value, _)| value);
+        let (expires_at, expires_at_ms) =
+            timestamp_value(&document, &["expire", "expiresAt"], KIND, line, "expiration", true)?
+                .expect("required expiration timestamp");
+        rows.push(TransferRow {
+            project,
+            id,
+            sender_team_id,
+            sender_team_sequence,
+            recipient_team_id,
+            recipient_team_sequence,
+            secret,
+            expires_at,
+            expires_at_ms,
+            created_at,
+            updated_at,
+        });
+    }
+    rows.sort_by(|left, right| (&left.created_at, &left.id).cmp(&(&right.created_at, &right.id)));
+    for row in rows {
+        let id = text_sql(&row.id);
+        let project = text_sql(&row.project);
+        let sender_team_id = text_sql(&row.sender_team_id);
+        let sender_team_sequence = text_sql(&row.sender_team_sequence);
+        let recipient_team_id = text_sql(&row.recipient_team_id);
+        let recipient_team_sequence = text_sql(&row.recipient_team_sequence);
+        let secret = text_sql(&row.secret);
+        let expires_at = text_sql(&row.expires_at);
+        let expires_at_ms = row.expires_at_ms;
+        let created_at = text_sql(&row.created_at);
+        let updated_at = text_sql(&row.updated_at);
+        writeln!(
+            output,
+            "INSERT INTO platform_project_transfers
+               (id,resource_type,project_id,sender_team_id,sender_team_sequence,recipient_team_id,
+                recipient_team_sequence,secret,expires_at,expires_at_ms,created_at,updated_at)
+             VALUES ({id},'projects',{project},{sender_team_id},{sender_team_sequence},{recipient_team_id},
+                     {recipient_team_sequence},{secret},{expires_at},{expires_at_ms},{created_at},{updated_at})
+             ON CONFLICT(id) DO UPDATE SET resource_type=excluded.resource_type,
+               project_id=excluded.project_id,sender_team_id=excluded.sender_team_id,
+               sender_team_sequence=excluded.sender_team_sequence,
+               recipient_team_id=excluded.recipient_team_id,
+               recipient_team_sequence=excluded.recipient_team_sequence,secret=excluded.secret,
+               expires_at=excluded.expires_at,expires_at_ms=excluded.expires_at_ms,
+               created_at=excluded.created_at,updated_at=excluded.updated_at;"
         )?;
     }
     output.flush()?;

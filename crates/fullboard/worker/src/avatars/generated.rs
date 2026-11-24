@@ -816,10 +816,11 @@ async fn screenshot(request: &Request, env: &Env) -> Fallible {
     request_headers.set("Content-Type", "application/json")?;
     let mut init = RequestInit::new();
     // `_APP_BROWSER_HOST` is trusted configuration, but a redirect there would
-    // move the request to an address this worker never validated. Refuse any
-    // redirect from the browser service instead of following it.
+    // move the request to an address this worker never validated. Workerd only
+    // accepts `follow`/`manual` on a constructed Request, so the response is
+    // checked below and any redirect is refused instead of followed.
     init.with_method(Method::Post)
-        .with_redirect(RequestRedirect::Error)
+        .with_redirect(RequestRedirect::Manual)
         .with_headers(request_headers)
         .with_body(Some(Value::Object(config).to_string().into()));
     let Ok(browser_request) = Request::new_with_init(&endpoint, &init) else {
@@ -829,6 +830,9 @@ async fn screenshot(request: &Request, env: &Env) -> Fallible {
         Ok(response) => response,
         Err(_) => return screenshot_failed("the screenshot service is unavailable"),
     };
+    if (300..400).contains(&response.status_code()) {
+        return screenshot_failed("the screenshot service redirected the request");
+    }
     if !(200..300).contains(&response.status_code()) {
         return screenshot_failed("the screenshot service rejected the request");
     }

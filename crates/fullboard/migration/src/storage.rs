@@ -276,6 +276,9 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
     let (expiry, accessed) = (millis(expiry), millis(accessed));
     let [project, id, bucket, file, internal, bucket_sequence, file_sequence] =
         [project, id, bucket, file, internal, bucket_sequence, file_sequence].map(literal);
+    let sequence = source_sequence(&token)
+        .map_err(|_| "invalid token sequence")?
+        .map_or_else(|| "NULL".to_owned(), |value| literal(&value));
     let object = if orphaned {
         "NULL".to_owned()
     } else {
@@ -287,11 +290,12 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
         )
     };
     Ok(format!("INSERT INTO platform_file_tokens (project_id, id, bucket_id, file_id, object_key, resource_internal_id,
-                    issued_at, expires_at_ms, accessed_at_ms, legacy, response)
-                VALUES ({project}, {id}, {bucket}, {file}, {object}, {internal}, {issued_at}, {expiry}, {accessed}, 1, {response})
+                    issued_at, expires_at_ms, accessed_at_ms, legacy, source_sequence, response)
+                VALUES ({project}, {id}, {bucket}, {file}, {object}, {internal}, {issued_at}, {expiry}, {accessed}, 1, {sequence}, {response})
                 ON CONFLICT(project_id, id) DO UPDATE SET
                     object_key = excluded.object_key, expires_at_ms = excluded.expires_at_ms,
-                    accessed_at_ms = excluded.accessed_at_ms, response = excluded.response,
+                    accessed_at_ms = excluded.accessed_at_ms, source_sequence = excluded.source_sequence,
+                    response = excluded.response,
                     resource_internal_id = CASE WHEN platform_file_tokens.legacy = 1
                       AND platform_file_tokens.resource_internal_id = excluded.resource_internal_id
                       AND platform_file_tokens.bucket_id = excluded.bucket_id AND platform_file_tokens.file_id = excluded.file_id

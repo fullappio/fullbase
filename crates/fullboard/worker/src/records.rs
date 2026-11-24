@@ -370,6 +370,20 @@ impl<'a> Route<'a> {
                 "Search over a pending transaction view has not been ported to D1.",
             );
         }
+        for join in &plan.joins {
+            let args = [D1Type::Text(&project), D1Type::Text(&database), D1Type::Text(&join.collection)];
+            let exists = db
+                .prepare(
+                    "SELECT 1 FROM platform_collection_catalog
+                     WHERE project_id = ?1 AND database_id = ?2 AND id = ?3",
+                )
+                .bind_refs(args.iter())?
+                .first::<u8>(Some("1"))
+                .await?;
+            if exists.is_none() {
+                return collection_missing(self.tables(), &join.collection);
+            }
+        }
         let relations = plan.relations.clone();
         // An expanded page depends on rows outside the cached collection, so it is
         // never served from the list cache in this slice. A collection with an

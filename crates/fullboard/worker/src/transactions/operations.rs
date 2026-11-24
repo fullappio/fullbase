@@ -5,7 +5,9 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{MAX_OPERATIONS, MODEL, NOW, TIMESTAMP, TransactionStatus, read_body, state_error, status_query, wire};
+use super::{
+    MAX_OPERATIONS, MODEL, NOW, TIMESTAMP, TransactionStatus, effects, read_body, state_error, status_query, wire,
+};
 use crate::{
     account::invalid_parameter,
     databases::{Family, valid_id},
@@ -209,6 +211,13 @@ pub(super) async fn append(
         };
         match prepare(db, env, &scope, &items).await {
             Ok(None) => {
+                // The batch is staged into a private copy, so a journal the commit could never
+                // replay as one D1 batch is refused here, before the real journal grows.
+                let needed = effects::commit_statements(db, args[0], &draft.id).await?;
+                if needed > effects::MAX_COMMIT_STATEMENTS {
+                    draft.remove(db, args[0]).await?;
+                    return effects::oversize(needed);
+                }
                 let final_state = match draft.publish(db, args, selection, initial, items.len() as u32).await {
                     Ok(state) => state,
                     Err(error) => {

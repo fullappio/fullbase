@@ -67,8 +67,9 @@ rafraîchissement est résolue : les index de nettoyage sont passés en `0135`, 
 nomme plus que `0132_record_search_index.sql`. Les derniers ajouts couvrent l'outbox
 monotone (`0130`), l'intégrité puis la validation des relations (`0131`, `0134`), l'index
 de recherche (`0132`), l'instantané de ligne précédente (`0133`), les index de nettoyage
-(`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron (`0137`), les schedules (`0138`), les identifiants projet (`0139`) et l'index de
-recherche des déploiements (`0140`).
+(`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron (`0137`), les schedules
+(`0138`), les identifiants projet (`0139`) et l'index de recherche des déploiements
+(`0140`).
 
 La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 27 en attente** sur
 les 126 fichiers. L'audit [`migration-lint.md`](migration-lint.md) décrit un instantané de

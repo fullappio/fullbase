@@ -29,6 +29,7 @@ pub(crate) mod deletes;
 mod ledger;
 pub(crate) mod mail;
 pub(crate) mod maintenance;
+pub(crate) mod schedules;
 pub(crate) mod stats;
 
 pub(crate) use ledger::Lease;
@@ -87,6 +88,10 @@ pub(crate) async fn run<F>(
 ) where
     F: Future<Output = Result<usize>>,
 {
+    let started = Date::now().as_millis() as i64;
+    if last.get(name).is_some_and(|previous| started.saturating_sub(*previous) < interval) {
+        return;
+    }
     match lease.renew(env).await {
         Ok(true) => (),
         Ok(false) => {
@@ -97,10 +102,6 @@ pub(crate) async fn run<F>(
             worker::console_error!("Could not renew the Cron matrix lease before task {name}: {error}");
             return;
         }
-    }
-    let started = Date::now().as_millis() as i64;
-    if last.get(name).is_some_and(|previous| started.saturating_sub(*previous) < interval) {
-        return;
     }
     last.insert(name.to_owned(), started);
     let outcome = task.await;

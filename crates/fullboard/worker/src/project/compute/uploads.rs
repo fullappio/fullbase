@@ -13,6 +13,7 @@ use crate::{
     compute_models, compute_runtime,
     databases::valid_id,
     http, identifiers, origin,
+    storage::keys,
     upload_range::ChunkRange,
 };
 
@@ -103,7 +104,7 @@ pub(super) async fn respond(
         return http::error(400, "storage_file_type_unsupported", "The given file extension is not supported.");
     }
     let length = file.size() as u64;
-    let range = range.unwrap_or(ChunkRange { total: length, length, number: 1, count: 1 });
+    let range = range.unwrap_or(ChunkRange { total: length, start: 0, length, number: 1, count: 1 });
     let limit = origin::variable(env, "_APP_COMPUTE_SIZE_LIMIT")
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(DEFAULT_LIMIT);
@@ -151,7 +152,9 @@ pub(super) async fn respond(
     model["activate"] = options["activate"].clone();
     model["status"] = json!("waiting");
 
-    let key = format!("compute-source/{}", identifiers::unique()?);
+    let id = identifiers::unique()?;
+    let key = keys::object(grant.project, "compute-source", &[&id])
+        .ok_or_else(|| worker::Error::RustError("the compute source key is invalid".to_owned()))?;
     db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
         .bind_refs([&D1Type::Text(&key), &D1Type::Real((now + STAGING_LIFETIME_MS) as f64)])?
         .run()

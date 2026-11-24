@@ -10,6 +10,7 @@ use super::{team_access, team_missing};
 use crate::{
     access::Denial,
     account::{input_named_fields, invalid_parameter, iso},
+    auth_secrets,
     collections::decode_id,
     databases::valid_id,
     http, identifiers,
@@ -18,6 +19,7 @@ use crate::{
     session::SessionUser,
 };
 
+const PURPOSE: &str = "project-transfer";
 const DEFAULT_EXPIRE_SECONDS: i64 = 24 * 60 * 60;
 const MAX_EXPIRE_SECONDS: i64 = 30 * 24 * 60 * 60;
 const CLOCK_SKEW_SECONDS: i64 = 5 * 60;
@@ -69,9 +71,9 @@ pub(super) async fn respond(
     }
     let format = Format::read(request, env)?;
     match action {
-        Route::List => list(request, db, &team, membership.owner == 1).await,
-        Route::Create => create(request, db, user, &team, membership.owner == 1).await,
-        Route::Get(id) => get(request, db, &team, membership.owner == 1, id).await,
+        Route::List => list(request, env, db, &team, membership.owner == 1).await,
+        Route::Create => create(request, env, db, user, &team, membership.owner == 1).await,
+        Route::Get(id) => get(request, env, db, &team, membership.owner == 1, id).await,
         Route::Delete(id) => {
             if membership.owner == 0 {
                 return owner_required();
@@ -86,7 +88,7 @@ pub(super) async fn respond(
                     "Claiming a project requires the owner role on the organization claiming it.",
                 );
             }
-            claim(request, db, user, &team, id, format).await
+            claim(request, env, db, user, &team, id, format).await
         }
     }
 }
@@ -101,6 +103,7 @@ fn owner_required() -> Result<Response> {
 
 async fn create(
     request: &mut Request,
+    env: &Env,
     db: &D1Database,
     user: &SessionUser,
     team: &str,
@@ -179,13 +182,14 @@ async fn create(
     let sender_name = team_name(db, team).await?.unwrap_or_default();
     let id = identifiers::unique()?;
     let secret = identifiers::random_hex::<128>()?;
+    let sealed = auth_secrets::seal(env, "console", "", PURPOSE, &id, &secret)?;
     let stamp = iso(now)?;
     let insert = db
         .prepare(
             "INSERT INTO platform_project_transfers
                (id,project_id,sender_team_id,sender_team_sequence,recipient_team_id,recipient_team_sequence,
-                secret,expires_at,expires_at_ms,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,CAST(unixepoch(?8)*1000 AS INTEGER),?9,?9)
+                secret,sealed_secret,expires_at,expires_at_ms,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,NULL,?7,?8,CAST(unixepoch(?8)*1000 AS INTEGER),?9,?9)
              RETURNING id",
         )
         .bind_refs(
@@ -196,7 +200,7 @@ async fn create(
                 D1Type::Text(&sequence),
                 D1Type::Text(&recipient_id),
                 D1Type::Text(&recipient_sequence),
-                D1Type::Text(&secret),
+                D1Type::Text(&sealed),
                 D1Type::Text(&expires_at),
                 D1Type::Text(&stamp),
             ]
@@ -233,7 +237,7 @@ const FIELDS: &[Field] = &[
     field("$sequence", "t.rowid", true),
 ];
 
-async fn list(request: &Request, db: &D1Database, team: &str, owner: bool) -> Result<Response> {
+async fn list(request: &Request, env: &Env, db: &D1Database, team: &str, owner: bool) -> Result<Response> {
     let plan = match Plan::parse(request, FIELDS, 25) {
         Ok(plan) => plan,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
@@ -316,7 +320,11 @@ async fn list(request: &Request, db: &D1Database, team: &str, owner: bool) -> Re
         .all()
         .await?
         .results::<TransferRow>()?;
-    let transfers = rows.into_iter().map(|row| row.view(if owner { &row.secret } else { "" })).collect::<Vec<_>>();
+    let mut transfers = Vec::new();
+    for row in rows {
+        let revealed = if owner { Some(row.open_secret(env, db).await?) } else { None };
+        transfers.push(row.view(revealed.as_deref().unwrap_or_default()));
+    }
     private_json(&json!({"total": total, "transfers": transfers}))
 }
 
@@ -326,7 +334,7 @@ struct CursorRow {
     value: Value,
 }
 
-async fn get(request: &Request, db: &D1Database, team: &str, owner: bool, raw: &str) -> Result<Response> {
+async fn get(request: &Request, env: &Env, db: &D1Database, team: &str, owner: bool, raw: &str) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
         return transfer_missing();
     };
@@ -341,11 +349,12 @@ async fn get(request: &Request, db: &D1Database, team: &str, owner: bool, raw: &
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default();
     let sender = row.sender_team_id == team;
+    let plaintext = row.open_secret(env, db).await?;
     if !sender {
         if secret.is_empty() {
             return transfer_missing();
         }
-        if !constant_time_eq(row.secret.as_bytes(), secret.as_bytes()) {
+        if !constant_time_eq(plaintext.as_bytes(), secret.as_bytes()) {
             return transfer_invalid_secret();
         }
         if row.expires_at_ms < Date::now().as_millis() as i64 {
@@ -356,7 +365,7 @@ async fn get(request: &Request, db: &D1Database, team: &str, owner: bool, raw: &
         return transfer_missing();
     }
     let reveal = sender && owner;
-    private_json(&row.view(if reveal { &row.secret } else { "" }))
+    private_json(&row.view(if reveal { &plaintext } else { "" }))
 }
 
 async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw: &str) -> Result<Response> {
@@ -392,6 +401,7 @@ async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw: &str) -> R
 
 async fn claim(
     request: &mut Request,
+    env: &Env,
     db: &D1Database,
     user: &SessionUser,
     team: &str,
@@ -411,7 +421,8 @@ async fn claim(
     let Some(row) = load(db, &id).await? else {
         return transfer_missing();
     };
-    if !constant_time_eq(row.secret.as_bytes(), secret.as_bytes()) {
+    let plaintext = row.open_secret(env, db).await?;
+    if !constant_time_eq(plaintext.as_bytes(), secret.as_bytes()) {
         return transfer_invalid_secret();
     }
     if row.expires_at_ms < Date::now().as_millis() as i64 {
@@ -439,7 +450,7 @@ async fn claim(
              WHERE p.id=?1
                AND CAST(json_extract(p.project_metadata,'$.teamInternalId') AS TEXT)=?2
                AND EXISTS (SELECT 1 FROM platform_project_transfers
-                 WHERE id=?7 AND secret=?8 AND resource_type='projects'
+                 WHERE id=?7 AND resource_type='projects'
                    AND expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
              RETURNING id,display_name,auth_policy,services,project_metadata,
                rest_enabled,graphql_enabled,account_enabled,locale_enabled",
@@ -453,7 +464,6 @@ async fn claim(
                 D1Type::Text(&permissions),
                 D1Type::Text(&stamp),
                 D1Type::Text(&id),
-                D1Type::Text(secret),
             ]
             .iter(),
         )?;
@@ -525,7 +535,7 @@ async fn team_sequence(db: &D1Database, team: &str) -> Result<Option<String>> {
 }
 
 const TRANSFER: &str = "t.id,t.resource_type,t.project_id,t.sender_team_id,t.sender_team_sequence,
-    t.recipient_team_id,t.recipient_team_sequence,t.secret,t.expires_at,t.expires_at_ms,
+    t.recipient_team_id,t.recipient_team_sequence,t.secret,t.sealed_secret,t.expires_at,t.expires_at_ms,
     t.created_at,t.updated_at,p.display_name AS resource_name,s.name AS sender_name,
     r.name AS recipient_name";
 
@@ -538,7 +548,8 @@ struct TransferRow {
     sender_team_sequence: String,
     recipient_team_id: String,
     recipient_team_sequence: String,
-    secret: String,
+    secret: Option<String>,
+    sealed_secret: Option<String>,
     expires_at: String,
     expires_at_ms: i64,
     created_at: String,
@@ -568,6 +579,27 @@ impl TransferRow {
         })
     }
 
+    async fn open_secret(&self, env: &Env, db: &D1Database) -> Result<String> {
+        if let Some(sealed) = self.sealed_secret.as_deref().filter(|value| !value.is_empty()) {
+            return auth_secrets::open(env, "console", "", PURPOSE, &self.id, sealed);
+        }
+        let legacy = self.secret.as_deref().unwrap_or_default();
+        if legacy.is_empty() {
+            return Ok(String::new());
+        }
+        // Seal a row written before this branch. The update only clears the
+        // plaintext for the value that was read, so a concurrent rotation wins.
+        let sealed = auth_secrets::seal(env, "console", "", PURPOSE, &self.id, legacy)?;
+        db.prepare(
+            "UPDATE platform_project_transfers SET sealed_secret=?2,secret=NULL
+             WHERE id=?1 AND secret=?3",
+        )
+        .bind_refs([D1Type::Text(&self.id), D1Type::Text(&sealed), D1Type::Text(legacy)].iter())?
+        .run()
+        .await?;
+        Ok(legacy.to_owned())
+    }
+
     async fn project_present(&self, db: &D1Database) -> Result<Option<String>> {
         db.prepare(
             "SELECT display_name FROM platform_projects
@@ -579,6 +611,35 @@ impl TransferRow {
         .first::<String>(Some("display_name"))
         .await
     }
+}
+
+pub(crate) async fn seal_legacy(env: &Env, db: &D1Database, limit: usize) -> Result<()> {
+    let rows = db
+        .prepare(
+            "SELECT t.id,t.secret FROM platform_project_transfers t
+             WHERE t.sealed_secret IS NULL AND t.secret IS NOT NULL AND t.secret<>'' LIMIT ?1",
+        )
+        .bind_refs([&D1Type::Integer(limit as i32)])?
+        .all()
+        .await?
+        .results::<LegacySecret>()?;
+    for row in rows {
+        let sealed = auth_secrets::seal(env, "console", "", PURPOSE, &row.id, &row.secret)?;
+        db.prepare(
+            "UPDATE platform_project_transfers SET sealed_secret=?2,secret=NULL
+             WHERE id=?1 AND secret=?3",
+        )
+        .bind_refs([D1Type::Text(&row.id), D1Type::Text(&sealed), D1Type::Text(&row.secret)].iter())?
+        .run()
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct LegacySecret {
+    id: String,
+    secret: String,
 }
 
 async fn load(db: &D1Database, id: &str) -> Result<Option<TransferRow>> {

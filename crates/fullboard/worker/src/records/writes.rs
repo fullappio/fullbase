@@ -227,6 +227,23 @@ pub(crate) struct NestedDocument {
     pub(crate) has_children: bool,
 }
 
+fn relationship_failure(error: &worker::Error) -> Option<String> {
+    let message = error.to_string();
+    let marker = "relationship_value_invalid:";
+    if let Some(start) = message.find(marker) {
+        let id = message[start + marker.len()..]
+            .chars()
+            .take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_'))
+            .collect::<String>();
+        if !id.is_empty() {
+            return Some(format!("Relationship value '{id}' does not exist in the related collection."));
+        }
+    }
+    message
+        .contains("relationship_value_invalid")
+        .then(|| "A related document does not exist in the related collection.".to_owned())
+}
+
 fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
     let Value::Object(fields) = value else { return None };
     const METADATA: &[&str] = &[
@@ -823,10 +840,14 @@ impl Target<'_> {
                 }
                 statements.extend(self.nested_links(document, &token)?);
             }
-            let relations = match self.relationship_statements(&data, change.previous, schema, id, &token).await {
+            let relations = match self.relationship_statements(&data, change.previous, schema, id, &token, nested).await
+            {
                 Ok(relations) => relations,
                 Err(error) => {
                     worker::console_error!("relationship statements failed: {error}");
+                    if let Some(detail) = relationship_failure(&error) {
+                        return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
+                    }
                     return Err(error);
                 }
             };
@@ -836,6 +857,9 @@ impl Target<'_> {
             Ok(results) => results,
             Err(error) => {
                 worker::console_error!("record store batch failed: {error}");
+                if let Some(detail) = relationship_failure(&error) {
+                    return Ok(Some(http::error(400, "relationship_value_invalid", &detail)?));
+                }
                 return Err(error);
             }
         };
@@ -1338,6 +1362,26 @@ impl Target<'_> {
         ])
     }
 
+    /// The first related id that is absent from the related collection, or
+    /// `None` when every id exists in this project and database.
+    async fn missing_related(&self, related: &str, ids: &[String]) -> Result<Option<String>> {
+        let [project, database, ..] = self.args;
+        let ids = serde_json::to_string(ids)?;
+        self.db
+            .prepare(
+                "SELECT value AS id FROM json_each(?4)
+                 WHERE value NOT IN (
+                   SELECT id FROM platform_data_records
+                   WHERE project_id=?1 AND database_id=?2 AND collection_id=?3)
+                 LIMIT 1",
+            )
+            .bind_refs(
+                [D1Type::Text(project), D1Type::Text(database), D1Type::Text(related), D1Type::Text(&ids)].iter(),
+            )?
+            .first::<String>(Some("id"))
+            .await
+    }
+
     async fn relationship_statements(
         &self,
         data: &Map<String, Value>,
@@ -1345,10 +1389,28 @@ impl Target<'_> {
         schema: &Schema,
         id: &str,
         token: &str,
+        nested: &[NestedDocument],
     ) -> Result<Vec<worker::d1::D1PreparedStatement>> {
         let [project, database, collection, _, _] = self.args;
         let previous: Option<Map<String, Value>> =
             previous.map(|snapshot| serde_json::from_str(&snapshot.response)).transpose()?;
+        // A related id supplied by the caller must name an existing record of
+        // the related collection before the junction/scalar write reaches the
+        // foreign key. Documents created nested in this same request are
+        // written by the batch itself and are skipped here.
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            let Some(related) = &attribute.related_collection else { continue };
+            let Some(value) = data.get(&attribute.key) else { continue };
+            let ids = relationship_ids(Some(value))
+                .into_iter()
+                .filter(|candidate| !nested.iter().any(|document| &document.id == candidate))
+                .collect::<Vec<_>>();
+            if !ids.is_empty()
+                && let Some(missing) = self.missing_related(related, &ids).await?
+            {
+                return Err(worker::Error::RustError(format!("relationship_value_invalid:{missing}")));
+            }
+        }
         let primary = "EXISTS(SELECT 1 FROM platform_data_records p
             WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?3 AND p.id=?6 AND p.mutation_token=?7)";
         let mut statements = Vec::new();

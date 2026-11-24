@@ -68,10 +68,46 @@ pub(super) fn delete_objects(keys: &[String], quiet: bool) -> String {
     raw_document("DeleteResult", &items)
 }
 
-/// No multipart upload can exist in this gateway; the reference shape still
-/// answers a listing probe with its empty document.
-pub(super) fn list_multipart_uploads(bucket: &str) -> String {
-    raw_document("ListMultipartUploadsResult", &(element("Bucket", bucket) + &element("IsTruncated", "false")))
+/// `$uploads` is `(key, uploadId, initiated)` in initiation order.
+pub(super) fn list_multipart_uploads(bucket: &str, uploads: &[(String, String, String)]) -> String {
+    let mut items = String::new();
+    for (key, upload_id, initiated) in uploads {
+        items.push_str(&raw_element(
+            "Upload",
+            &(element("Key", key) + &element("UploadId", upload_id) + &element("Initiated", &date(initiated))),
+        ));
+    }
+    raw_document("ListMultipartUploadsResult", &(element("Bucket", bucket) + &element("IsTruncated", "false") + &items))
+}
+
+pub(super) fn initiate_multipart(bucket: &str, key: &str, upload_id: &str) -> String {
+    document("InitiateMultipartUploadResult", &elements(&[("Bucket", bucket), ("Key", key), ("UploadId", upload_id)]))
+}
+
+pub(super) fn complete_multipart(bucket: &str, key: &str, etag: &str) -> String {
+    document(
+        "CompleteMultipartUploadResult",
+        &elements(&[
+            ("Location", &format!("/{bucket}/{key}")),
+            ("Bucket", bucket),
+            ("Key", key),
+            ("ETag", &format!("\"{etag}\"")),
+        ]),
+    )
+}
+
+/// `$parts` is `(partNumber, etag, size)` in part order.
+pub(super) fn list_parts(bucket: &str, key: &str, upload_id: &str, parts: &[(u16, String, u64)]) -> String {
+    let mut items = String::new();
+    for (number, etag, size) in parts {
+        items.push_str(&raw_element(
+            "Part",
+            &(element("PartNumber", &number.to_string())
+                + &element("ETag", &format!("\"{etag}\""))
+                + &element("Size", &size.to_string())),
+        ));
+    }
+    raw_document("ListPartsResult", &(elements(&[("Bucket", bucket), ("Key", key), ("UploadId", upload_id)]) + &items))
 }
 
 pub(super) fn list_objects(

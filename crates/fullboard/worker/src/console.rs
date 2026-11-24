@@ -15,7 +15,6 @@ use crate::{
     http,
     origin::variable,
     project::proxy,
-    session::SessionUser,
 };
 
 const PROJECT_SCOPES: &str = include_str!(concat!(env!("OUT_DIR"), "/console-project-scopes.json"));
@@ -82,13 +81,31 @@ impl Route {
                 }
                 let user = match access::require_project(request, env, Scope::Account, "console").await? {
                     Access::Granted { session: Some(user), .. } => user,
-                    Access::Denied(Denial::Scope { role, .. }) => {
-                        return Denial::Scope { role, names: &["projects.read"] }.response();
+                    Access::Granted { .. } => return Denial::Unauthorized.response(),
+                    Access::Denied(Denial::Scope { .. }) => {
+                        // The reference console routes are declared with
+                        // `projects.read`: a console project key that holds it
+                        // is the server-side path, while a browser keeps using
+                        // the console session above. Every other denial (blocked
+                        // user, disabled API, tenant mismatch) stays as is.
+                        match access::require_project(request, env, Scope::ProjectsRead, "console").await? {
+                            Access::Granted { key_digest: Some(key), .. } => {
+                                if matches!(route, Self::Variables) {
+                                    return variables(env);
+                                }
+                                return resource(request, env, &key).await;
+                            }
+                            Access::Denied(denial) => return denial.response(),
+                            Access::Granted { .. } => return Denial::Unauthorized.response(),
+                        }
                     }
                     Access::Denied(denial) => return denial.response(),
-                    Access::Granted { .. } => return Denial::Unauthorized.response(),
                 };
-                if matches!(route, Self::Variables) { variables(env) } else { resource(request, env, &user).await }
+                if matches!(route, Self::Variables) {
+                    variables(env)
+                } else {
+                    resource(request, env, &user.user_id).await
+                }
             }
         }
     }
@@ -290,13 +307,11 @@ mod tests {
     }
 }
 
-async fn resource(request: &Request, env: &Env, user: &SessionUser) -> Result<Response> {
+async fn resource(request: &Request, env: &Env, actor: &str) -> Result<Response> {
     let db = env.d1("PLATFORM")?;
     let now = Date::now().as_millis();
     let limit =
-        match Reservation::acquire(env, &db, "console", "", Kind::ConsoleResource(&user.user_id), false, now as i64)
-            .await?
-        {
+        match Reservation::acquire(env, &db, "console", "", Kind::ConsoleResource(actor), false, now as i64).await? {
             Ok(limit) => limit,
             Err(response) => return Ok(response),
         };

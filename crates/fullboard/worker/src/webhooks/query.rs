@@ -338,14 +338,32 @@ fn compare_rows(left: &Row, right: &Row, order: &[Order]) -> Ordering {
             return if item.descending { ordering.reverse() } else { ordering };
         }
     }
+    // Reference `addTieBreaks()`: append `$sequence`, descending only when the
+    // leading order is `$createdAt`/`$updatedAt` and descending.
+    let descending = order
+        .first()
+        .is_some_and(|item| item.descending && matches!(item.attribute.as_str(), "$createdAt" | "$updatedAt"));
+    let ordering = left.sequence.cmp(&right.sequence);
+    if ordering != Ordering::Equal {
+        return if descending { ordering.reverse() } else { ordering };
+    }
     let ordering = match (left.model.get("$id"), right.model.get("$id")) {
         (Some(Value::String(left)), Some(Value::String(right))) => left.cmp(right),
         _ => Ordering::Equal,
     };
-    if order.first().is_some_and(|item| item.descending) { ordering.reverse() } else { ordering }
+    if descending { ordering.reverse() } else { ordering }
 }
 
 pub(super) fn evaluate(list: &List, mut rows: Vec<Row>) -> Result<std::result::Result<(u32, Vec<Row>), Response>> {
+    if let Some(cursor) = &list.cursor
+        && !rows.iter().any(|row| row.model.get("$id") == Some(&Value::String(cursor.id.clone())))
+    {
+        return Ok(Err(http::error(
+            400,
+            "general_cursor_not_found",
+            &format!("Webhook '{}' for the 'cursor' value not found.", cursor.id),
+        )?));
+    }
     let mut filtered = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
         let mut accepted = true;
@@ -369,11 +387,8 @@ pub(super) fn evaluate(list: &List, mut rows: Vec<Row>) -> Result<std::result::R
         let Some(index) =
             filtered.iter().position(|row| row.model.get("$id") == Some(&Value::String(cursor.id.clone())))
         else {
-            return Ok(Err(http::error(
-                404,
-                "general_cursor_not_found",
-                &format!("Webhook '{}' for the 'cursor' value not found.", cursor.id),
-            )?));
+            // The row exists in the project but does not match the filters.
+            return Ok(Ok((total, Vec::new())));
         };
         if cursor.before {
             filtered.truncate(index);

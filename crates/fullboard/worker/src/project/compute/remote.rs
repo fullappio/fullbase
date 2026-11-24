@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -15,6 +16,7 @@ use crate::{
     compute_models,
     compute_runtime::catalog,
     http, identifiers, origin,
+    storage::keys,
 };
 
 const PART_BYTES: usize = 5 * 1024 * 1024;
@@ -76,7 +78,9 @@ impl Provider {
         match self {
             Self::GitHub => "https://github.com".to_owned(),
             Self::GitLab => endpoint(env, "_APP_VCS_GITLAB_ENDPOINT", "https://gitlab.com"),
-            Self::Gitea => endpoint(env, "_APP_VCS_GITEA_BROWSER_ENDPOINT", &endpoint(env, "_APP_VCS_GITEA_ENDPOINT", "")),
+            Self::Gitea => {
+                endpoint(env, "_APP_VCS_GITEA_BROWSER_ENDPOINT", &endpoint(env, "_APP_VCS_GITEA_ENDPOINT", ""))
+            }
             Self::Bitbucket => "https://bitbucket.org".to_owned(),
             Self::Entire | Self::Origin => String::new(),
         }
@@ -101,14 +105,15 @@ impl Provider {
     }
 
     fn unsupported_archive(self) -> Option<Response> {
-        matches!(self, Self::Entire | Self::Origin).then(|| {
-            http::error(
-                500,
-                "general_server_error",
-                &format!("getRepositoryPresignedUrl() is not supported by {}", self.name()),
-            )
-            .ok()
-        })?
+        if !matches!(self, Self::Entire | Self::Origin) {
+            return None;
+        }
+        http::error(
+            500,
+            "general_server_error",
+            &format!("getRepositoryPresignedUrl() is not supported by {}", self.name()),
+        )
+        .ok()
     }
 }
 
@@ -288,7 +293,17 @@ pub(super) async fn vcs(
     if let Some(response) = provider.unsupported_archive() {
         return Ok(response);
     }
-    let token = match installation_token(env, grant.project, installation_id, &installation, provider) {
+    if provider.web(env).is_empty() && fixture_origin(env).is_none() {
+        return http::error(
+            500,
+            "general_server_error",
+            &format!(
+                "{} provider is not configured. Please configure VCS (Version Control System) variables in .env file.",
+                provider.name()
+            ),
+        );
+    }
+    let token = match installation_token(env, grant.project, installation_id, &installation, provider)? {
         Ok(token) => token,
         Err(response) => return Ok(response),
     };
@@ -382,33 +397,171 @@ async fn repository_id(
     Ok(linked.or_else(|| model["providerRepositoryId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)))
 }
 
-async fn repository(env: &Env, id: &str, token: &str) -> Result<std::result::Result<(String, String), Response>> {
-    let url = format!("{}/repositories/{id}", vcs_origin(env));
-    let bytes = match fetch(env, &url, Some(token)).await? {
+async fn repository(
+    env: &Env,
+    provider: Provider,
+    id: &str,
+    token: &str,
+) -> Result<std::result::Result<Repository, Response>> {
+    if provider == Provider::Bitbucket {
+        let decoded = percent_encoding::percent_decode_str(id).decode_utf8_lossy();
+        let Some((owner, name)) = decoded.split_once('/') else {
+            return Ok(Err(provider_repository_not_found()?));
+        };
+        return Ok(Ok(Repository { owner: owner.to_owned(), name: name.to_owned(), path: format!("{owner}/{name}") }));
+    }
+    let (url, authorization) = match provider {
+        Provider::GitHub => (format!("{}/repositories/{id}", provider.api(env)), format!("Bearer {token}")),
+        Provider::GitLab => (format!("{}/projects/{id}", provider.api(env)), format!("Bearer {token}")),
+        Provider::Gitea => (format!("{}/repositories/{id}", provider.api(env)), format!("token {token}")),
+        Provider::Bitbucket | Provider::Entire | Provider::Origin => unreachable!(),
+    };
+    let bytes = match fetch(env, &url, Some(&authorization)).await? {
         Ok(bytes) => bytes,
         Err(response) => return Ok(Err(response)),
     };
-    let repository: Repository = serde_json::from_slice(&bytes)
+    let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| worker::Error::RustError("invalid provider repository response".into()))?;
-    let Some(name) = repository.name.filter(|name| !name.is_empty()) else {
+    let (owner, name, path): (Option<String>, Option<String>, Option<String>) = match provider {
+        Provider::GitHub => {
+            let name = value["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
+            let owner = value["full_name"]
+                .as_str()
+                .and_then(|full_name| full_name.split_once('/').map(|(owner, _)| owner))
+                .or_else(|| value["owner"]["login"].as_str())
+                .filter(|owner| !owner.is_empty())
+                .map(str::to_owned);
+            (owner, name, None)
+        }
+        Provider::GitLab => {
+            let path =
+                value["path_with_namespace"].as_str().filter(|path| !path.is_empty()).map(str::to_owned).or_else(
+                    || {
+                        let namespace = value["namespace"]["full_path"].as_str().unwrap_or_default();
+                        let name = value["path"].as_str().or_else(|| value["name"].as_str()).unwrap_or_default();
+                        (!namespace.is_empty() && !name.is_empty()).then(|| format!("{namespace}/{name}"))
+                    },
+                );
+            let Some(path) = path else { return Ok(Err(provider_repository_not_found()?)) };
+            let (owner, name) = path
+                .rsplit_once('/')
+                .map(|(owner, name)| (owner.to_owned(), name.to_owned()))
+                .unwrap_or_else(|| (path.clone(), path.clone()));
+            (Some(owner), Some(name), Some(path))
+        }
+        Provider::Gitea => {
+            let name = value["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
+            let owner = value["owner"]["login"].as_str().filter(|owner| !owner.is_empty()).map(str::to_owned);
+            (owner, name, None)
+        }
+        Provider::Bitbucket | Provider::Entire | Provider::Origin => unreachable!(),
+    };
+    let (Some(owner), Some(name)) = (owner, name) else {
         return Ok(Err(provider_repository_not_found()?));
     };
-    let owner = repository
-        .full_name
-        .and_then(|full_name| full_name.split_once('/').map(|(owner, _)| owner.to_owned()))
-        .or_else(|| repository.owner.and_then(|owner| owner.login))
-        .filter(|owner| !owner.is_empty());
-    let Some(owner) = owner else {
-        return Ok(Err(provider_repository_not_found()?));
-    };
-    Ok(Ok((owner, name)))
+    Ok(Ok(Repository {
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+        path: path.unwrap_or(format!("{owner}/{name}")),
+    }))
 }
 
-async fn fetch(env: &Env, url: &str, token: Option<&str>) -> Result<std::result::Result<Vec<u8>, Response>> {
+fn installation_token(
+    env: &Env,
+    project: &str,
+    id: &str,
+    installation: &Installation,
+    provider: Provider,
+) -> Result<std::result::Result<String, Response>> {
+    if !installation.access_token.is_empty() {
+        return match auth_secrets::open(env, project, "", TOKEN_PURPOSE, id, &installation.access_token) {
+            Ok(token) => Ok(Ok(token)),
+            Err(_) => Ok(Err(installation_not_found()?)),
+        };
+    }
+    if fixture_origin(env).is_some()
+        && let Some(token) = origin::variable(env, "_APP_VCS_FIXTURE_ACCESS_TOKEN")
+    {
+        return Ok(Ok(token));
+    }
+    // The reference refreshes this token from the provider app credentials, a
+    // helper owned by the `vcs` module and not exposed to compute.
+    Ok(Err(http::error(
+        500,
+        "general_server_error",
+        &format!(
+            "The {} installation token is unavailable. Refresh the installation token before creating a deployment.",
+            provider.name()
+        ),
+    )?))
+}
+
+fn archive(provider: Provider, env: &Env, repository: &Repository, reference: &str, token: &str) -> Archive {
+    let encoded = utf8_percent_encode(reference, NON_ALPHANUMERIC).to_string();
+    let keep_slashes = encoded.replace("%2F", "/");
+    match provider {
+        Provider::GitHub => Archive {
+            url: format!("{}/repos/{}/{}/tarball/{keep_slashes}", provider.api(env), repository.owner, repository.name),
+            authorization: Some(format!("Bearer {token}")),
+        },
+        Provider::GitLab => Archive {
+            url: format!(
+                "{}/projects/{}/repository/archive.tar.gz?access_token={}&sha={encoded}",
+                provider.api(env),
+                utf8_percent_encode(&repository.path, NON_ALPHANUMERIC),
+                urlencode(token)
+            ),
+            authorization: None,
+        },
+        Provider::Gitea => Archive {
+            url: format!(
+                "{}/repos/{}/{}/archive/{keep_slashes}.tar.gz?token={}",
+                provider.api(env),
+                repository.owner,
+                repository.name,
+                urlencode(token)
+            ),
+            authorization: None,
+        },
+        Provider::Bitbucket => Archive {
+            url: format!("{}/{}/{}/get/{encoded}.tar.gz", provider.web(env), repository.owner, repository.name),
+            authorization: Some(bitbucket_authorization(token)),
+        },
+        Provider::Entire | Provider::Origin => unreachable!(),
+    }
+}
+
+fn bitbucket_authorization(token: &str) -> String {
+    if token.contains(':') { format!("Basic {}", STANDARD.encode(token)) } else { format!("Bearer {token}") }
+}
+
+fn branch_url(provider: Provider, base: &str, kind: &str, reference: &str) -> String {
+    match (provider, kind) {
+        (Provider::GitHub, "commit") => format!("{base}/commit/{reference}"),
+        (Provider::GitHub, "tag") => format!("{base}/releases/tag/{reference}"),
+        (Provider::GitHub, _) => format!("{base}/tree/{reference}"),
+        (Provider::GitLab, "commit") => format!("{base}/-/commit/{reference}"),
+        (Provider::GitLab, "tag") => format!("{base}/-/tags/{reference}"),
+        (Provider::GitLab, _) => format!("{base}/-/tree/{reference}"),
+        (Provider::Gitea, "commit") => format!("{base}/commit/{reference}"),
+        (Provider::Gitea, "tag") => format!("{base}/src/tag/{reference}"),
+        (Provider::Gitea, _) => format!("{base}/src/branch/{reference}"),
+        (Provider::Bitbucket, "commit") => format!("{base}/commits/{reference}"),
+        (Provider::Bitbucket, "tag") => format!("{base}/src/{reference}"),
+        (Provider::Bitbucket, _) => format!("{base}/branch/{reference}"),
+        (Provider::Entire | Provider::Origin, _) => base.to_owned(),
+    }
+}
+
+fn urlencode(value: &str) -> String {
+    utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
+}
+
+async fn fetch(env: &Env, url: &str, authorization: Option<&str>) -> Result<std::result::Result<Vec<u8>, Response>> {
     let headers = worker::Headers::new();
     headers.set("User-Agent", "fullboard")?;
-    if let Some(token) = token {
-        headers.set("Authorization", &format!("Bearer {token}"))?;
+    if let Some(authorization) = authorization {
+        headers.set("Authorization", authorization)?;
     }
     let mut init = RequestInit::new();
     init.with_method(Method::Get).with_headers(headers);
@@ -440,12 +593,6 @@ fn template_origin(env: &Env) -> String {
         .or_else(|| origin::variable(env, "_APP_TEMPLATE_SOURCE_ORIGIN"))
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or_else(|| "https://codeload.github.com".to_owned())
-}
-
-fn vcs_origin(env: &Env) -> String {
-    origin::variable(env, "_APP_VCS_FIXTURE_ORIGIN")
-        .map(|value| value.trim_end_matches('/').to_owned())
-        .unwrap_or_else(|| "https://api.github.com".to_owned())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -489,7 +636,9 @@ async fn store(
     let bucket = env.bucket("FILES")?;
     let mut manifest = Vec::with_capacity(chunks.len());
     for (number, chunk) in chunks.iter().enumerate() {
-        let key = format!("compute-source/{}", identifiers::unique()?);
+        let id = identifiers::unique()?;
+        let key = keys::object(grant.project, "compute-source", &[&id])
+            .ok_or_else(|| worker::Error::RustError("the compute source key is invalid".to_owned()))?;
         let sha = format!("{:x}", Sha256::digest(chunk));
         db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
             .bind_refs([&D1Type::Text(&key), &D1Type::Real((now + STAGING_LIFETIME_MS) as f64)])?

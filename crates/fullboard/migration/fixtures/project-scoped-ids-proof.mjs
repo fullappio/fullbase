@@ -19,7 +19,7 @@
 // It needs no Worker bundle, only the local D1 emulator:
 //
 //   node crates/fullboard/migration/fixtures/project-scoped-ids-proof.mjs \
-//     /tmp/fullboard-project-scoped-ids-state
+//     crates/fullboard/worker/build /tmp/fullboard-project-scoped-ids-state
 //
 // A third argument overrides the migrations directory (useful while another
 // worktree owns the Worker build).
@@ -29,10 +29,10 @@ import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const [dataDirectory, migrationsArgument] = process.argv.slice(2);
-if (!dataDirectory) {
+const [bundle, dataDirectory, migrationsArgument] = process.argv.slice(2);
+if (!bundle || !dataDirectory) {
   throw new Error(
-    "Usage: node project-scoped-ids-proof.mjs <local D1 persistence directory> [migrations directory]",
+    "Usage: node project-scoped-ids-proof.mjs <worker bundle directory> <local D1 persistence directory> [migrations directory]",
   );
 }
 
@@ -54,7 +54,13 @@ const runtime = new Miniflare(
   convertV4MiniflareOptions({
     host: "127.0.0.1",
     port: 0,
+    modules: [
+      { type: "ESModule", path: resolve(bundle, "index.js") },
+      { type: "CompiledWasm", path: resolve(bundle, "index_bg.wasm") },
+    ],
+    modulesRoot: resolve(bundle),
     compatibilityDate: "2026-11-19",
+    compatibilityFlags: ["enable_ctx_exports"],
     d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
     resourcePersistencePath: resolve(dataDirectory),
   }),
@@ -66,8 +72,12 @@ function splitStatements(sql) {
   let lines = [];
   let trigger = false;
   const flush = () => {
+    const hasSql = lines.some((candidate) => {
+      const value = candidate.trim();
+      return value !== "" && !value.startsWith("--");
+    });
     const statement = lines.join("\n").trim();
-    if (statement !== "") {
+    if (hasSql && statement !== "") {
       statements.push(statement);
     }
     lines = [];

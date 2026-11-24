@@ -14,7 +14,7 @@ const ALLOWED_HEADERS: &str = concat!(
     "X-Appwrite-Impersonate-User-Id, X-Appwrite-Impersonate-User-Email, X-Appwrite-Impersonate-User-Phone, ",
     "X-Appwrite-Reason, X-SDK-Version, X-SDK-Name, X-SDK-Language, X-SDK-Platform, X-SDK-GraphQL, ",
     "X-SDK-Profile, Range, Cache-Control, Expires, Pragma, X-Fallback-Cookies, X-Requested-With, ",
-    "X-Forwarded-For, X-Forwarded-User-Agent",
+    "X-Forwarded-For, X-Forwarded-User-Agent, X-Request-Id",
 );
 
 #[derive(Default)]
@@ -24,6 +24,13 @@ pub(crate) struct Cors {
 }
 
 impl Cors {
+    /// CORS state for a static site response. The site router resolves the
+    /// project from the host rule instead of the API project header, so it
+    /// computes the reflected origin itself and only needs the wrapper.
+    pub(crate) fn site(reflect: Option<String>) -> Self {
+        Self { reflect, denial: None }
+    }
+
     pub(crate) async fn inspect(request: &Request, env: &Env) -> Result<Self> {
         let Some(header) = request.headers().get("origin")? else {
             return Ok(Self::default());
@@ -74,7 +81,7 @@ impl Cors {
         let headers = response.headers_mut();
         headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")?;
         headers.set("Access-Control-Allow-Headers", ALLOWED_HEADERS)?;
-        headers.set("Access-Control-Expose-Headers", "X-Appwrite-Session, X-Fallback-Cookies")?;
+        headers.set("Access-Control-Expose-Headers", "X-Appwrite-Session, X-Fallback-Cookies, X-Request-Id")?;
         headers.set("Access-Control-Allow-Credentials", "true")?;
         headers.set("Access-Control-Max-Age", "86400")?;
         if let Some(reflect) = &self.reflect {

@@ -695,6 +695,141 @@ try {
   assert.equal(xmlValue(disallowedExtension.xml, "Message"), "File extension not allowed");
   passed("content_policy");
 
+  // ---- Multipart upload --------------------------------------------------
+  const multipartKey = "docs/multipart.txt";
+  const initiated = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [["uploads", ""]],
+    headers: { "content-type": "text/plain", "x-amz-meta-origin": "multipart" },
+  });
+  const uploadId = xmlValue(initiated.xml, "UploadId");
+  assert.match(uploadId, /^[0-9a-f]{32}$/, "the upload id is 32 hex characters");
+  assert.equal(xmlValue(initiated.xml, "Key"), multipartKey);
+  const uploads = await signed({ method: "GET", path: `/v1/s3/${bucket}`, query: [["uploads", ""]] });
+  assert.ok(uploads.xml.includes(`<UploadId>${uploadId}</UploadId>`), "list multipart uploads sees it");
+  const partBody = Buffer.from("multipart body\n");
+  const part = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [
+      ["uploadId", uploadId],
+      ["partNumber", "1"],
+    ],
+    body: partBody,
+  });
+  const partEtag = part.headers.get("etag");
+  assert.equal(partEtag, `"${md5(partBody)}"`);
+  const listedParts = await signed({
+    method: "GET",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [["uploadId", uploadId]],
+  });
+  assert.equal(xmlValue(listedParts.xml, "PartNumber"), "1");
+  assert.equal(xmlValue(listedParts.xml, "ETag").replaceAll("&quot;", '"'), partEtag);
+
+  const incomplete = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [["uploadId", uploadId]],
+    body: Buffer.from(
+      '<CompleteMultipartUpload><Part><PartNumber>2</PartNumber><ETag>"deadbeef"</ETag></Part></CompleteMultipartUpload>',
+    ),
+    status: 400,
+  });
+  assert.equal(xmlValue(incomplete.xml, "Code"), "InvalidRequest");
+
+  const completed = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [["uploadId", uploadId]],
+    body: Buffer.from(
+      `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${partEtag}</ETag></Part></CompleteMultipartUpload>`,
+    ),
+  });
+  const multipartEtag = `"${md5(Buffer.from(md5(partBody), "hex"))}-1"`;
+  assert.equal(xmlValue(completed.xml, "ETag").replaceAll("&quot;", '"'), multipartEtag);
+  const multipartObject = await signed({
+    method: "GET",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+  });
+  assert.ok(Buffer.from(multipartObject.text).equals(partBody), "the completed object has every part");
+  assert.equal(multipartObject.headers.get("etag"), multipartEtag);
+  assert.equal(multipartObject.headers.get("x-amz-meta-origin"), "multipart");
+  const multipartRow = await db
+    .prepare(
+      "SELECT response FROM platform_storage_files WHERE project_id = ?1 AND bucket_id = ?2 " +
+        "AND json_extract(response, '$.name') = ?3 AND state = 'ready'",
+    )
+    .bind(project, bucket, "multipart.txt")
+    .first();
+  const multipartModel = JSON.parse(multipartRow.response);
+  assert.equal(multipartModel.signature, multipartEtag.slice(1, -1));
+  assert.equal(multipartModel.sizeOriginal, partBody.length);
+  assert.equal(multipartModel.mimeType, "text/plain");
+  assert.equal(multipartModel.compression, "none");
+  assert.equal(multipartModel.encryption, false);
+  const completedAgain = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/${multipartKey}`,
+    query: [["uploadId", uploadId]],
+    body: Buffer.from(
+      `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${partEtag}</ETag></Part></CompleteMultipartUpload>`,
+    ),
+    status: 400,
+  });
+  assert.equal(xmlValue(completedAgain.xml, "Code"), "InvalidRequest");
+
+  const secondUpload = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/docs/aborted.txt`,
+    query: [["uploads", ""]],
+  });
+  const abortedId = xmlValue(secondUpload.xml, "UploadId");
+  const abortPart = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/aborted.txt`,
+    query: [
+      ["uploadId", abortedId],
+      ["partNumber", "1"],
+    ],
+    body: Buffer.from("abort me"),
+  });
+  await signed({
+    method: "DELETE",
+    path: `/v1/s3/${bucket}/docs/aborted.txt`,
+    query: [["uploadId", abortedId]],
+    status: 204,
+  });
+  const afterAbort = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/docs/aborted.txt`,
+    query: [["uploadId", abortedId]],
+    body: Buffer.from(
+      `<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${abortPart.headers.get("etag")}</ETag></Part></CompleteMultipartUpload>`,
+    ),
+    status: 400,
+  });
+  assert.equal(xmlValue(afterAbort.xml, "Code"), "InvalidRequest");
+  assert.equal(await row("docs/aborted.txt"), null, "an aborted upload leaves no object");
+  const uploadsAfterAbort = await signed({
+    method: "GET",
+    path: `/v1/s3/${bucket}`,
+    query: [["uploads", ""]],
+  });
+  assert.ok(!uploadsAfterAbort.xml.includes(abortedId), "an aborted upload leaves the listing");
+  passed("multipart_upload");
+
+  const badInitiation = await signed({
+    method: "POST",
+    path: `/v1/s3/${bucket}/docs/denied-multipart.txt`,
+    query: [["uploads", ""]],
+    key: "standard_wrong_multipart_secret",
+    status: 403,
+  });
+  assert.equal(xmlValue(badInitiation.xml, "Code"), "AccessDenied");
+  passed("multipart_invalid_signature");
+
   // ---- Signature and project isolation failures --------------------------
   const badSignature = await signed({
     method: "GET",

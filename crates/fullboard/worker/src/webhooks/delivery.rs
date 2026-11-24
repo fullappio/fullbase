@@ -156,6 +156,10 @@ fn failure_log(url: &str, events: &str, outcome: &Outcome) -> String {
     truncate(&log, LOG_LIMIT)
 }
 
+fn transport_failure() -> Outcome {
+    Outcome::Failed { status: None, error: "Transport error".to_owned(), response_body: String::new() }
+}
+
 fn delivery_id(delivery: &Claimed) -> String {
     format!("{}-{}", delivery.outbox_id, delivery.webhook_id)
 }
@@ -405,23 +409,15 @@ async fn step(env: &Env, db: &D1Database, delivery: &Claimed, cache: &mut HashMa
         Ok(Outcome::Delivered { status })
     }
     .await
-    .unwrap_or_else(|_| Outcome::Failed {
-        status: None,
-        error: "Transport error".to_owned(),
-        response_body: String::new(),
-    });
+    .unwrap_or_else(|_| transport_failure());
 
     match outcome {
         Outcome::Delivered { status } => {
             let stamp = now_ms().to_string();
             let status = status.to_string();
             let id = delivery.id.to_string();
-            let delivery_args = [
-                D1Type::Text(&id),
-                D1Type::Text(&status),
-                D1Type::Text(&stamp),
-                D1Type::Text(&delivery.claim_token),
-            ];
+            let delivery_args =
+                [D1Type::Text(&id), D1Type::Text(&status), D1Type::Text(&stamp), D1Type::Text(&delivery.claim_token)];
             let result = db
                 .prepare(
                     "UPDATE platform_webhook_deliveries
@@ -560,7 +556,14 @@ async fn failure(
 }
 #[cfg(test)]
 mod tests {
-    use super::signature;
+    use super::{failure_log, signature, transport_failure};
+
+    #[test]
+    fn transport_errors_are_categorized_without_internal_detail() {
+        let log = failure_log("https://example.com/hook", "users.*.create", &transport_failure());
+        assert!(log.contains("Client Error: Transport error"));
+        assert!(!log.contains("connection"));
+    }
 
     #[test]
     fn signs_url_and_body_with_hmac_sha1() {

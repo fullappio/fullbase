@@ -19,8 +19,12 @@ use super::{DAY, observed, seconds};
 use crate::account::iso;
 
 const BATCH: i32 = 500;
+const OUTBOX_DEFAULT_BATCH: i64 = 5_000;
+const OUTBOX_MAX_BATCH: i64 = 50_000;
 const USAGE_BATCH: i32 = 2_000;
 const EVENT_RETENTION: i64 = 7 * DAY / 1000;
+const EVENT_RETENTION_MIN: i64 = 60 * 60;
+const EVENT_RETENTION_MAX: i64 = 90 * DAY / 1000;
 const DELIVERY_RETENTION: i64 = 7 * DAY / 1000;
 const USAGE_RETENTION: i64 = 180 * DAY / 1000;
 
@@ -31,20 +35,36 @@ const USAGE_RETENTION: i64 = 180 * DAY / 1000;
 /// skipped instead of making the whole statement fail. The delivery record goes
 /// first; both statements use the same predicate so a crash between them leaves
 /// only the record for the next run.
+///
+/// The batch defaults to 5 000 rows and is configurable with
+/// `_APP_MAINTENANCE_OUTBOX_BATCH` (100 to 50 000). The matrix runs the sweep
+/// every minute, so the default drains 7.2 M events a day; the selection is
+/// covered by `platform_outbox_delivered (dispatched_at, id)`. Retention is
+/// clamped to at least one hour, so an operator cannot shrink the realtime
+/// resume window below a live cursor's reach: a client that resumes with an
+/// older cursor starts from the oldest surviving row, exactly as it would after
+/// any retention floor, and `platform_outbox` ids never restart (0130).
 pub(crate) async fn outbox(env: &Env) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
-    let retention = seconds(env, "_APP_MAINTENANCE_RETENTION_EVENTS", EVENT_RETENTION);
+    let retention = seconds(env, "_APP_MAINTENANCE_RETENTION_EVENTS", EVENT_RETENTION)
+        .clamp(EVENT_RETENTION_MIN, EVENT_RETENTION_MAX);
     let cutoff = iso(Date::now().as_millis() as i64 - retention * 1000)?;
+    let batch = crate::origin::variable(env, "_APP_MAINTENANCE_OUTBOX_BATCH")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value >= 100)
+        .unwrap_or(OUTBOX_DEFAULT_BATCH)
+        .min(OUTBOX_MAX_BATCH);
+    let batch = D1Type::Integer(batch as i32);
     let deletable = r#"SELECT o.id FROM platform_outbox o
            WHERE o.dispatched_at IS NOT NULL AND o.dispatched_at<?1
              AND NOT EXISTS (SELECT 1 FROM platform_function_event_payloads p WHERE p.outbox_id=o.id)
-           ORDER BY o.id LIMIT ?2"#;
+           ORDER BY o.dispatched_at,o.id LIMIT ?2"#;
     let log = db
         .prepare(format!("DELETE FROM platform_event_log WHERE outbox_id IN ({deletable})"))
-        .bind_refs([&D1Type::Text(&cutoff), &D1Type::Integer(BATCH)])?;
+        .bind_refs([&D1Type::Text(&cutoff), &batch])?;
     let events = db
         .prepare(format!("DELETE FROM platform_outbox WHERE id IN ({deletable})"))
-        .bind_refs([&D1Type::Text(&cutoff), &D1Type::Integer(BATCH)])?;
+        .bind_refs([&D1Type::Text(&cutoff), &batch])?;
     let results = db.batch(vec![log, events]).await?;
     Ok(results
         .iter()

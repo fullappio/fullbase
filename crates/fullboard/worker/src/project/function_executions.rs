@@ -84,7 +84,8 @@ impl<'a> Route<'a> {
                 }
                 Access::Granted { .. } => return missing(),
             };
-        let grant = Grant { project: target, actor: &actor, proof: &proof, scope, has_jwt: false, names: None };
+        let grant =
+            Grant { project: target, actor: &actor, proof: &proof, scope, has_jwt: false, names: None, trusted: false };
         self.respond(request, env, db, &grant, privileged).await
     }
 

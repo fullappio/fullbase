@@ -49,8 +49,10 @@ pub fn matches(path: &str) -> bool {
 /// resumes the same job without duplicating rows or export objects.
 pub async fn scheduled(env: &Env) -> Result<()> {
     let db = env.d1("PLATFORM")?;
-    for _ in 0..4 {
-        let Some(mut claim) = jobs::claim_next(&db).await? else { break };
+    // One batch per Cron keeps a single import or export from monopolising the
+    // scheduler; the remaining rows are due again on the next invocation.
+    {
+        let Some(mut claim) = jobs::claim_next(&db).await? else { return Ok(()) };
         let grant = claim.grant();
         if claim.attempts > 20 {
             jobs::finish(
@@ -72,7 +74,7 @@ pub async fn scheduled(env: &Env) -> Result<()> {
                 ],
             )
             .await?;
-            continue;
+            return Ok(());
         }
         if let Err(error) = transfer::run_batch(env, &db, &grant, &mut claim).await {
             worker::console_error!("Migration job {} failed: {error}", claim.id);
@@ -216,6 +218,26 @@ impl Grant {
                 .is_none()
             {
                 return Ok(Err(Denial::Unauthorized));
+            }
+            #[derive(serde::Deserialize)]
+            struct Settings {
+                rest_enabled: u8,
+                services: String,
+            }
+            let Some(settings) = db
+                .prepare("SELECT rest_enabled, services FROM platform_projects WHERE id = ?1")
+                .bind_refs([&D1Type::Text(&project)])?
+                .first::<Settings>(None)
+                .await?
+            else {
+                return Ok(Err(Denial::ProjectNotFound));
+            };
+            if settings.rest_enabled == 0 {
+                return Ok(Err(Denial::ApiDisabled));
+            }
+            let services: Value = serde_json::from_str(&settings.services)?;
+            if services.get("migrations") == Some(&Value::Bool(false)) {
+                return Ok(Err(Denial::ServiceDisabled));
             }
             return Ok(Ok(Self {
                 project,

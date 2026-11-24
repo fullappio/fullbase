@@ -239,6 +239,11 @@ fn view_site(env: &Env, template: &Value) -> Result<Value> {
         ("variables", render_variables(template["variables"].as_array())),
         ("scopes", json!([])),
     ] {
+        if field == "screenshotDark"
+            && let Some(demo) = template.get("demoUrl").filter(|value| !value.is_null())
+        {
+            view.insert("demoUrl".to_owned(), demo.clone());
+        }
         let mut value = template[field].clone();
         if matches!(field, "screenshotDark" | "screenshotLight") {
             if let Some(path) = value.as_str().filter(|path| path.starts_with('/')) {
@@ -249,9 +254,6 @@ fn view_site(env: &Env, template: &Value) -> Result<Value> {
             value = Value::Array(render_frameworks(template["frameworks"].as_array())?);
         }
         view.insert(field.to_owned(), if value.is_null() { default } else { value });
-    }
-    if let Some(demo) = template.get("demoUrl").filter(|value| !value.is_null()) {
-        view.insert("demoUrl".to_owned(), demo.clone());
     }
     Ok(Value::Object(view))
 }
@@ -322,7 +324,7 @@ fn expand_runtimes<'a>(env: &Env, markers: impl Iterator<Item = &'a Value>) -> R
         if let Some(min) = marker["min"].as_u64() {
             ids.retain(|id| {
                 id.rsplit_once('-')
-                    .and_then(|(_, version)| version.parse::<u64>().ok())
+                    .and_then(|(_, version)| version.split('.').next()?.parse::<u64>().ok())
                     .is_some_and(|version| version >= min)
             });
         }

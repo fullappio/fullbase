@@ -90,6 +90,7 @@ impl Row {
 #[derive(Deserialize)]
 struct Settings {
     rest_enabled: u8,
+    services: String,
 }
 
 /// `/v1/projects/:projectId/webhooks` is a project-scoped alias of
@@ -113,9 +114,7 @@ fn alias(path: &str) -> Option<(&str, String)> {
 }
 
 pub fn matches(path: &str) -> bool {
-    path == "/v1/webhooks"
-        || path.starts_with("/v1/webhooks/")
-        || alias(path).is_some()
+    path == "/v1/webhooks" || path.starts_with("/v1/webhooks/") || alias(path).is_some()
 }
 
 enum Route<'a> {
@@ -239,7 +238,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     }
     let db = env.d1("PLATFORM")?;
     let Some(settings) = db
-        .prepare("SELECT rest_enabled FROM platform_projects WHERE id=?1")
+        .prepare("SELECT rest_enabled, services FROM platform_projects WHERE id=?1")
         .bind_refs([D1Type::Text(&project)].iter())?
         .first::<Settings>(None)
         .await?
@@ -248,6 +247,10 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     };
     if settings.rest_enabled == 0 {
         return Denial::ApiDisabled.response();
+    }
+    let services: Value = serde_json::from_str(&settings.services)?;
+    if services["webhooks"] == false {
+        return Denial::ServiceDisabled.response();
     }
 
     let scopes = if alias_project.is_some() { route.alias_scope_names() } else { route.scope_names() };

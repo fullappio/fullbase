@@ -33,7 +33,7 @@ struct FileRow {
 
 const FILE_KEY: &str = "project_id = ?1 AND bucket_id = ?2 AND id = ?5 AND state = 'ready'";
 const FILES: &str = r#"
-    SELECT f.response, f.id AS cursor_key, f.rowid AS sequence, 1 AS eligible, f.object_key, f.state, f.preview_name,
+    SELECT f.response, f.id AS cursor_key, coalesce(f.source_sequence, f.rowid) AS sequence, 1 AS eligible, f.object_key, f.state, f.preview_name,
            (?4 = '1' OR coalesce(json_extract(b.response, '$.transformations'), 1)) AS can_transform
     FROM platform_storage_files f
     JOIN platform_storage_buckets b

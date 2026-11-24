@@ -79,7 +79,7 @@ pub async fn fetch(request: Request, env: Env, context: Context) -> Result<Respo
     let header_request_id = request.headers().get(observability::REQUEST_ID_HEADER).ok().flatten();
     let header_cf_ray = request.headers().get(observability::CF_RAY_HEADER).ok().flatten();
     let request_id = observability::request_id(header_request_id.as_deref(), header_cf_ray.as_deref());
-    let mut response = handle_request(request, env, context).await?;
+    let response = handle_request(request, env, context).await?;
     http::log_server_error(
         &route,
         method.as_ref(),
@@ -88,7 +88,7 @@ pub async fn fetch(request: Request, env: Env, context: Context) -> Result<Respo
         timer,
         observability::ErrorCategory::Internal,
     );
-    response.headers_mut().set(observability::REQUEST_ID_HEADER, &request_id)?;
+    let response = http::with_request_id(response, &request_id)?;
     Ok(response)
 }
 
@@ -281,11 +281,14 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
         }
 
         if let Some(route) = health::Route::lookup(&path) {
+            if matches!(route, health::Route::Usage | health::Route::Stats) {
+                // Instance-wide aggregates: the handler requires a console
+                // administrator. They bypass the project-key scope check so a
+                // console session, including mode=admin, reaches that check.
+                return route.respond(request, env).await;
+            }
             let scope = match route {
-                // `usage` and `stats` are instance-wide aggregates. Their
-                // console-administrator check runs in the handler, so the
-                // project-key scope must not answer first.
-                health::Route::Version | health::Route::Usage | health::Route::Stats => Scope::Public,
+                health::Route::Version => Scope::Public,
                 _ => Scope::HealthRead,
             };
             if let Access::Denied(denial) = access::require(request, env, scope).await? {

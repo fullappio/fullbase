@@ -50,6 +50,13 @@ pub fn caller_roles(session: Option<&SessionUser>) -> Result<Vec<String>> {
     let mut roles = vec!["any".to_owned()];
     if let Some(user) = session {
         let profile: Value = serde_json::from_str(&user.account_profile)?;
+        // An organization key is a server credential: it gets the team roles
+        // and `any`, but none of the user/verification/label roles the
+        // reference omits for a key actor.
+        if profile["$organizationKey"] == true {
+            roles.extend(serde_json::from_str::<Vec<String>>(&user.membership_roles)?);
+            return Ok(roles);
+        }
         let verified = ["emailVerification", "phoneVerification"]
             .iter()
             .any(|field| profile.get(field).and_then(Value::as_bool) == Some(true));

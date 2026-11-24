@@ -62,16 +62,6 @@ pub(crate) fn allowlist(env: &Env, setting: &str) -> Vec<String> {
         .collect()
 }
 
-/// A runtime exposed by the boot config and accepted by the installed
-/// allowlist for its family.
-pub(crate) fn available(env: &Env, setting: &str, id: &str) -> bool {
-    if !supported(env, id) {
-        return false;
-    }
-    let allowed = allowlist(env, setting);
-    allowed.is_empty() || allowed.iter().any(|name| name == id)
-}
-
 /// Every runtime ID the boot config exposes on this host architecture, in
 /// pinned catalog order (the reference `Config::getParam('runtimes')` keys).
 pub(crate) fn ids(env: &Env) -> Vec<String> {

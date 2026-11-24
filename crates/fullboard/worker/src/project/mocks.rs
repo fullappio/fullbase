@@ -62,7 +62,15 @@ impl<'a> Route<'a> {
             Err(response) => return Ok(response),
         };
         let scope = self.scope();
-        let grant = Grant { project: target, proof: &proof, actor: &actor, scope, has_jwt: false, names: Some(names) };
+        let grant = Grant {
+            project: target,
+            proof: &proof,
+            actor: &actor,
+            scope,
+            has_jwt: false,
+            names: Some(names),
+            trusted: false,
+        };
         match self {
             Self::List => list(request, db, &grant).await,
             Self::Get(number) => get(db, &grant, number).await,

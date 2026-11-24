@@ -59,9 +59,27 @@ pub(super) async fn respond(
 ) -> Result<Response> {
     let db = env.d1("PLATFORM")?;
     if matches!(action, BucketAction::List) {
-        let source = "SELECT id AS cursor_key, response, rowid AS sequence, 1 AS eligible
-                      FROM platform_storage_buckets WHERE project_id = ?1";
-        return match catalog_page::read(request, &db, Catalog::Buckets, source, &[&actor.project], "Bucket").await? {
+        // Same predicate as the reference collection read: a key bypasses
+        // permissions, while a role only sees buckets whose own `read` grants
+        // match it. The filter is inside the page/count source so hidden
+        // buckets never affect the cursor or `total`.
+        let read = actor.role_permissions("read")?;
+        let source = r#"SELECT b.id AS cursor_key, b.response, coalesce(b.source_sequence, b.rowid) AS sequence, 1 AS eligible
+                      FROM platform_storage_buckets b
+                      WHERE b.project_id = ?1
+                        AND (?2 = '1' OR EXISTS (
+                          SELECT 1 FROM json_each(b.response, '$."$permissions"') p
+                          JOIN json_each(?3) a ON a.value = p.value))"#;
+        return match catalog_page::read(
+            request,
+            &db,
+            Catalog::Buckets,
+            source,
+            &[&actor.project, actor.bypass(), &read],
+            "Bucket",
+        )
+        .await?
+        {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, documents } => http::json_response(&json!({ "total": total, "buckets": documents })),
         };

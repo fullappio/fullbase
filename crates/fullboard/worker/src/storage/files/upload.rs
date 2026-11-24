@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use md5::{Digest, Md5};
 use serde_json::{Value, json};
@@ -148,7 +148,17 @@ pub(super) async fn create(
     };
     let mut bytes = file.bytes().await?;
     let first = range.as_ref().is_none_or(|range| range.number == 1);
-    let mime = if first { media_type(&bytes) } else { "" };
+    let mime = if first {
+        // An `.svg` name routes the bytes through the sanitizer even when the
+        // prolog hides the root from content sniffing.
+        if name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("svg")) {
+            "image/svg+xml"
+        } else {
+            media_type(&bytes)
+        }
+    } else {
+        ""
+    };
     if first
         && policy["allowedFileExtensions"].as_array().is_some_and(|values| !values.is_empty())
         && !signature_matches(&name, mime)
@@ -179,7 +189,12 @@ pub(super) async fn create(
                     size = bytes.len() as u64;
                 }
                 Ok(None) => {}
-                Err(()) => return invalid_file("The image file is not valid."),
+                Err(StripError::Invalid) => return invalid_file("The image file is not valid."),
+                Err(StripError::Unsupported) => {
+                    return unsupported(
+                        "Metadata removal for TIFF, HEIC and AVIF has not been ported; upload with stripMetadata disabled.",
+                    );
+                }
             }
         }
     }
@@ -233,7 +248,7 @@ pub(super) async fn create(
         "compression": algorithm, "encryption": encrypted
     }))?;
     if let Some(range) = range {
-        let part = multipart::PartInput { range, mime, response, bytes };
+        let part = multipart::PartInput { range, mime, response, bytes, encrypt };
         return multipart::accept(request, env, db, actor, bucket, &settings, &id, part).await;
     }
     let object_key = format!("fullboard/files/{}", identifiers::mutation_token()?);
@@ -285,11 +300,11 @@ pub(super) async fn create(
     match stored {
         Ok(Some(_)) => {}
         Ok(None) => {
-            abandon(db, &actor.project, bucket, &id, &object_key).await?;
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
             return Err(worker::Error::RustError("R2 did not confirm the upload".to_owned()));
         }
         Err(error) => {
-            abandon(db, &actor.project, bucket, &id, &object_key).await?;
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
             return Err(error);
         }
     }
@@ -304,11 +319,11 @@ pub(super) async fn create(
             fresh
         }
         Ok(_) => {
-            abandon(db, &actor.project, bucket, &id, &object_key).await?;
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
             return Denial::Unauthorized.response();
         }
         Err(denial) => {
-            abandon(db, &actor.project, bucket, &id, &object_key).await?;
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
             return denial.response();
         }
     };
@@ -336,13 +351,17 @@ pub(super) async fn create(
         .first::<String>(Some("response"))
         .await?;
     let Some(response) = ready else {
-        abandon(db, &actor.project, bucket, &id, &object_key).await?;
+        abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
         return bucket_missing();
     };
     Ok(http::json_response(&serde_json::from_str::<Value>(&response)?)?.with_status(201))
 }
 
-async fn abandon(db: &D1Database, project: &str, bucket: &str, id: &str, object: &str) -> Result<()> {
+async fn abandon(env: &Env, db: &D1Database, project: &str, bucket: &str, id: &str, object: &str) -> Result<()> {
+    // Removing the reservation fires the storage cleanup trigger, which
+    // records the object for the collector. Record it explicitly as well so
+    // the compensation does not depend on trigger behavior, then delete the
+    // object (or let the collector retry if this delete is transient).
     db.prepare(
         "DELETE FROM platform_storage_files
                 WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?3 AND object_key = ?4 AND state = 'uploading'",
@@ -350,6 +369,21 @@ async fn abandon(db: &D1Database, project: &str, bucket: &str, id: &str, object:
     .bind_refs([project, bucket, id, object].map(D1Type::Text).iter())?
     .run()
     .await?;
+    let remove_after = (Date::now().as_millis() + 300_000).to_string();
+    let recorded = db
+        .prepare(
+            "INSERT INTO platform_storage_gc (object_key, remove_after_ms) VALUES (?1, CAST(?2 AS INTEGER))
+             ON CONFLICT (object_key) DO UPDATE SET remove_after_ms = max(remove_after_ms, excluded.remove_after_ms)",
+        )
+        .bind_refs([object, &remove_after].map(D1Type::Text).iter())?
+        .run()
+        .await;
+    if let Err(error) = recorded {
+        worker::console_error!("Failed to record an abandoned upload for garbage collection: {error}");
+    }
+    if let Err(error) = env.bucket("FILES")?.delete(object).await {
+        worker::console_error!("Failed to delete an abandoned upload object: {error}");
+    }
     Ok(())
 }
 
@@ -398,6 +432,9 @@ fn media_type(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"ID3") {
         return "audio/mpeg";
     }
+    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        return "image/tiff";
+    }
     if bytes.get(4..8) == Some(b"ftyp") {
         return match bytes.get(8..12) {
             Some(b"avif" | b"avis") => "image/avif",
@@ -408,9 +445,9 @@ fn media_type(bytes: &[u8]) -> &'static str {
     if let Ok(text) = std::str::from_utf8(bytes)
         && !bytes.contains(&0)
     {
-        let prefix =
-            text.get(..text.floor_char_boundary(text.len().min(2048))).unwrap_or_default().to_ascii_lowercase();
-        if prefix.contains("<svg") {
+        // Scan the whole document: a long XML prolog or comment must not hide
+        // a script-bearing root from the sanitizer.
+        if text.contains("<svg") {
             return "image/svg+xml";
         }
         if serde_json::from_str::<Value>(text).is_ok() {
@@ -430,6 +467,7 @@ fn signature_matches(name: &str, mime: &str) -> bool {
         "webp" => mime == "image/webp",
         "pdf" => mime == "application/pdf",
         "svg" => mime == "image/svg+xml",
+        "tif" | "tiff" => mime == "image/tiff",
         "zip" => mime == "application/zip",
         "mp4" => mime == "video/mp4",
         _ => true,
@@ -448,22 +486,29 @@ fn invalid_file_size() -> Result<Response> {
     )
 }
 
+enum StripError {
+    Invalid,
+    Unsupported,
+}
+
 /// Removes the metadata a bucket policy asks to drop.
 ///
 /// The containers are rewritten instead of re-encoding the pixels: JPEG
 /// marker segments, PNG chunks, WebP chunks and GIF extensions are filtered,
 /// so the image data, its MIME type and its color profile stay untouched.
 /// `Ok(None)` means the format carries no metadata this code can remove
-/// safely, so the uploaded bytes are kept as they are.
-fn strip_metadata(mime: &str, bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, ()> {
+/// safely, so the uploaded bytes are kept as they are. Formats whose Exif is
+/// embedded in a HEIF/TIFF structure are rejected instead of silently kept.
+fn strip_metadata(mime: &str, bytes: &[u8]) -> std::result::Result<Option<Vec<u8>>, StripError> {
     match mime {
-        "image/jpeg" => strip_jpeg(bytes),
-        "image/png" => strip_png(bytes),
-        "image/gif" => strip_gif(bytes),
-        "image/webp" => strip_webp(bytes),
-        // AVIF and HEIC keep their Exif item inside the ISO BMFF item graph.
-        // Removing it without a HEIF parser would corrupt the container, and
-        // the local profile has no HEIF decoder, so the bytes are kept.
+        "image/jpeg" => strip_jpeg(bytes).map_err(|()| StripError::Invalid),
+        "image/png" => strip_png(bytes).map_err(|()| StripError::Invalid),
+        "image/gif" => strip_gif(bytes).map_err(|()| StripError::Invalid),
+        "image/webp" => strip_webp(bytes).map_err(|()| StripError::Invalid),
+        // AVIF and HEIC keep their Exif item inside the ISO BMFF item graph,
+        // and TIFF stores it in IFD tags. Removing either without a matching
+        // parser would corrupt the container, so the policy fails closed.
+        "image/tiff" | "image/avif" | "image/heic" => Err(StripError::Unsupported),
         _ => Ok(None),
     }
 }
@@ -842,6 +887,10 @@ fn read_u32(bytes: &[u8], offset: usize, little: bool) -> Option<u32> {
     Some(if little { u32::from_le_bytes(value) } else { u32::from_be_bytes(value) })
 }
 
+/// An SVG element may not carry more attributes than this; the cap keeps a
+/// hostile document from spending the request budget on attribute parsing.
+const SVG_MAX_ATTRIBUTES: usize = 1024;
+
 const SVG_ELEMENTS: &[&str] = &[
     "svg",
     "g",
@@ -1018,8 +1067,12 @@ pub(crate) fn sanitize_svg(bytes: &[u8]) -> std::result::Result<Vec<u8>, ()> {
                     None => return Err(()),
                 }
             }
-            for (index, (attribute, _)) in attributes.iter().enumerate() {
-                if attributes[..index].iter().any(|(prior, _)| prior == attribute) {
+            if attributes.len() > SVG_MAX_ATTRIBUTES {
+                return Err(());
+            }
+            let mut seen = HashSet::with_capacity(attributes.len());
+            for (attribute, _) in &attributes {
+                if !seen.insert(attribute.as_str()) {
                     return Err(());
                 }
             }

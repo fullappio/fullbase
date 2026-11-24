@@ -234,6 +234,8 @@ pub enum Denial {
         names: &'static [&'static str],
         role: &'static str,
     },
+    /// An organization key was presented without its organization header.
+    OrganizationIdMissing,
     /// The shared route throughput counter refused this request.
     RateLimited(RateLimit),
 }
@@ -299,6 +301,11 @@ impl Denial {
                 401,
                 "general_unauthorized_scope",
                 &format!("User (role: {role}) missing scopes ({})", serde_json::to_string(names)?),
+            ),
+            Self::OrganizationIdMissing => http::error(
+                403,
+                "organization_id_missing",
+                "When using an organization API key, make sure to pass x-appwrite-organization header with your organization ID.",
             ),
             Self::RateLimited(limit) => limit.response(),
         }
@@ -446,6 +453,86 @@ async fn impersonate_target(
     Ok(Some(target))
 }
 
+#[derive(Deserialize)]
+struct OrganizationKeyRow {
+    profile: String,
+    scopes: String,
+}
+
+/// An organization key is a console-project key whose profile names the
+/// organization team. It authenticates only when the request carries that
+/// team in `x-appwrite-organization`, and reaches a project only when that
+/// project belongs to the team. The grant carries the team roles, not a
+/// project-key bypass, matching the reference.
+async fn organization_access(
+    request: &Request,
+    db: &D1Database,
+    scope: Scope,
+    project: &str,
+    secret: &str,
+) -> Result<Access> {
+    let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
+    let row = db
+        .prepare(
+            "SELECT profile,scopes FROM platform_project_keys
+             WHERE project_id='console' AND secret_digest=?1 AND ephemeral=0
+               AND (expires_at_ms IS NULL OR expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))",
+        )
+        .bind_refs([&D1Type::Text(&digest)].into_iter())?
+        .first::<OrganizationKeyRow>(None)
+        .await?;
+    let Some(row) = row else { return Ok(Access::Denied(Denial::Unauthorized)) };
+    let profile: serde_json::Value = serde_json::from_str(&row.profile)?;
+    let team = profile["teamId"].as_str().or_else(|| profile["team"].as_str()).unwrap_or_default();
+    if team.is_empty() {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    }
+    let header = request.headers().get("x-appwrite-organization")?.unwrap_or_default();
+    if header != team {
+        return Ok(Access::Denied(Denial::OrganizationIdMissing));
+    }
+    let project_team = db
+        .prepare("SELECT json_extract(project_metadata,'$.teamId') AS team FROM platform_projects WHERE id=?1")
+        .bind_refs([&D1Type::Text(project)].into_iter())?
+        .first::<Option<String>>(Some("team"))
+        .await?
+        .flatten();
+    if project_team.as_deref() != Some(team) {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    }
+    let scopes: Vec<String> = serde_json::from_str(&row.scopes)?;
+    let permitted = match scope {
+        Scope::Public => true,
+        _ => scopes.iter().any(|name| scope.names().contains(&name.as_str())),
+    };
+    if !permitted {
+        return Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "applications" }));
+    }
+    Ok(Access::Granted {
+        project: project.to_owned(),
+        session: Some(organization_session(project, team)),
+        key_digest: None,
+    })
+}
+
+fn organization_session(project: &str, team: &str) -> SessionUser {
+    SessionUser {
+        project_id: project.to_owned(),
+        user_id: String::new(),
+        session_id: String::new(),
+        digest: String::new(),
+        enabled: 1,
+        password_reset_required: 0,
+        minimum_factors: 0,
+        factors: 0,
+        prefs: serde_json::json!({"team": team}).to_string(),
+        membership_roles: serde_json::json!([format!("team:{team}"), format!("team:{team}/owner")]).to_string(),
+        account_profile: serde_json::json!({"$organizationKey": true}).to_string(),
+        jwt_expires_at_ms: None,
+        impersonated_by: None,
+    }
+}
+
 pub async fn require_project(request: &Request, env: &Env, scope: Scope, project: &str) -> Result<Access> {
     let headers = request.headers();
     let db = env.d1("PLATFORM")?;
@@ -493,6 +580,18 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
     };
 
     if let Some(secret) = headers.get("x-appwrite-key")?.filter(|key| !key.is_empty()) {
+        if let Some(("organization", token)) = secret.split_once('_') {
+            if token.is_empty() {
+                return Ok(Access::Denied(Denial::Unauthorized));
+            }
+            return organization_access(request, &db, scope, project, &secret).await;
+        }
+        if secret.starts_with("account_") {
+            // Account keys are stored on the user record, which this port does
+            // not import; the reference refuses them outside the console
+            // project with this exact error, so do the same instead of a 501.
+            return Ok(Access::Denied(Denial::Unauthorized));
+        }
         let sdk = crate::project::keys::sdk(headers.get("x-sdk-name")?.unwrap_or_default());
         let (digest, key) = match resolve_key(env, &db, headers, project, &secret, &sdk).await? {
             Ok(key) => key,
@@ -660,6 +759,17 @@ pub(crate) async fn resolve_standard_key(
         Ok(key) => key,
         Err(denial) => return Ok(Err(denial)),
     };
+    // Realtime is a separate transport, but a standard key still needs the
+    // project's realtime service and REST flag, like every other standard key.
+    let settings = db
+        .prepare("SELECT rest_enabled, graphql_enabled, locale_enabled, account_enabled, services FROM platform_projects WHERE id = ?1")
+        .bind_refs([&D1Type::Text(project)].into_iter())?
+        .first::<Project>(None)
+        .await?;
+    let Some(settings) = settings else { return Ok(Err(Denial::ProjectNotFound)) };
+    if let Some(denial) = project_enabled(&settings, Scope::Public, "realtime")? {
+        return Ok(Err(denial));
+    }
     Ok(Ok((digest, serde_json::from_str(&key.scopes)?)))
 }
 
@@ -744,15 +854,17 @@ fn project_enabled(settings: &Project, scope: Scope, service: &str) -> Result<Op
 }
 
 fn service_enabled(settings: &Project, scope: Scope, service: &str) -> Result<bool> {
+    let flags: serde_json::Value = serde_json::from_str(&settings.services)?;
     match service {
         "account" => Ok(settings.account_enabled != 0),
         "locale" => Ok(settings.locale_enabled != 0),
         "health" if matches!(scope, Scope::Public) => Ok(true),
-        "databases" | "tablesdb" | "storage" | "teams" | "users" | "health" | "project" | "avatars" | "vcs"
-        | "sites" | "functions" | "proxy" | "migrations" | "messaging" | "advisor" | "presences" | "videos" => {
-            let flags: serde_json::Value = serde_json::from_str(&settings.services)?;
-            Ok(flags[service] != false)
-        }
+        "reports" => Ok(flags["advisor"] != false),
+        "s3" => Ok(flags["storage"] != false),
+        "databases" | "tablesdb" | "storage" | "teams" | "users" | "health" | "project" | "projects" | "avatars"
+        | "vcs" | "sites" | "functions" | "proxy" | "migrations" | "messaging" | "advisor" | "presences" | "videos"
+        | "webhooks" | "notifications" | "alerts" | "monitors" | "reviews" | "mock" | "tokens" | "console"
+        | "organization" | "realtime" | "graphql" => Ok(flags[service] != false),
         _ => Ok(true),
     }
 }

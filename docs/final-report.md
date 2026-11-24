@@ -1,8 +1,7 @@
 # Final report — Rust/Cloudflare migration
 
-**Status: consolidated, read-only, 2026-11-24T23:30Z.** This document closes the
-documentation set. It adds no code, configuration, scenario, RFC text or proof
-result; every figure is cited or was read from source for this report.
+**Status: consolidated, read-only, 2026-11-24T23:30Z.** This document adds no
+code, configuration, scenario, RFC text or proof result; every figure is cited.
 
 **The tree moved while this report was written.** At 23:27Z the branch
 `work/migration-rust-cloudflare` was at `1cfa019f8f`, with 131 dirty entries and
@@ -32,9 +31,7 @@ of the moving tree. §10 re-establishes them on a frozen candidate.
 | Foundation tests | **399 passed, 4 failed** of 403 | [`test-run.md`](test-run.md) |
 | Security verification | **16 fixed, 2 partial, 2 open** of 20 | [`security-verification.md`](security-verification.md) |
 | Worker check | `cargo check` passes, 45 warnings, 0 errors | [`migration-status.md`](migration-status.md) |
-| A/B parity | **Not run** — PHP/Composer/Docker absent | [`migration-status.md`](migration-status.md) |
-| Candidate freeze | **Not produced** — no manifest; local D1 at 99 applied | [`known-limitations.md`](known-limitations.md) LIM-84 |
-| Deployment | **Not run** — no credentials, resources or ingress | [`deployment.md`](deployment.md) §16 |
+| Not run | **A/B parity** (no PHP/Docker), **candidate freeze** (no manifest; local D1 at 99 applied), **deployment** (no credentials/resources/ingress) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 |
 
 The migration is **implemented and locally proven on its candidate side**, not
 delivered. "Implemented-unverified" means a handler and a local proof exist, not
@@ -74,10 +71,9 @@ template deployments into a connected repository, which return 501.
 in-scope routes and all are served; **554** are frontend-only Cloud control-plane
 calls. Of 512 route sources: 241 wired, 143 Cloud-only, 77 frontend-only,
 50 local non-UI, 1 placeholder (advisor), 0 blocked. The Console was **not
-installed, built or exercised** — Bun and network dependencies are absent. The
-UI audit is static: 3 languages, 400 missing dictionary keys, 0 automated
-accessibility/i18n gate. Source fixes exist but were not compiled or
-browser-tested.
+installed, built or exercised** — Bun is absent; the UI audit is static
+(3 languages, 400 missing keys, 0 automated a11y/i18n gate), and its source
+fixes were not compiled or browser-tested.
 
 **Configuration / E2E.** Every consumed `app/config` catalogue is covered by
 `config-coverage-proof.mjs`; the three tracked mismatches (`rows.read`,
@@ -99,20 +95,18 @@ and **9 / 55** are candidate-only. No service lacks both a scenario and a proof.
 | `requires_resolution` | 8 | 0.5% |
 | `blocked` | 1 | 0.1% |
 
-Largest modules: `apps/console` 512 review; `Databases` 207 (10 implemented,
-174 partial, 23 discovered); `Project` 188 (158/29/1); `Account` 79 (66/5/8);
-`Messaging` 52 implemented; `bin/*` 49 review; `Users` 47 implemented;
-`Functions` 34 (26/3/5); `Sites` 27 (22/1/4); `VCS` 26 (24, 2 resolution);
-`Videos` 25 partial; `Reviews` 23 partial; `Mock` 19 implemented;
-`Avatars`/`Migrations` 17 partial each; `Console` 16 (13 partial, 1 discovered,
-2 resolution); `Organization` 16 (5/11); `Health` 15 (14, 1 blocked — NTP);
+Largest modules: `apps/console` 512 review; `Databases` 207 (10/174/23);
+`Project` 188 (158/29/1); `Account` 79 (66/5/8); `Messaging` 52 implemented;
+`bin/*` 49 review; `Users` 47 implemented; `Functions` 34 (26/3/5); `Sites` 27
+(22/1/4); `VCS` 26 (24, 2 resolution); `Videos` 25 and `Reviews` 23 partial;
+`Mock` 19 implemented; `Avatars`/`Migrations` 17 partial; `Console` 16
+(13/1/2); `Organization` 16 (5/11); `Health` 15 (14, 1 blocked — NTP);
 `Storage` 14 (1/13); the rest below 14.
 
-`requires_review` is almost entirely non-Worker surface: 512 Console frontend
-route sources, 49 `bin/*` commands, 7 static catalogues, 2 Compose files.
-`requires_resolution` covers dynamically built paths (CORS preflight, Console
-alerts/redirects base classes, OAuth2 provider PATCH, S3 aliases, VCS base
-classes). The single blocked contract is `GET /v1/health/time` (external NTP).
+`requires_review` is 512 Console route sources, 49 `bin/*` commands, 7 static
+catalogues and 2 Compose files. `requires_resolution` covers dynamic paths
+(CORS preflight, Console alerts/redirects bases, OAuth2 provider PATCH, S3
+aliases, VCS bases). The one blocked contract is `GET /v1/health/time` (NTP).
 The registry was regenerated with the out-of-tree binary; the 504 implemented
 contracts are not parity claims.
 
@@ -125,19 +119,13 @@ contracts are not parity claims.
 | Relation cascade + one-way | 115/115 | `database-relationship-cascades-oneway-proof.sql` |
 | List cache | 15/15 | `database-list-cache-proof.sql` |
 | Relation delete / update / one-way / select | 32/32, 17/17, 53/53, 32/32 | `database-relationship-*-proof.sql` |
-| Two-level nesting | 28/28 | `database-nested-relationships-depth-proof.sql` |
-| Encrypted attributes | 7/7 | `database-encryption-proof.sql` |
+| Two-level nesting / encrypted attributes | 28/28 / 7/7 | `database-nested-relationships-depth-proof.sql`, `database-encryption-proof.sql` |
 | Deferred + bulk encryption | 47/47 | `database-transaction-encryption-proof.sql` |
 | Linked-collection delete | 23/23 | `collection-deletes-proof.sql` |
-| Storage upload policy | 10 checks | `storage-upload-policy-proof.mjs` |
-| Storage gzip | 11 checks | `storage-compression-proof.mjs` |
-| Storage encryption | 12 scenarios | `storage-encryption-proof.mjs` |
+| Storage upload / gzip / encryption | 10 / 11 / 12 checks | `storage-*-proof.mjs` |
 | Messaging dispatch / recipient order | 7–8 checks / sequence | `messaging-dispatch-proof.mjs`, `messaging-target-sequence-proof.mjs` |
-| GraphQL | 22/22 | `graphql-proof.md` |
-| Spatial attributes/indexes | 28/28 | `database-spatial-proof.sql` |
-| Realtime admin/impersonation | 3/3 candidate-only | `realtime-admin-proof.md` |
-| Scheduled tasks (D1/R2) | 11/11 Miniflare | `worker-scheduler-proof.mjs` |
-| Runtimes/specifications | 15/15 Miniflare | runtime proofs |
+| GraphQL / spatial attributes | 22/22 / 28/28 | `graphql-proof.md`, `database-spatial-proof.sql` |
+| Realtime admin / scheduled tasks / runtimes | 3/3 candidate / 11/11 / 15/15 | `realtime-admin-proof.md`, `worker-scheduler-proof.mjs`, runtime proofs |
 
 ### 4.2 Harness and campaign results
 
@@ -149,9 +137,9 @@ contracts are not parity claims.
   68 manual not run, 3 seeds skipped. Inventory then: 110 proof artifacts
   (41 `.mjs`, 69 `.sql`), 140 registered manifests, 9 candidate-only.
 - **Type check**: `cargo check -p fullboard-worker` passes with 45 warnings at
-  23:24Z.
-- **Worker build**: still in flight when the documents were written. The bundle
-  on disk (20:49Z) is **stale**; SBOM hashes do not describe the tree.
+  23:24Z. **Worker build**: still in flight when the documents were written;
+  the bundle on disk (20:49Z) is **stale**, so SBOM hashes do not describe the
+  tree.
 - **Load**: harness smoke-tested with 300 requests; `nominal`/`peak`/`noisy`
   campaigns **not run**. **Backup/restore**: local harness only.
 
@@ -179,11 +167,10 @@ these.
 
 ## 6. Done and proven locally
 
-- Route-level dispatch for **851 / 851** HTTP declarations.
-- **789 / 789** locked SDK methods routed; 0 missing normal.
-- **1,011 / 1,011** in-scope Console call sites served.
-- 17 recorded candidate proof batches (§4.1).
-- 39 automated local proofs passed, 0 failed, on a moving candidate.
+- Route-level dispatch for **851 / 851** declarations; **789 / 789** SDK
+  methods routed; **1,011 / 1,011** in-scope Console call sites served.
+- 17 recorded candidate proof batches (§4.1) and 39 automated local proofs
+  passed with 0 failures on a moving candidate.
 - `cargo check` passes; foundation suite 399 passing, 4 known failures.
 - The three critical security defects (VCS admin bypass, storage placeholder,
   S3 SigV4) are fixed in source; placeholder rejection has a recorded proof.
@@ -203,11 +190,11 @@ these.
 
 ## 8. Open gaps
 
-**8.1 New code gaps.** A1 LDAP is a stub (sign-in 501/424, test 501, no bind);
-A2 project SMTP is stored but unused for delivery (test 501); A3 is **closed in
-source** (`workers/schedules.rs` consumes `platform_schedules`, scheduler proof
-11/11; `final-gaps` is stale); A4 leaves **22** review/proxy/usage/organization/
-console/advisor declarations without an abuse counter.
+**8.1 New code gaps.** A1 LDAP is a stub (sign-in never binds: 501, or 424 per
+`final-gaps`; test 501); A2 project SMTP is stored but unused for delivery
+(test 501); A3 is **closed in source** (`workers/schedules.rs` consumes
+`platform_schedules`; scheduler proof 11/11, `final-gaps` stale); A4 leaves 22
+review/proxy/usage/organization/console/advisor routes without an abuse counter.
 
 **8.2 Documented limits (B-series).** No avatar/video object import or
 review-chat table; notifications never inserted, monitors never evaluated, usage
@@ -224,14 +211,13 @@ F-08, F-09, F-10, F-12, F-20 remain.
 
 **8.3 Cloud-only.** 15 surfaces with no PHP route account for 484 of 554
 frontend-only Console sites: domains/DNS (107), billing (86), AI agent (67), app
-distribution (59), dedicated PostgreSQL (31), dedicated MySQL (25), analytics
-(23), OAuth2 provider server (21), WAF (18), dedicated backups (16), affiliates
-(13), cloud manager (12), activities (3), `/account/zero` (2), growth (1).
+distribution (59), dedicated PostgreSQL/MySQL (31/25), analytics (23), OAuth2
+provider server (21), WAF (18), dedicated backups (16), affiliates (13), cloud
+manager (12), activities (3), `/account/zero` (2), growth (1).
 
 **8.4 Known-limitation register.** `known-limitations.md` totals **103 rows**:
-88 product/runtime (45 scope choices, 14 runtime constraints, 16 external
-dependencies, 13 accepted parity debts) plus 15 Cloud-only. Closing a row needs
-a source and a proof, not a prose edit.
+88 product/runtime (45 scope, 14 runtime, 16 external, 13 parity debt) plus 15
+Cloud-only. Closing a row needs a source and a proof, not prose.
 
 ## 9. External blockers
 
@@ -261,7 +247,6 @@ cargo +1.99.1 build --offline -p fullboard-migration
   > /tmp/opencode/contracts-final.jsonl
 wc -l /tmp/opencode/contracts-final.jsonl        # 1510 at the last snapshot
 ```
-
 **10.2 Type-check and bundle.**
 
 ```sh
@@ -272,7 +257,6 @@ RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true \
   worker-build --profile worker --out-dir build -- --locked
 cd -
 ```
-
 **10.3 Foundation tests.**
 
 ```sh
@@ -282,7 +266,6 @@ cargo +1.99.1 test --offline \
   -p utopia-emails -p utopia-domains -p utopia-dsn -p utopia-user-agent \
   -p php-std
 ```
-
 Last recorded: 399 passed / 4 failed (`utopia-validators` 1,
 `utopia-image` 3). Do not report the suite green until resolved or accepted.
 
@@ -293,10 +276,8 @@ crates/fullboard/migration/run-local-campaign.sh --list
 crates/fullboard/migration/run-local-campaign.sh \
   crates/fullboard/worker/build /tmp/opencode/final-campaign
 ```
-
 Exit 0 means every executed proof passed; manual proofs/seeds do not fail the
-run. This is **not** A/B parity.
-
+run. This is **not** A/B parity; a green run is input to 10.5.
 **10.5 Candidate freeze.** Prepare a directory outside the repository containing
 only release artifacts (bundle, migrations, lockfiles, version record), then
 freeze from a clean committed revision:
@@ -310,18 +291,16 @@ cp crates/fullboard/worker/build/index.js \
    /tmp/opencode/candidate/
 cp -r crates/fullboard/worker/migrations /tmp/opencode/candidate/migrations
 cp crates/fullboard/worker/package-lock.json /tmp/opencode/candidate/
-
 /tmp/opencode/migration-target/debug/fullboard-migration \
   freeze-candidate /tmp/opencode/candidate \
   > /tmp/opencode/candidate-manifest.json
-
 /tmp/opencode/migration-target/debug/fullboard-migration \
   verify-candidate /tmp/opencode/candidate /tmp/opencode/candidate-manifest.json
 ```
 
-`freeze-candidate` refuses a dirty tree unless `--allow-dirty` is passed; a
-dirty freeze is not a release candidate. Rerun the campaign on this exact
-manifest; a changed artifact invalidates the run.
+`freeze-candidate` refuses a dirty tree unless `--allow-dirty`; a dirty freeze
+is not a release candidate. Rerun the campaign on this manifest; a changed
+artifact invalidates it.
 
 **10.6 A/B parity (reference available).** The comparison needs two distinct
 loopback origins:
@@ -337,8 +316,7 @@ loopback origins:
 ```
 
 Run every registered manifest (140 at the last snapshot) and the RFC §3 load,
-restore and migration/recovery drills. A manifest whose reference cannot run is
-blocked, not passed.
+restore and recovery drills. A manifest whose reference cannot run is blocked.
 
 **10.7 Console build (when Bun is available).**
 
@@ -359,24 +337,15 @@ These were **not** executed here; Bun is not installed.
   Re-run the commands before citing a line, count or migration name.
 - Counts come from different snapshots: registry 23:15Z, migration-status
   23:24Z, SDK/Console/E2E 23:25Z, deployment 23:26Z, audits 21:52–23:22Z.
-- `final-gaps` "no remaining code gap" is route-level on checked areas, not
-  behavioural parity. The 2,970 registered scenarios have not run against PHP.
-- Proofs marked passed are candidate-side; only §4.1 batches have a recorded
-  pass. A fixture describes what it will check.
+- `final-gaps` "no remaining code gap" is route-level, not behavioural parity;
+  the 2,970 registered scenarios have not run against PHP. Proofs marked passed
+  are candidate-side, and a fixture describes what it will check.
 - This report writes no code, configuration, scenario, RFC or existing document.
 
 ## 12. Source map
 
-- State: [`migration-status.md`](migration-status.md) · counts:
-  [`registry-final.md`](registry-final.md) · gaps:
-  [`final-gaps.md`](final-gaps.md) · limits:
-  [`known-limitations.md`](known-limitations.md)
-- Routes/SDK/Console/E2E: [`api-mapping.md`](api-mapping.md),
-  [`sdk-api-coverage.md`](sdk-api-coverage.md),
-  [`console-api-coverage.md`](console-api-coverage.md),
-  [`e2e-coverage.md`](e2e-coverage.md)
+- State and counts: [`migration-status.md`](migration-status.md), [`registry-final.md`](registry-final.md), [`final-gaps.md`](final-gaps.md), [`known-limitations.md`](known-limitations.md)
+- Surfaces: [`api-mapping.md`](api-mapping.md), [`sdk-api-coverage.md`](sdk-api-coverage.md), [`console-api-coverage.md`](console-api-coverage.md), [`e2e-coverage.md`](e2e-coverage.md)
 - Proofs: [`local-campaign.md`](local-campaign.md), [`test-run.md`](test-run.md)
-- Findings: `security-review`, `security-verification`, `sql-safety`,
-  `concurrency`, `pagination`, `migration-lint`, `retention`, `privacy`,
-  `http-security`, `upload-security`, `api-compatibility`, `realtime-protocol`
+- Findings: `security-review`, `security-verification`, `sql-safety`, `concurrency`, `pagination`, `migration-lint`, `retention`, `privacy`, `http-security`, `upload-security`, `api-compatibility`, `realtime-protocol`
 - Delivery: [`deployment.md`](deployment.md), [`provisioning.md`](provisioning.md)

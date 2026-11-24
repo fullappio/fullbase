@@ -105,10 +105,10 @@ const GAUGE: &str = r#"INSERT INTO platform_usage_gauges(project_id,metric,time_
 
 pub(crate) async fn resources(env: &Env) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
-    let cursor = ledger::cursor(env, NAME).await.unwrap_or_default();
+    let cursor = ledger::cursor(env, NAME).await?;
     let projects = db
         .prepare("SELECT id FROM platform_projects WHERE id>?1 ORDER BY id LIMIT ?2")
-        .bind_refs([&D1Type::Text(&cursor), &D1Type::Integer(PROJECTS)])?
+        .bind_refs([&D1Type::Text(&cursor.cursor), &D1Type::Integer(PROJECTS)])?
         .all()
         .await?
         .results::<Project>()?;
@@ -134,8 +134,10 @@ pub(crate) async fn resources(env: &Env) -> Result<usize> {
     let next =
         if projects.len() < PROJECTS as usize { "" } else { projects.last().map_or("", |project| project.id.as_str()) };
     // A crash before this update repeats the page; the gauge guard makes the
-    // repeated writes empty.
-    ledger::set_cursor(env, NAME, next).await?;
+    // repeated writes empty. A concurrent run that already advanced the cursor
+    // wins the CAS, so this run keeps its idempotent work but cannot move the
+    // cursor backwards.
+    ledger::set_cursor(env, NAME, &cursor, next).await?;
     Ok(written)
 }
 

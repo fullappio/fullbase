@@ -488,7 +488,7 @@ const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM plat
 /// logical operation (write, capture, delete, a deferred selection and a rebased patch), two per
 /// delete (descendant and junction closure), three per relation definition and one per nested
 /// document, plus the fixed header, transition, cleanup, event and audit statements.
-const MAX_COMMIT_STATEMENTS: i64 = 1000;
+pub(super) const MAX_COMMIT_STATEMENTS: i64 = 1000;
 
 const COMMIT_VOLUME: &str = r#"
 SELECT
@@ -521,7 +521,7 @@ pub(super) async fn commit_statements(db: &D1Database, project: &str, transactio
         .map_or(0, |volume| volume.statements))
 }
 
-fn oversize(statements: i64) -> Result<Response> {
+pub(super) fn oversize(statements: i64) -> Result<Response> {
     http::error(
         400,
         "transaction_limit_exceeded",
@@ -563,6 +563,55 @@ async fn refuse_oversize(
     oversize(statements).map(Some)
 }
 
+/// A relationship rejection raised by the edge table's foreign key or its `BEFORE INSERT`
+/// existence trigger (0134). The message carries the rejected id when the trigger raised it.
+fn relationship_detail(error: &worker::Error) -> Option<String> {
+    let message = error.to_string();
+    let marker = "relationship_value_invalid:";
+    if let Some(start) = message.find(marker) {
+        let id: String = message[start + marker.len()..]
+            .chars()
+            .take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_'))
+            .collect();
+        if !id.is_empty() {
+            return Some(format!("Relationship value '{id}' does not exist in the related collection."));
+        }
+    }
+    message
+        .contains("relationship_value_invalid")
+        .then(|| "A related document does not exist in the related collection.".to_owned())
+}
+
+/// Mark a transaction whose commit batch was rolled back as `failed`, dropping the scratch rows
+/// the attempt wrote so the retained journal holds only the caller's operations. The reference
+/// marks a RelationshipException failed the same way; the transaction can still be deleted or
+/// rolled back and never becomes committable again.
+async fn fail_commit(
+    db: &D1Database,
+    args: [&str; 3],
+    selection: &str,
+    token: &str,
+    draft: Option<&super::operations::Draft>,
+    reason: &str,
+) -> Result<()> {
+    db.batch(vec![
+        db.prepare(
+            "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?2 AND token=?3 AND resolution=2",
+        )
+        .bind_refs([args[0], args[2], token].map(D1Type::Text).iter())?,
+        db.prepare(format!(
+            "UPDATE platform_transactions AS t SET status='failed',failure=?4,updated_at={TIMESTAMP}
+             WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW}"
+        ))
+        .bind_refs([args[0], args[1], args[2], reason].map(D1Type::Text).iter())?,
+    ])
+    .await?;
+    if let Some(draft) = draft {
+        operators::forget(db, args[0], draft).await;
+    }
+    Ok(())
+}
+
 async fn commit_batch(
     db: &D1Database,
     env: &Env,
@@ -573,6 +622,12 @@ async fn commit_batch(
     family: Family,
 ) -> Result<Option<Response>> {
     let query::Expansion { args, selection, token, count, grants } = expansion;
+    // A journal too large for one batch is refused before the delete closure is planned or any
+    // operation is replayed, so the refusal leaves the records untouched.
+    let statements = commit_statements(db, args[0], args[2]).await?;
+    if statements > MAX_COMMIT_STATEMENTS {
+        return refuse_oversize(db, args, selection, count, token, statements).await;
+    }
     let draft_gate = if draft.is_some() {
         "EXISTS(SELECT 1 FROM platform_transactions d WHERE d.project_id=?1 AND d.id=?9 AND d.finalization_token=?4)"
     } else {
@@ -781,10 +836,32 @@ async fn commit_batch(
     if let Some(draft) = draft {
         batch.push(draft.remove_statement(db, args[0])?);
     }
+    // The estimate above covers every path that adds statements; this is the belt-and-braces gate
+    // on the exact list, so a future statement added to the assembly can never make the batch
+    // exceed the budget silently. Nothing has run yet: discarding the batch applies no operation.
+    if batch.len() > MAX_COMMIT_STATEMENTS as usize {
+        db.prepare(
+            "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
+        )
+        .bind_refs(bindings[..4].iter())?
+        .run()
+        .await?;
+        if let Some(draft) = draft {
+            operators::forget(db, args[0], draft).await;
+        }
+        return refuse_oversize(db, args, selection, count, token, statements).await;
+    }
     let result = match db.batch(batch).await {
         Ok(result) => result,
         Err(error) => {
             worker::console_log!("commit batch failed: {error:?}");
+            // The edge table rejects an unknown endpoint from its BEFORE INSERT trigger (0134) or
+            // its foreign key (0131). The reference reports a RelationshipException as a failed
+            // transaction and a 400; the batch is atomic, so nothing was applied.
+            if let Some(detail) = relationship_detail(&error) {
+                fail_commit(db, args, selection, token, draft, "relationship").await?;
+                return http::error(400, "relationship_value_invalid", &detail).map(Some);
+            }
             return Err(error);
         }
     };
@@ -842,13 +919,15 @@ async fn commit_batch(
     }
 }
 
-// Each logical operation sees the earlier operations. Keep the row at the time of a bulk create or delete.
+// Each logical operation sees the earlier operations. Keep the row at the time of a bulk create or
+// delete. Record writes, nested documents and cascade deletes replay first, relation edges second,
+// so an edge can name a record that a later operation of the same transaction creates.
 fn replay(
     db: &D1Database,
     scope: &[D1Type<'_>],
     count: u32,
     batch: &mut Vec<worker::d1::D1PreparedStatement>,
-    mut relations: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
+    relations: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
     mut deletes: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
     mut nested: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
 ) -> Result<()> {
@@ -910,9 +989,15 @@ fn replay(
         if let Some(statements) = deletes.remove(&operation) {
             batch.extend(statements);
         }
-        if let Some(statements) = relations.remove(&operation) {
-            batch.extend(statements);
-        }
+    }
+    // Relation edges run in a second pass, after every record write, nested document and cascade
+    // delete of the transaction. An edge may name a record a later operation creates, and the edge
+    // table's foreign keys (0131) and existence triggers (0134) only accept rows that already
+    // exist: creating the edge next to its own operation would reject a forward reference that the
+    // reference accepts. The order inside each phase is unchanged, so the last write of a record
+    // still wins, a delete still sees the row it removes, and the gates keep a retry idempotent.
+    for statements in relations.into_values() {
+        batch.extend(statements);
     }
     Ok(())
 }

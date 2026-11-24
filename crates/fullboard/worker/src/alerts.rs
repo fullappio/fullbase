@@ -2229,7 +2229,7 @@ async fn open_or_continue(
     code: Option<i64>,
     certificate: Option<String>,
 ) -> Result<Outcome> {
-    let alert = match find_open_alert(db, monitor).await? {
+    match find_open_alert(db, monitor).await? {
         Some(mut alert) => {
             // Still firing: keep one alert and fold the new reading into it.
             let peak = match value {
@@ -2270,39 +2270,111 @@ async fn open_or_continue(
             .await?;
             return Ok(Outcome::default());
         }
-        None => open_alert(db, monitor, evaluated_at, value, result.as_deref()).await?,
-    };
+        None => {
+            let (alert, opened) = open_alert(
+                db,
+                monitor,
+                evaluated_at,
+                status,
+                value,
+                result.as_deref(),
+                latency,
+                code,
+                certificate.as_deref(),
+            )
+            .await?;
+            return Ok(Outcome { opened, resolved: false });
+        }
+    }
+}
 
-    let event = format!("monitors.{}.alerts.{}.firing", monitor.id, alert.id);
-    let outbox = db
-        .prepare(format!(
-            "INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-             SELECT a.project_id, '', ?2, '', '', {}, ?4
-             FROM platform_monitor_alerts a
-             WHERE (a.project_id,a.id)=(?1,?3)",
-            alert_payload_sql("a")
-        ))
-        .bind_refs([
-            &D1Type::Text(&monitor.project_id),
-            &D1Type::Text(&event),
-            &D1Type::Text(&alert.id),
-            &D1Type::Text(evaluated_at),
-        ])?;
-    let monitor_state = monitor_state_statement(
-        db,
-        monitor,
-        status,
-        value,
-        &alert.id,
-        monitor.triggered_at.as_deref().or(Some(evaluated_at)),
-        result.as_deref(),
-        latency,
-        code,
-        certificate.as_deref(),
-        evaluated_at,
-    )?;
-    db.batch(vec![outbox, monitor_state]).await?;
-    Ok(Outcome { opened: true, resolved: false })
+#[allow(clippy::too_many_arguments)]
+async fn open_alert(
+    db: &D1Database,
+    monitor: &MonitorRow,
+    evaluated_at: &str,
+    status: &str,
+    value: Option<f64>,
+    result: Option<&str>,
+    latency: Option<i64>,
+    code: Option<i64>,
+    certificate: Option<&str>,
+) -> Result<(AlertRow, bool)> {
+    let base = alert_id(monitor);
+    for id in [base.clone(), format!("{base}-2")] {
+        let insert = db
+            .prepare(
+                "INSERT INTO platform_monitor_alerts
+                 (project_id,id,monitor_id,name,status,type,resource_type,resource_id,metric,
+                  comparator,threshold,value,peak,notifications,rules,severity,result,
+                  resolved_at,acknowledged_at,acknowledged_by,acknowledged_by_name,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,'firing',?5,?6,?7,?8,?9,?10,?11,?11,0,?12,?13,?14,
+                         NULL,NULL,'','',?15,?15)
+                 ON CONFLICT (project_id,id) DO NOTHING
+                 RETURNING {ALERT_COLUMNS}",
+            )
+            .bind_refs([
+                &D1Type::Text(&monitor.project_id),
+                &D1Type::Text(&id),
+                &D1Type::Text(&monitor.id),
+                &D1Type::Text(&monitor.name),
+                &D1Type::Text(&monitor.kind),
+                &D1Type::Text(&monitor.resource_type),
+                &D1Type::Text(&monitor.resource_id),
+                &D1Type::Text(&monitor.metric),
+                &D1Type::Text(&monitor.comparator),
+                &D1Type::Real(monitor.threshold),
+                &D1Type::Real(value.unwrap_or_default()),
+                &D1Type::Text(&monitor.rules),
+                &D1Type::Text(&monitor.severity),
+                &result.map(D1Type::Text).unwrap_or(D1Type::Null),
+                &D1Type::Text(evaluated_at),
+            ])?;
+        let event = format!("monitors.{}.alerts.{id}.firing", monitor.id);
+        let outbox = db
+            .prepare(format!(
+                "INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                 SELECT a.project_id, '', ?2, '', '', {}, ?4
+                 FROM platform_monitor_alerts a
+                 WHERE (a.project_id,a.id)=(?1,?3) AND changes()=1",
+                alert_payload_sql("a")
+            ))
+            .bind_refs([
+                &D1Type::Text(&monitor.project_id),
+                &D1Type::Text(&event),
+                &D1Type::Text(&id),
+                &D1Type::Text(evaluated_at),
+            ])?;
+        let state = monitor_state_statement(
+            db,
+            monitor,
+            status,
+            value,
+            &id,
+            monitor.triggered_at.as_deref().or(Some(evaluated_at)),
+            result,
+            latency,
+            code,
+            certificate,
+            evaluated_at,
+        )?;
+        let results = db.batch(vec![insert, outbox, state]).await?;
+        let inserted = results
+            .first()
+            .ok_or_else(|| worker::Error::RustError("missing alert open result".into()))?
+            .results::<AlertRow>()?
+            .into_iter()
+            .next();
+        if let Some(alert) = inserted {
+            return Ok((alert, true));
+        }
+        if let Some(alert) = fetch_alert(db, &monitor.project_id, &id).await?
+            && alert.status == "firing"
+        {
+            return Ok((alert, false));
+        }
+    }
+    Err(worker::Error::RustError("could not open a unique alert".into()))
 }
 
 async fn resolve_alert(
@@ -2393,58 +2465,6 @@ async fn find_open_alert(db: &D1Database, monitor: &MonitorRow) -> Result<Option
 fn alert_id(monitor: &MonitorRow) -> String {
     let seed = monitor.evaluated_at.as_deref().unwrap_or(&monitor.created_at);
     format!("{:x}", Md5::digest(format!("{}:{}", monitor.sequence.unwrap_or(0), seed).as_bytes()))
-}
-
-async fn open_alert(
-    db: &D1Database,
-    monitor: &MonitorRow,
-    evaluated_at: &str,
-    value: Option<f64>,
-    result: Option<&str>,
-) -> Result<AlertRow> {
-    let base = alert_id(monitor);
-    let mut candidates = vec![base.clone(), format!("{base}-2")];
-    for id in candidates.drain(..) {
-        let inserted = db
-            .prepare(
-                "INSERT INTO platform_monitor_alerts
-                 (project_id,id,monitor_id,name,status,type,resource_type,resource_id,metric,
-                  comparator,threshold,value,peak,notifications,rules,severity,result,
-                  resolved_at,acknowledged_at,acknowledged_by,acknowledged_by_name,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,'firing',?5,?6,?7,?8,?9,?10,?11,?11,0,?12,?13,?14,
-                         NULL,NULL,'','',?15,?15)
-                 ON CONFLICT (project_id,id) DO NOTHING
-                 RETURNING {ALERT_COLUMNS}",
-            )
-            .bind_refs([
-                &D1Type::Text(&monitor.project_id),
-                &D1Type::Text(&id),
-                &D1Type::Text(&monitor.id),
-                &D1Type::Text(&monitor.name),
-                &D1Type::Text(&monitor.kind),
-                &D1Type::Text(&monitor.resource_type),
-                &D1Type::Text(&monitor.resource_id),
-                &D1Type::Text(&monitor.metric),
-                &D1Type::Text(&monitor.comparator),
-                &D1Type::Real(monitor.threshold),
-                &D1Type::Real(value.unwrap_or_default()),
-                &D1Type::Text(&monitor.rules),
-                &D1Type::Text(&monitor.severity),
-                &result.map(D1Type::Text).unwrap_or(D1Type::Null),
-                &D1Type::Text(evaluated_at),
-            ])?
-            .first::<AlertRow>(None)
-            .await?;
-        if let Some(alert) = inserted {
-            return Ok(alert);
-        }
-        if let Some(alert) = fetch_alert(db, &monitor.project_id, &id).await?
-            && alert.status == "firing"
-        {
-            return Ok(alert);
-        }
-    }
-    Err(worker::Error::RustError("could not open a unique alert".into()))
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -314,6 +314,26 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/organization-keys.json"),
         include_str!("../scenarios/organization-transfers.json"),
         include_str!("../scenarios/database-relation-permissions.json"),
+        // Service manifests added after the 2026-11-24 coverage audit. The manifest schema has no
+        // description field, so the proof each one complements is recorded here:
+        //   alerts-monitors.json    fixtures/alerts-proof.mjs (D1 monitor/alert statements)
+        //   avatars.json            fixtures/avatars-proof.mjs (photo storage and rendering)
+        //   migrations-jobs.json    fixtures/migrations-api-proof.mjs, fixtures/migrations-replay-proof.mjs
+        //   notifications.json      fixtures/notifications-usage-proof.mjs (notifications half)
+        //   reviews-reports.json    fixtures/reviews-proof.mjs
+        //   usage.json              fixtures/notifications-usage-proof.mjs (usage half)
+        //   vcs-installations.json  fixtures/vcs-proof.mjs
+        //   videos.json             fixtures/videos-api-proof.mjs
+        //   storage-file-tokens.json fixtures/storage-tokens-proof.mjs, scenarios/storage-acl.json
+        include_str!("../scenarios/alerts-monitors.json"),
+        include_str!("../scenarios/avatars.json"),
+        include_str!("../scenarios/migrations-jobs.json"),
+        include_str!("../scenarios/notifications.json"),
+        include_str!("../scenarios/reviews-reports.json"),
+        include_str!("../scenarios/usage.json"),
+        include_str!("../scenarios/vcs-installations.json"),
+        include_str!("../scenarios/videos.json"),
+        include_str!("../scenarios/storage-file-tokens.json"),
     ] {
         let manifest: Manifest = serde_json::from_str(manifest)?;
         for scenario in manifest.scenarios {

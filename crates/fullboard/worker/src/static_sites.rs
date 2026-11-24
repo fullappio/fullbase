@@ -3,6 +3,7 @@ mod preview;
 
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
+use serde_json::Value;
 use worker::{
     Date, Env, Method, Request, Response, Result, Url,
     d1::{D1Database, D1Type},
@@ -11,7 +12,9 @@ use worker::{
 use crate::{
     compute_catalog::Kind,
     compute_runtime::{self, DomainDeployment},
-    http,
+    cors::Cors,
+    jwt::Keys,
+    origin::{self, Origin},
     project::site_logs,
     site_paths,
 };
@@ -29,23 +32,117 @@ struct Asset {
     content_type: String,
 }
 
+#[derive(Deserialize)]
+struct SiteConfig {
+    id: String,
+    name: String,
+    source_sequence: String,
+    blocks: String,
+    platform_hosts: String,
+}
+
+impl SiteConfig {
+    fn empty(project: &str) -> Self {
+        Self {
+            id: project.to_owned(),
+            name: project.to_owned(),
+            source_sequence: String::new(),
+            blocks: "[]".to_owned(),
+            platform_hosts: "[]".to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RuleOwner {
+    project_id: String,
+    resource_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InternalKeyClaims {
+    purpose: String,
+    project_id: String,
+    #[serde(default)]
+    project_sequence: Option<Value>,
+    #[serde(default)]
+    hostname: String,
+    #[serde(default)]
+    deployment_id: String,
+    #[serde(default)]
+    preview_auth_disabled: bool,
+    #[serde(default)]
+    banner_disabled: bool,
+    #[serde(default)]
+    deployment_status_ignored: bool,
+    #[serde(default)]
+    project_check_disabled: bool,
+    iat: u64,
+    exp: u64,
+    #[serde(default)]
+    nbf: Option<u64>,
+}
+
+struct InternalKey {
+    preview_auth_disabled: bool,
+    banner_disabled: bool,
+    deployment_status_ignored: bool,
+}
+
 pub(crate) async fn respond(request: &Request, env: &Env, db: &D1Database, url: &Url, host: &str) -> Result<Response> {
-    if let Some(response) = compute_runtime::force_https(request, env, url)? {
+    let resolved = compute_runtime::resolve_domain(db, host, Kind::Site).await?;
+    if let Some(mut response) = compute_runtime::force_https(request, env, url)? {
+        match &resolved {
+            Some(site) => {
+                let config = site_config(db, &site.project_id).await?;
+                site_headers(request, env, host, &config, &mut response)?;
+            }
+            None => Cors::site(None).apply(&mut response, request, false)?,
+        }
         return Ok(response);
     }
-    let Some(site) = compute_runtime::resolve_domain(db, host, Kind::Site).await? else {
-        return compute_runtime::deployment_missing();
+    let Some(site) = resolved else {
+        let owner = rule_owner(db, host).await?;
+        let config = match owner.as_ref() {
+            Some(owner) => site_config(db, &owner.project_id).await?,
+            None => SiteConfig::empty(host),
+        };
+        let resource = owner.as_ref().and_then(|owner| owner.resource_id.as_deref());
+        let mut response = error_page(
+            request,
+            env,
+            &config,
+            404,
+            "deployment_not_found",
+            "Deployment with the requested ID could not be found.",
+            resource,
+            None,
+        )?;
+        site_headers(request, env, host, &config, &mut response)?;
+        return Ok(response);
     };
+
+    let config = site_config(db, &site.project_id).await?;
+    let key = internal_key(request, env, &site, &config, host);
     let private = site.trigger != "manual";
-    if private {
-        if request.method() == Method::Get && url.path() == "/_appwrite/authorize" {
-            return preview::exchange(env, db, url, &site.project_id).await;
+    let authorize = private && request.method() == Method::Get && url.path() == "/_appwrite/authorize";
+    let mut response = if authorize {
+        preview::exchange(env, db, url, &site.project_id).await?
+    } else if private && !key.as_ref().is_some_and(|key| key.preview_auth_disabled) {
+        if preview::authorized(request, env, db, &site.project_id).await? {
+            let branded = !key.as_ref().is_some_and(|key| key.banner_disabled);
+            let ignore_status = key.as_ref().is_some_and(|key| key.deployment_status_ignored);
+            serve(request, env, db, url, &site, &config, branded, ignore_status).await?
+        } else {
+            preview::redirect_to_console(env, url, &site.project_id)?
         }
-        if !preview::authorized(request, env, db, &site.project_id).await? {
-            return preview::redirect_to_console(env, url, &site.project_id);
-        }
-    }
-    let mut response = serve(request, env, db, url, &site, private).await?;
+    } else {
+        let branded = private && !key.as_ref().is_some_and(|key| key.banner_disabled);
+        let ignore_status = key.as_ref().is_some_and(|key| key.deployment_status_ignored);
+        serve(request, env, db, url, &site, &config, branded, ignore_status).await?
+    };
+    site_headers(request, env, host, &config, &mut response)?;
     if private {
         preview::private_cache_headers(&mut response)?;
     }
@@ -58,18 +155,59 @@ async fn serve(
     db: &D1Database,
     url: &Url,
     site: &DomainDeployment,
+    config: &SiteConfig,
     branded: bool,
+    ignore_status: bool,
 ) -> Result<Response> {
     if site.enabled == 0 {
-        return http::error(404, "site_not_found", "Site with the requested ID could not be found.");
+        return error_page(
+            request,
+            env,
+            config,
+            404,
+            "site_not_found",
+            "Site with the requested ID could not be found.",
+            Some(&site.resource_id),
+            Some(&site.deployment_id),
+        );
     }
-    if let Some(response) = compute_runtime::unavailable_status(&site.status)? {
-        return Ok(response);
+    if resource_blocked(config, &site.resource_id) {
+        return error_page(
+            request,
+            env,
+            config,
+            403,
+            "general_resource_blocked",
+            "Access to this resource is blocked.",
+            Some(&site.resource_id),
+            Some(&site.deployment_id),
+        );
+    }
+    if !ignore_status && let Some((kind, message)) = deployment_error(&site.status) {
+        return error_page(
+            request,
+            env,
+            config,
+            400,
+            kind,
+            message,
+            Some(&site.resource_id),
+            Some(&site.deployment_id),
+        );
     }
     let began_at = Date::now().as_millis();
     let mut response = if site.adapter == "static" {
         let Some(asset_set) = site.asset_set.as_deref() else {
-            return http::error(503, "general_service_unavailable", "The static deployment is awaiting its assets.");
+            return error_page(
+                request,
+                env,
+                config,
+                503,
+                "general_service_unavailable",
+                "The static deployment is awaiting its assets.",
+                Some(&site.resource_id),
+                Some(&site.deployment_id),
+            );
         };
         read_asset(request, env, db, url, site, asset_set, branded).await?
     } else {
@@ -214,6 +352,264 @@ fn fallback_path(value: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+async fn site_config(db: &D1Database, project: &str) -> Result<SiteConfig> {
+    let config = db
+        .prepare(
+            "SELECT id,coalesce(nullif(display_name,''),id) AS name,
+                    CAST(coalesce(json_extract(project_metadata,'$.sourceSequence'),'') AS TEXT) AS source_sequence,
+                    CAST(coalesce(json_extract(project_metadata,'$.blocks'),'[]') AS TEXT) AS blocks,
+                    platform_hosts
+             FROM platform_projects WHERE id=?1",
+        )
+        .bind_refs([&D1Type::Text(project)])?
+        .first::<SiteConfig>(None)
+        .await?;
+    Ok(config.unwrap_or_else(|| SiteConfig::empty(project)))
+}
+
+async fn rule_owner(db: &D1Database, host: &str) -> Result<Option<RuleOwner>> {
+    db.prepare(
+        "SELECT project_id,json_extract(document,'$.deploymentResourceId') AS resource_id
+         FROM platform_proxy_rules WHERE domain=?1 LIMIT 1",
+    )
+    .bind_refs([&D1Type::Text(host)])?
+    .first(None)
+    .await
+}
+
+fn resource_blocked(config: &SiteConfig, resource: &str) -> bool {
+    serde_json::from_str::<Vec<String>>(&config.blocks)
+        .unwrap_or_default()
+        .iter()
+        .any(|entry| blocks_resource(entry, resource))
+}
+
+fn blocks_resource(entry: &str, resource: &str) -> bool {
+    let entry = entry.trim();
+    matches!(entry, "*" | "all" | "site" | "sites")
+        || entry == resource
+        || entry == format!("sites:{resource}")
+        || entry == format!("site:{resource}")
+        || entry == format!("sites/{resource}")
+        || entry == format!("site/{resource}")
+        || entry == format!("sites.{resource}")
+}
+
+fn internal_key(
+    request: &Request,
+    env: &Env,
+    site: &DomainDeployment,
+    config: &SiteConfig,
+    host: &str,
+) -> Option<InternalKey> {
+    let raw = request.headers().get("x-appwrite-key").ok().flatten()?;
+    let (kind, token) = raw.split_once('_')?;
+    if !matches!(kind, "ephemeral" | "dynamic") {
+        return None;
+    }
+    let claims = Keys::accepted(env)
+        .verify(token, 16_384)
+        .and_then(|payload| serde_json::from_slice::<InternalKeyClaims>(&payload).ok())?;
+    let now = Date::now().as_millis() / 1_000;
+    if claims.purpose != "key"
+        || claims.hostname.is_empty()
+        || claims.deployment_id.is_empty()
+        || claims.hostname != host
+        || claims.deployment_id != site.deployment_id
+        || claims.iat > now
+        || claims.nbf.is_some_and(|time| time > now)
+        || claims.exp <= now
+        || claims.exp > claims.iat.saturating_add(86_400)
+    {
+        return None;
+    }
+    if !claims.project_check_disabled {
+        if claims.project_id != site.project_id {
+            return None;
+        }
+        if let Some(value) = &claims.project_sequence {
+            let claimed = match value {
+                Value::String(sequence) => sequence.clone(),
+                Value::Number(sequence) if sequence.is_i64() || sequence.is_u64() => sequence.to_string(),
+                _ => return None,
+            };
+            if !config.source_sequence.is_empty() && config.source_sequence != claimed {
+                return None;
+            }
+        }
+    }
+    Some(InternalKey {
+        preview_auth_disabled: claims.preview_auth_disabled,
+        banner_disabled: claims.banner_disabled,
+        deployment_status_ignored: claims.deployment_status_ignored,
+    })
+}
+
+fn deployment_error(status: &str) -> Option<(&'static str, &'static str)> {
+    match status {
+        "ready" => None,
+        "failed" => Some(("build_failed", "An error occurred during the build process.")),
+        "canceled" => Some(("build_canceled", "This build was canceled and won't be deployed.")),
+        _ => Some(("build_not_ready", "The page will update after the build completes.")),
+    }
+}
+
+fn site_headers(request: &Request, env: &Env, host: &str, config: &SiteConfig, response: &mut Response) -> Result<()> {
+    let Some(raw) = request.headers().get("Origin")? else {
+        return Cors::site(None).apply(response, request, false);
+    };
+    let origin = Origin::parse(&raw);
+    let mut hosts = origin::deployment_hosts(env, &request.url()?);
+    hosts.extend(serde_json::from_str::<Vec<String>>(&config.platform_hosts).unwrap_or_default());
+    hosts.push(host.to_owned());
+    if request.method() == Method::Options
+        && let Some(origin_host) = origin.host()
+    {
+        hosts.push(origin_host.to_owned());
+    }
+    let reflect = (!origin.is_empty() && origin.can_reflect(&hosts, false)).then(|| origin.header_value());
+    Cors::site(reflect).apply(response, request, false)
+}
+
+fn error_page(
+    request: &Request,
+    env: &Env,
+    config: &SiteConfig,
+    status: u16,
+    kind: &str,
+    message: &str,
+    resource: Option<&str>,
+    deployment: Option<&str>,
+) -> Result<Response> {
+    let (label, message, label_class, simple) = error_copy(kind, status, message);
+    let mut buttons = Vec::new();
+    if let Some(resource) = resource.filter(|resource| !resource.is_empty()) {
+        let console = origin::variable(env, "_APP_CONSOLE_URL").unwrap_or_else(|| origin::default_console_url(env));
+        let base = console.trim_end_matches('/');
+        let site = format!("{base}/projects/{}/sites/{resource}", config.id);
+        let deployments = format!("{site}/deployments");
+        let logs = deployment
+            .filter(|deployment| !deployment.is_empty())
+            .map(|deployment| format!("{deployments}/{deployment}"));
+        match kind {
+            "deployment_not_found" => buttons.push(("View deployments".to_owned(), deployments, "bordered-button")),
+            "build_failed" => {
+                if let Some(logs) = logs {
+                    buttons.push(("View logs".to_owned(), logs, "bordered-button"));
+                }
+            }
+            "build_not_ready" => {
+                buttons.push(("Reload".to_owned(), "/".to_owned(), "bordered-button"));
+                if let Some(logs) = logs {
+                    buttons.push(("View logs".to_owned(), logs, "button"));
+                }
+            }
+            "build_canceled" => buttons.push(("View deployments".to_owned(), deployments, "bordered-button")),
+            _ => (),
+        }
+    }
+    let title = format!("{} - Error", config.name);
+    let class = if simple { "large-error" } else { "small-error" };
+    let mut body = String::with_capacity(4096);
+    body.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n");
+    body.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>");
+    body.push_str(&escape(&title));
+    body.push_str(
+        "</title>\n<style>\n\
+:root{--font-family-sansSerif:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;--font-family-monospace:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,\"Liberation Mono\",monospace}\n\
+*{margin:0;padding:0;box-sizing:border-box}body{background:#FFFFFF;color:#2D2D31;font-family:var(--font-family-sansSerif)}\n\
+.main{display:flex;min-height:100vh;width:100vw;align-items:center;justify-content:center}\n\
+.content{margin-left:auto;margin-right:auto;max-width:400px;padding:24px}\n\
+span{padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.06);color:#56565C;text-align:center;font-size:14px;line-height:140%}\n\
+h1{color:#2D2D31;text-align:center;font-size:20px;font-weight:400;line-height:140%;margin:8px 0 20px}\n\
+.content.large-error h1{font-size:32px}.center{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}\n\
+button{border-radius:8px;font-family:inherit;font-size:14px;font-weight:500;line-height:140%;padding:6px 10px;cursor:pointer;border:1px solid #D8D8DB;background:#FFFFFF;color:#56565C}\n\
+.warning{background:rgba(254,124,67,.16);color:#61250A}.error{background:rgba(255,69,58,.16);color:#B31212}\n\
+.type{padding:2px 6px;border-radius:6px;border:1px solid #EDEDF0;background:#FAFAFB;color:#56565C;font-family:var(--font-family-monospace);font-size:12px}\n\
+a{text-decoration:none}@media (prefers-color-scheme:dark){body{background:#1D1D21;color:#EDEDF0}h1{color:#EDEDF0}button{background:#1D1D21;color:#C3C3C6;border-color:#414146}.type{background:#19191C;color:#C3C3C6;border-color:#414146}}\n\
+</style>\n</head>\n<body><div class=\"main\"><div id=\"views-error\" class=\"content ",
+    );
+    body.push_str(class);
+    body.push_str("\"><div class=\"center\"><span class=\"");
+    body.push_str(label_class);
+    body.push_str("\">");
+    body.push_str(&escape(&label));
+    body.push_str("</span></div><h1>");
+    body.push_str(&escape(&message));
+    body.push_str("</h1>");
+    if !kind.is_empty() {
+        body.push_str("<div class=\"center\"><span class='type'>");
+        body.push_str(&escape(kind));
+        body.push_str("</span></div>");
+    }
+    body.push_str("<div class=\"center\" style=\"margin-top: 20px;\">");
+    for (text, url, class) in buttons {
+        body.push_str("<a href=\"");
+        body.push_str(&escape(&url));
+        body.push_str("\"><button class=\"");
+        body.push_str(class);
+        body.push_str("\">");
+        body.push_str(&escape(&text));
+        body.push_str("</button></a>");
+    }
+    body.push_str("</div></div></div></body>\n</html>\n");
+    let mut response = if request.method() == Method::Head {
+        Response::empty()?
+    } else {
+        Response::from_bytes(body.clone().into_bytes())?
+    }
+    .with_status(status);
+    response.headers_mut().set("Content-Type", "text/html; charset=utf-8")?;
+    response.headers_mut().set("Content-Length", &body.len().to_string())?;
+    response.headers_mut().set("Cache-Control", "no-cache, no-store, must-revalidate")?;
+    response.headers_mut().set("Expires", "0")?;
+    response.headers_mut().set("Pragma", "no-cache")?;
+    Ok(response)
+}
+
+fn error_copy(kind: &str, status: u16, message: &str) -> (String, String, &'static str, bool) {
+    match kind {
+        "function_execute_permission_missing" => {
+            ("Execution not permitted".to_owned(), message.to_owned(), "warning", true)
+        }
+        "build_not_ready" => (
+            "Deployment is still building".to_owned(),
+            "The page will update after the build completes.".to_owned(),
+            "warning",
+            true,
+        ),
+        "build_failed" => (
+            "Deployment build failed".to_owned(),
+            "An error occurred during the build process.".to_owned(),
+            "error",
+            true,
+        ),
+        "rule_not_found" => {
+            ("Nothing is here yet".to_owned(), "This page is empty, but you can make it yours.".to_owned(), "", true)
+        }
+        "deployment_not_found" => (
+            "No active deployments".to_owned(),
+            "This page is empty, activate a deployment to make it live.".to_owned(),
+            "",
+            true,
+        ),
+        "build_canceled" => (
+            "Deployment build canceled".to_owned(),
+            "This build was canceled and won't be deployed.".to_owned(),
+            "",
+            true,
+        ),
+        "general_route_not_found" => {
+            ("Page not found".to_owned(), "The page you're looking for doesn't exist.".to_owned(), "", true)
+        }
+        _ => (format!("Error {status}"), message.to_owned(), "", false),
+    }
+}
+
+fn escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 fn not_found(method: Method) -> Result<Response> {

@@ -118,6 +118,7 @@ AUTO_MJS=(
   console-admin-proof
   account-flow-proof
   avatars-proof
+  object-keys-proof
   database-query-operators-proof
   database-transaction-lifecycle-proof
   embeddings-proof
@@ -150,6 +151,7 @@ AUTO_MJS=(
 # headers document.
 WRANGLER_STATE_MJS=(
   avatars-proof
+  object-keys-proof
   database-query-operators-proof
   embeddings-proof
   graphql-proof
@@ -369,7 +371,7 @@ build_argv() {
     operations-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BINARY" "$WRANGLER" "$WRANGLER_CONFIG")
       ;;
-    http-core-proof|health-proof|avatars-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof)
+    http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_arg")
       ;;
     account-flow-proof|passkey-device-proof)

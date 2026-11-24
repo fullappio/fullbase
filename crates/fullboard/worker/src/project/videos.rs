@@ -11,6 +11,7 @@ use crate::{
     account::{input_named_fields, invalid_parameter, iso},
     collections::decode_id,
     http, identifiers,
+    project::list_query::{Field, Plan, bind_values, field},
 };
 use worker::Env;
 
@@ -68,7 +69,15 @@ impl<'a> Route<'a> {
             Err(response) => return Ok(response),
         };
         let scope = self.scope();
-        let grant = Grant { project: target, proof: &proof, actor: &actor, scope, has_jwt: false, names: Some(names) };
+        let grant = Grant {
+            project: target,
+            proof: &proof,
+            actor: &actor,
+            scope,
+            has_jwt: false,
+            names: Some(names),
+            trusted: false,
+        };
         match self {
             Self::List => list(request, db, &grant).await,
             Self::Create => create(request, db, &grant).await,
@@ -79,9 +88,17 @@ impl<'a> Route<'a> {
     }
 }
 
+const FIELDS: &[Field] = &[
+    field("search", "name", false),
+    field("$id", "id", false),
+    field("$createdAt", "created_at", false),
+    field("$updatedAt", "updated_at", false),
+    field("$sequence", "rowid", true),
+];
+
 async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
-    let page = match Page::parse(request) {
-        Ok(page) => page,
+    let plan = match Plan::parse(request, FIELDS, 1_000) {
+        Ok(plan) => plan,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
     };
     let codec = request
@@ -98,34 +115,64 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<R
     if grant.read(db).await?.is_none() {
         return grant.denied(db).await;
     }
-    let filter = "project_id=?1 AND codec=?2";
-    let total: u32 = if page.include_total {
-        db.prepare(format!("SELECT count(*) AS total FROM platform_video_profiles WHERE {filter}"))
-            .bind_refs([grant.project, codec].map(D1Type::Text).iter())?
-            .first::<u32>(Some("total"))
-            .await?
-            .unwrap_or(0)
-    } else {
-        0
+    let (filter, mut values) = plan.filter_sql();
+    let count_args: Vec<D1Type> =
+        [grant.project, codec].map(D1Type::Text).into_iter().chain(bind_values(&values)).collect();
+    let count = db
+        .prepare(format!(
+            "SELECT count(*) AS total FROM (
+               SELECT 1 FROM platform_video_profiles WHERE project_id=?1 AND codec=?2 {filter} LIMIT 5000
+             )"
+        ))
+        .bind_refs(count_args.iter())?
+        .first::<u32>(Some("total"))
+        .await?
+        .unwrap_or(0);
+    let total = if plan.include_total { count.min(5000) } else { 0 };
+    let (field, integer) = plan.order.first().map_or(("height", true), |(field, _)| (*field, *field == "rowid"));
+    let cursor_sql = match plan.cursor() {
+        Some((id, after)) => {
+            let row = db
+                .prepare(format!(
+                    "SELECT rowid AS seq, {field} AS value FROM platform_video_profiles
+                     WHERE project_id=?1 AND codec=?2 AND id=?3"
+                ))
+                .bind_refs([grant.project, codec, id].map(D1Type::Text).iter())?
+                .first::<CursorRow>(None)
+                .await?;
+            let Some(row) = row else {
+                return http::error(
+                    400,
+                    "general_cursor_not_found",
+                    &format!("Profile '{id}' for the 'cursor' value not found."),
+                );
+            };
+            if row.value.is_null() {
+                return http::error(
+                    400,
+                    "database_query_order_null",
+                    "Cursor pagination requires non-null order values.",
+                );
+            }
+            let (sql, cursor_values) =
+                plan.cursor_condition(field, integer, row.seq, &row.value, after, "rowid").expect("cursor condition");
+            values.extend(cursor_values);
+            format!(" AND {sql}")
+        }
+        None => String::new(),
     };
-    let order = match page.order.as_str() {
-        "name" => "name",
-        "codec" => "codec",
-        "width" => "width",
-        "height" => "height",
-        "videoBitRate" => "video_bit_rate",
-        "audioBitRate" => "audio_bit_rate",
-        "$createdAt" => "created_at",
-        _ => return http::error(400, "general_query_invalid", "Invalid query"),
-    };
-    let direction = if page.ascending { "ASC" } else { "DESC" };
+    let order = plan.order_sql(&[("height", true)], "rowid");
     let mut args: Vec<D1Type> = [grant.project, codec].map(D1Type::Text).into_iter().collect();
-    args.push(D1Type::Integer(page.limit as i32));
-    args.push(D1Type::Integer(page.offset as i32));
+    args.extend(bind_values(&values));
+    args.push(D1Type::Integer(plan.limit as i32));
+    args.push(D1Type::Integer(plan.offset as i32));
     let rows = db
         .prepare(format!(
-            "SELECT {MODEL} AS response FROM platform_video_profiles WHERE {filter}
-             ORDER BY {order} {direction},id {direction} LIMIT ?3 OFFSET ?4"
+            "SELECT {MODEL} AS response FROM platform_video_profiles
+             WHERE project_id=?1 AND codec=?2 {filter} {cursor_sql}
+             ORDER BY {order} LIMIT ?{} OFFSET ?{}",
+            args.len() - 1,
+            args.len()
         ))
         .bind_refs(args.iter())?
         .all()
@@ -133,6 +180,12 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<R
         .results::<Stored>()?;
     let documents = rows.into_iter().map(|row| view(&row.response)).collect::<Result<Vec<_>>>()?;
     private_json(&json!({"total": total, "profiles": documents}))
+}
+
+#[derive(Deserialize)]
+struct CursorRow {
+    seq: i64,
+    value: Value,
 }
 
 async fn get(db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> {
@@ -383,74 +436,4 @@ struct Stored {
 
 fn view(response: &str) -> Result<Value> {
     Ok(serde_json::from_str(response)?)
-}
-
-struct Page {
-    limit: usize,
-    offset: usize,
-    include_total: bool,
-    ascending: bool,
-    order: String,
-}
-
-impl Page {
-    fn parse(request: &Request) -> std::result::Result<Self, ()> {
-        let url = request.url().map_err(|_| ())?;
-        let mut page = Self { limit: 100, offset: 0, include_total: true, ascending: true, order: "height".to_owned() };
-        let mut queries = 0;
-        for (key, value) in url.query_pairs() {
-            match key.as_ref() {
-                "total" => {
-                    page.include_total = match value.as_ref() {
-                        "true" | "1" => true,
-                        "false" | "0" => false,
-                        _ => return Err(()),
-                    };
-                }
-                name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
-                    queries += 1;
-                    if queries > 100 || value.len() > 4096 {
-                        return Err(());
-                    }
-                    let query: Wire = serde_json::from_str(&value).map_err(|_| ())?;
-                    match query.method.as_str() {
-                        "limit" => page.limit = query.integer(1)?,
-                        "offset" => page.offset = query.integer(0)?,
-                        "orderAsc" => {
-                            page.order = query.attribute.ok_or(())?;
-                            page.ascending = true;
-                        }
-                        "orderDesc" => {
-                            page.order = query.attribute.ok_or(())?;
-                            page.ascending = false;
-                        }
-                        _ => return Err(()),
-                    }
-                }
-                _ => (),
-            }
-        }
-        Ok(page)
-    }
-}
-
-#[derive(Deserialize)]
-struct Wire {
-    method: String,
-    #[serde(default)]
-    values: Vec<Value>,
-    #[serde(default)]
-    attribute: Option<String>,
-}
-
-impl Wire {
-    fn integer(&self, default: i64) -> std::result::Result<usize, ()> {
-        match self.values.first() {
-            None => usize::try_from(default).map_err(|_| ()),
-            Some(value) => {
-                let value = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
-                usize::try_from(value).map_err(|_| ())
-            }
-        }
-    }
 }

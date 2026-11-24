@@ -16,7 +16,7 @@ use crate::{
     database_queries::{Catalog, QueryPlan},
     databases::{Family, valid_id},
     http, identifiers, permissions, records,
-    storage::encryption,
+    storage::{encryption, keys},
 };
 
 const TABLES_RESOURCES: &[&str] = &["database", "table", "index", "column", "row"];
@@ -44,13 +44,6 @@ impl Format {
         }
     }
 
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Csv => "csv",
-        }
-    }
-
     fn mime(self) -> &'static str {
         match self {
             Self::Json => "application/json",
@@ -74,7 +67,6 @@ struct DatabaseRow {
 
 #[derive(Deserialize)]
 struct CollectionRow {
-    response: String,
     internal_id: String,
 }
 
@@ -85,7 +77,7 @@ struct AttributeRow {
 
 pub(super) async fn create_import(
     request: &mut Request,
-    env: &Env,
+    _env: &Env,
     db: &D1Database,
     grant: &Grant,
     format: Format,
@@ -140,6 +132,7 @@ pub(super) async fn create_import(
         "objectKey": file.object_key,
         "size": size,
         "onDuplicate": on_duplicate,
+        "actor": grant.actor,
         "scopes": if grant.is_key() { json!(grant.scopes) } else { Value::Null },
     });
     let mut draft = Draft::new(format.name(), "Appwrite");
@@ -154,14 +147,13 @@ pub(super) async fn create_import(
     draft.destination_resource_internal_id = draft.parent_resource_internal_id.clone();
     draft.destination_resource_type = draft.parent_resource_type.clone();
     draft.options = options;
-    let mut model = jobs::create(db, &grant.project, draft).await?;
-    run(env, db, grant, &mut model).await?;
+    let model = jobs::create(db, &grant.project, draft).await?;
     Ok(http::json_response(&model)?.with_status(202))
 }
 
 pub(super) async fn create_export(
     request: &mut Request,
-    env: &Env,
+    _env: &Env,
     db: &D1Database,
     grant: &Grant,
     format: Format,
@@ -259,6 +251,7 @@ pub(super) async fn create_export(
         "escape": escape,
         "header": header,
         "notify": notify,
+        "actor": grant.actor,
         "scopes": if grant.is_key() { json!(grant.scopes) } else { Value::Null },
     });
     let mut draft = Draft::new("Appwrite", format.name());
@@ -270,47 +263,166 @@ pub(super) async fn create_export(
     draft.parent_resource_internal_id = database.internal_id;
     draft.parent_resource_type = parent_type.to_owned();
     draft.options = options;
-    let mut model = jobs::create(db, &grant.project, draft).await?;
-    run(env, db, grant, &mut model).await?;
+    let model = jobs::create(db, &grant.project, draft).await?;
     Ok(http::json_response(&model)?.with_status(202))
 }
 
-pub(super) async fn run(env: &Env, db: &D1Database, grant: &Grant, model: &mut Value) -> Result<()> {
+const BATCH_ROWS: u32 = 100;
+
+/// Run one claimed batch. The claim lease and idempotency key live in the job row; `jobs::save`
+/// only publishes the new response while the lease is still ours.
+pub(super) async fn run_batch(env: &Env, db: &D1Database, grant: &Grant, claim: &mut jobs::Claim) -> Result<()> {
     let project = grant.project.clone();
-    if jobs::transition(db, &project, model, "processing", "processing").await.is_err() {
-        return Ok(());
+    let source = claim.model.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let destination = claim.model.get("destination").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if destination == "JSON" || destination == "CSV" {
+        let job_id = claim.id.clone();
+        let outcome = export(
+            env,
+            db,
+            grant,
+            &mut claim.model,
+            &job_id,
+            if destination == "CSV" { Format::Csv } else { Format::Json },
+        )
+        .await;
+        let previous_total = claim.total;
+        return save_outcome(db, grant, claim, outcome, previous_total).await;
     }
-    if jobs::transition(db, &project, model, "processing", "migrating").await.is_err() {
-        return Ok(());
+    if source == "JSON" || source == "CSV" {
+        let start = claim.processed;
+        let outcome =
+            import_batch(env, db, grant, &claim.model, if source == "CSV" { Format::Csv } else { Format::Json }, start)
+                .await;
+        return save_batch(db, grant, claim, outcome).await;
     }
-    let source = model.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let destination = model.get("destination").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let outcome = if destination == "JSON" || destination == "CSV" {
-        export(env, db, grant, model, if destination == "CSV" { Format::Csv } else { Format::Json }).await
-    } else if source == "JSON" || source == "CSV" {
-        import(env, db, grant, model, if source == "CSV" { Format::Csv } else { Format::Json }).await
+    let message = if super::providers::is_provider(&source) {
+        super::PROVIDER_UNAVAILABLE.to_owned()
     } else {
-        Err("The migration source is not supported in this deployment.".to_owned())
+        "The migration source is not supported in this deployment.".to_owned()
     };
+    set_errors(&mut claim.model, vec![error_entry(400, &message, None)]);
+    set_counters(&mut claim.model, "row", 0, &Counters::default());
+    let id = claim.id.clone();
+    let token = claim.token.clone();
+    jobs::save(db, &project, &id, &token, &mut claim.model, 0, 0, "failed", "finished").await?;
+    Ok(())
+}
+
+async fn save_outcome(
+    db: &D1Database,
+    grant: &Grant,
+    claim: &mut jobs::Claim,
+    outcome: std::result::Result<Report, String>,
+    previous_total: u32,
+) -> Result<()> {
     match outcome {
         Ok(report) => {
-            jobs::finish(
+            set_counters(&mut claim.model, &report.resource, report.total, &report.counters);
+            set_errors(&mut claim.model, report.errors);
+            let id = claim.id.clone();
+            let token = claim.token.clone();
+            jobs::save(
                 db,
-                &project,
-                model,
+                &grant.project,
+                &id,
+                &token,
+                &mut claim.model,
+                report.total,
+                report.total,
                 report.status,
-                status_counters(&report.resource, report.total, &report.counters),
-                resource_data(&report.resource, &report.counters),
-                report.errors,
+                "finished",
             )
             .await?;
         }
         Err(message) => {
-            jobs::finish(db, &project, model, "failed", json!({}), json!({}), vec![error_entry(500, &message, None)])
-                .await?;
+            let total = previous_total;
+            set_errors(&mut claim.model, vec![error_entry(500, &message, None)]);
+            set_counters(&mut claim.model, "row", total, &Counters::default());
+            let id = claim.id.clone();
+            let token = claim.token.clone();
+            jobs::save(db, &grant.project, &id, &token, &mut claim.model, 0, total, "failed", "finished").await?;
         }
     }
     Ok(())
+}
+
+async fn save_batch(
+    db: &D1Database,
+    grant: &Grant,
+    claim: &mut jobs::Claim,
+    outcome: std::result::Result<BatchReport, String>,
+) -> Result<()> {
+    match outcome {
+        Ok(report) => {
+            let resource = report.resource.clone();
+            let mut counters = counters_from(&claim.model, &resource);
+            counters.add(&report.counters);
+            set_counters(&mut claim.model, &resource, report.total, &counters);
+            let mut errors = errors_from(&claim.model);
+            errors.extend(report.errors);
+            set_errors(&mut claim.model, errors.clone());
+            let (status, stage) = if report.more {
+                ("pending", "migrating")
+            } else if errors.is_empty() {
+                ("completed", "finished")
+            } else {
+                ("failed", "finished")
+            };
+            let id = claim.id.clone();
+            let token = claim.token.clone();
+            jobs::save(
+                db,
+                &grant.project,
+                &id,
+                &token,
+                &mut claim.model,
+                report.processed,
+                report.total,
+                status,
+                stage,
+            )
+            .await?;
+        }
+        Err(message) => {
+            set_errors(&mut claim.model, vec![error_entry(400, &message, None)]);
+            set_counters(&mut claim.model, "row", 0, &Counters::default());
+            let id = claim.id.clone();
+            let token = claim.token.clone();
+            jobs::save(db, &grant.project, &id, &token, &mut claim.model, 0, 0, "failed", "finished").await?;
+        }
+    }
+    Ok(())
+}
+
+fn counters_from(model: &Value, resource: &str) -> Counters {
+    let counters = model.get("statusCounters").and_then(|value| value.get(resource));
+    Counters {
+        success: counters.and_then(|value| value.get("success")).and_then(Value::as_u64).unwrap_or(0) as u32,
+        skip: counters.and_then(|value| value.get("skip")).and_then(Value::as_u64).unwrap_or(0) as u32,
+        error: counters.and_then(|value| value.get("error")).and_then(Value::as_u64).unwrap_or(0) as u32,
+    }
+}
+
+fn errors_from(model: &Value) -> Vec<String> {
+    model
+        .get("errors")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn set_errors(model: &mut Value, errors: Vec<String>) {
+    if let Some(object) = model.as_object_mut() {
+        object.insert("errors".to_owned(), json!(errors));
+    }
+}
+
+fn set_counters(model: &mut Value, resource: &str, total: u32, counters: &Counters) {
+    if let Some(object) = model.as_object_mut() {
+        object.insert("statusCounters".to_owned(), status_counters(resource, total, counters));
+        object.insert("resourceData".to_owned(), resource_data(resource, counters));
+    }
 }
 
 struct Report {
@@ -326,6 +438,23 @@ struct Counters {
     success: u32,
     skip: u32,
     error: u32,
+}
+
+impl Counters {
+    fn add(&mut self, other: &Counters) {
+        self.success += other.success;
+        self.skip += other.skip;
+        self.error += other.error;
+    }
+}
+
+struct BatchReport {
+    resource: String,
+    total: u32,
+    processed: u32,
+    counters: Counters,
+    errors: Vec<String>,
+    more: bool,
 }
 
 fn status_counters(resource: &str, total: u32, counters: &Counters) -> Value {
@@ -423,7 +552,7 @@ async fn resolve_collection(
     };
     let collection = db
         .prepare(
-            "SELECT response, CAST(coalesce(source_sequence, rowid) AS TEXT) AS internal_id
+            "SELECT CAST(coalesce(source_sequence, rowid) AS TEXT) AS internal_id
              FROM platform_collection_catalog
              WHERE project_id = ?1 AND database_id = ?2 AND id = ?3",
         )
@@ -521,14 +650,10 @@ struct Attribute {
     elements: Vec<String>,
     min: Option<Value>,
     max: Option<Value>,
-    #[serde(rename = "relatedCollection")]
-    related_collection: Option<String>,
     #[serde(rename = "relationType")]
     relation_type: Option<String>,
     #[serde(default)]
     two_way: bool,
-    #[serde(rename = "twoWayKey")]
-    two_way_key: Option<String>,
     side: Option<String>,
 }
 
@@ -567,13 +692,14 @@ async fn load_attributes(db: &D1Database, project: &str, database: &str, collect
     rows.into_iter().map(|row| serde_json::from_str(&row.definition).map_err(worker::Error::from)).collect()
 }
 
-async fn import(
+async fn import_batch(
     env: &Env,
     db: &D1Database,
     grant: &Grant,
     model: &Value,
     format: Format,
-) -> std::result::Result<Report, String> {
+    start: u32,
+) -> std::result::Result<BatchReport, String> {
     let options = model.get("options").cloned().unwrap_or_else(|| json!({}));
     let object_key = options.get("objectKey").and_then(Value::as_str).ok_or("Missing import file path.")?;
     let file_project = options.get("fileProject").and_then(Value::as_str).unwrap_or(&grant.project);
@@ -592,12 +718,15 @@ async fn import(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|_| "The target database or collection no longer exists.".to_owned())?;
+    if file_project != grant.project && file_project != "console" {
+        return Err("The import file belongs to another project.".to_owned());
+    }
+    if file_project == "console" && grant.actor.is_empty() {
+        return Err("The import file is not owned by this caller.".to_owned());
+    }
     let attributes =
         load_attributes(db, &grant.project, database_id, collection_id).await.map_err(|error| error.to_string())?;
     let bytes = read_object(env, object_key).await?;
-    if bytes.len() > IMPORT_LIMIT {
-        return Err(format!("The import file exceeds the {} byte limit of this deployment.", IMPORT_LIMIT));
-    }
     let rows = match format {
         Format::Json => match json_rows(&bytes) {
             Ok(rows) => rows,
@@ -609,26 +738,41 @@ async fn import(
         },
     };
     let total = rows.len() as u32;
+    if start >= total {
+        return Ok(BatchReport {
+            resource: record_resource(family).to_owned(),
+            total,
+            processed: total,
+            counters: Counters::default(),
+            errors: Vec::new(),
+            more: false,
+        });
+    }
+    let take = (total - start).min(BATCH_ROWS) as usize;
     let mut counters = Counters::default();
     let mut errors = Vec::new();
     let mut sequence =
         next_sequence(db, &grant.project, database_id, collection_id).await.map_err(|error| error.to_string())?;
     let now = super::now().map_err(|error| error.to_string())?;
     let mut stop = false;
-    for (index, row) in rows.into_iter().enumerate() {
+    let mut attempted = 0u32;
+    for (offset, row) in rows.into_iter().skip(start as usize).take(take).enumerate() {
+        attempted += 1;
         if stop {
             counters.skip += 1;
             continue;
         }
+        let index = start as usize + offset;
+        let effective = if effective_on_duplicate(on_duplicate, start) { "skip" } else { on_duplicate };
         match store_row(
             env,
             db,
-            file_project,
+            &grant.project,
             database_id,
             collection_id,
             &attributes,
             row,
-            on_duplicate,
+            effective,
             sequence,
             &now,
         )
@@ -650,13 +794,21 @@ async fn import(
             }
         }
     }
-    Ok(Report {
+    let processed = start + attempted;
+    Ok(BatchReport {
         resource: record_resource(family).to_owned(),
         total,
+        processed,
         counters,
-        status: if errors.is_empty() { "completed" } else { "failed" },
         errors,
+        more: processed < total,
     })
+}
+
+/// A replayed claim can revisit rows a previous attempt already wrote when its acknowledgement was
+/// lost. Treat them as duplicates instead of failing the whole job again.
+fn effective_on_duplicate(on_duplicate: &str, start: u32) -> bool {
+    on_duplicate == "fail" && start > 0
 }
 
 #[derive(Clone)]
@@ -1159,6 +1311,7 @@ async fn export(
     db: &D1Database,
     grant: &Grant,
     model: &mut Value,
+    job_id: &str,
     format: Format,
 ) -> std::result::Result<Report, String> {
     let options = model.get("options").cloned().unwrap_or_else(|| json!({}));
@@ -1221,8 +1374,9 @@ async fn export(
     }
     let filename = options.get("filename").and_then(Value::as_str).unwrap_or("export");
     let filename = sanitize_filename(filename);
-    let file =
-        create_export_file(env, db, grant, &filename, format, &bytes).await.map_err(|error| error.to_string())?;
+    let file = create_export_file(env, db, grant, &format!("m{job_id}"), &filename, format, &bytes)
+        .await
+        .map_err(|error| error.to_string())?;
     if let Some(options) = model.get_mut("options").and_then(Value::as_object_mut) {
         options.insert("fileId".to_owned(), json!(file));
         options.insert("bucketId".to_owned(), json!("default"));
@@ -1373,6 +1527,7 @@ async fn create_export_file(
     env: &Env,
     db: &D1Database,
     grant: &Grant,
+    file_id: &str,
     filename: &str,
     format: Format,
     bytes: &[u8],
@@ -1384,8 +1539,9 @@ async fn create_export_file(
         .first::<String>(Some("generation"))
         .await?
         .ok_or_else(|| worker::Error::RustError("default storage bucket is missing".to_owned()))?;
-    let id = identifiers::unique()?;
-    let key = format!("fullboard/migrations/{id}");
+    let id = file_id.to_owned();
+    let key = keys::object(&grant.project, "migrations", &[&id])
+        .ok_or_else(|| worker::Error::RustError("the export key is invalid".to_owned()))?;
     let envelope =
         if encryption::master_key(env).is_some() { Some(encryption::Envelope::create(env).await?) } else { None };
     let stored = match &envelope {
@@ -1429,7 +1585,8 @@ async fn create_export_file(
     db.prepare(
         "INSERT INTO platform_storage_files
            (project_id, bucket_id, bucket_generation, id, object_key, state, reserved_until_ms, revision, actor_id, response)
-         VALUES (?1, 'default', ?2, ?3, ?4, 'ready', 0, 0, ?5, ?6)",
+         VALUES (?1, 'default', ?2, ?3, ?4, 'ready', 0, 0, ?5, ?6)
+         ON CONFLICT (project_id, bucket_id, id) DO NOTHING",
     )
     .bind_refs(
         [

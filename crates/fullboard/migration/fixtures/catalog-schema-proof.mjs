@@ -126,8 +126,12 @@ function splitStatements(sql) {
   let lines = [];
   let trigger = false;
   const flush = () => {
+    const hasSql = lines.some((candidate) => {
+      const value = candidate.trim();
+      return value !== "" && !value.startsWith("--");
+    });
     const statement = lines.join("\n").trim();
-    if (statement !== "") {
+    if (hasSql && statement !== "") {
       statements.push(statement);
     }
     lines = [];

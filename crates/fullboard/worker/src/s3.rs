@@ -7,6 +7,7 @@
 //! in the same D1 rows and R2 objects as the REST upload, and both APIs read
 //! each other's files.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
@@ -22,14 +23,17 @@ use worker::{
     js_sys::Date as JsDate,
 };
 
-use crate::{databases::valid_id, http, identifiers, storage::encryption};
+use crate::{
+    databases::valid_id,
+    http, identifiers,
+    storage::{encryption, sanitize_svg},
+};
 
 mod auth;
+mod multipart;
 mod xml;
 
 const PREFIX: &str = "/v1/s3";
-const MULTIPART: &str =
-    "S3 multipart uploads are not supported by this gateway. Upload objects with a single PUT request.";
 const TOO_LARGE: &str =
     "This S3 object exceeds the 32 MiB single-request limit; S3 multipart uploads are not supported.";
 const FOLDER_DESCRIPTION: &str = "Folder must be `/`-separated segments without empty, `.`, or `..` segments, must not start with `/`, must not contain control characters, and must be at most 2048 characters long including the trailing slash.";
@@ -227,7 +231,9 @@ fn plan(request: &Request, method: &Method, bucket: &str, key: &str, query: &str
             if unsupported_subresource(query) || has_query(query, "acl") {
                 Plan { scopes: write_scope, body: BodyMode::None }
             } else if matches!(method, Method::Post) && key.is_empty() && has_query(query, "delete") {
-                Plan { scopes: &["files.write"], body: BodyMode::Read { soft: true } }
+                // The XML key list is not an object, so the bucket's file-size
+                // policy does not apply; only the Worker memory ceiling does.
+                Plan { scopes: &["files.write"], body: BodyMode::Read { soft: false } }
             } else if matches!(method, Method::Post) && !key.is_empty() && has_query(query, "uploads") {
                 Plan { scopes: &["files.write"], body: BodyMode::None }
             } else if matches!(method, Method::Put)
@@ -423,10 +429,24 @@ impl<'a> Session<'a> {
             Some(file) => (file.folder().to_owned(), file.name().to_owned()),
             None => new_object_path(key)?,
         };
+        // The Storage API rebuilds every SVG from its inert allowlist and
+        // checks the body against the file extension. The S3 gateway must not
+        // store bytes the other upload path would refuse, so apply the same
+        // policy here, including copies.
+        let detected = sniff(body);
+        let mut content_type = content_type(&name, content_type_header, body);
+        let mut data = Cow::Borrowed(body);
+        if detected == Some("image/svg+xml") || content_type == "image/svg+xml" {
+            let sanitized = sanitize_svg(body)
+                .map_err(|_| invalid_request("The SVG file is not valid XML or contains unsafe content."))?;
+            data = Cow::Owned(sanitized);
+            content_type = "image/svg+xml".to_owned();
+        }
+        let body = data.as_ref();
         let size = body.len() as u64;
         validate_file_constraints(&bucket.policy, &name, size)?;
+        validate_content_signature(&bucket.policy, &name, detected.unwrap_or(content_type.as_str()))?;
         validate_antivirus(self.env, &bucket.policy, size)?;
-        let content_type = content_type(&name, content_type_header, body);
         let signature = format!("{:x}", Md5::digest(body));
         let object_key = format!("fullboard/files/{}", identifiers::mutation_token()?);
         let now = time();
@@ -555,7 +575,7 @@ impl<'a> Session<'a> {
                     .bind_refs([object_key.as_str(), self.project.as_str(), bucket_id, &file.id].map(D1Type::Text).iter())?;
                 let results = self.db.batch(vec![replace, reclaim, total, release]).await?;
                 let updated = match results.first() {
-                    Some(result) => result.results::<String>()?,
+                    Some(result) => result.results::<IdRow>()?,
                     None => Vec::new(),
                 };
                 if updated.is_empty() {
@@ -639,14 +659,14 @@ impl<'a> Session<'a> {
                     .bind_refs([object_key.as_str(), self.project.as_str(), bucket_id, &id].map(D1Type::Text).iter())?;
                 let results = self.db.batch(vec![ready, release]).await?;
                 let ready = match results.first() {
-                    Some(result) => result.results::<String>()?,
+                    Some(result) => result.results::<ReadyRow>()?,
                     None => Vec::new(),
                 };
                 let Some(ready) = ready.into_iter().next() else {
                     self.abandon(bucket_id, &id, &object_key).await;
                     return Err(internal_error().into());
                 };
-                let model: Value = serde_json::from_str(&ready)?;
+                let model: Value = serde_json::from_str(&ready.response)?;
                 Ok(ObjectRow { id, object_key, model })
             }
         }
@@ -693,6 +713,17 @@ struct Bucket {
 #[derive(Deserialize)]
 struct BucketRow {
     generation: String,
+    response: String,
+}
+
+#[derive(Deserialize)]
+struct IdRow {
+    #[allow(dead_code)]
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ReadyRow {
     response: String,
 }
 
@@ -894,14 +925,14 @@ async fn get(session: &Session<'_>, request: &Request, path: &str, query: &str, 
             return Err(not_implemented(NOT_SUPPORTED).into());
         }
         if has_query(query, "uploads") {
-            return xml_response(xml::list_multipart_uploads(&bucket_id), 200);
+            return multipart::list_uploads(session, &bucket_id, &bucket).await;
         }
         return list_objects(&session, &bucket_id, &bucket).await;
     }
 
     let bucket = session.bucket(&bucket_id).await?;
     if !query_value(query, "uploadId", "").is_empty() {
-        return Err(not_implemented(MULTIPART).into());
+        return multipart::list_parts(session, &bucket_id, &bucket, &key, query).await;
     }
     let object = session.get_object(&bucket_id, &bucket, &key).await?;
     if has_query(query, "acl") {
@@ -1262,11 +1293,8 @@ async fn put(
     }
 
     if matches!(method, Method::Post) && !key.is_empty() && has_query(query, "uploads") {
-        if key.ends_with('/') {
-            return Err(not_implemented("S3 folders are not supported by Appwrite Storage.").into());
-        }
-        session.bucket(&bucket_id).await?;
-        return Err(not_implemented(MULTIPART).into());
+        let bucket = session.bucket(&bucket_id).await?;
+        return multipart::initiate(session, request, &bucket_id, &bucket, &key).await;
     }
 
     if matches!(method, Method::Put)
@@ -1274,13 +1302,13 @@ async fn put(
         && !query_value(query, "uploadId", "").is_empty()
         && !query_value(query, "partNumber", "").is_empty()
     {
-        session.bucket(&bucket_id).await?;
-        return Err(not_implemented(MULTIPART).into());
+        let bucket = session.bucket(&bucket_id).await?;
+        return multipart::upload_part(session, request, &bucket_id, &bucket, &key, query, body).await;
     }
 
     if matches!(method, Method::Post) && !key.is_empty() && !query_value(query, "uploadId", "").is_empty() {
-        session.bucket(&bucket_id).await?;
-        return Err(not_implemented(MULTIPART).into());
+        let bucket = session.bucket(&bucket_id).await?;
+        return multipart::complete(session, request, &bucket_id, &bucket, &key, query, body).await;
     }
 
     if key.is_empty() {
@@ -1495,7 +1523,8 @@ async fn delete(session: &Session<'_>, path: &str, query: &str) -> Outcome<Respo
         return empty(204);
     }
     if !query_value(query, "uploadId", "").is_empty() {
-        return Err(not_implemented(MULTIPART).into());
+        multipart::abort(session, &bucket_id, &bucket, &key, query).await?;
+        return empty(204);
     }
     if let Some(file) = session.find_object(&bucket_id, &bucket, &key).await? {
         session.remove_object(&bucket_id, &file).await?;
@@ -1575,6 +1604,36 @@ fn validate_file_constraints(policy: &Value, name: &str, size: u64) -> std::resu
         }
     }
     Ok(())
+}
+
+/// The upload path only sniffs the content of extensions whose container is
+/// unambiguous (`signature_matches` in `storage/files/upload.rs`). A signed
+/// extension with a different payload is refused, so an S3 client cannot park
+/// an executable or a renamed image behind a trusted extension.
+fn validate_content_signature(policy: &Value, name: &str, mime_type: &str) -> std::result::Result<(), Failure> {
+    let allowed = policy["allowedFileExtensions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    if !signature_matches(name, mime_type) {
+        return Err(invalid_request("File extension not allowed"));
+    }
+    Ok(())
+}
+
+fn signature_matches(name: &str, mime_type: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "png" => mime_type == "image/png",
+        "jpg" | "jpeg" => mime_type == "image/jpeg",
+        "gif" => mime_type == "image/gif",
+        "webp" => mime_type == "image/webp",
+        "pdf" => mime_type == "application/pdf",
+        "svg" => mime_type == "image/svg+xml",
+        "zip" => mime_type == "application/zip",
+        "mp4" => mime_type == "video/mp4",
+        _ => true,
+    }
 }
 
 fn validate_antivirus(env: &Env, policy: &Value, size: u64) -> std::result::Result<(), Failure> {

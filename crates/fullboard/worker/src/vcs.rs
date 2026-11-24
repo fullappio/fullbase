@@ -275,7 +275,7 @@ impl<'a> Route<'a> {
             (Method::Post, "events") => return Some(Self::Events(provider)),
             _ => (),
         }
-        if provider != Provider::GitHub {
+        if matches!(provider, Provider::Entire | Provider::Origin) {
             return None;
         }
         let rest = rest.strip_prefix("installations/")?;
@@ -1013,7 +1013,7 @@ async fn send(
     let mut init = RequestInit::new();
     // Provider requests carry bearer tokens; a redirect to another origin must
     // fail closed instead of forwarding the credential.
-    init.with_method(method).with_headers(headers_map).with_redirect(RequestRedirect::Error);
+    init.with_method(method).with_headers(headers_map).with_redirect(RequestRedirect::Manual);
     if let Some(body) = body {
         init.with_body(Some(JsValue::from_str(&body)));
     }
@@ -1022,6 +1022,11 @@ async fn send(
     let mut response =
         Fetch::Request(request).send_with_signal(&signal).await.map_err(|_| ProviderFailure::Transport)?;
     let status = response.status_code();
+    // Manual mode never follows the Location, so a bearer token is not sent to
+    // a redirect target; a redirect is a provider failure.
+    if (300..400).contains(&status) {
+        return Err(ProviderFailure::Status(status));
+    }
     let bytes = response.bytes().await.map_err(|_| ProviderFailure::Transport)?;
     if bytes.len() > MAX_PROVIDER_BODY_BYTES {
         return Err(ProviderFailure::Invalid);
@@ -1352,13 +1357,19 @@ fn pkce_pair() -> Result<(String, String)> {
 async fn store_pkce(db: &D1Database, state: &State, provider: Provider, verifier: &str) -> Result<()> {
     let created = stamp()?;
     db.prepare(
-        "INSERT INTO platform_vcs_pkce(project_id,nonce,provider,verifier,created_at)
-         VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO platform_vcs_pkce(project_id,nonce,provider,verifier,created_at,expires_at_ms)
+         VALUES(?1,?2,?3,?4,?5,?6)",
     )
     .bind_refs(
-        [state.project_id.as_str(), state.nonce.as_str(), provider.key(), verifier, created.as_str()]
-            .map(D1Type::Text)
-            .iter(),
+        [
+            D1Type::Text(&state.project_id),
+            D1Type::Text(&state.nonce),
+            D1Type::Text(provider.key()),
+            D1Type::Text(verifier),
+            D1Type::Text(&created),
+            D1Type::Real((now_ms() + 15 * 60 * 1000) as f64),
+        ]
+        .iter(),
     )?
     .run()
     .await?;
@@ -1912,8 +1923,8 @@ async fn persist_installation(
     if receipt_key.is_some() {
         statements.push(
             db.prepare(
-                "INSERT INTO platform_vcs_state_locks(project_id,lock_key,claim,created_at)
-                 VALUES(?1,?2,?3,?4)
+                "INSERT INTO platform_vcs_state_locks(project_id,lock_key,claim,created_at,expires_at_ms)
+                 VALUES(?1,?2,?3,?4,?5)
                  ON CONFLICT DO NOTHING RETURNING lock_key",
             )
             .bind_refs(
@@ -1922,6 +1933,7 @@ async fn persist_installation(
                     D1Type::Text(receipt_key_value),
                     D1Type::Text(receipt_claim_value),
                     D1Type::Text(&stamp),
+                    D1Type::Real((now_ms() + 86_400_000) as f64),
                 ]
                 .iter(),
             )?,
@@ -1930,11 +1942,11 @@ async fn persist_installation(
     }
     let state_statement = db
         .prepare(
-            "INSERT INTO platform_vcs_state_locks(project_id,lock_key,claim,created_at)
-             SELECT ?1,?2,?3,?4
-             WHERE ?5='' OR EXISTS (
+            "INSERT INTO platform_vcs_state_locks(project_id,lock_key,claim,created_at,expires_at_ms)
+             SELECT ?1,?2,?3,?4,?5
+             WHERE ?6='' OR EXISTS (
                SELECT 1 FROM platform_vcs_state_locks
-               WHERE project_id=?1 AND lock_key=?5 AND claim=?6
+               WHERE project_id=?1 AND lock_key=?6 AND claim=?7
              )
              ON CONFLICT DO NOTHING RETURNING lock_key",
         )
@@ -1944,6 +1956,7 @@ async fn persist_installation(
                 D1Type::Text(&state_key),
                 D1Type::Text(&state_claim),
                 D1Type::Text(&stamp),
+                D1Type::Real((now_ms() + 3_600_000) as f64),
                 D1Type::Text(receipt_key_value),
                 D1Type::Text(receipt_claim_value),
             ]
@@ -2722,47 +2735,65 @@ async fn provider_repositories(
             Ok((matches.into_iter().skip(offset).take(limit).collect(), total))
         }
         Provider::GitLab => {
-            let encoded = encode(&format!("{owner}"));
-            let group_url = format!(
-                "{}/groups/{encoded}/projects?{}",
-                provider.api_base(env),
-                query_string(&[
-                    ("page", page.to_string()),
-                    ("per_page", limit.to_string()),
-                    ("search", search.to_owned()),
-                ])
-            );
-            let (status, value) = provider_json(provider, Method::Get, &group_url, token, None).await?;
-            let (status, value) = if status == 404 {
-                let url = format!(
-                    "{}/projects?{}",
-                    provider.api_base(env),
-                    query_string(&[
-                        ("membership", "true".to_owned()),
-                        ("page", page.to_string()),
-                        ("per_page", limit.to_string()),
-                        ("search", search.to_owned()),
-                    ])
-                );
-                provider_json(provider, Method::Get, &url, token, None).await?
-            } else {
-                (status, value)
-            };
-            if !(200..300).contains(&status) {
-                return Ok((Vec::new(), 0));
+            // Page over the provider and filter before slicing. Filtering a
+            // single provider page by namespace would return short pages and a
+            // total that only describes that page.
+            let mut matches: Vec<Repo> = Vec::new();
+            let mut group_endpoint = true;
+            let mut current = 1;
+            while current <= MAX_PROVIDER_PAGES {
+                let url = if group_endpoint {
+                    format!(
+                        "{}/groups/{}/projects?{}",
+                        provider.api_base(env),
+                        encode(owner),
+                        query_string(&[
+                            ("page", current.to_string()),
+                            ("per_page", "100".to_owned()),
+                            ("search", search.to_owned()),
+                        ])
+                    )
+                } else {
+                    format!(
+                        "{}/projects?{}",
+                        provider.api_base(env),
+                        query_string(&[
+                            ("membership", "true".to_owned()),
+                            ("page", current.to_string()),
+                            ("per_page", "100".to_owned()),
+                            ("search", search.to_owned()),
+                        ])
+                    )
+                };
+                let (status, value) = provider_json(provider, Method::Get, &url, token, None).await?;
+                if group_endpoint && status == 404 {
+                    group_endpoint = false;
+                    continue;
+                }
+                if !(200..300).contains(&status) {
+                    return Ok((Vec::new(), 0));
+                }
+                let items = value.as_array().cloned().unwrap_or_default();
+                for item in &items {
+                    if !group_endpoint {
+                        let path = item["namespace"]["full_path"]
+                            .as_str()
+                            .or_else(|| item["namespace"]["path"].as_str())
+                            .unwrap_or_default();
+                        if !path.eq_ignore_ascii_case(owner) {
+                            continue;
+                        }
+                    }
+                    matches.push(gitlab_repo(item));
+                }
+                if items.len() < 100 {
+                    break;
+                }
+                current += 1;
             }
-            let repos: Vec<Repo> = value
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter(|item| item["namespace"]["path"].as_str() == Some(owner))
-                        .map(gitlab_repo)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let total = repos.len() as u32;
-            Ok((repos, total))
+            let total = matches.len() as u32;
+            let offset = (page.saturating_sub(1)) * limit;
+            Ok((matches.into_iter().skip(offset).take(limit).collect(), total))
         }
         Provider::Gitea => {
             let mut matches = Vec::new();
@@ -4350,6 +4381,11 @@ async fn events(request: &mut Request, env: &Env, provider: Provider) -> Result<
             ParsedEvent::Other => None,
         })
         .collect::<Vec<_>>();
+    // Fallback consumer for deployments that have not wired the scheduled
+    // hook yet; it is idempotent and bounded.
+    if let Err(error) = scheduled(env).await {
+        worker::console_error!("Failed to consume or prune VCS jobs: {error}");
+    }
     private_json_status(&json!({"events": serialized}), 200)
 }
 
@@ -5056,8 +5092,8 @@ async fn insert_job(
         .prepare(
             "INSERT OR IGNORE INTO platform_vcs_jobs(project_id,id,provider,kind,event,delivery_id,installation_id,
                 provider_repository_id,resource_type,resource_id,payload,status,attempts,available_at_ms,
-                created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'pending',0,?12,?13,?13)",
+                created_at_ms,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'pending',0,?12,?12,?13,?13)",
         )
         .bind_refs(
             [
@@ -5079,5 +5115,132 @@ async fn insert_job(
         )?
         .run()
         .await;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Job consumer and retention
+// ---------------------------------------------------------------------------
+
+const VCS_JOB_BATCH: usize = 50;
+const VCS_JOB_LEASE_MS: i64 = 120_000;
+const VCS_BUILD_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const VCS_TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const VCS_PRUNE_BATCH: usize = 500;
+
+/// Consume a bounded batch of VCS jobs and prune expired terminal rows. The
+/// scheduler should call this every minute; webhook deliveries also call it as
+/// a fallback so a low-traffic deployment still makes progress.
+pub(crate) async fn scheduled(env: &Env) -> Result<()> {
+    let db = env.d1("PLATFORM")?;
+    process_jobs(&db).await?;
+    prune_jobs(&db).await
+}
+
+#[derive(Deserialize)]
+struct ClaimedJob {
+    project_id: String,
+    id: String,
+    kind: String,
+    attempts: u32,
+    created_at_ms: i64,
+}
+
+async fn process_jobs(db: &D1Database) -> Result<()> {
+    let now = now_ms();
+    let lease = identifiers::random_hex::<16>()?;
+    let lease_until = now + VCS_JOB_LEASE_MS;
+    let claimed = db
+        .prepare(
+            "UPDATE platform_vcs_jobs
+             SET status='processing', lease=?1, lease_until_ms=?2, attempts=attempts+1, updated_at=?3
+             WHERE (project_id,id) IN (
+               SELECT project_id,id FROM platform_vcs_jobs
+               WHERE (status='pending' AND available_at_ms<=?4)
+                  OR (status='processing' AND lease_until_ms<?4)
+               ORDER BY available_at_ms, created_at_ms, project_id, id
+               LIMIT ?5
+             )
+             RETURNING project_id,id,kind,attempts,created_at_ms",
+        )
+        .bind_refs(
+            [
+                D1Type::Text(&lease),
+                D1Type::Real(lease_until as f64),
+                D1Type::Text(&stamp()?),
+                D1Type::Real(now as f64),
+                D1Type::Integer(VCS_JOB_BATCH as i32),
+            ]
+            .iter(),
+        )?
+        .all()
+        .await?
+        .results::<ClaimedJob>()?;
+    for job in claimed {
+        let (status, error, available, finished) = match job.kind.as_str() {
+            "webhook" | "installation" => ("done", "", 0, Some(now)),
+            "build" if job.attempts >= 10 || now.saturating_sub(job.created_at_ms) > VCS_BUILD_TTL_MS => {
+                worker::console_warn!(
+                    "VCS build job {} for project {} expired without a compute consumer",
+                    job.id,
+                    job.project_id
+                );
+                ("failed", "No compute consumer is configured for VCS builds.", 0, Some(now))
+            }
+            "build" => ("pending", "", now + 60_000 * i64::from(job.attempts.max(1)), None),
+            _ => ("failed", "Unknown VCS job kind.", 0, Some(now)),
+        };
+        db.prepare(
+            "UPDATE platform_vcs_jobs
+             SET status=?3, last_error=?4, available_at_ms=?5, finished_at_ms=?6,
+                 lease='', lease_until_ms=0, updated_at=?7
+             WHERE project_id=?1 AND id=?2 AND lease=?8",
+        )
+        .bind_refs(
+            [
+                D1Type::Text(&job.project_id),
+                D1Type::Text(&job.id),
+                D1Type::Text(status),
+                D1Type::Text(error),
+                D1Type::Real(available as f64),
+                finished.map_or(D1Type::Null, |value| D1Type::Real(value as f64)),
+                D1Type::Text(&stamp()?),
+                D1Type::Text(&lease),
+            ]
+            .iter(),
+        )?
+        .run()
+        .await?;
+    }
+    Ok(())
+}
+
+async fn prune_jobs(db: &D1Database) -> Result<()> {
+    let now = now_ms();
+    db.batch(vec![
+        db.prepare(
+            "DELETE FROM platform_vcs_jobs WHERE rowid IN (
+               SELECT rowid FROM platform_vcs_jobs
+               WHERE status IN ('done','failed') AND finished_at_ms IS NOT NULL AND finished_at_ms < ?1
+               ORDER BY finished_at_ms LIMIT ?2
+             )",
+        )
+        .bind_refs(
+            [D1Type::Real((now - VCS_TERMINAL_RETENTION_MS) as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter(),
+        )?,
+        db.prepare(
+            "DELETE FROM platform_vcs_pkce WHERE rowid IN (
+               SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
+             )",
+        )
+        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter())?,
+        db.prepare(
+            "DELETE FROM platform_vcs_state_locks WHERE rowid IN (
+               SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
+             )",
+        )
+        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter())?,
+    ])
+    .await?;
     Ok(())
 }

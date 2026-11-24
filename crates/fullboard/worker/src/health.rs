@@ -4,7 +4,15 @@ use worker::{
     AbortSignal, Date, Env, Error, Fetch, Method, Request, RequestInit, RequestRedirect, Response, Result, d1::D1Type,
 };
 
-use crate::http::{self, API_VERSION, json_response};
+use crate::{
+    access::Denial,
+    http::{self, API_VERSION, json_response},
+    project::console_proof,
+};
+
+/// The instance-wide aggregates carry the reference `root` scope: no project
+/// key, project session or guest may read them.
+const AGGREGATE_SCOPE: &[&str] = &["root"];
 
 /// The reference default for `threshold` on the queue routes. The health
 /// dispatch does not forward the query string, so `APP_HEALTH_QUEUE_THRESHOLD`
@@ -80,7 +88,7 @@ impl<'a> Route<'a> {
         }
     }
 
-    pub async fn respond(self, env: &Env) -> Result<Response> {
+    pub async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
         match self {
             Self::Version => json_response(&json!({ "version": API_VERSION })),
             Self::Http => json_response(&json!({ "name": "http", "status": "pass", "ping": 0 })),
@@ -92,13 +100,57 @@ impl<'a> Route<'a> {
             Self::PubSub => pubsub(env).await,
             Self::Certificate => certificate(env),
             Self::AntiVirus => antivirus(env),
-            Self::Usage => usage(env).await,
-            Self::Stats => stats(env).await,
+            Self::Usage | Self::Stats => {
+                if let Err(response) = authorize_aggregate(request, env).await? {
+                    return Ok(response);
+                }
+                if matches!(self, Self::Stats) { stats(env).await } else { usage(env).await }
+            }
             Self::QueueVideos => json_response(&json!({ "size": 0 })),
             Self::QueueFailed(name) => failed_queue(env, name).await,
             Self::Geo => geo(env).await,
         }
     }
+}
+
+/// The reference exposes `usage` to `health.read` and `stats` to `root`, but both
+/// of our responses are instance-wide aggregates. A project key holding
+/// `health.read` must not read them: only a signed-in console user with an
+/// owner, admin or developer console role may. Everything else is denied with
+/// the reference scope shape.
+async fn authorize_aggregate(request: &Request, env: &Env) -> Result<std::result::Result<(), Response>> {
+    let headers = request.headers();
+    if headers.get("x-appwrite-key")?.is_some_and(|value| !value.is_empty()) {
+        return Ok(Err(Denial::Scope { names: AGGREGATE_SCOPE, role: "applications" }.response()?));
+    }
+    if headers.get("x-appwrite-jwt")?.is_some_and(|value| !value.is_empty())
+        || headers.get("authorization")?.is_some_and(|value| !value.is_empty())
+    {
+        return Ok(Err(Denial::Scope { names: AGGREGATE_SCOPE, role: "users" }.response()?));
+    }
+
+    let database = env.d1("PLATFORM")?;
+    let (_, user) = match console_proof(request, &database).await? {
+        Ok(proof) => proof,
+        Err(Denial::Unauthorized) => {
+            return Ok(Err(Denial::Scope { names: AGGREGATE_SCOPE, role: "guests" }.response()?));
+        }
+        Err(denial) => return Ok(Err(denial.response()?)),
+    };
+    let allowed = database
+        .prepare(
+            "SELECT 1 AS allowed FROM platform_memberships m
+             WHERE m.project_id='console' AND m.user_id=?1 AND m.confirmed=1
+               AND EXISTS (SELECT 1 FROM json_each(m.roles) role
+                 WHERE role.value IN ('owner','admin','developer'))",
+        )
+        .bind_refs([D1Type::Text(&user)].iter())?
+        .first::<u8>(Some("allowed"))
+        .await?;
+    if allowed != Some(1) {
+        return Ok(Err(Denial::Scope { names: AGGREGATE_SCOPE, role: "users" }.response()?));
+    }
+    Ok(Ok(()))
 }
 
 async fn database(env: &Env) -> Result<Response> {

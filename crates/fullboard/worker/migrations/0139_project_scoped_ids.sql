@@ -8,6 +8,9 @@
 DROP INDEX IF EXISTS platform_project_keys_ids;
 CREATE UNIQUE INDEX platform_project_keys_ids ON platform_project_keys (project_id, id);
 
+DROP TRIGGER IF EXISTS platform_client_registration_inserted;
+DROP TRIGGER IF EXISTS platform_client_registration_updated;
+DROP TRIGGER IF EXISTS platform_client_registration_deleted;
 DROP VIEW IF EXISTS platform_registered_hosts;
 ALTER TABLE platform_client_registrations RENAME TO platform_client_registrations_global_ids;
 

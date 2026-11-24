@@ -116,7 +116,7 @@ pub async fn read_mapped(
             .await?;
         let Some(values) = values else {
             return Ok(Page::Rejected(http::error(
-                404,
+                400,
                 "general_cursor_not_found",
                 &format!("{entity} '{}' for the 'cursor' value not found.", cursor.id),
             )?));

@@ -151,17 +151,8 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Res
         .map(|_| ());
     }
     let deadline = now + build_timeout_ms(env);
-    let outcome = with_heartbeat(
-        env,
-        db,
-        &job,
-        &deployment,
-        &lease,
-        lease_duration,
-        deadline,
-        fixture_delay_ms(env),
-    )
-    .await?;
+    let outcome =
+        with_heartbeat(env, db, &job, &deployment, &lease, lease_duration, deadline, fixture_delay_ms(env)).await?;
     finish(db, &job, &deployment, &lease, outcome).await.map(|_| ())
 }
 
@@ -196,7 +187,12 @@ async fn with_heartbeat(
         }
         let wait = (next - now).max(0).min((deadline - now).max(0)) as u64;
         match select(task, Box::pin(Delay::from(Duration::from_millis(wait)))).await {
-            Either::Left((outcome, _)) => return Ok(outcome),
+            Either::Left((outcome, _)) => {
+                if Date::now().as_millis() as i64 >= deadline {
+                    return Ok(Err("Build exceeded the configured build timeout.".to_owned()));
+                }
+                return outcome;
+            }
             Either::Right((_, pending)) => {
                 task = pending;
                 let renewed = db

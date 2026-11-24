@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -31,6 +30,8 @@ pub(super) struct PartInput {
     pub mime: &'static str,
     pub response: String,
     pub bytes: Vec<u8>,
+    /// Whether this upload's chunks must be encrypted before every R2 part.
+    pub encrypt: bool,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +42,7 @@ struct Transfer {
     response: String,
     total_size: u64,
     resumable: u8,
+    encryption_envelope: String,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +82,21 @@ pub(super) async fn accept(
 ) -> Result<Response> {
     let target = Target { db, project: &actor.project, bucket, id, settings };
     let new_key = format!("fullboard/files/{}", identifiers::mutation_token()?);
-    let allocated = target.reserve(actor, &new_key, &input.response).await?;
+    // The envelope is created before the first chunk leaves the Worker and is
+    // stored wrapped in D1. Every part is encrypted with it, so neither a
+    // chunk nor the assembled object is ever plaintext at rest.
+    let envelope = if input.encrypt {
+        match encryption::Envelope::create(env).await {
+            Ok(envelope) => match envelope.fields_json() {
+                Ok(fields) => fields,
+                Err(_) => return http::error(500, "general_server_error", "Failed to encrypt the uploaded file."),
+            },
+            Err(_) => return http::error(500, "general_server_error", "Failed to encrypt the uploaded file."),
+        }
+    } else {
+        String::new()
+    };
+    let allocated = target.reserve(actor, &new_key, &input.response, &envelope).await?;
     let lock = identifiers::mutation_token()?;
     for _ in 0..25 {
         let Some(transfer) = target.lookup(actor).await? else {
@@ -116,28 +132,33 @@ impl Target<'_> {
         [self.project, self.bucket, &self.settings.generation, &self.settings.revision, grants, bypass]
     }
 
-    async fn reserve(&self, actor: &Actor, key: &str, response: &str) -> Result<Option<String>> {
+    async fn reserve(&self, actor: &Actor, key: &str, response: &str, envelope: &str) -> Result<Option<String>> {
         let grants = actor.role_permissions("create")?;
         let expires = (Date::now().as_millis() + RESERVATION_MS).to_string();
         let args = self
             .bucket_args(&grants, actor.bypass())
             .into_iter()
-            .chain([self.id, key, &expires, actor.user_id(), response])
+            .chain([self.id, key, &expires, actor.user_id(), response, envelope])
             .map(D1Type::Text)
             .collect::<Vec<_>>();
-        self.db.prepare(format!(
-            "INSERT INTO platform_storage_files
-             (project_id, bucket_id, bucket_generation, id, object_key, state, reserved_until_ms, actor_id, response, multipart, upload_owner)
-             SELECT ?1, ?2, ?3, ?7, ?8, 'uploading', CAST(?9 AS INTEGER), ?10, ?11, 1, ?10
+        self.db
+            .prepare(format!(
+                "INSERT INTO platform_storage_files
+             (project_id, bucket_id, bucket_generation, id, object_key, state, reserved_until_ms, actor_id, response,
+              encryption_envelope, multipart, upload_owner)
+             SELECT ?1, ?2, ?3, ?7, ?8, 'uploading', CAST(?9 AS INTEGER), ?10, ?11, ?12, 1, ?10
              WHERE EXISTS ({BUCKET_ALLOWED})
              ON CONFLICT(project_id, bucket_id, id) DO NOTHING RETURNING object_key"
-        )).bind_refs(args.iter())?.first::<String>(Some("object_key")).await
+            ))
+            .bind_refs(args.iter())?
+            .first::<String>(Some("object_key"))
+            .await
     }
 
     async fn lookup(&self, actor: &Actor) -> Result<Option<Transfer>> {
         let update = actor.role_permissions("update")?;
         self.db.prepare(
-            r#"SELECT f.object_key, f.state, f.multipart, f.response,
+            r#"SELECT f.object_key, f.state, f.multipart, f.response, f.encryption_envelope,
                    json_extract(f.response, '$.sizeOriginal') AS total_size,
                    (?5 = '1' OR (?6 <> '' AND ?6 = f.upload_owner)
                       OR EXISTS (SELECT 1 FROM json_each(b.response, '$."$permissions"') p JOIN json_each(?7) a ON a.value = p.value)
@@ -200,10 +221,34 @@ impl Target<'_> {
         let Some(attached) = attached else {
             return file_missing();
         };
+        let envelope = if input.encrypt {
+            match encryption::Envelope::open_stored(env, &transfer.encryption_envelope).await {
+                Ok(Some(envelope)) => Some(envelope),
+                _ => {
+                    return http::error(
+                        500,
+                        "general_server_error",
+                        "The upload encryption envelope is missing or invalid.",
+                    );
+                }
+            }
+        } else {
+            None
+        };
         let multipart = if let Some(id) = attached.upload_id {
             bucket.resume_multipart_upload(object, id)?
         } else {
-            let upload = bucket.create_multipart_upload(object).execute().await?;
+            let mut create = bucket.create_multipart_upload(object);
+            if let Some(envelope) = &envelope {
+                create = create.custom_metadata(envelope.fields());
+            }
+            if !input.mime.is_empty() {
+                create = create.http_metadata(HttpMetadata {
+                    content_type: Some(input.mime.to_owned()),
+                    ..HttpMetadata::default()
+                });
+            }
+            let upload = create.execute().await?;
             let id = upload.upload_id().await;
             let saved = self
                 .db
@@ -274,7 +319,18 @@ impl Target<'_> {
             }
         }
         if part.etag.is_none() {
-            let received = multipart.upload_part(number, input.bytes).await?;
+            let stored = match &envelope {
+                Some(envelope) => envelope
+                    .encrypt(
+                        &input.bytes,
+                        input.range.start / encryption::SEGMENT,
+                        input.range.number == input.range.count,
+                    )
+                    .await
+                    .map_err(|_| worker::Error::RustError("failed to encrypt the uploaded chunk".to_owned()))?,
+                None => input.bytes,
+            };
+            let received = multipart.upload_part(number, stored).await?;
             let etag = received.etag();
             let saved = self
                 .db
@@ -343,7 +399,8 @@ impl Target<'_> {
                 },
             }
         };
-        if stored.size() != input.range.total {
+        let expected_size = if input.encrypt { encryption::size(input.range.total) } else { input.range.total };
+        if stored.size() != expected_size {
             return invalid_range();
         }
         // The signature describes the plaintext, so it is computed before the
@@ -351,98 +408,111 @@ impl Target<'_> {
         let signature = if input.range.count > 1
             && env.var("APP_STORAGE_SIGNATURE").ok().is_some_and(|value| value.to_string() == "local")
         {
-            whole_signature(&bucket, object, input.range.total).await?
+            whole_signature(&bucket, object, input.range.total, envelope.as_ref()).await?
         } else {
             s3_signature
         };
-        // The assembled plaintext is what the policy transforms. Like the
-        // single-request path, compression is skipped above the read buffer
-        // and encryption is not; chunks are stored as they arrive, so the
-        // assembled object is compressed and then encrypted once, when the
-        // last part completes. The signature keeps describing the plaintext.
+        // Each chunk was encrypted before it reached R2, so the assembled
+        // object is already ciphertext. Compression still applies to the whole
+        // plaintext: decrypt the ciphertext in memory, gzip it, and re-encrypt
+        // with the same envelope before the single overwrite. No plaintext
+        // object is ever written at the final key.
         let policy: Value = serde_json::from_str(&self.settings.response)?;
         let requested = policy["compression"].as_str().unwrap_or(compression::NONE);
         let encrypt = policy["encryption"].as_bool().unwrap_or(true);
+        if encrypt != input.encrypt {
+            return http::error(500, "general_server_error", "Bucket encryption policy changed during the upload.");
+        }
         if encrypt && encryption::master_key(env).is_none() {
             return encryption_key_missing(env);
         }
-        // Chunk 1 carries the MIME type of the assembled file; fall back to
-        // whatever R2 stored when it is unavailable.
-        let mut content_type: Option<String> = None;
         let mut algorithm = compression::NONE;
-        let mut payload = None;
+        let mut size = stored.size();
         if input.range.total <= SINGLE_UPLOAD_LIMIT && requested == compression::GZIP {
             let Some(source) = bucket.get(object).execute().await? else {
                 return file_missing();
             };
-            if source.size() != input.range.total {
+            if source.size() != expected_size {
                 return invalid_range();
-            }
-            if snapshot.upload_mime.is_empty() {
-                content_type = source.http_metadata().content_type;
             }
             let Some(body) = source.body() else {
                 return file_missing();
             };
-            payload = Some(
-                compression::gzip(&body.bytes().await?)
-                    .map_err(|_| worker::Error::RustError("failed to compress the assembled upload".to_owned()))?,
-            );
-            algorithm = compression::GZIP;
-        }
-        let mut custom = HashMap::new();
-        let size = if encrypt || payload.is_some() {
-            let plain = match payload {
-                Some(packed) => packed,
-                None => {
-                    let Some(source) = bucket.get(object).execute().await? else {
-                        return file_missing();
-                    };
-                    if source.size() != input.range.total {
-                        return invalid_range();
-                    }
-                    if snapshot.upload_mime.is_empty() {
-                        content_type = source.http_metadata().content_type;
-                    }
-                    let Some(body) = source.body() else {
-                        return file_missing();
-                    };
-                    body.bytes().await?
-                }
-            };
-            let bytes = if encrypt {
-                let envelope = match encryption::Envelope::create(env).await {
-                    Ok(envelope) => envelope,
-                    Err(_) => {
-                        return http::error(500, "general_server_error", "Failed to encrypt the uploaded file.");
-                    }
-                };
-                custom = envelope.fields();
+            let stored_bytes = body.bytes().await?;
+            let plaintext = if let Some(envelope) = &envelope {
                 envelope
-                    .encrypt(&plain, 0, true)
+                    .decrypt_all(&stored_bytes)
                     .await
-                    .map_err(|_| worker::Error::RustError("failed to encrypt the assembled upload".to_owned()))?
+                    .map_err(|_| worker::Error::RustError("failed to decrypt the assembled upload".to_owned()))?
             } else {
-                plain
+                stored_bytes
             };
-            let size = bytes.len() as u64;
+            if plaintext.len() as u64 != input.range.total {
+                return invalid_range();
+            }
+            let packed = compression::gzip(&plaintext)
+                .map_err(|_| worker::Error::RustError("failed to compress the assembled upload".to_owned()))?;
+            let (bytes, custom) = if let Some(envelope) = &envelope {
+                let bytes = envelope
+                    .encrypt(&packed, 0, true)
+                    .await
+                    .map_err(|_| worker::Error::RustError("failed to encrypt the assembled upload".to_owned()))?;
+                (bytes, Some(envelope.fields()))
+            } else {
+                (packed, None)
+            };
+            let size_after = bytes.len() as u64;
             let content_type = if snapshot.upload_mime.is_empty() {
-                content_type.filter(|value| !value.is_empty())
+                source.http_metadata().content_type.filter(|value| !value.is_empty())
             } else {
                 Some(snapshot.upload_mime.clone())
             };
             let mut put =
                 bucket.put(object, bytes).http_metadata(HttpMetadata { content_type, ..HttpMetadata::default() });
-            if !custom.is_empty() {
+            if let Some(custom) = custom {
                 put = put.custom_metadata(custom);
             }
             if put.execute().await?.is_none() {
                 return Err(worker::Error::RustError("R2 did not confirm the transformed upload".to_owned()));
             }
-            size
-        } else {
-            stored.size()
-        };
+            algorithm = compression::GZIP;
+            size = size_after;
+        } else if let Some(envelope) = &envelope {
+            // The multipart creation carried the envelope metadata. If R2
+            // dropped it, rewrite the ciphertext with the envelope rather than
+            // leaving an object that readers cannot decrypt.
+            let fields = envelope.fields();
+            let recorded = stored
+                .custom_metadata()
+                .map(|metadata| fields.iter().all(|(key, value)| metadata.get(key) == Some(value)))
+                .unwrap_or(false);
+            if !recorded {
+                let Some(source) = bucket.get(object).execute().await? else {
+                    return file_missing();
+                };
+                if source.size() != expected_size {
+                    return invalid_range();
+                }
+                let Some(body) = source.body() else {
+                    return file_missing();
+                };
+                let bytes = body.bytes().await?;
+                let content_type = if snapshot.upload_mime.is_empty() {
+                    source.http_metadata().content_type.filter(|value| !value.is_empty())
+                } else {
+                    Some(snapshot.upload_mime.clone())
+                };
+                let stored = bucket
+                    .put(object, bytes)
+                    .http_metadata(HttpMetadata { content_type, ..HttpMetadata::default() })
+                    .custom_metadata(fields)
+                    .execute()
+                    .await?;
+                if stored.is_none() {
+                    return Err(worker::Error::RustError("R2 did not confirm the encrypted upload".to_owned()));
+                }
+            }
+        }
         let fresh = caller(request, env, Scope::FilesWrite).await?;
         let fresh = match fresh {
             Ok(fresh)
@@ -521,7 +591,12 @@ fn multipart_signature(parts: &[Part]) -> Result<String> {
     Ok(format!("{:x}-{}", digest.finalize(), parts.len()))
 }
 
-async fn whole_signature(bucket: &Bucket, key: &str, size: u64) -> Result<String> {
+async fn whole_signature(
+    bucket: &Bucket,
+    key: &str,
+    size: u64,
+    envelope: Option<&encryption::Envelope>,
+) -> Result<String> {
     let object = bucket
         .get(key)
         .execute()
@@ -529,6 +604,17 @@ async fn whole_signature(bucket: &Bucket, key: &str, size: u64) -> Result<String
         .ok_or_else(|| worker::Error::RustError("completed multipart object disappeared".to_owned()))?;
     let body =
         object.body().ok_or_else(|| worker::Error::RustError("completed multipart object has no body".to_owned()))?;
+    if let Some(envelope) = envelope {
+        let stored = body.bytes().await?;
+        let plaintext = envelope
+            .decrypt_all(&stored)
+            .await
+            .map_err(|_| worker::Error::RustError("failed to decrypt the completed multipart upload".to_owned()))?;
+        if plaintext.len() as u64 != size {
+            return Err(worker::Error::RustError("completed multipart body size changed".to_owned()));
+        }
+        return Ok(format!("{:x}", Md5::digest(&plaintext)));
+    }
     let mut stream = body.stream()?;
     let mut digest = Md5::new();
     let mut length = 0u64;

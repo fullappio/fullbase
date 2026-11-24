@@ -669,11 +669,11 @@ try {
 
   // Deleting the settled outbox row must not delete a delivery that still owns
   // work: the ledger copies the event and payload.
-  const outboxInsert = await stmt(
-    "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at) VALUES (?,?,?,?,?,?,?)",
-    tenant, "user-8", "users.user-8.create", "user.create", "user/user-8", JSON.stringify({ $id: "user-8" }), stamp,
+  const outboxId = 990010;
+  await stmt(
+    "INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at) VALUES (?,?,?,?,?,?,?,?)",
+    outboxId, tenant, "user-8", "users.user-8.create", "user.create", "user/user-8", JSON.stringify({ $id: "user-8" }), stamp,
   ).run();
-  const outboxId = outboxInsert.meta.last_row_id;
   assert.ok(await get(
     "SELECT 1 AS present FROM platform_webhook_deliveries WHERE project_id=? AND outbox_id=?",
     tenant, outboxId,

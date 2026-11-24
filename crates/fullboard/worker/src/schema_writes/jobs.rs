@@ -79,6 +79,7 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
     let Some(job) = job else {
         return Ok(false);
     };
+    let is_fulltext = job.kind == "index" && fulltext_definition(&job.definition);
     if job.action == "delete" && job.kind == "attribute" {
         let definition = job.definition.as_deref().map(relationship).transpose()?.flatten();
         if let Some(definition) = definition {
@@ -93,6 +94,13 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
     let remaining = if deleting { "json_type(response, ?7) IS NOT NULL" } else { "json_type(response, ?7) IS NULL" };
     let settled = if job.kind == "attribute" {
         format!("NOT EXISTS (SELECT 1 FROM platform_data_records WHERE {ADDRESS} AND {remaining})")
+    } else if is_fulltext && !deleting {
+        format!(
+            "NOT EXISTS ({}) AND NOT EXISTS (
+               SELECT 1 FROM platform_record_search_index
+               WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0 LIMIT 1)",
+            fulltext_missing()
+        )
     } else {
         "?7 IS NOT NULL".to_owned()
     };
@@ -115,6 +123,14 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
             ))
             .bind_refs(args.iter())?,
         );
+    }
+    if is_fulltext && !deleting {
+        // Bounded backfill: at most 500 (record, attribute) rows per job run.
+        // The job stays queued until the missing-row and pending-index checks
+        // are empty, so a large collection is filled across several Cron ticks.
+        statements.push(db.prepare(fulltext_insert()).bind_refs(args.iter())?);
+        statements.push(db.prepare(fulltext_index()).bind_refs(args.iter())?);
+        statements.push(db.prepare(fulltext_mark()).bind_refs(args.iter())?);
     }
     if deleting {
         statements.push(
@@ -348,4 +364,73 @@ async fn apply_relationship(db: &D1Database, id: &str, job: &Job, relationship: 
         .pop()
         .ok_or_else(super::missing_result)?;
     Ok(pending.pending != 0)
+}
+
+fn fulltext_definition(definition: &Option<String>) -> bool {
+    definition
+        .as_deref()
+        .and_then(|definition| serde_json::from_str::<Map<String, Value>>(definition).ok())
+        .and_then(|definition| definition.get("type").and_then(Value::as_str).map(|kind| kind == "fulltext"))
+        .unwrap_or(false)
+}
+
+/// The first record/attribute pair of the index that has no mapping row yet.
+/// `?1` is the job mutation token, `?2..?4` the collection, `?5` kind and `?6`
+/// index key, matching the job args.
+fn fulltext_missing() -> &'static str {
+    r#"SELECT 1 FROM platform_data_records r,
+            platform_collection_schema s,
+            json_each(json_extract(s.definition, '$.attributes')) attr
+     WHERE s.project_id=?2 AND s.database_id=?3 AND s.collection_id=?4
+       AND s.kind=?5 AND s.key=?6 AND s.mutation_token=?1
+       AND r.project_id=?2 AND r.database_id=?3 AND r.collection_id=?4
+       AND NOT EXISTS (
+           SELECT 1 FROM platform_record_search_index m
+           WHERE m.project_id=r.project_id AND m.database_id=r.database_id
+             AND m.collection_id=r.collection_id AND m.record_id=r.id
+             AND m.attribute=attr.value)
+       AND json_type(r.response, '$."' || attr.value || '"')='text'
+       AND json_extract(r.response, '$."' || attr.value || '"')<>''
+     LIMIT 1"#
+}
+
+fn fulltext_insert() -> &'static str {
+    r#"INSERT INTO platform_record_search_index
+        (project_id, database_id, collection_id, record_id, attribute, terms, indexed)
+     SELECT r.project_id, r.database_id, r.collection_id, r.id, attr.value,
+            CAST(json_extract(r.response, '$."' || attr.value || '"') AS TEXT), 0
+     FROM platform_data_records r,
+          platform_collection_schema s,
+          json_each(json_extract(s.definition, '$.attributes')) attr
+     WHERE s.project_id=?2 AND s.database_id=?3 AND s.collection_id=?4
+       AND s.kind=?5 AND s.key=?6 AND s.mutation_token=?1
+       AND r.project_id=?2 AND r.database_id=?3 AND r.collection_id=?4
+       AND NOT EXISTS (
+           SELECT 1 FROM platform_record_search_index m
+           WHERE m.project_id=r.project_id AND m.database_id=r.database_id
+             AND m.collection_id=r.collection_id AND m.record_id=r.id
+             AND m.attribute=attr.value)
+       AND json_type(r.response, '$."' || attr.value || '"')='text'
+       AND json_extract(r.response, '$."' || attr.value || '"')<>''
+     ORDER BY r.rowid, attr.key
+     LIMIT 500"#
+}
+
+fn fulltext_index() -> &'static str {
+    r#"INSERT INTO platform_record_search (rowid, terms)
+     SELECT search_rowid, terms FROM platform_record_search_index
+     WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0
+       AND search_rowid IN (
+           SELECT search_rowid FROM platform_record_search_index
+           WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0
+           ORDER BY search_rowid LIMIT 500)"#
+}
+
+fn fulltext_mark() -> &'static str {
+    r#"UPDATE platform_record_search_index SET indexed=1
+     WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0
+       AND search_rowid IN (
+           SELECT search_rowid FROM platform_record_search_index
+           WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0
+           ORDER BY search_rowid LIMIT 500)"#
 }

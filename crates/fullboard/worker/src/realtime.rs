@@ -1019,6 +1019,14 @@ fn key_error(denial: Denial) -> Error {
             code: 403,
             message: "When using project API key, make sure to pass x-appwrite-project header with your project ID.",
         },
+        Denial::ServiceDisabled => Error {
+            code: 403,
+            message: "The requested service is disabled. You can enable the service from the Appwrite console.",
+        },
+        Denial::ApiDisabled => Error {
+            code: 403,
+            message: "The requested API is disabled. You can enable the API from the Appwrite console.",
+        },
         _ => unauthorized(),
     }
 }
