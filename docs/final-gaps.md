@@ -307,8 +307,9 @@ checklist.
 | `architecture.md` §3.4 | Webhook delivery not called by Cron | `events.rs:54` calls `webhooks::drain` |
 | `migration-status.md` | Registry snapshot 1,510 contracts / 112 discovered | The binary at `target/debug` predates the current tree; `contracts` still reports implemented routes such as `/v1/jobs/event`, `/v1/functions/templates` and `/v1/users/:id/passkeys` as `discovered` |
 
-`api-mapping.md` is the exception: its 22:05Z snapshot already reflects the 15 missing
-routes and is consistent with this review.
+`api-mapping.md` was accurate at 22:05Z but is already stale: the webhook and team-photo
+aliases landed at 22:11-22:12, leaving only the 6 database routes in B1. Re-run the route
+comparison before using its 15-route table.
 
 ---
 
@@ -421,8 +422,8 @@ grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_real
 - The tree changed under this review: HEAD moved from `a2479371` to `6b13f2fa`, the docs
   set grew from 20 to 32 files, and the worker SHA changed several times. The findings
   were stable across those reads, but re-run the commands before using a line number.
-- The 15-route count is the current `api-mapping.md` audit and was re-verified in source;
-  it is not a runtime measurement.
+- The 6-route count is a source re-verification of the `api-mapping.md` audit (whose
+  15-route table predates the webhook/photo aliases); it is not a runtime measurement.
 - "No remaining code gap found" means no *route-level* gap in the checked areas. It does
   not claim behavioural parity: the 2,970 registered scenarios have not been executed
   against the reference, and the partial behaviours in B3-B21 remain.
