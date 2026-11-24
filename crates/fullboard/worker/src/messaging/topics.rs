@@ -145,6 +145,20 @@ pub(super) async fn respond(
     json_response(&serde_json::from_str(&stored.response)?, if insert { 201 } else { 200 })
 }
 
+/// Topic subscribe roles use the database role grammar, except that a label is
+/// validated with `Label` (up to 63 alphanumeric characters) rather than `Key`.
+fn valid_role(role: &str) -> bool {
+    match role.strip_prefix("label:") {
+        Some(label) => {
+            !label.contains('/')
+                && !label.is_empty()
+                && label.len() <= 63
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        }
+        None => permissions::valid_role(role),
+    }
+}
+
 fn validate(
     values: &Map<String, Value>,
     create: bool,
@@ -173,7 +187,7 @@ fn validate(
         Some(Value::Null) if create => return Err(("subscribe", "Value must be a valid array of roles")),
         Some(roles) if !roles.is_null() => {
             if !roles.as_array().is_some_and(|roles| {
-                roles.len() <= 100 && roles.iter().all(|role| role.as_str().is_some_and(permissions::valid_role))
+                roles.len() <= 100 && roles.iter().all(|role| role.as_str().is_some_and(valid_role))
             }) {
                 return Err(("subscribe", "Value must be a valid array of roles"));
             }

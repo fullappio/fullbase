@@ -322,7 +322,8 @@ fn email_option(
     field: &'static str,
     create: bool,
 ) -> Result<Option<String>, Invalid> {
-    let email = field == "fromEmail" || field == "replyToEmail" && (create || kind == Kind::BirdEmail);
+    let email =
+        field == "fromEmail" || field == "replyToEmail" && (create || matches!(kind, Kind::BirdEmail | Kind::Smtp));
     let value = text(input, field, if email { 0 } else { 128 })?;
     if email && value.as_deref().is_some_and(|value| valid_email(value).is_none()) {
         return Err((field, "Value must be a valid email address".into()));
