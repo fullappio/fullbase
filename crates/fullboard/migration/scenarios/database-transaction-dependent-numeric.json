@@ -1,0 +1,863 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "dependent_numeric_legacy_chain_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_legacy_chain": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_stage_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Bulk/Update.php:55:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "tag": "from-query",
+          "count": 7,
+          "wide": -9007199254740993
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"meter\"]}"
+        ],
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_legacy_chain"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_stage_increment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Attribute/Increment.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter/count/increment",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 1.5,
+        "max": 10,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_legacy_chain"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 1.5
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_stage_decrement",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Attribute/Decrement.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter/count/decrement",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 0.5,
+        "min": 0,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_legacy_chain"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 0.5
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_stage_bigint",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Attribute/Increment.php:50:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter/wide/increment",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 2,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_legacy_chain"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/wide": 2
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_later_patch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "json_body": {
+        "data": {
+          "tag": "after-number"
+        },
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_legacy_chain"
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_outside",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 5,
+        "/wide": -9007199254740994,
+        "/tag": "seed"
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{dependent_numeric_legacy_chain}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 5
+      }
+    },
+    {
+      "id": "dependent_numeric_legacy_chain_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 8,
+        "/wide": -9007199254740991,
+        "/tag": "after-number"
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_fails_after_bulk_upsert_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_tables_fails_after_bulk_upsert": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_fails_after_bulk_upsert_stage_bulk_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/numeric-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$id": "meter",
+            "tag": "would-change",
+            "count": 9
+          }
+        ],
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_tables_fails_after_bulk_upsert"
+      },
+      "expect_json": {
+        "/total": 1,
+        "/rows": []
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_fails_after_bulk_upsert_stage_increment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Column/Increment.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/numeric-items/rows/meter/count/increment",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 2,
+        "max": 10,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_tables_fails_after_bulk_upsert"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 2
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_fails_after_bulk_upsert_commit_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{dependent_numeric_tables_fails_after_bulk_upsert}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "normalize_json_pointers": [],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "attribute_limit_exceeded",
+        "/message": "Attribute value exceeds maximum limit: 10"
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_fails_after_bulk_upsert_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/numeric-items/rows/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 5,
+        "/level": 2.5,
+        "/tag": "seed"
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_group_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_tables_group": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_group_stage_group",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Operations/Create.php:29:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions/{{dependent_numeric_tables_group}}/operations",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "operations": [
+          {
+            "databaseId": "bulk-tables",
+            "tableId": "numeric-items",
+            "action": "bulkUpdate",
+            "data": {
+              "queries": [
+                "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"meter\"]}"
+              ],
+              "data": {
+                "count": 2,
+                "level": 1.25,
+                "tag": "grouped"
+              }
+            }
+          },
+          {
+            "databaseId": "bulk-tables",
+            "tableId": "numeric-items",
+            "action": "increment",
+            "rowId": "meter",
+            "data": {
+              "column": "count",
+              "value": 5,
+              "max": 8
+            }
+          },
+          {
+            "databaseId": "bulk-tables",
+            "tableId": "numeric-items",
+            "action": "increment",
+            "rowId": "meter",
+            "data": {
+              "column": "level",
+              "value": 0.5,
+              "max": 2.0
+            }
+          }
+        ]
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 3
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_group_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{dependent_numeric_tables_group}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 3
+      }
+    },
+    {
+      "id": "dependent_numeric_tables_group_recalculates_prior_error",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/numeric-items/rows/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 7,
+        "/level": 1.75,
+        "/tag": "grouped"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_documents_fraction": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_stage_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": 1.25,
+          "tag": "fraction"
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"meter\"]}"
+        ],
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_fraction"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_stage_increment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Increment.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter/count/increment",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 0.5,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_fraction"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 0.5
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_stage_decrement",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Decrement.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter/count/decrement",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 0.25,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_fraction"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 0.25
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{dependent_numeric_documents_fraction}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 3
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_after",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 1.5,
+        "/tag": "fraction"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_fraction_other_tenant_untouched",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-blue",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-blue"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 91,
+        "/tag": "seed"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_non_numeric_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_documents_non_numeric": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_non_numeric_stage_query",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "count": "text",
+          "tag": "would-change"
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"meter\"]}"
+        ],
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_non_numeric"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_non_numeric_stage_increment",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Increment.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter/count/increment",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 1,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_non_numeric"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 1
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_non_numeric_commit_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{dependent_numeric_documents_non_numeric}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "normalize_json_pointers": [],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "attribute_type_invalid",
+        "/message": "Attribute \"count\" is not a number"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_non_numeric_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 1.5,
+        "/tag": "fraction"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_missing_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "dependent_numeric_documents_missing": "/$id"
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_missing_stage_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Bulk/Delete.php:33:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"meter\"]}"
+        ],
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_missing"
+      },
+      "expect_json": {
+        "/total": 0,
+        "/documents": []
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_missing_stage_decrement",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Attribute/Decrement.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter/count/decrement",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "value": 1,
+        "transactionId": ""
+      },
+      "body_from_capture": {
+        "/transactionId": "dependent_numeric_documents_missing"
+      },
+      "expect_json": {
+        "/$id": "meter",
+        "/count": 1
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_missing_commit_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{dependent_numeric_documents_missing}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "normalize_json_pointers": [],
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "document_not_found",
+        "/message": "Document with the requested ID 'meter' could not be found."
+      }
+    },
+    {
+      "id": "dependent_numeric_documents_missing_delete_rolled_back",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/numeric-items/documents/meter",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ],
+      "expect_json": {
+        "/count": 1.5,
+        "/tag": "fraction"
+      }
+    }
+  ]
+}
