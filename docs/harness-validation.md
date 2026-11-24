@@ -356,13 +356,12 @@ bundle.
 Only `compute-execution-proof.mjs` (Worker source directory) and
 `config-coverage-proof.mjs` (cargo build output) need an input the runner cannot
 derive. The other 24 manual JavaScript proofs take a bundle, a fresh state, the
-migration binary, or nothing. Eleven manual proofs also need no bundle at all:
+migration binary, or nothing. Ten manual proofs also need no bundle at all:
 `cleanup-indexes`, `config-coverage`, `database-bulk-concurrency`,
 `migrations-replay`, `outbox-autoincrement`, `project-transfers`,
-`record-search-index`, `record-relations`, `relation-integrity`,
-`users-alerts-unsubscribed`, plus `project-scoped-ids` (bundle now, but a D1
-state works). The runner's generic reason “no automated invocation is mapped”
-is accurate but hides that most mappings are trivial.
+`record-search-index`, `record-relations`, `relation-integrity` and
+`users-alerts-unsubscribed`. The runner's generic reason “no automated
+invocation is mapped” is accurate but hides that most mappings are trivial.
 
 ### 6. Wrangler-state usage examples omit `/v3`
 
@@ -391,8 +390,8 @@ line beginning with `Usage` or `Run after`. Nine automated proofs have no header
 at all: `messaging-dispatch`, `s3-gateway`, `storage-acl`,
 `storage-compression`, `storage-encryption`, `storage-tokens`,
 `storage-upload-policy`, `videos-api`, `webhooks`. Two more are documented
-inline but not extracted: `http-core` and `worker-scheduler`. Five manual proofs
-have no header: `compute-execution`, `project-platform`, `project-scoped-ids`,
+inline but not extracted: `http-core` and `worker-scheduler`. Four manual proofs
+have no header: `compute-execution`, `project-platform`, `project-scoped-ids` and
 `storage-pagination`; `messaging-delivery-hardening` has a usage block that starts
 with “Run from the repository root” and is missed by the extractor.
 
