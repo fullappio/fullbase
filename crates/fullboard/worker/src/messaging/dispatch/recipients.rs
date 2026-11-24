@@ -106,7 +106,17 @@ impl Row {
         };
         // JSON tuple encoding prevents collisions regardless of destination syntax.
         let mode = if matches!(phase, Phase::Wakes) { "wake" } else { "full" };
-        let key = serde_json::to_string(&(kind, scope, purpose, &destination))?;
+        // A topic campaign publishes once per topic and an addressed Appwrite send collapses a
+        // user's targets to the reserved `users/<id>` topic, so MQTT deliveries are keyed by the
+        // wire destination alone. Keeping the planning phase or provider id in the key would
+        // publish the same wire topic twice when a recipient is addressed two ways (users and
+        // targets) or when two Appwrite provider rows are configured. The provider that resolves
+        // first only labels the delivery.
+        let key = if matches!(kind, "mqtt-topic" | "mqtt-user") {
+            serde_json::to_string(&(kind, destination.as_str()))?
+        } else {
+            serde_json::to_string(&(kind, scope, purpose, destination.as_str()))?
+        };
         Ok(Recipient {
             kind,
             source,
@@ -126,8 +136,11 @@ pub(super) async fn advance(db: &D1Database, wake: &Wake) -> Result<bool> {
     let args = wake.args();
     let Some(plan) = db
         .prepare(format!(
-            "SELECT phase,cursor,CAST(revision AS TEXT) AS revision,default_provider_id
-         FROM platform_messaging_delivery_plans WHERE {INSTANCE} AND phase NOT IN ('ready','failed')"
+            "SELECT p.phase,p.cursor,CAST(p.revision AS TEXT) AS revision,p.default_provider_id
+         FROM platform_messaging_delivery_plans p
+         JOIN platform_messaging_messages m
+           ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
+         WHERE {INSTANCE} AND p.phase NOT IN ('ready','failed') AND m.status='processing'"
         ))
         .bind_refs(args.iter())?
         .first::<Plan>(None)
@@ -254,6 +267,15 @@ fn stage(db: &D1Database, wake: &Wake, plan: &Plan, recipients: &[Recipient<'_>]
              json_extract(r.value,'$.user_id'),json_extract(r.value,'$.topic_id'),json_extract(r.value,'$.mode'),
              json_extract(r.value,'$.key')
          FROM json_each(?5) r WHERE ({CURRENT})
+           AND (
+             json_extract(r.value,'$.kind') NOT IN ('mqtt-topic','mqtt-user')
+             OR NOT EXISTS (
+               SELECT 1 FROM platform_messaging_delivery_recipients x
+               WHERE (x.project_id,x.message_id,x.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+                 AND x.kind=json_extract(r.value,'$.kind')
+                 AND x.destination=json_extract(r.value,'$.destination')
+             )
+           )
          ON CONFLICT(project_id,message_id,message_sequence,delivery_key) DO NOTHING"
         ))
         .bind_refs(args.iter().chain([&revision, &data]))?;

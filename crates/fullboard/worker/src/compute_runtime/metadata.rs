@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use worker::{
-    Env, Result, Url,
+    Env, Request, Result, Url,
     d1::{D1Database, D1Type},
 };
 
@@ -21,6 +21,7 @@ pub(super) async fn extend_environment(
     db: &D1Database,
     deployment: &Deployment<'_>,
     api_origin: &str,
+    request: &Request,
     bindings: &mut Map<String, Value>,
 ) -> Result<()> {
     let row = db
@@ -78,6 +79,21 @@ pub(super) async fn extend_environment(
         ("MEMORY", memory.as_str()),
     ] {
         bindings.insert(format!("APPWRITE_{kind}_{suffix}"), value.into());
+    }
+    if kind == "FUNCTION" && text(&resource, "version") == "v2" {
+        let header = |name: &str| request.headers().get(name).ok().flatten().unwrap_or_default();
+        let data = match request.clone_mut() {
+            Ok(mut clone) => clone.text().await.unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        for (name, value) in [
+            ("APPWRITE_FUNCTION_TRIGGER", header("x-appwrite-trigger")),
+            ("APPWRITE_FUNCTION_USER_ID", header("x-appwrite-user-id")),
+            ("APPWRITE_FUNCTION_JWT", header("x-appwrite-user-jwt")),
+            ("APPWRITE_FUNCTION_DATA", data),
+        ] {
+            bindings.insert(name.to_owned(), value.into());
+        }
     }
     for (name, value) in [
         ("APPWRITE_VERSION", http::API_VERSION),

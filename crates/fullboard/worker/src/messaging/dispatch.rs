@@ -15,6 +15,25 @@ const NEXT_CRON_WINDOW_MS: i64 = 65_000;
 const STAMP: &str = "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')";
 const PAGES_PER_WAKE: u8 = 4;
 
+// Delivery outcomes keep the reference worker's three-way provider classification:
+//
+// - `pending`: the durable row is still waiting and a later wake retries it. Only transport
+//   failures (a thrown D1/binding error) and a wake that lost its race to another consumer
+//   stay here; neither can duplicate a publication because `platform_messaging_mqtt_publications`
+//   is unique per message generation and delivery key, and its insert also refuses a second
+//   publication for the same wire topic.
+// - `failed`: an explicit refusal (invalid destination, missing topic or user, reserved-name
+//   collision, unavailable provider) is terminal for that recipient.
+// - `uncertain`: an acknowledgement may have been lost after the provider accepted the work.
+//   The native path never writes a terminal uncertain state: the publication row is committed
+//   atomically with the recipient result, so a crash leaves the recipient `pending` and the
+//   retry observes the existing publication and resolves it to `recorded` instead of publishing
+//   again. A publication that disappears before finalization (retention or a topic delete) is
+//   counted as missing evidence, never as a delivery.
+//
+// Non-MQTT adapters are not wired into this worker yet; when they are, their provider errors
+// must use the same three outcomes (retry only throttling/rate/quota/5xx/timeout phrasing).
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Wake {
     project_id: String,
@@ -52,9 +71,12 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
     if project.is_none() {
         let pending = db
             .prepare(
-                "SELECT project_id,message_id,CAST(message_sequence AS TEXT) AS message_sequence
-             FROM platform_messaging_delivery_plans WHERE phase NOT IN ('ready','failed')
-             ORDER BY touched_at_ms,project_id,message_id LIMIT 32",
+                "SELECT p.project_id,p.message_id,CAST(p.message_sequence AS TEXT) AS message_sequence
+             FROM platform_messaging_delivery_plans p
+             JOIN platform_messaging_messages m
+               ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
+             WHERE p.phase NOT IN ('ready','failed') AND m.status='processing'
+             ORDER BY p.touched_at_ms,p.project_id,p.message_id LIMIT 32",
             )
             .all()
             .await?
@@ -115,9 +137,12 @@ async fn claim(db: &D1Database, wake: &Wake) -> Result<()> {
                 WHERE q.project_id=m.project_id AND q.channel=m.provider_type AND q.enabled=1 ORDER BY sequence LIMIT 1
              )
              LEFT JOIN platform_messaging_provider_catalog a ON a.project_id=m.project_id AND a.sequence=(
-                SELECT sequence FROM platform_messaging_provider_catalog q WHERE q.project_id=m.project_id
-                 AND q.provider='appwrite' AND q.channel='push' AND q.enabled=1 AND m.provider_type='push'
-                ORDER BY sequence LIMIT 1
+                SELECT coalesce(
+                    CASE WHEN p.provider='appwrite' THEN p.sequence END,
+                    (SELECT sequence FROM platform_messaging_provider_catalog q WHERE q.project_id=m.project_id
+                      AND q.provider='appwrite' AND q.channel='push' AND q.enabled=1 AND m.provider_type='push'
+                     ORDER BY sequence LIMIT 1)
+                )
              )
              WHERE (m.project_id,m.id,m.sequence)=(?1,?2,CAST(?3 AS INTEGER))
                AND m.dispatch_due_at_ms<={NOW_MS} AND m.status IN ('scheduled','processing')

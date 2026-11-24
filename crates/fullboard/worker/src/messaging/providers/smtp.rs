@@ -77,7 +77,12 @@ pub(super) async fn validate(env: &Env, hosts: &str) -> Result<std::result::Resu
             dns = Some(resolver(env)?);
         }
         let dns = dns.as_ref().expect("resolver is initialized");
-        let (v4, v6) = try_join(answers(dns, &name, "A", 1), answers(dns, &name, "AAAA", 28)).await?;
+        // The reference keeps a name it cannot resolve yet and checks again when it dials.
+        // A resolver failure is therefore not a validation refusal; a resolved private
+        // address still is.
+        let Ok((v4, v6)) = try_join(answers(dns, &name, "A", 1), answers(dns, &name, "AAAA", 28)).await else {
+            continue;
+        };
         if let Some(address) = v4.into_iter().chain(v6).find(|address| !public(*address)) {
             return Ok(Err(format!("Hostname {host} resolves to private or reserved address {address}.")));
         }

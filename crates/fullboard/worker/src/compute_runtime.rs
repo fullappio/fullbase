@@ -16,6 +16,7 @@ use crate::{
     worker_bundle::{self, Bundle, Module},
 };
 
+pub(crate) mod catalog;
 mod gateway;
 mod metadata;
 
@@ -198,6 +199,36 @@ impl Deployment<'_> {
     }
 
     pub async fn prepare(&self, env: &Env, db: &D1Database) -> Result<std::result::Result<Bundle, Response>> {
+        // The reference boot catalog drops runtimes missing from the active
+        // version/architecture profile. A deployment still pointing at one keeps
+        // its artifact but no longer executes.
+        let runtime = db
+            .prepare(
+                "SELECT coalesce(nullif(json_extract(r.document,'$.runtime'),''),
+                                  nullif(json_extract(r.document,'$.buildRuntime'),''),'') AS runtime
+                 FROM platform_compute_resources r JOIN platform_compute_deployments d
+                   ON (d.project_id,d.resource_kind,d.resource_id,d.resource_sequence)=
+                      (r.project_id,r.kind,r.id,r.source_sequence)
+                 WHERE (r.project_id,r.kind,r.id,r.source_sequence,d.id,d.source_sequence)
+                    =(?1,?2,?3,?4,?5,?6) AND d.status='ready'",
+            )
+            .bind_refs(
+                [self.project, self.kind, self.resource, self.resource_sequence, self.id, self.sequence]
+                    .map(D1Type::Text)
+                    .iter(),
+            )?
+            .first::<String>(Some("runtime"))
+            .await?;
+        if let Some(runtime) = runtime
+            && !runtime.is_empty()
+            && !catalog::supported(env, &runtime)
+        {
+            return Ok(Err(http::error(
+                404,
+                "function_runtime_unsupported",
+                &format!(r#"Runtime "{runtime}" is not supported"#),
+            )?));
+        }
         let selected = db
             .prepare(
                 "SELECT digest,byte_length,r2_key FROM platform_compute_worker_bundles
@@ -243,7 +274,7 @@ pub(crate) async fn run(
 ) -> Result<Response> {
     let mut variables = compute_variables(env, db, deployment).await?;
     let origin = metadata::api_origin(env)?;
-    metadata::extend_environment(db, deployment, &origin, &mut variables).await?;
+    metadata::extend_environment(db, deployment, &origin, request, &mut variables).await?;
     let key = keys::issue_runtime(env, db, deployment).await?;
     let mut authorized = request.clone_mut()?;
     authorized.headers_mut()?.set("x-appwrite-key", &key)?;
@@ -251,7 +282,8 @@ pub(crate) async fn run(
     let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
     match invoke(env, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
-        Err(_) => http::error(502, "general_service_unavailable", "The deployment Worker did not return a response."),
+        // The reference settles a thrown guest on a 500 and keeps the failure; it never reports success.
+        Err(_) => http::error(500, "general_server_error", "An internal server error occurred."),
     }
 }
 

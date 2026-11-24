@@ -74,7 +74,7 @@ impl<'a> Route<'a> {
         db: &D1Database,
         target: &str,
     ) -> Result<Response> {
-        let names = match self {
+        let names: &'static [&'static str] = match self {
             Self::List | Self::Get { .. } => READ,
             _ => WRITE,
         };

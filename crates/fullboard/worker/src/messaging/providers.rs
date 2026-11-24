@@ -1,3 +1,4 @@
+mod delivery;
 mod settings;
 mod smtp;
 
@@ -33,6 +34,8 @@ pub(crate) enum Route<'a> {
     Delete(&'a str),
     Create(Kind),
     Update(Kind, &'a str),
+    /// Development-only probe that sends one message through the provider adapter.
+    Test(&'a str),
 }
 
 impl<'a> Route<'a> {
@@ -47,6 +50,9 @@ impl<'a> Route<'a> {
             (Method::Get, None) => Some(Self::Get(first)),
             (Method::Delete, None) => Some(Self::Delete(first)),
             (Method::Post, None) => Kind::resolve(first).map(Self::Create),
+            // `POST /v1/messaging/providers/:providerId/test` stays out of the reference
+            // route table; the handler refuses it outside development.
+            (Method::Post, Some("test")) => Some(Self::Test(first)),
             (Method::Patch, Some(id)) if !id.contains('/') => Some(Self::Update(Kind::resolve(first)?, id)),
             _ => None,
         }
@@ -95,6 +101,7 @@ impl<'a> Route<'a> {
                 let credentials = provider.credentials(env, &grant.project)?;
                 json_response(&Value::Object(provider.model(credentials)), 200)
             }
+            Self::Test(id) => test(request, env, &db, &grant, id).await,
             Self::Create(kind) | Self::Update(kind, _) => {
                 let input = match input_named_fields(request, &kind.fields(), 65_536).await? {
                     Ok(input) => input,
@@ -179,6 +186,60 @@ async fn read(db: &D1Database, grant: &Grant, id: &str) -> Result<Option<Provide
     .await?
     .map(|raw| serde_json::from_str(&raw).map_err(Into::into))
     .transpose()
+}
+
+async fn test(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant, raw: &str) -> Result<Response> {
+    // The reference has no provider test route. This probe exists for the local
+    // delivery proof and stays absent unless an operator opts in.
+    if crate::origin::variable(env, "_APP_ENV").as_deref() != Some("development")
+        || crate::origin::variable(env, "_APP_MESSAGING_PROVIDER_TEST").as_deref() != Some("enabled")
+    {
+        return http::route_not_found();
+    }
+    let Some(id) = decode_id(raw) else {
+        return invalid_parameter("providerId", "Value must be a valid UID");
+    };
+    let Some(provider) = read(db, grant, &id).await? else {
+        return missing(db, grant).await;
+    };
+    if !provider.enabled {
+        return http::error(400, "general_provider_failure", "Provider with the requested ID is disabled.");
+    }
+    let input = match input_named_fields(request, &["to", "subject", "content"], 131_072).await? {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let Some(to) =
+        input.get("to").and_then(Value::as_str).filter(|value| !value.is_empty() && value.chars().count() <= 256)
+    else {
+        return invalid_parameter("to", "Value must be a string between 1 and 256 chars");
+    };
+    let subject = match input.get("subject").filter(|value| !value.is_null()) {
+        Some(value) => {
+            let Some(value) = value.as_str().filter(|value| value.chars().count() <= 256) else {
+                return invalid_parameter("subject", "Value must be a string no longer than 256 chars");
+            };
+            value.to_owned()
+        }
+        None => delivery::defaults(&input).0.to_owned(),
+    };
+    let content = match input.get("content").filter(|value| !value.is_null()) {
+        Some(value) => {
+            let Some(value) = value.as_str().filter(|value| value.chars().count() <= 65_536) else {
+                return invalid_parameter("content", "Value must be a string no longer than 65536 chars");
+            };
+            value.to_owned()
+        }
+        None => delivery::defaults(&input).1.to_owned(),
+    };
+    let credentials = provider.credentials(env, &grant.project)?;
+    let message = delivery::Message { to, subject: &subject, content: &content };
+    match delivery::send(env, &provider, &credentials, &message).await {
+        Ok(()) => Ok(Response::empty()?.with_status(204)),
+        Err(delivery::Failure::Unsupported(message)) => http::error(501, "general_not_implemented", &message),
+        Err(delivery::Failure::Permanent(message)) => http::error(400, "general_provider_failure", &message),
+        Err(delivery::Failure::Transient(message)) => http::error(502, "general_provider_failure", &message),
+    }
 }
 
 async fn missing(db: &D1Database, grant: &Grant) -> Result<Response> {

@@ -129,7 +129,7 @@ pub(super) async fn respond(
             return accepted(&stored.document);
         }
         if stored.status != "waiting" || stored.sha256.is_some() {
-            return retry();
+            return busy();
         }
     }
 
@@ -274,7 +274,7 @@ pub(super) async fn respond(
     let Some(stored) =
         result.last().ok_or("Missing deployment upload result.")?.results::<Stored>()?.into_iter().next()
     else {
-        return if grant.read(db).await?.is_some() { retry() } else { grant.denied(db).await };
+        return if grant.read(db).await?.is_some() { busy() } else { grant.denied(db).await };
     };
     if !belongs(&stored, kind, resource_id, &row.source_sequence) {
         return compute_runtime::deployment_missing();
@@ -283,7 +283,7 @@ pub(super) async fn respond(
         return invalid_range();
     }
     if stored.sha256.as_deref() != Some(&hash) {
-        return retry();
+        return busy();
     }
     if stored.received == stored.parts && stored.status == "waiting" {
         let build = crate::compute_builds::BuildWake {
@@ -387,6 +387,8 @@ fn invalid_size() -> Result<Response> {
     )
 }
 
-fn retry() -> Result<Response> {
-    http::error(409, "general_conflict", "Deployment upload changed concurrently. Retry the request.")
+fn busy() -> Result<Response> {
+    let mut response = http::error(429, "general_rate_limit_exceeded", "Deployment upload is busy. Try again.")?;
+    response.headers_mut().set("Retry-After", "5")?;
+    Ok(response)
 }

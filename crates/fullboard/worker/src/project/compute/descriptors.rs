@@ -1,10 +1,10 @@
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use worker::{Env, Request, Response, Result};
 
-use crate::{account::invalid_parameter, http, origin, runtimes::include_total};
+use crate::{account::invalid_parameter, compute_runtime::catalog, http, origin, runtimes::include_total};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,18 +35,24 @@ pub(crate) fn framework(key: &str) -> Option<&'static Framework> {
     FRAMEWORKS.iter().find(|framework| framework.key == key)
 }
 
+pub(crate) fn framework_keys() -> Vec<String> {
+    FRAMEWORKS.iter().map(|framework| framework.key.clone()).collect()
+}
+
 pub(crate) fn frameworks(request: &Request, env: &Env) -> Result<Response> {
     let Some(total) = include_total(request)? else {
         return invalid_parameter("total", "Value must be a valid boolean");
     };
-    let allowlist = origin::variable(env, "_APP_SITES_RUNTIMES").unwrap_or_default();
-    let allowed: Vec<_> = allowlist.split(',').map(str::trim).filter(|name| !name.is_empty() && *name != "0").collect();
+    // `template-runtimes.php` derives each family from the architecture-filtered
+    // boot catalog, so a framework never advertises a runtime this host cannot run.
+    let allowed = catalog::allowlist(env, "_APP_SITES_RUNTIMES");
     let frameworks: Vec<_> = FRAMEWORKS
         .iter()
         .cloned()
         .filter_map(|mut framework| {
+            framework.runtimes.retain(|runtime| catalog::supported(env, runtime));
             if !allowed.is_empty() && !framework.runtimes.is_empty() {
-                framework.runtimes.retain(|runtime| allowed.contains(&runtime.as_str()));
+                framework.runtimes.retain(|runtime| allowed.iter().any(|name| name == runtime));
                 if !framework.runtimes.contains(&framework.build_runtime) {
                     framework.build_runtime = framework.runtimes.first()?.clone();
                 }
@@ -88,7 +94,7 @@ pub(crate) fn runtime_size(slug: Option<&str>) -> (f64, u32) {
     SPECIFICATIONS.iter().find(|spec| spec.slug == slug).map_or((0.5, 512), |spec| (spec.cpus, spec.memory))
 }
 
-pub(crate) fn specifications(request: &Request, env: &Env) -> Result<Response> {
+pub(crate) fn specifications(request: &Request, env: &Env, project_metadata: &str) -> Result<Response> {
     let type_name =
         request.url()?.query_pairs().filter(|(field, _)| field == "type").last().map(|(_, v)| v.into_owned());
     if !matches!(type_name.as_deref(), None | Some("runtimes" | "builds")) {
@@ -97,11 +103,58 @@ pub(crate) fn specifications(request: &Request, env: &Env) -> Result<Response> {
     let Some(total) = include_total(request)? else {
         return invalid_parameter("total", "Value must be a valid boolean");
     };
-    let specs = allowed_specifications(env)
+    let key = if type_name.as_deref() == Some("builds") { "buildSpecifications" } else { "runtimeSpecifications" };
+    let specs = plan_specifications(env, &plan(env, project_metadata), key);
+    super::private_json(&json!({"total":if total {specs.len()} else {0},"specifications":specs}))
+}
+
+/// The plan a project is billed on. Self-hosted has no plan list and exposes
+/// every specification within the host limits; deployments that carry one keep
+/// it on `project_metadata.plan`, with `_APP_COMPUTE_PLAN` as an operator default.
+pub(crate) fn plan(env: &Env, project_metadata: &str) -> Value {
+    serde_json::from_str::<Value>(project_metadata)
+        .ok()
+        .and_then(|metadata| metadata.get("plan").cloned())
+        .filter(Value::is_object)
+        .or_else(|| origin::variable(env, "_APP_COMPUTE_PLAN").and_then(|raw| serde_json::from_str(&raw).ok()))
+        .unwrap_or(Value::Object(Default::default()))
+}
+
+/// Mirrors `Base::getPlanSpecifications()`: the plan list enables the sizes it
+/// contains, and larger sizes stay visible but disabled so clients can show the
+/// upgrade. Sizes below an enabled plan size are dropped. Without a plan list
+/// every size within the host limits is enabled.
+pub(crate) fn allowed_for(env: &Env, plan: &Value, key: &str) -> Vec<&'static Specification> {
+    let listed = plan.get(key).and_then(Value::as_array);
+    allowed_specifications(env)
+        .filter(|spec| listed.is_none_or(|listed| listed.iter().any(|value| value.as_str() == Some(spec.slug))))
+        .collect()
+}
+
+fn plan_specifications(env: &Env, plan: &Value, key: &str) -> Vec<Value> {
+    let limited = plan
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+    let specs = allowed_specifications(env).collect::<Vec<_>>();
+    let enabled = |spec: &Specification| limited.as_ref().is_none_or(|list| list.contains(&spec.slug));
+    let retained: Vec<&Specification> = match &limited {
+        None => specs,
+        Some(_) => {
+            let plan_cpus = specs.iter().filter(|spec| enabled(spec)).map(|spec| spec.cpus).fold(0.0, f64::max);
+            let plan_memory = specs.iter().filter(|spec| enabled(spec)).map(|spec| spec.memory).fold(0, u32::max);
+            specs
+                .into_iter()
+                .filter(|spec| enabled(spec) || spec.cpus > plan_cpus || spec.memory > plan_memory)
+                .collect()
+        }
+    };
+    retained
+        .into_iter()
         .map(|spec| {
             let cpus = if spec.cpus.fract() == 0.0 { json!(spec.cpus as u32) } else { json!(spec.cpus) };
-            json!({"slug":spec.slug,"cpus":cpus,"memory":spec.memory,"enabled":true})
+            // Response model order: memory, cpus, enabled, slug.
+            json!({"memory":spec.memory,"cpus":cpus,"enabled":enabled(spec),"slug":spec.slug})
         })
-        .collect::<Vec<_>>();
-    super::private_json(&json!({"total":if total {specs.len()} else {0},"specifications":specs}))
+        .collect()
 }

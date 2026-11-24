@@ -174,7 +174,8 @@ pub(super) async fn update(
     let update = db
         .prepare(format!(
             "UPDATE platform_projects AS p SET display_name=?9,project_metadata=json_patch(project_metadata,?10)
-         WHERE p.id=?8 AND p.id<>'console' AND {authorization}
+         WHERE p.id=?8 AND p.id<>'console'
+           AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting' AND {authorization}
          RETURNING {COLUMNS}"
         ))
         .bind_refs(
@@ -193,21 +194,30 @@ pub(super) async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw:
         return invalid_parameter("projectId", "Value is not a valid identifier");
     };
     let now = Date::now().as_millis();
-    let stamp = iso(now as i64)?;
     let authorization = target_authorization();
-    let delete = db
+    let authorized = db
         .prepare(format!(
-            "DELETE FROM platform_projects AS p WHERE p.id=?8 AND p.id<>'console' AND {authorization}
-         RETURNING id"
+            "SELECT 1 AS authorized FROM platform_projects AS p
+             WHERE p.id=?8 AND p.id<>'console'
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+               AND {authorization}"
         ))
-        .bind_refs(user.active_bindings(now).iter().chain([&D1Type::Text(team), &D1Type::Text(&id)]))?;
-    let audit = audit(db, user, &id, "delete", &json!({"$id":id}), &stamp)?;
-    let result = db.batch(vec![delete, audit]).await?;
-    if result[0].results::<Value>()?.is_empty() {
+        .bind_refs(user.active_bindings(now).iter().chain([&D1Type::Text(team), &D1Type::Text(&id)]))?
+        .first::<u8>(Some("authorized"))
+        .await?
+        .is_some();
+    if !authorized {
         return target_denial(db, user, team, &id).await;
     }
-    Ok(Response::empty()?.with_status(204))
+    match crate::project::deletions::enqueue_authorized(db, &id, &user.user_id).await? {
+        crate::project::deletions::Enqueued::New | crate::project::deletions::Enqueued::Pending => {
+            crate::project::deletions::advance(db, &id, 1).await?;
+            Ok(Response::empty()?.with_status(204))
+        }
+        crate::project::deletions::Enqueued::Missing => Denial::ProjectNotFound.response(),
+    }
 }
+
 
 fn target_authorization() -> String {
     format!(
@@ -258,7 +268,7 @@ fn audit(
     .bind_refs([user.user_id.as_str(), &event, &label, &resource, &payload, stamp].map(D1Type::Text).iter())
 }
 
-fn permissions(team: &str, id: &str) -> Vec<String> {
+pub(super) fn permissions(team: &str, id: &str) -> Vec<String> {
     let assigned =
         ["owner".to_owned(), "developer".to_owned(), format!("project-{id}-owner"), format!("project-{id}-developer")];
     assigned

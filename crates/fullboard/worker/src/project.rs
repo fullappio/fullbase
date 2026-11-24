@@ -1,9 +1,12 @@
 mod compute;
 mod controls;
+mod deletions;
 pub(crate) mod directory;
 pub(crate) mod function_executions;
 pub(crate) mod keys;
+mod ldap;
 mod metadata;
+mod mocks;
 mod model;
 mod oauth2;
 mod platforms;
@@ -11,6 +14,9 @@ mod policies;
 mod providers;
 pub(crate) mod proxy;
 pub(crate) mod site_logs;
+mod smtp;
+mod templates;
+mod videos;
 
 pub(crate) use compute::descriptors::runtime_size as compute_runtime_size;
 pub(crate) use compute::variables::bindings as compute_variables;
@@ -34,7 +40,7 @@ use crate::{
 
 const COLUMNS: &str =
     "id,display_name,auth_policy,services,project_metadata,rest_enabled,graphql_enabled,account_enabled,locale_enabled";
-pub(crate) const GRANTED: &str = r#"(EXISTS (
+pub(crate) const GRANTED_ANY: &str = r#"(EXISTS (
     SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
       WHERE k.project_id=?1 AND k.secret_digest=json_extract(?2,'$.key') AND s.value IN (SELECT value FROM json_each(?3))
         AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
@@ -65,11 +71,46 @@ pub(crate) const GRANTED: &str = r#"(EXISTS (
           )
         )
     ))"#;
+pub(crate) const GRANTED: &str = r#"((EXISTS (
+    SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
+      WHERE k.project_id=?1 AND k.secret_digest=json_extract(?2,'$.key') AND s.value IN (SELECT value FROM json_each(?3))
+        AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
+    ) OR EXISTS (
+      SELECT 1 FROM platform_sessions s
+      JOIN platform_users u ON (u.project_id,u.id)=(s.project_id,s.user_id)
+      JOIN platform_projects console ON console.id=s.project_id
+      JOIN platform_projects target ON target.id=?1
+      JOIN platform_memberships m ON (m.project_id,m.user_id,m.team_id)=
+        (s.project_id,s.user_id,json_extract(target.project_metadata,'$.teamId'))
+      JOIN platform_teams team ON (team.project_id,team.id)=(m.project_id,m.team_id)
+      JOIN json_each(m.roles) role
+      WHERE s.project_id='console' AND target.id<>'console' AND s.user_id=json_extract(?2,'$.user')
+        AND s.id=json_extract(?2,'$.session') AND s.secret_digest=json_extract(?2,'$.digest')
+        AND s.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER) AND
+        (console.sessions_invalidated_at_ms IS NULL OR s.created_at_ms>console.sessions_invalidated_at_ms)
+        AND u.enabled=1 AND u.password_reset_required=0 AND s.factors>=u.minimum_factors AND m.confirmed=1
+        AND (coalesce(json_extract(target.project_metadata,'$.teamInternalId'),'')=''
+             OR CAST(json_extract(target.project_metadata,'$.teamInternalId') AS TEXT)=CAST(team.source_sequence AS TEXT))
+        AND role.value IN ('owner','admin','developer','project-'||target.id||'-owner',
+                           'project-'||target.id||'-admin','project-'||target.id||'-developer')
+        AND (
+          (json_type(target.project_metadata,'$."$permissions"') IS NULL AND
+             role.value IN ('owner','developer','project-'||target.id||'-owner','project-'||target.id||'-developer'))
+          OR EXISTS (
+            SELECT 1 FROM json_each(target.project_metadata,'$."$permissions"') perm
+            WHERE perm.value='read("team:'||m.team_id||'/'||role.value||'")'
+          )
+        )
+    ))) AND NOT EXISTS (
+    SELECT 1 FROM platform_projects hidden
+    WHERE hidden.id=?1 AND coalesce(json_extract(hidden.project_metadata,'$.status'),'active')='deleting'
+)"#;
 const PASSKEYS_LIVE: &str = "EXISTS (SELECT 1 FROM platform_passkeys
     WHERE project_id=?1 AND (verified=1 OR created_at_ms>CAST(unixepoch('subsec')*1000 AS INTEGER)-300000))";
 
 pub enum Route<'a> {
     Get(Option<&'a str>),
+    DeleteProject(Option<&'a str>),
     ListPolicies,
     GetPolicy(&'a str),
     UpdatePolicy(&'static policies::Policy, Option<&'a str>),
@@ -82,6 +123,11 @@ pub enum Route<'a> {
     UpdateMetadata(metadata::Field, Option<&'a str>),
     Key(keys::Route<'a>, Option<&'a str>),
     Platform(platforms::Route<'a>, Option<&'a str>),
+    MockPhone(mocks::Route<'a>, Option<&'a str>),
+    EmailTemplate(templates::Route<'a>, Option<&'a str>),
+    Smtp(smtp::Route, Option<&'a str>),
+    Ldap(ldap::Route, Option<&'a str>),
+    VideoProfile(videos::Route<'a>, Option<&'a str>),
     Proxy(proxy::Route<'a>),
     SiteLogs(site_logs::Route<'a>),
     FunctionExecutions(function_executions::Route<'a>),
@@ -113,6 +159,7 @@ impl<'a> Route<'a> {
     pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
         match (method, path) {
             (Method::Get, "/v1/project") => return Some(Self::Get(None)),
+            (Method::Delete, "/v1/project") => return Some(Self::DeleteProject(None)),
             (Method::Get, "/v1/functions/runtimes") => return Some(Self::RuntimeList),
             (Method::Get, "/v1/sites/frameworks") => return Some(Self::FrameworkList),
             (Method::Get, "/v1/project/policies") => return Some(Self::ListPolicies),
@@ -125,6 +172,21 @@ impl<'a> Route<'a> {
             (Method::Delete, "/v1/project/sessions") => return Some(Self::Revoke(Credentials::Sessions)),
             (Method::Delete, "/v1/project/passwords") => return Some(Self::Revoke(Credentials::Passwords)),
             _ => (),
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| mocks::Route::lookup(method, path)) {
+            return Some(Self::MockPhone(route, None));
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| templates::Route::lookup(method, path)) {
+            return Some(Self::EmailTemplate(route, None));
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| smtp::Route::lookup(method, path)) {
+            return Some(Self::Smtp(route, None));
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| ldap::Route::lookup(method, path)) {
+            return Some(Self::Ldap(route, None));
+        }
+        if let Some(route) = path.strip_prefix("/v1/project/").and_then(|path| videos::Route::lookup(method, path)) {
+            return Some(Self::VideoProfile(route, None));
         }
         if let Some(id) = path.strip_prefix("/v1/project/oauth2/").filter(|id| !id.is_empty() && !id.contains('/')) {
             match method {
@@ -183,6 +245,7 @@ impl<'a> Route<'a> {
         let tail = path.strip_prefix("/v1/projects/")?;
         match (method, tail.split_once('/')) {
             (Method::Get, None) if !tail.is_empty() => Some(Self::Get(Some(tail))),
+            (Method::Delete, None) if !tail.is_empty() => Some(Self::DeleteProject(Some(tail))),
             (Method::Put, Some((project, "labels"))) if !project.is_empty() => {
                 Some(Self::UpdateMetadata(metadata::Field::Labels, Some(project)))
             }
@@ -194,6 +257,18 @@ impl<'a> Route<'a> {
                 controls::Control::legacy(action).map(|control| Self::UpdateControl(control, Some(project)))
             }
             (_, Some((project, action))) if !project.is_empty() => {
+                if let Some(route) = templates::Route::lookup(method, action) {
+                    return Some(Self::EmailTemplate(route, Some(project)));
+                }
+                if let Some(route) = smtp::Route::lookup(method, action) {
+                    return Some(Self::Smtp(route, Some(project)));
+                }
+                if let Some(route) = ldap::Route::lookup(method, action) {
+                    return Some(Self::Ldap(route, Some(project)));
+                }
+                if let Some(route) = videos::Route::lookup(method, action) {
+                    return Some(Self::VideoProfile(route, Some(project)));
+                }
                 keys::Route::lookup(method, action, true).map(|key| Self::Key(key, Some(project))).or_else(|| {
                     platforms::Route::lookup(method, action, true).map(|route| Self::Platform(route, Some(project)))
                 })
@@ -205,6 +280,7 @@ impl<'a> Route<'a> {
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
         let (scope, target) = match self {
             Self::Get(target) => (Scope::ProjectRead, target),
+            Self::DeleteProject(target) => (Scope::ProjectWrite, target),
             Self::GetPreferences => (Scope::ProjectRead, None),
             Self::OAuth2Read(_) => (Scope::ProjectOAuth2Read, None),
             Self::OAuth2Update(_) => (Scope::ProjectOAuth2Write, None),
@@ -216,6 +292,11 @@ impl<'a> Route<'a> {
             Self::UpdateMetadata(_, target) => (Scope::ProjectWrite, target),
             Self::Key(action, target) => (action.scope(), target),
             Self::Platform(action, target) => (action.scope(), target),
+            Self::MockPhone(action, target) => (action.scope(), target),
+            Self::EmailTemplate(action, target) => (action.scope(), target),
+            Self::Smtp(_, target) => (Scope::ProjectWrite, target),
+            Self::Ldap(action, target) => (action.scope(), target),
+            Self::VideoProfile(action, target) => (action.scope(), target),
             Self::Proxy(action) => (action.scope(), None),
             Self::SiteLogs(ref action) => (action.scope(), None),
             Self::FunctionExecutions(ref action) => (action.scope(), None),
@@ -233,6 +314,18 @@ impl<'a> Route<'a> {
             None => access::request_project(request)?,
         };
         let db = env.d1("PLATFORM")?;
+        if let Self::MockPhone(action, _) = &self {
+            return action.respond(request, env, &db, &target).await;
+        }
+        if let Self::EmailTemplate(action, _) = &self {
+            return action.respond(request, env, &db, &target).await;
+        }
+        if let Self::Ldap(action, _) = &self {
+            return action.respond(request, env, &db, &target, model::Format::read(request, env)?).await;
+        }
+        if let Self::VideoProfile(action, _) = &self {
+            return action.respond(request, env, &db, &target).await;
+        }
         if matches!(self, Self::OAuth2Legacy(_)) && access::request_project(request)? != "console" {
             return http::error(401, "general_access_forbidden", "Access to this API is forbidden.");
         }
@@ -267,11 +360,12 @@ impl<'a> Route<'a> {
             }
         };
         let has_jwt = request.headers().get("x-appwrite-jwt")?.is_some_and(|jwt| !jwt.is_empty());
-        let grant = Grant { project: &target, proof: &proof, actor: &actor, scope, has_jwt };
+        let grant = Grant { project: &target, proof: &proof, actor: &actor, scope, has_jwt, names: None };
         let format = model::Format::read(request, env)?;
 
         match self {
             Self::Revoke(credentials) => credentials.revoke(&db, &grant).await,
+            Self::DeleteProject(_) => delete_project(&db, &grant).await,
             Self::UpdatePolicy(policy, _) => update_policy(request, env, &db, &grant, policy, format).await,
             Self::UpdateControl(control, _) => control.update(request, env, &db, &grant, format).await,
             Self::UpdateMetadata(field, _) => field.update(request, env, &db, &grant, format).await,
@@ -285,6 +379,7 @@ impl<'a> Route<'a> {
             Self::OAuth2Read(id) => oauth2::read(request, env, &db, &grant, id, format).await,
             Self::OAuth2Update(id) => oauth2::update::respond(request, env, &db, &grant, id, format).await,
             Self::OAuth2Legacy(_) => oauth2::update::legacy(request, env, &db, &grant, format).await,
+            Self::Smtp(action, _) => action.respond(request, env, &db, &grant, format).await,
             action => {
                 let Some(project) = grant.read(&db).await? else {
                     return grant.denied(&db).await;
@@ -358,17 +453,59 @@ pub(crate) async fn console_proof(
     Ok(Ok((proof, user.user_id)))
 }
 
+/// Authorizes a project route whose scope is not a first-class [`Scope`]: console
+/// admin mode, or a standard project key holding one of `names`. Sessions other
+/// than the console cannot hold these scopes, exactly like the reference.
+pub(crate) async fn authorize_named(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    target: &str,
+    names: &'static [&'static str],
+) -> Result<std::result::Result<(String, String), Response>> {
+    if access::admin_mode(request, target)? {
+        return Ok(match console_proof(request, db).await? {
+            Ok(proof) => Ok(proof),
+            Err(denial) => Err(denial.response()?),
+        });
+    }
+    match access::require_project(request, env, Scope::Public, target).await? {
+        Access::Granted { key_digest: Some(digest), .. } => {
+            let scopes = access::key_scopes(db, target, &digest).await?.unwrap_or_default();
+            if names.iter().any(|name| scopes.iter().any(|scope| scope == name)) {
+                Ok(Ok((json!({"key": digest}).to_string(), String::new())))
+            } else {
+                Ok(Err(Denial::Scope { names, role: "applications" }.response()?))
+            }
+        }
+        Access::Denied(denial) => Ok(Err(denial.response()?)),
+        Access::Granted { .. } => Ok(Err(Denial::Unauthorized.response()?)),
+    }
+}
+
+async fn delete_project(db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+    let names = grant.scopes()?;
+    match deletions::enqueue(db, grant.project, grant.actor, grant.proof, &names).await? {
+        deletions::Enqueued::New | deletions::Enqueued::Pending => {
+            deletions::advance(db, grant.project, 1).await?;
+            Ok(Response::empty()?.with_status(204))
+        }
+        deletions::Enqueued::Missing => grant.denied(db).await,
+    }
+}
+
 struct Grant<'a> {
     project: &'a str,
     proof: &'a str,
     actor: &'a str,
     scope: Scope,
     has_jwt: bool,
+    names: Option<&'static [&'static str]>,
 }
 
 impl Grant<'_> {
     fn scopes(&self) -> Result<String> {
-        Ok(serde_json::to_string(self.scope.names())?)
+        Ok(serde_json::to_string(self.names.unwrap_or_else(|| self.scope.names()))?)
     }
 
     async fn read(&self, db: &D1Database) -> Result<Option<Project>> {
@@ -518,15 +655,16 @@ impl Credentials {
 }
 
 pub async fn prune_sessions(env: &Env) -> Result<()> {
-    env.d1("PLATFORM")?
-        .prepare(
-            "DELETE FROM platform_sessions WHERE rowid IN (
-             SELECT s.rowid FROM platform_projects p JOIN platform_sessions s
-               ON s.project_id=p.id AND s.created_at_ms<=p.sessions_invalidated_at_ms
-             WHERE p.sessions_invalidated_at_ms IS NOT NULL ORDER BY p.id,s.created_at_ms LIMIT 500)",
-        )
-        .run()
-        .await?;
+    let db = env.d1("PLATFORM")?;
+    db.prepare(
+        "DELETE FROM platform_sessions WHERE rowid IN (
+         SELECT s.rowid FROM platform_projects p JOIN platform_sessions s
+           ON s.project_id=p.id AND s.created_at_ms<=p.sessions_invalidated_at_ms
+         WHERE p.sessions_invalidated_at_ms IS NOT NULL ORDER BY p.id,s.created_at_ms LIMIT 500)",
+    )
+    .run()
+    .await?;
+    deletions::advance_pending(&db, 4, 4).await?;
     Ok(())
 }
 
@@ -538,11 +676,16 @@ pub(crate) fn request_target(request: &Request) -> Result<String> {
     match Route::lookup(&request.method(), &request.path()) {
         Some(
             Route::Get(Some(target))
+            | Route::DeleteProject(Some(target))
             | Route::UpdatePolicy(_, Some(target))
             | Route::UpdateControl(_, Some(target))
             | Route::UpdateMetadata(_, Some(target))
             | Route::Key(_, Some(target))
-            | Route::Platform(_, Some(target)),
+            | Route::Platform(_, Some(target))
+            | Route::EmailTemplate(_, Some(target))
+            | Route::Smtp(_, Some(target))
+            | Route::Ldap(_, Some(target))
+            | Route::VideoProfile(_, Some(target)),
         ) => Ok(decode_id(target).map(|target| target.into_owned()).unwrap_or_default()),
         _ => access::request_project(request),
     }

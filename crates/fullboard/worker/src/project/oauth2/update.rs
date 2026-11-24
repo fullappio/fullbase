@@ -147,7 +147,8 @@ pub(crate) async fn configure_mock_native(request: &mut Request, env: &Env) -> R
         Ok(changes) => changes,
         Err(message) => return http::error(400, "general_argument_invalid", &message),
     };
-    let grant = Grant { project, proof: &proof, actor: &actor, scope: Scope::ProjectsWrite, has_jwt: false };
+    let grant =
+        Grant { project, proof: &proof, actor: &actor, scope: Scope::ProjectsWrite, has_jwt: false, names: None };
     for _ in 0..4 {
         let Some(row) = settings(&db, &grant).await? else {
             return Denial::ProjectNotFound.response();

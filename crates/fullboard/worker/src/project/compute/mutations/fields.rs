@@ -3,7 +3,10 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value, json};
 use worker::{Env, Response, Result};
 
-use crate::{account::invalid_parameter, compute_catalog::Kind, compute_models, http, origin, permissions, runtimes};
+use crate::{
+    account::invalid_parameter, compute_catalog::Kind, compute_models, compute_runtime::catalog, http, origin,
+    permissions,
+};
 
 use super::super::super::keys::is_project_scope;
 
@@ -81,10 +84,14 @@ pub(super) fn apply(
     kind: Kind,
     input: &Document,
     previous: Option<&Document>,
+    plan: &Value,
 ) -> std::result::Result<Document, Failure> {
     let mut result = previous.cloned().unwrap_or_else(|| compute_models::defaults(kind.name()).clone());
     let function = kind == Kind::Function;
-    let allowed: Vec<_> = descriptors::allowed_specifications(env).map(|spec| spec.slug).collect();
+    let runtime_allowed =
+        descriptors::allowed_for(env, plan, "runtimeSpecifications").iter().map(|spec| spec.slug).collect::<Vec<_>>();
+    let build_allowed =
+        descriptors::allowed_for(env, plan, "buildSpecifications").iter().map(|spec| spec.slug).collect::<Vec<_>>();
     if previous.is_none() {
         let default = if function {
             [("logging", json!(false)), ("interval", json!(0))]
@@ -92,11 +99,29 @@ pub(super) fn apply(
             [("timeout", json!(30)), ("adapter", json!(""))]
         };
         result.extend(default.into_iter().map(|(key, value)| (key.to_owned(), value)));
-        let highest = allowed.last().copied().unwrap_or("s-1vcpu-512mb");
-        let site_build = "s-2vcpu-2gb";
-        let build = if !function && allowed.contains(&site_build) { site_build } else { highest };
+        // `getDefaultSpecification()`: a plan list picks the smallest enabled
+        // size, otherwise the host exposes the largest one.
+        let runtime_limited = plan.get("runtimeSpecifications").and_then(Value::as_array).is_some();
+        let build_limited = plan.get("buildSpecifications").and_then(Value::as_array).is_some();
+        let runtime = if runtime_limited { runtime_allowed.first() } else { runtime_allowed.last() }
+            .copied()
+            .unwrap_or("s-1vcpu-512mb");
+        let build = if !function {
+            let fallback = "s-2vcpu-2gb";
+            if !build_limited && build_allowed.contains(&fallback) {
+                fallback
+            } else if build_limited {
+                build_allowed.first().copied().unwrap_or(runtime)
+            } else {
+                build_allowed.last().copied().unwrap_or(runtime)
+            }
+        } else if build_limited {
+            build_allowed.first().copied().unwrap_or(runtime)
+        } else {
+            build_allowed.last().copied().unwrap_or(runtime)
+        };
         result.insert("buildSpecification".to_owned(), build.into());
-        result.insert("runtimeSpecification".to_owned(), highest.into());
+        result.insert("runtimeSpecification".to_owned(), runtime.into());
     }
     let name = input.get("name").and_then(Value::as_str).filter(|name| !name.is_empty() && name.chars().count() <= 128);
     let Some(name) = name else {
@@ -118,9 +143,9 @@ pub(super) fn apply(
     for name in ["providerBranches", "providerPaths"] {
         fields.array(name, 100, |value| !value.is_empty() && value.chars().count() <= 128)?;
     }
-    for name in ["buildSpecification", "runtimeSpecification"] {
+    for (name, allowed) in [("buildSpecification", &build_allowed), ("runtimeSpecification", &runtime_allowed)] {
         fields.put(name, &format!("Specification must be one of: {}", allowed.join(", ")), |value| {
-            value.as_str().is_some_and(|value| allowed.contains(&value))
+            value.as_str().is_some_and(|value| allowed.iter().any(|allowed| allowed == &value))
         })?;
     }
 
@@ -236,15 +261,22 @@ fn runtime(
         Some(Value::String(value)) if value.is_empty() && !required => return Ok(()),
         _ => {}
     }
-    let Some(id) = text_value(fields.input, field).filter(|id| runtimes::contains(id)) else {
+    // The reference boot catalog drops runtimes that the host architecture does
+    // not support, so a write for one fails its `WhiteList` before the installed
+    // allowlist is even consulted.
+    let Some(id) = text_value(fields.input, field).filter(|id| catalog::supported(env, id)) else {
         return Err(Failure::Parameter(field, "Value must be a supported runtime".to_owned()));
     };
-    let allowlist = setting.and_then(|name| origin::variable(env, name)).unwrap_or_default();
-    let mut allowed = allowlist.split(',').map(str::trim).filter(|value| !value.is_empty()).peekable();
-    if allowed.peek().is_some() && !allowed.any(|value| value == id) {
-        let (status, code) =
-            if field == "runtime" { (404, "function_runtime_unsupported") } else { (400, "general_argument_invalid") };
-        return Err(Failure::Api(status, code, format!(r#"Runtime "{id}" is not supported"#)));
+    if let Some(setting) = setting {
+        let allowed = catalog::allowlist(env, setting);
+        if !allowed.is_empty() && !allowed.iter().any(|value| value == id) {
+            let (status, code) = if field == "runtime" {
+                (404, "function_runtime_unsupported")
+            } else {
+                (400, "general_argument_invalid")
+            };
+            return Err(Failure::Api(status, code, format!(r#"Runtime "{id}" is not supported"#)));
+        }
     }
     fields.result.insert(field.to_owned(), id.into());
     Ok(())

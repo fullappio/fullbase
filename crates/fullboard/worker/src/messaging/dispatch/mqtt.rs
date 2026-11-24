@@ -21,7 +21,7 @@ const RECIPIENT: &str = "SELECT r.destination,r.kind,r.user_id,p.options FROM pl
     JOIN platform_messaging_provider_catalog p
       ON (p.project_id,p.id,p.sequence)=(r.project_id,r.provider_id,r.provider_sequence)
     WHERE (r.project_id,r.message_id,r.message_sequence,r.delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4)
-      AND job.phase='ready' AND r.mqtt_state='pending' AND p.provider='appwrite' AND p.channel='push' AND p.enabled=1";
+      AND job.phase='ready' AND r.mqtt_state='pending' AND p.provider='appwrite' AND p.channel='push'";
 
 const TOPIC: &str = "t.project_id=?1 AND t.id=?6
     AND (?7='0' OR (t.name=?5 AND EXISTS (SELECT 1 FROM platform_users u WHERE u.project_id=?1 AND u.id=?8)))";
@@ -69,21 +69,39 @@ pub(super) async fn record(db: &D1Database, wake: &Wake) -> Result<bool> {
 }
 
 pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
-    // Finalize the current generation once every delivery belongs to the native adapter and has a result.
+    // Finalize the current generation once every delivery belongs to the native adapter and has a
+    // result. `delivered` is counted from the publication rows, not from the recipient state: a
+    // message is never `sent` without a publication that proves the broker accepted it, even if a
+    // topic delete or ledger retention removed the evidence after the recipient was marked.
     db.prepare(format!(
-        "WITH summary AS (
-            SELECT count(*) FILTER (WHERE mqtt_state='recorded') AS delivered,
-                   count(*) FILTER (WHERE mqtt_state='failed') AS failed
-            FROM platform_messaging_delivery_recipients
-            WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-              AND kind IN ('mqtt-topic','mqtt-user')
+        "WITH evidence AS (
+            SELECT r.delivery_key,r.destination,r.mqtt_state,r.mqtt_error,
+                   EXISTS (
+                     SELECT 1 FROM platform_messaging_mqtt_publications o
+                     WHERE (o.project_id,o.message_id,o.message_sequence,o.delivery_key)
+                         =(r.project_id,r.message_id,r.message_sequence,r.delivery_key)
+                   ) OR EXISTS (
+                     SELECT 1 FROM platform_messaging_mqtt_publications o
+                     WHERE (o.project_id,o.message_id,o.message_sequence,o.wire_topic)
+                         =(r.project_id,r.message_id,r.message_sequence,r.destination)
+                   ) AS published
+            FROM platform_messaging_delivery_recipients r
+            WHERE (r.project_id,r.message_id,r.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+              AND r.kind IN ('mqtt-topic','mqtt-user')
+         ), summary AS (
+            SELECT count(DISTINCT destination) FILTER (WHERE mqtt_state='recorded' AND published) AS delivered,
+                   count(*) FILTER (WHERE mqtt_state='failed') AS failed,
+                   count(DISTINCT destination) FILTER (WHERE mqtt_state='recorded' AND NOT published) AS unproven
+            FROM evidence
          ), errors AS (
             SELECT json_group_array(problem) AS messages FROM (
-                SELECT 'Failed sending to target ' || destination || ' with error: ' ||
-                       coalesce(mqtt_error,'Unknown error') AS problem
-                FROM platform_messaging_delivery_recipients
-                WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-                  AND kind IN ('mqtt-topic','mqtt-user') AND mqtt_state='failed'
+                SELECT CASE WHEN mqtt_state='failed'
+                            THEN 'Failed sending to target ' || destination || ' with error: ' ||
+                                 coalesce(mqtt_error,'Unknown error')
+                            ELSE 'Failed sending to target ' || destination ||
+                                 ' with error: The delivery publication is missing.' END AS problem
+                FROM evidence
+                WHERE mqtt_state='failed' OR (mqtt_state='recorded' AND NOT published)
                 ORDER BY delivery_key LIMIT {DELIVERY_ERRORS_LIMIT}
             )
          ), providers AS (
@@ -98,9 +116,10 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
             )
          )
          UPDATE platform_messaging_messages
-         SET status=CASE WHEN summary.failed=0 AND summary.delivered>0 THEN 'sent' ELSE 'failed' END,
+         SET status=CASE WHEN summary.failed=0 AND summary.unproven=0 AND summary.delivered>0
+                         THEN 'sent' ELSE 'failed' END,
              delivered_total=summary.delivered,delivered_at={STAMP},updated_at={STAMP},revision=revision+1,
-             delivery_errors=CASE WHEN summary.delivered=0 AND summary.failed=0
+             delivery_errors=CASE WHEN summary.delivered=0 AND summary.failed=0 AND summary.unproven=0
                  THEN json_array('Unknown error') ELSE errors.messages END,
              provider_terms=providers.terms
          FROM summary CROSS JOIN errors CROSS JOIN providers
@@ -176,6 +195,11 @@ async fn append(db: &D1Database, wake: &Wake, destination: &Destination, payload
           ON (l.project_id,l.topic_id,l.topic_sequence,l.message_id)=(t.project_id,t.id,t.sequence,?2)
          CROSS JOIN ({RECIPIENT}) p
          WHERE {TOPIC}
+           AND NOT EXISTS (
+             SELECT 1 FROM platform_messaging_mqtt_publications existing
+             WHERE (existing.project_id,existing.message_id,existing.message_sequence,existing.wire_topic)
+                 =(?1,?2,CAST(?3 AS INTEGER),?5)
+           )
          ON CONFLICT(project_id,message_id,message_sequence,delivery_key) DO NOTHING"
         ))
         .bind_refs(fixed.iter().chain(&route).chain([&D1Type::Text(payload)]))?;
@@ -185,10 +209,15 @@ async fn append(db: &D1Database, wake: &Wake, destination: &Destination, payload
             mqtt_state=CASE WHEN EXISTS (
                 SELECT 1 FROM platform_messaging_mqtt_publications o
                 WHERE (o.project_id,o.message_id,o.message_sequence,o.delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4)
+            ) OR EXISTS (
+                SELECT 1 FROM platform_messaging_mqtt_publications o
+                WHERE (o.project_id,o.message_id,o.message_sequence,o.wire_topic)=(?1,?2,CAST(?3 AS INTEGER),?5)
             ) THEN 'recorded' ELSE 'failed' END,
             mqtt_error=CASE
                 WHEN EXISTS (SELECT 1 FROM platform_messaging_mqtt_publications o
                              WHERE (o.project_id,o.message_id,o.message_sequence,o.delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4))
+                  OR EXISTS (SELECT 1 FROM platform_messaging_mqtt_publications o
+                             WHERE (o.project_id,o.message_id,o.message_sequence,o.wire_topic)=(?1,?2,CAST(?3 AS INTEGER),?5))
                 THEN NULL
                 WHEN NOT EXISTS ({RECIPIENT}) THEN 'The Appwrite push provider is unavailable.'
                 WHEN ?7='1' AND EXISTS (SELECT 1 FROM platform_messaging_topics WHERE project_id=?1 AND id=?6 AND name<>?5)
@@ -197,7 +226,16 @@ async fn append(db: &D1Database, wake: &Wake, destination: &Destination, payload
                 THEN 'The push recipient no longer exists.'
                 ELSE 'Topic ' || ?5 || ' does not exist' END
          WHERE (project_id,message_id,message_sequence,delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4)
-           AND mqtt_state='pending'"
+           AND mqtt_state='pending'
+           AND EXISTS (
+             SELECT 1 FROM platform_messaging_delivery_plans job
+             WHERE (job.project_id,job.message_id,job.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+               AND job.phase='ready'
+           )
+           AND EXISTS (
+             SELECT 1 FROM platform_messaging_messages m
+             WHERE (m.project_id,m.id,m.sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND m.status='processing'
+           )"
     )).bind_refs(fixed.iter().chain(&route))?;
 
     db.batch(vec![topic, ledger, publication, result]).await?;
@@ -208,7 +246,16 @@ async fn reject_invalid(db: &D1Database, wake: &Wake, recipient: &Destination) -
     db.prepare(
         "UPDATE platform_messaging_delivery_recipients SET mqtt_state='failed',mqtt_error='The MQTT topic is invalid.'
          WHERE (project_id,message_id,message_sequence,delivery_key)=(?1,?2,CAST(?3 AS INTEGER),?4)
-           AND mqtt_state='pending'",
+           AND mqtt_state='pending'
+           AND EXISTS (
+             SELECT 1 FROM platform_messaging_delivery_plans job
+             WHERE (job.project_id,job.message_id,job.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
+               AND job.phase='ready'
+           )
+           AND EXISTS (
+             SELECT 1 FROM platform_messaging_messages m
+             WHERE (m.project_id,m.id,m.sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND m.status='processing'
+           )",
     )
     .bind_refs(wake.args().iter().chain([&D1Type::Text(&recipient.delivery_key)]))?
     .run()

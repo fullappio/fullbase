@@ -154,24 +154,32 @@ fn validate(
         ("name", 1, 128, "Value must be a string between 1 and 128 chars"),
         ("description", 0, 1024, "Value must be a string no longer than 1024 chars"),
     ] {
-        match values.get(name).filter(|value| !value.is_null()) {
-            Some(value) if value.as_str().is_some_and(|text| (min..=max).contains(&text.chars().count())) => {
+        match values.get(name) {
+            Some(value) if !value.is_null() => {
+                if !value.as_str().is_some_and(|text| (min..=max).contains(&text.chars().count())) {
+                    return Err((name, message));
+                }
                 fields.insert(name.into(), value.clone());
             }
-            None if !create || name != "name" => (),
-            _ => return Err((name, message)),
+            // `name` is required on create, and `description` is only nullable on
+            // update; an explicit null is not an omitted optional field.
+            Some(_) if create => return Err((name, message)),
+            None if create && name == "name" => return Err((name, message)),
+            _ => (),
         }
     }
-    if let Some(roles) = values.get("subscribe").filter(|value| !value.is_null()) {
-        if !roles.as_array().is_some_and(|roles| {
-            roles.len() <= 100
-                && roles
-                    .iter()
-                    .all(|role| role.as_str().is_some_and(|role| role.len() <= 64 && permissions::valid_role(role)))
-        }) {
-            return Err(("subscribe", "Value must be a valid array of roles"));
+    match values.get("subscribe") {
+        None => (),
+        Some(Value::Null) if create => return Err(("subscribe", "Value must be a valid array of roles")),
+        Some(roles) if !roles.is_null() => {
+            if !roles.as_array().is_some_and(|roles| {
+                roles.len() <= 100 && roles.iter().all(|role| role.as_str().is_some_and(permissions::valid_role))
+            }) {
+                return Err(("subscribe", "Value must be a valid array of roles"));
+            }
+            fields.insert("subscribe".into(), roles.clone());
         }
-        fields.insert("subscribe".into(), roles.clone());
+        Some(_) => (),
     }
     for (name, max, message) in [
         ("qos", 1, "Value must be an integer between 0 and 1"),

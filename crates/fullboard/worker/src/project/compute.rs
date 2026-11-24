@@ -20,6 +20,10 @@ use crate::{
 pub(crate) enum Route<'a> {
     List(Kind),
     Specifications(Kind),
+    Templates(Kind, Option<&'a str>),
+    Template(Kind, &'a str),
+    Vcs(Kind, &'a str),
+    JobEvent,
     Get(Kind, &'a str),
     Variables(Kind, &'a str, variables::Route<'a>),
     Deployments(Kind, &'a str, Option<&'a str>),
@@ -35,6 +39,9 @@ pub(crate) enum Route<'a> {
 
 impl<'a> Route<'a> {
     pub fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        if path == "/v1/jobs/event" {
+            return (*method == Method::Post).then_some(Self::JobEvent);
+        }
         let tail = path.strip_prefix("/v1/")?;
         let (collection, suffix) = tail.split_once('/').unwrap_or((tail, ""));
         let kind = match collection {
@@ -52,6 +59,25 @@ impl<'a> Route<'a> {
         let (id, operation) = suffix.split_once('/').unwrap_or((suffix, ""));
         if id.is_empty() {
             return None;
+        }
+        if id == "templates" {
+            if *method != Method::Get {
+                return None;
+            }
+            return if operation.is_empty() {
+                Some(Self::Templates(kind, None))
+            } else if !operation.contains('/') {
+                Some(Self::Templates(kind, Some(operation)))
+            } else {
+                None
+            };
+        }
+        if *method == Method::Post {
+            match operation {
+                "deployments/template" => return Some(Self::Template(kind, id)),
+                "deployments/vcs" => return Some(Self::Vcs(kind, id)),
+                _ => (),
+            }
         }
         if let Some(route) = variables::Route::lookup(method, operation) {
             return Some(Self::Variables(kind, id, route));
@@ -103,10 +129,7 @@ impl<'a> Route<'a> {
             if id == "specifications" {
                 return Some(Self::Specifications(kind));
             }
-            if id == "templates"
-                || matches!(kind, Kind::Site) && id == "frameworks"
-                || matches!(kind, Kind::Function) && id == "runtimes"
-            {
+            if matches!(kind, Kind::Site) && id == "frameworks" || matches!(kind, Kind::Function) && id == "runtimes" {
                 return None;
             }
             return Some(Self::Get(kind, id));
@@ -122,6 +145,9 @@ impl<'a> Route<'a> {
         match self {
             Self::List(kind)
             | Self::Specifications(kind)
+            | Self::Templates(kind, _)
+            | Self::Template(kind, _)
+            | Self::Vcs(kind, _)
             | Self::Get(kind, _)
             | Self::Variables(kind, _, _)
             | Self::Deployments(kind, _, _)
@@ -133,16 +159,21 @@ impl<'a> Route<'a> {
             | Self::Create(kind)
             | Self::Update(kind, _)
             | Self::Delete(kind, _) => kind,
+            Self::JobEvent => Kind::Function,
         }
     }
 
     pub fn scope(self) -> Scope {
         match self {
+            // The reference lists and reads templates with the `public` scope.
+            Self::Templates(_, _) | Self::JobEvent => Scope::Public,
             Self::Variables(kind, _, route) => route.scope(kind),
             Self::Activate(kind, _, _)
             | Self::Duplicate(kind, _, _, _)
             | Self::Upload(kind, _)
             | Self::ChangeDeployment(kind, _, _, _)
+            | Self::Template(kind, _)
+            | Self::Vcs(kind, _)
             | Self::Create(kind)
             | Self::Update(kind, _)
             | Self::Delete(kind, _) => match kind {
@@ -163,6 +194,14 @@ impl<'a> Route<'a> {
         db: &D1Database,
         grant: &Grant<'_>,
     ) -> Result<Response> {
+        if matches!(self, Self::JobEvent) {
+            return jobs::respond(request, env).await;
+        }
+        if let Self::Templates(kind, template) = self {
+            // `public` templates do not pass the project-scope grant query; the
+            // project document and its REST/service flags are checked directly.
+            return templates::respond(request, env, db, grant.project, kind, template).await;
+        }
         let Some(project) = grant.read(db).await? else {
             return grant.denied(db).await;
         };
@@ -186,7 +225,7 @@ impl<'a> Route<'a> {
                 };
                 return route.respond(request, env, db, grant, kind, &id, &scopes).await;
             }
-            Self::Specifications(_) => return descriptors::specifications(request, env),
+            Self::Specifications(_) => return descriptors::specifications(request, env, &project.project_metadata),
             Self::Create(_) => return mutations::write(request, env, db, grant, kind, parameter, None, &scopes).await,
             Self::Update(_, id) => {
                 return mutations::write(request, env, db, grant, kind, parameter, Some(id), &scopes).await;
@@ -217,6 +256,16 @@ impl<'a> Route<'a> {
                     return invalid_parameter(parameter, "Value is not a valid identifier");
                 };
                 return duplicates::respond(request, env, db, grant, kind, &id, deployment, build, &scopes).await;
+            }
+            Self::Template(_, id) | Self::Vcs(_, id) => {
+                let Some(id) = decode_id(id) else {
+                    return invalid_parameter(parameter, "Value is not a valid identifier");
+                };
+                let scopes = grant.scopes()?;
+                return match self {
+                    Self::Template(_, _) => remote::template(request, env, db, grant, kind, &id, &scopes).await,
+                    _ => remote::vcs(request, env, db, grant, kind, &id, &scopes).await,
+                };
             }
             Self::ChangeDeployment(_, id, deployment, action) => {
                 let Some(id) = decode_id(id) else {
@@ -360,7 +409,10 @@ mod deployment_mutation;
 pub(super) mod descriptors;
 mod downloads;
 mod duplicates;
+mod jobs;
 mod mutations;
+mod remote;
 mod sequence;
+mod templates;
 mod uploads;
 pub(super) mod variables;

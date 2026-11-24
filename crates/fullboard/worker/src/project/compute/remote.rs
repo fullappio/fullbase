@@ -1,0 +1,764 @@
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use worker::{
+    Date, Env, Fetch, Method, Request, RequestInit, Response, Result,
+    d1::{D1Database, D1Type},
+};
+
+use super::{GRANTED, Grant, private_json, resource_missing, sequence, uploads};
+use crate::{
+    account::{input_with_limit, invalid_parameter, iso},
+    auth_secrets, compute_builds,
+    compute_catalog::Kind,
+    compute_models,
+    compute_runtime::catalog,
+    http, identifiers, origin,
+};
+
+const PART_BYTES: usize = 5 * 1024 * 1024;
+const STAGING_LIFETIME_MS: i64 = 15 * 60 * 1000;
+const FETCH_TIMEOUT_MS: u32 = 30_000;
+const DEFAULT_LIMIT: u64 = 30_000_000;
+const TOKEN_PURPOSE: &str = "vcs-installation";
+
+#[derive(Deserialize)]
+struct StoredResource {
+    source_sequence: String,
+    revision: String,
+    document: String,
+}
+
+#[derive(Deserialize)]
+struct Installation {
+    provider: String,
+    provider_installation_id: String,
+    access_token: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    GitHub,
+    GitLab,
+    Gitea,
+    Bitbucket,
+    Entire,
+    Origin,
+}
+
+impl Provider {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "github" => Some(Self::GitHub),
+            "gitlab" => Some(Self::GitLab),
+            "gitea" => Some(Self::Gitea),
+            "bitbucket" => Some(Self::Bitbucket),
+            "entire" => Some(Self::Entire),
+            "origin" => Some(Self::Origin),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Gitea => "Gitea",
+            Self::Bitbucket => "Bitbucket",
+            Self::Entire => "Entire",
+            Self::Origin => "Origin",
+        }
+    }
+
+    /// Public browser base, used for the deployment's provider URLs.
+    fn web(self, env: &Env) -> String {
+        match self {
+            Self::GitHub => "https://github.com".to_owned(),
+            Self::GitLab => endpoint(env, "_APP_VCS_GITLAB_ENDPOINT", "https://gitlab.com"),
+            Self::Gitea => endpoint(env, "_APP_VCS_GITEA_BROWSER_ENDPOINT", &endpoint(env, "_APP_VCS_GITEA_ENDPOINT", "")),
+            Self::Bitbucket => "https://bitbucket.org".to_owned(),
+            Self::Entire | Self::Origin => String::new(),
+        }
+    }
+
+    fn api(self, env: &Env) -> String {
+        if let Some(fixture) = fixture_origin(env) {
+            return match self {
+                Self::GitHub | Self::Bitbucket => fixture,
+                Self::GitLab => format!("{fixture}/api/v4"),
+                Self::Gitea => format!("{fixture}/api/v1"),
+                Self::Entire | Self::Origin => fixture,
+            };
+        }
+        match self {
+            Self::GitHub => "https://api.github.com".to_owned(),
+            Self::GitLab => format!("{}/api/v4", self.web(env)),
+            Self::Gitea => format!("{}/api/v1", self.web(env)),
+            Self::Bitbucket => "https://api.bitbucket.org/2.0".to_owned(),
+            Self::Entire | Self::Origin => String::new(),
+        }
+    }
+
+    fn unsupported_archive(self) -> Option<Response> {
+        matches!(self, Self::Entire | Self::Origin).then(|| {
+            http::error(
+                500,
+                "general_server_error",
+                &format!("getRepositoryPresignedUrl() is not supported by {}", self.name()),
+            )
+            .ok()
+        })?
+    }
+}
+
+fn endpoint(env: &Env, name: &str, fallback: &str) -> String {
+    origin::variable(env, name).unwrap_or_else(|| fallback.to_owned()).trim_end_matches('/').to_owned()
+}
+
+fn fixture_origin(env: &Env) -> Option<String> {
+    origin::variable(env, "_APP_VCS_FIXTURE_ORIGIN").map(|value| value.trim_end_matches('/').to_owned())
+}
+
+struct Archive {
+    url: String,
+    authorization: Option<String>,
+}
+
+struct Repository {
+    owner: String,
+    name: String,
+    path: String,
+}
+
+pub(super) async fn template(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    kind: Kind,
+    resource: &str,
+    scopes: &str,
+) -> Result<Response> {
+    let input = match input_with_limit::<Map<String, Value>>(request, 16_384).await? {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let repository = match text(&input, "repository", 128, true) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let owner = match text(&input, "owner", 128, true) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if !component(&repository) || !component(&owner) {
+        return invalid_parameter("repository", "Value must be a repository inside the configured provider.");
+    }
+    let root = match text(&input, "rootDirectory", 128, false) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if !directory(&root) {
+        return invalid_parameter(
+            "rootDirectory",
+            "Value must be a directory inside the repository, at most 128 chars long, without `..` or `.git` segments or control characters.",
+        );
+    }
+    let reference_type = match text(&input, "type", 16, true) {
+        Ok(value) if matches!(value.as_str(), "branch" | "commit" | "tag") => value,
+        Ok(_) => return invalid_parameter("type", "Value must be one of: branch, commit, tag"),
+        Err(response) => return response,
+    };
+    let reference = match text(&input, "reference", 128, true) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let activate = match boolean(&input, "activate") {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let Some(stored) = load(db, grant, kind, resource, scopes).await? else {
+        return resource_missing(kind);
+    };
+    let model = serde_json::from_str::<Value>(&stored.document)?;
+    if model["providerRepositoryId"].as_str().is_some_and(|value| !value.is_empty()) {
+        return http::error(
+            501,
+            "general_service_unavailable",
+            "Template deployments into a connected repository require the open-runtimes jobs service.",
+        );
+    }
+    if let Some(response) = runtime_unsupported(env, kind, &model) {
+        return Ok(response);
+    }
+    let url = format!(
+        "{}/{owner}/{repository}/tar.gz/{}",
+        template_origin(env),
+        utf8_percent_encode(&reference, NON_ALPHANUMERIC)
+    );
+    let bytes = match fetch(env, &url, None).await? {
+        Ok(bytes) => bytes,
+        Err(response) => return Ok(response),
+    };
+    let source = match compute_builds::normalize_remote_source(&bytes, &root) {
+        Ok(source) => source,
+        Err(error) => return invalid_parameter("reference", &error),
+    };
+    let provider_url = format!("https://github.com/{owner}/{repository}");
+    let mut deployment = compute_models::defaults("deployment").clone();
+    deployment.insert("type".to_owned(), "vcs".into());
+    deployment.insert("resourceId".to_owned(), resource.into());
+    deployment.insert("resourceType".to_owned(), format!("{}s", kind.name()).into());
+    deployment.insert("entrypoint".to_owned(), text_value(&model, "entrypoint").into());
+    deployment.insert("providerRepositoryName".to_owned(), repository.as_str().into());
+    deployment.insert("providerRepositoryOwner".to_owned(), owner.as_str().into());
+    deployment.insert("providerRepositoryUrl".to_owned(), provider_url.as_str().into());
+    deployment.insert("providerBranchUrl".to_owned(), format!("{provider_url}/blob/{reference}").as_str().into());
+    deployment.insert("providerBranch".to_owned(), reference.as_str().into());
+    deployment.insert("providerRootDirectory".to_owned(), root.as_str().into());
+    if reference_type == "commit" {
+        deployment.insert("providerCommitHash".to_owned(), reference.as_str().into());
+    }
+    deployment.insert("activate".to_owned(), activate.into());
+    let mut options = match uploads::options(None, &model, kind) {
+        Ok(options) => options,
+        Err(response) => return response,
+    };
+    options["activate"] = activate.into();
+    store(env, db, grant, kind, resource, &stored, deployment, options, source, "", &reference, scopes).await
+}
+
+pub(super) async fn vcs(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    kind: Kind,
+    resource: &str,
+    scopes: &str,
+) -> Result<Response> {
+    let input = match input_with_limit::<Map<String, Value>>(request, 16_384).await? {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let allowed = if kind == Kind::Site { &["branch", "commit", "tag"][..] } else { &["branch", "commit"][..] };
+    let reference_type = match text(&input, "type", 16, true) {
+        Ok(value) if allowed.contains(&value.as_str()) => value,
+        Ok(_) => {
+            return invalid_parameter("type", &format!("Value must be one of: {}", allowed.join(", ")));
+        }
+        Err(response) => return response,
+    };
+    let reference = match text(&input, "reference", 255, true) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let activate = match boolean(&input, "activate") {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let Some(stored) = load(db, grant, kind, resource, scopes).await? else {
+        return resource_missing(kind);
+    };
+    let model = serde_json::from_str::<Value>(&stored.document)?;
+    if let Some(response) = runtime_unsupported(env, kind, &model) {
+        return Ok(response);
+    }
+    let installation_id = text_value(&model, "installationId");
+    if installation_id.is_empty() {
+        return installation_not_found();
+    }
+    let Some(installation) = installation(db, grant.project, installation_id).await? else {
+        return installation_not_found();
+    };
+    if installation.provider_installation_id.is_empty() || installation.access_token.is_empty() {
+        return installation_not_found();
+    }
+    if installation.provider != "github" {
+        return http::error(
+            501,
+            "general_service_unavailable",
+            &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
+        );
+    }
+    let token =
+        match auth_secrets::open(env, grant.project, "", TOKEN_PURPOSE, installation_id, &installation.access_token) {
+            Ok(token) => token,
+            Err(_) => return installation_not_found(),
+        };
+    let Some(repository_id) = repository_id(db, grant.project, kind, &model, resource).await? else {
+        return provider_repository_not_found();
+    };
+    let (owner, repository) = match repository(env, &repository_id, &token).await? {
+        Ok(repository) => repository,
+        Err(response) => return Ok(response),
+    };
+    let url = format!(
+        "{}/repos/{owner}/{repository}/tarball/{}",
+        vcs_origin(env),
+        utf8_percent_encode(&reference, NON_ALPHANUMERIC)
+    );
+    let bytes = match fetch(env, &url, Some(&token)).await? {
+        Ok(bytes) => bytes,
+        Err(response) => return Ok(response),
+    };
+    let root = text_value(&model, "providerRootDirectory");
+    let source = match compute_builds::normalize_remote_source(&bytes, root) {
+        Ok(source) => source,
+        Err(error) => return invalid_parameter("reference", &error),
+    };
+    let provider_url = format!("https://github.com/{owner}/{repository}");
+    let branch_url = match reference_type.as_str() {
+        "commit" => format!("{provider_url}/commit/{reference}"),
+        "tag" => format!("{provider_url}/releases/tag/{reference}"),
+        _ => format!("{provider_url}/tree/{reference}"),
+    };
+    let mut deployment = compute_models::defaults("deployment").clone();
+    deployment.insert("type".to_owned(), "vcs".into());
+    deployment.insert("resourceId".to_owned(), resource.into());
+    deployment.insert("resourceType".to_owned(), format!("{}s", kind.name()).into());
+    deployment.insert("entrypoint".to_owned(), text_value(&model, "entrypoint").into());
+    deployment.insert("providerRepositoryName".to_owned(), repository.as_str().into());
+    deployment.insert("providerRepositoryOwner".to_owned(), owner.as_str().into());
+    deployment.insert("providerRepositoryUrl".to_owned(), provider_url.as_str().into());
+    deployment.insert("providerBranchUrl".to_owned(), branch_url.as_str().into());
+    deployment.insert("providerRootDirectory".to_owned(), root.into());
+    if reference_type == "commit" {
+        deployment.insert("providerCommitHash".to_owned(), reference.as_str().into());
+        deployment.insert("providerBranch".to_owned(), text_value(&model, "providerBranch").into());
+    } else {
+        deployment.insert("providerBranch".to_owned(), reference.as_str().into());
+    }
+    deployment.insert("activate".to_owned(), activate.into());
+    let mut options = match uploads::options(None, &model, kind) {
+        Ok(options) => options,
+        Err(response) => return response,
+    };
+    options["activate"] = activate.into();
+    store(env, db, grant, kind, resource, &stored, deployment, options, source, installation_id, &reference, scopes)
+        .await
+}
+
+async fn load(
+    db: &D1Database,
+    grant: &Grant<'_>,
+    kind: Kind,
+    resource: &str,
+    scopes: &str,
+) -> Result<Option<StoredResource>> {
+    db.prepare(format!(
+        "SELECT source_sequence,revision,document FROM platform_compute_resources
+         WHERE project_id=?1 AND kind=?4 AND id=?5 AND {GRANTED}"
+    ))
+    .bind_refs([grant.project, grant.proof, scopes, kind.name(), resource].map(D1Type::Text).iter())?
+    .first(None)
+    .await
+}
+
+async fn installation(db: &D1Database, project: &str, id: &str) -> Result<Option<Installation>> {
+    db.prepare(
+        "SELECT provider,provider_installation_id,access_token FROM platform_vcs_installations
+         WHERE project_id=?1 AND id=?2",
+    )
+    .bind_refs([project, id].map(D1Type::Text).iter())?
+    .first(None)
+    .await
+}
+
+async fn repository_id(
+    db: &D1Database,
+    project: &str,
+    kind: Kind,
+    model: &Value,
+    resource: &str,
+) -> Result<Option<String>> {
+    let linked = db
+        .prepare(
+            "SELECT provider_repository_id FROM platform_vcs_repositories
+             WHERE project_id=?1 AND resource_type=?2 AND resource_id=?3
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind_refs([project, kind.name(), resource].map(D1Type::Text).iter())?
+        .first::<String>(Some("provider_repository_id"))
+        .await?;
+    Ok(linked.or_else(|| model["providerRepositoryId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)))
+}
+
+async fn repository(env: &Env, id: &str, token: &str) -> Result<std::result::Result<(String, String), Response>> {
+    let url = format!("{}/repositories/{id}", vcs_origin(env));
+    let bytes = match fetch(env, &url, Some(token)).await? {
+        Ok(bytes) => bytes,
+        Err(response) => return Ok(Err(response)),
+    };
+    let repository: Repository = serde_json::from_slice(&bytes)
+        .map_err(|_| worker::Error::RustError("invalid provider repository response".into()))?;
+    let Some(name) = repository.name.filter(|name| !name.is_empty()) else {
+        return Ok(Err(provider_repository_not_found()?));
+    };
+    let owner = repository
+        .full_name
+        .and_then(|full_name| full_name.split_once('/').map(|(owner, _)| owner.to_owned()))
+        .or_else(|| repository.owner.and_then(|owner| owner.login))
+        .filter(|owner| !owner.is_empty());
+    let Some(owner) = owner else {
+        return Ok(Err(provider_repository_not_found()?));
+    };
+    Ok(Ok((owner, name)))
+}
+
+async fn fetch(env: &Env, url: &str, token: Option<&str>) -> Result<std::result::Result<Vec<u8>, Response>> {
+    let headers = worker::Headers::new();
+    headers.set("User-Agent", "fullboard")?;
+    if let Some(token) = token {
+        headers.set("Authorization", &format!("Bearer {token}"))?;
+    }
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(url, &init)?;
+    let signal: worker::AbortSignal = worker::web_sys::AbortSignal::timeout_with_u32(FETCH_TIMEOUT_MS).into();
+    let mut response = match Fetch::Request(request).send_with_signal(&signal).await {
+        Ok(response) => response,
+        Err(_) => return Ok(Err(provider_failure("The provider did not answer the download request.")?)),
+    };
+    let status = response.status_code();
+    if !(200..300).contains(&status) {
+        return Ok(Err(provider_failure(&format!("Download failed with status {status}"))?));
+    }
+    let bytes = response.bytes().await?;
+    if bytes.len() as u64 > limit(env) {
+        return Ok(Err(invalid_size()?));
+    }
+    Ok(Ok(bytes))
+}
+
+fn limit(env: &Env) -> u64 {
+    origin::variable(env, "_APP_COMPUTE_SIZE_LIMIT")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_LIMIT)
+}
+
+fn template_origin(env: &Env) -> String {
+    origin::variable(env, "_APP_TEMPLATE_FIXTURE_ORIGIN")
+        .or_else(|| origin::variable(env, "_APP_TEMPLATE_SOURCE_ORIGIN"))
+        .map(|value| value.trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| "https://codeload.github.com".to_owned())
+}
+
+fn vcs_origin(env: &Env) -> String {
+    origin::variable(env, "_APP_VCS_FIXTURE_ORIGIN")
+        .map(|value| value.trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| "https://api.github.com".to_owned())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn store(
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    kind: Kind,
+    resource: &str,
+    stored: &StoredResource,
+    mut deployment: Map<String, Value>,
+    options: Value,
+    source: Vec<u8>,
+    installation: &str,
+    reference: &str,
+    scopes: &str,
+) -> Result<Response> {
+    let deployment_id = identifiers::unique()?;
+    let now = Date::now().as_millis() as i64;
+    let stamp = iso(now)?;
+    deployment.insert("$id".to_owned(), deployment_id.as_str().into());
+    deployment.insert("$createdAt".to_owned(), stamp.as_str().into());
+    deployment.insert("$updatedAt".to_owned(), stamp.as_str().into());
+    deployment.insert("status".to_owned(), "waiting".into());
+    deployment.insert("sourceSize".to_owned(), (source.len() as u64).into());
+    deployment.insert("totalSize".to_owned(), (source.len() as u64).into());
+    deployment.insert("buildSize".to_owned(), 0.into());
+    deployment.insert("buildDuration".to_owned(), 0.into());
+    deployment.insert("buildLogs".to_owned(), "".into());
+    deployment.insert("buildId".to_owned(), "".into());
+    if kind == Kind::Site {
+        deployment.insert("screenshotLight".to_owned(), "".into());
+        deployment.insert("screenshotDark".to_owned(), "".into());
+    }
+    let encoded = Value::Object(deployment.clone()).to_string();
+    let options = options.to_string();
+    if source.is_empty() {
+        return invalid_parameter("reference", "The deployment source is empty.");
+    }
+    let chunks = source.chunks(PART_BYTES).collect::<Vec<_>>();
+    let bucket = env.bucket("FILES")?;
+    let mut manifest = Vec::with_capacity(chunks.len());
+    for (number, chunk) in chunks.iter().enumerate() {
+        let key = format!("compute-source/{}", identifiers::unique()?);
+        let sha = format!("{:x}", Sha256::digest(chunk));
+        db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
+            .bind_refs([&D1Type::Text(&key), &D1Type::Real((now + STAGING_LIFETIME_MS) as f64)])?
+            .run()
+            .await?;
+        bucket.put(&key, chunk.to_vec()).execute().await?;
+        manifest.push(json!({
+            "number": number + 1,
+            "object_key": key,
+            "sha256": sha,
+            "size": chunk.len(),
+        }));
+    }
+    let manifest = serde_json::to_string(&manifest)?;
+    let base = [
+        grant.project,
+        grant.proof,
+        scopes,
+        kind.name(),
+        resource,
+        stored.source_sequence.as_str(),
+        stored.revision.as_str(),
+        deployment_id.as_str(),
+    ]
+    .map(D1Type::Text);
+    let owner_guard = format!(
+        "{GRANTED} AND EXISTS (
+             SELECT 1 FROM platform_compute_resources r
+             WHERE (r.project_id,r.kind,r.id,r.source_sequence,r.revision)=(?1,?4,?5,?6,?7)
+         ) AND NOT EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?8))"
+    );
+    let allocate = sequence::allocate(db, &owner_guard).bind_refs(base.iter())?;
+    let allocated = sequence::CURRENT;
+    let insert = db
+        .prepare(format!(
+            "INSERT INTO platform_compute_deployments(
+                 project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,
+                 provider_branch,installation_id,status,adapter,fallback_file,document
+             )
+             SELECT ?1,?8,?4,?5,?6,{allocated},?9,?10,?13,'waiting',
+                 coalesce(json_extract(?11,'$.adapter'),''),coalesce(json_extract(?11,'$.fallbackFile'),''),?12
+             WHERE {owner_guard} RETURNING source_sequence"
+        ))
+        .bind_refs(base.iter().chain([
+            &D1Type::Real(now as f64),
+            &D1Type::Text(reference),
+            &D1Type::Text(&options),
+            &D1Type::Text(&encoded),
+            &D1Type::Text(installation),
+        ]))?;
+    let upload = db
+        .prepare(
+            "INSERT INTO platform_compute_uploads(project_id,deployment_id,source_size,parts,options,created_at_ms)
+             SELECT ?1,?2,?3,?4,?5,?6 WHERE changes()=1",
+        )
+        .bind_refs([
+            &base[0],
+            &D1Type::Text(&deployment_id),
+            &D1Type::Real(source.len() as f64),
+            &D1Type::Integer(chunks.len() as i32),
+            &D1Type::Text(&options),
+            &D1Type::Real(now as f64),
+        ])?;
+    let copy = db
+        .prepare(
+            "INSERT INTO platform_compute_upload_parts(project_id,deployment_id,number,object_key,sha256,size)
+             SELECT ?1,?2,json_extract(value,'$.number'),json_extract(value,'$.object_key'),
+                    json_extract(value,'$.sha256'),json_extract(value,'$.size')
+             FROM json_each(?3) WHERE changes()=1",
+        )
+        .bind_refs([&base[0], &D1Type::Text(&deployment_id), &D1Type::Text(&manifest)])?;
+    let queue = db
+        .prepare(
+            "INSERT INTO platform_compute_build_intents(project_id,deployment_id,created_at_ms)
+             SELECT project_id,deployment_id,?3 FROM platform_compute_uploads
+             WHERE (project_id,deployment_id)=(?1,?2) AND received=parts AND changes()>0",
+        )
+        .bind_refs([&base[0], &D1Type::Text(&deployment_id), &D1Type::Real(now as f64)])?;
+    let event = format!("{}s.{resource}.deployments.{deployment_id}.create", kind.name());
+    let audit_resource = format!("{}/{resource}", kind.name());
+    let outbox = db
+        .prepare(
+            "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+             SELECT ?1,?2,?3,'deployment.create',?4,?5,?6 WHERE changes()=1",
+        )
+        .bind_refs([grant.project, grant.actor, &event, &audit_resource, &encoded, &stamp].map(D1Type::Text).iter())?;
+    let latest = db
+        .prepare(
+            "UPDATE platform_compute_resources
+             SET document=json_set(document,'$.latestDeploymentId',?4,'$.latestDeploymentCreatedAt',?5,'$.latestDeploymentStatus','waiting')
+             WHERE (project_id,kind,id,source_sequence)=(?1,?2,?3,?6) AND changes()=1",
+        )
+        .bind_refs(
+            [grant.project, kind.name(), resource, &deployment_id, &stamp, &stored.source_sequence]
+                .map(D1Type::Text)
+                .iter(),
+        )?;
+    let deactivate = db
+        .prepare(
+            "UPDATE platform_compute_deployments SET document=json_set(document,'$.activate',json('false'))
+             WHERE (project_id,resource_kind,resource_id,resource_sequence)=(?1,?2,?3,?4) AND id<>?5
+                 AND json_extract(document,'$.activate')=1 AND changes()=1",
+        )
+        .bind_refs(
+            [grant.project, kind.name(), resource, &stored.source_sequence, &deployment_id].map(D1Type::Text).iter(),
+        )?;
+    let release = db
+        .prepare(
+            "DELETE FROM platform_storage_gc
+             WHERE object_key IN (SELECT json_extract(value,'$.object_key') FROM json_each(?1))
+               AND EXISTS (SELECT 1 FROM platform_compute_upload_parts WHERE object_key=platform_storage_gc.object_key)",
+        )
+        .bind_refs([&D1Type::Text(&manifest)])?;
+    let mut statements = vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release];
+    if kind == Kind::Site
+        && let Some(rule) = preview_rule(env, db, grant, resource, &deployment_id, &stamp)?
+    {
+        statements.push(rule);
+    }
+    let results = db.batch(statements).await?;
+    let Some(source_sequence) = results[1]
+        .results::<Value>()?
+        .into_iter()
+        .next()
+        .and_then(|row| row.get("source_sequence").and_then(Value::as_str).map(str::to_owned))
+    else {
+        return if grant.read(db).await?.is_some() {
+            http::error(409, "general_conflict", "The resource changed while creating the deployment.")
+        } else {
+            grant.denied(db).await
+        };
+    };
+    let wake = compute_builds::BuildWake {
+        project_id: grant.project.to_owned(),
+        deployment_id: deployment_id.clone(),
+        deployment_sequence: source_sequence,
+    };
+    if let Err(error) = crate::events::send_builds(env, vec![wake]).await {
+        worker::console_error!("Failed to enqueue the remote deployment build; the scheduler will recover it: {error}");
+    }
+    Ok(private_json(&Value::Object(deployment))?.with_status(202))
+}
+
+fn preview_rule(
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant<'_>,
+    resource: &str,
+    deployment: &str,
+    stamp: &str,
+) -> Result<Option<worker::d1::D1PreparedStatement>> {
+    let Some(sites_domain) = origin::variable(env, "_APP_DOMAIN_SITES").filter(|domain| !domain.is_empty()) else {
+        return Ok(None);
+    };
+    let domain = format!("{}.{}", identifiers::unique()?, sites_domain);
+    let id = identifiers::unique()?;
+    let document = json!({
+        "$id":id,"$createdAt":stamp,"$updatedAt":stamp,"domain":domain,"type":"deployment","trigger":"deployment",
+        "status":"verified","deploymentId":deployment,"deploymentVcsProviderBranch":"",
+        "deploymentResourceType":"site","deploymentResourceId":resource,
+        "certificateId":"","search":domain,"owner":"Appwrite","region":""
+    })
+    .to_string();
+    Ok(Some(
+        db.prepare(
+            "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document)
+             SELECT ?1,?2,?3,1,json_object('deploymentInternalId',(SELECT source_sequence FROM platform_compute_deployments
+                 WHERE (project_id,id)=(?1,?5)),'deploymentResourceInternalId',?6),?4
+             WHERE EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?5))",
+        )
+        .bind_refs([
+            &D1Type::Text(grant.project),
+            &D1Type::Text(&id),
+            &D1Type::Text(&domain),
+            &D1Type::Text(&document),
+            &D1Type::Text(deployment),
+            &D1Type::Text(resource),
+        ])?,
+    ))
+}
+
+fn runtime_unsupported(env: &Env, kind: Kind, model: &Value) -> Option<Response> {
+    let field = if kind == Kind::Function { "runtime" } else { "buildRuntime" };
+    let runtime = text_value(model, field);
+    if runtime.is_empty() || catalog::supported(env, runtime) {
+        return None;
+    }
+    let response = if kind == Kind::Function {
+        http::error(404, "function_runtime_unsupported", &format!(r#"Runtime "{runtime}" is not supported"#))
+    } else {
+        http::error(400, "general_argument_invalid", &format!(r#"Runtime "{runtime}" is not supported"#))
+    };
+    response.ok()
+}
+
+fn text(
+    input: &Map<String, Value>,
+    field: &str,
+    maximum: usize,
+    required: bool,
+) -> std::result::Result<String, Result<Response>> {
+    let value = input.get(field).and_then(Value::as_str).unwrap_or_default().trim();
+    if (required && value.is_empty()) || value.chars().count() > maximum || value.chars().any(char::is_control) {
+        return Err(invalid_parameter(
+            field,
+            &format!("Value must be a non-empty string of at most {maximum} characters"),
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+fn boolean(input: &Map<String, Value>, field: &str) -> std::result::Result<bool, Result<Response>> {
+    match input.get(field) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(Value::Number(value)) if value.as_i64() == Some(0) => Ok(false),
+        Some(Value::Number(value)) if value.as_i64() == Some(1) => Ok(true),
+        _ => Err(invalid_parameter(field, "Value must be a valid boolean")),
+    }
+}
+
+fn component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !matches!(value, "." | "..")
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn directory(value: &str) -> bool {
+    value.chars().count() <= 128
+        && !value.chars().any(char::is_control)
+        && !value.split('/').any(|segment| segment == ".." || segment.eq_ignore_ascii_case(".git"))
+}
+
+fn text_value<'a>(model: &'a Value, field: &str) -> &'a str {
+    model[field].as_str().unwrap_or_default()
+}
+
+fn installation_not_found() -> Result<Response> {
+    http::error(
+        404,
+        "installation_not_found",
+        "Installation with the requested ID could not be found. Check to see if the ID is correct, or create the installation.",
+    )
+}
+
+fn provider_repository_not_found() -> Result<Response> {
+    http::error(
+        404,
+        "provider_repository_not_found",
+        "VCS (Version Control System) repository with the requested ID could not be found. Check to see if the ID is correct, and if the installation you provided still has access to it.",
+    )
+}
+
+fn provider_failure(detail: &str) -> Result<Response> {
+    http::error(
+        400,
+        "general_provider_failure",
+        &format!("VCS (Version Control System) provider failed to process the request. {detail}"),
+    )
+}
+
+fn invalid_size() -> Result<Response> {
+    http::error(
+        400,
+        "deployment_invalid_file_size",
+        "The deployment file size is either not valid or exceeds the maximum allowed size. Please check the file or the value of the _APP_COMPUTE_SIZE_LIMIT environment variable.",
+    )
+}

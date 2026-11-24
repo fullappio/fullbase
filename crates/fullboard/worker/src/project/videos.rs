@@ -62,7 +62,7 @@ impl<'a> Route<'a> {
         target: &str,
     ) -> Result<Response> {
         let read = matches!(self, Self::List | Self::Get(_));
-        let names = if read { READ } else { WRITE };
+        let names: &'static [&'static str] = if read { READ } else { WRITE };
         let (proof, actor) = match authorize_named(request, env, db, target, names).await? {
             Ok(identity) => identity,
             Err(response) => return Ok(response),
@@ -264,7 +264,11 @@ async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: 
              SELECT ?1,?2,?3,'project.video-profile.update',?4,?5,?6 WHERE changes()=1",
         )
         .bind_refs([grant.project, grant.actor, &event, &resource, &payload, &stamp].map(D1Type::Text).iter())?;
-    let results = db.batch(vec![update, outbox]).await?;
+    let results = match db.batch(vec![update, outbox]).await {
+        Ok(results) => results,
+        Err(error) if error.to_string().contains("UNIQUE") => return conflict(),
+        Err(error) => return Err(error),
+    };
     match results[0].results::<Stored>()?.into_iter().next() {
         Some(row) => private_json(&view(&row.response)?),
         None => {

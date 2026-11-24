@@ -3,6 +3,7 @@ use std::{
     io::{Cursor, Read},
 };
 
+use flate2::{Compression, GzBuilder};
 use sha2::{Digest, Sha256};
 
 use crate::site_paths;
@@ -79,6 +80,70 @@ impl Source {
         Ok(result)
     }
 
+    /// A hosted VCS archive (codeload, GitLab, ...) wraps the checkout in one
+    /// top-level directory named after the repository and ref. Removing it
+    /// leaves the same layout an uploaded archive has.
+    fn without_root(self) -> Result<Self, String> {
+        let mut root = None;
+        let mut shared = true;
+        for path in self.files.keys().chain(self.directories.iter()) {
+            let Some((first, _)) = path.split_once('/') else {
+                shared = false;
+                break;
+            };
+            match &root {
+                None => root = Some(first.to_owned()),
+                Some(root) if root == first => (),
+                Some(_) => {
+                    shared = false;
+                    break;
+                }
+            }
+        }
+        if !shared {
+            return Ok(self);
+        }
+        let Some(root) = root else { return Ok(self) };
+        let prefix = format!("{root}/");
+        let files = self
+            .files
+            .into_iter()
+            .filter_map(|(path, file)| path.strip_prefix(&prefix).map(|path| (path.to_owned(), file)))
+            .collect::<BTreeMap<_, _>>();
+        let directories = self
+            .directories
+            .into_iter()
+            .filter_map(|path| path.strip_prefix(&prefix).filter(|path| !path.is_empty()).map(str::to_owned))
+            .collect::<BTreeSet<_>>();
+        if files.is_empty() {
+            return Err("Remote deployment archive contains no files.".into());
+        }
+        Ok(Self { files, directories })
+    }
+
+    /// Re-encodes the selected source as the gzip tarball the upload/build
+    /// pipeline already consumes.
+    pub(super) fn encode(self) -> Result<Vec<u8>, String> {
+        let encoder = GzBuilder::new().mtime(0).write(Vec::new(), Compression::fast());
+        let mut tar = tar::Builder::new(encoder);
+        for path in &self.directories {
+            let mut directory = tar::Header::new_gnu();
+            directory.set_entry_type(tar::EntryType::Directory);
+            directory.set_size(0);
+            directory.set_mode(0o755);
+            tar.append_data(&mut directory, path, std::io::empty()).map_err(invalid)?;
+        }
+        for (path, file) in self.files {
+            let mut regular = tar::Header::new_gnu();
+            regular.set_entry_type(tar::EntryType::Regular);
+            regular.set_size(file.bytes.len() as u64);
+            regular.set_mode(0o644);
+            regular.set_mtime(file.modified_at);
+            tar.append_data(&mut regular, path, file.bytes.as_slice()).map_err(invalid)?;
+        }
+        tar.into_inner().map_err(invalid)?.finish().map_err(invalid)
+    }
+
     pub fn into_output(self, directory: &str) -> Result<(BTreeMap<String, File>, BTreeSet<String>), String> {
         let directory = if matches!(directory, "" | "." | "./") { String::new() } else { normalize(directory)? };
         let prefix = if directory.is_empty() { String::new() } else { format!("{directory}/") };
@@ -124,6 +189,15 @@ impl Source {
         }
         Ok(())
     }
+}
+
+/// Normalizes a hosted repository tarball into the uploaded-source layout:
+/// drops the provider's top-level directory, mounts `root_directory`, and
+/// re-encodes the bounded archive for the existing upload/build pipeline.
+pub(super) fn normalize_remote(bytes: &[u8], root_directory: &str) -> Result<Vec<u8>, String> {
+    let source = Source::decode(bytes)?.without_root()?;
+    let (files, directories) = source.into_output(root_directory)?;
+    Source { files, directories }.encode()
 }
 
 pub(super) fn normalize(path: &str) -> Result<String, String> {

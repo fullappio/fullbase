@@ -17,6 +17,12 @@ use crate::{
     session::{ACTIVE_ACCOUNT, SessionUser},
 };
 
+mod mocks;
+mod organization_keys;
+mod schedules;
+mod stages;
+mod team;
+mod transfers;
 mod write;
 
 #[derive(Clone, Copy)]
@@ -26,6 +32,13 @@ pub(crate) enum Route<'a> {
     Create { organization: bool },
     Update { organization: bool, id: &'a str },
     Delete(&'a str),
+    Team(&'a str),
+    MockNumbers(&'a str),
+    Stage(&'a str),
+    UpdateStage { project: &'a str, stage: &'a str },
+    Schedule { project: &'a str, action: schedules::Route<'a> },
+    Transfer(transfers::Route<'a>),
+    OrganizationKey { project: &'a str, action: super::keys::Route<'a> },
 }
 
 const TEAM_BINDING: &str = r#"
@@ -57,6 +70,9 @@ const RAW_PROJECT: &str = "
 
 impl<'a> Route<'a> {
     pub(crate) fn lookup(method: &Method, path: &'a str) -> Option<Self> {
+        if let Some(tail) = path.strip_prefix("/v1/organization/transfers") {
+            return transfers::Route::lookup(method, tail).map(Self::Transfer);
+        }
         let (organization, tail) = if let Some(tail) = path.strip_prefix("/v1/organization/projects") {
             (true, tail)
         } else {
@@ -69,11 +85,37 @@ impl<'a> Route<'a> {
                 _ => None,
             };
         }
-        let id = tail.strip_prefix('/').filter(|id| !id.is_empty() && !id.contains('/'))?;
-        match (method, organization) {
-            (Method::Get, true) => Some(Self::Get(id)),
-            (Method::Patch, _) => Some(Self::Update { organization, id }),
-            (Method::Delete, true) => Some(Self::Delete(id)),
+        let tail = tail.strip_prefix('/')?;
+        let (id, rest) = match tail.split_once('/') {
+            Some((id, rest)) => (id, Some(rest)),
+            None => (tail, None),
+        };
+        if id.is_empty() {
+            return None;
+        }
+        match (method, organization, rest) {
+            (Method::Get, true, None) => Some(Self::Get(id)),
+            (Method::Patch, _, None) => Some(Self::Update { organization, id }),
+            (Method::Delete, true, None) => Some(Self::Delete(id)),
+            (_, true, Some(rest)) => super::keys::Route::lookup(method, rest, false)
+                .map(|action| Self::OrganizationKey { project: id, action }),
+            (Method::Patch, false, Some("team")) => Some(Self::Team(id)),
+            (Method::Patch, false, Some("auth/mock-numbers")) => Some(Self::MockNumbers(id)),
+            (Method::Get, false, Some("stages")) => Some(Self::Stage(id)),
+            (Method::Patch, false, Some(rest)) => rest
+                .strip_prefix("stages/")
+                .filter(|stage| !stage.is_empty() && !stage.contains('/'))
+                .map(|stage| Self::UpdateStage { project: id, stage }),
+            (Method::Get, false, Some("schedules")) => {
+                Some(Self::Schedule { project: id, action: schedules::Route::List })
+            }
+            (Method::Post, false, Some("schedules")) => {
+                Some(Self::Schedule { project: id, action: schedules::Route::Create })
+            }
+            (Method::Get, false, Some(rest)) => rest
+                .strip_prefix("schedules/")
+                .filter(|schedule| !schedule.is_empty() && !schedule.contains('/'))
+                .map(|schedule| Self::Schedule { project: id, action: schedules::Route::Get(schedule) }),
             _ => None,
         }
     }
@@ -84,6 +126,13 @@ impl<'a> Route<'a> {
             Self::Get(_) => (true, true),
             Self::Create { organization } | Self::Update { organization, .. } => (organization, false),
             Self::Delete(_) => (true, false),
+            Self::Team(_)
+            | Self::MockNumbers(_)
+            | Self::Stage(_)
+            | Self::UpdateStage { .. }
+            | Self::Schedule { .. }
+            | Self::OrganizationKey { .. }
+            | Self::Transfer(_) => (false, matches!(self, Self::Stage(_) | Self::Schedule { .. } | Self::Transfer(_))),
         };
         let project = access::request_project(request)?;
         if project != "console" {
@@ -136,14 +185,24 @@ impl<'a> Route<'a> {
             Self::Create { .. } => write::create(request, env, &db, &user, &team, organization, format).await,
             Self::Update { id, .. } => write::update(request, &db, &user, &team, id, organization, format).await,
             Self::Delete(id) => write::delete(&db, &user, &team, id).await,
+            Self::Team(id) => team::update(request, &db, &user, id, format).await,
+            Self::MockNumbers(id) => mocks::update(request, &db, &user, id, format).await,
+            Self::Stage(id) => stages::list(&db, &user, id).await,
+            Self::UpdateStage { project, stage } => stages::update(request, &db, &user, project, stage).await,
+            Self::Schedule { project, action } => schedules::respond(request, &db, &user, project, action).await,
+            Self::Transfer(action) => transfers::respond(request, env, &db, &user, action).await,
+            Self::OrganizationKey { project, action } => {
+                organization_keys::respond(request, env, &db, &user, &team, project, action, format).await
+            }
         }
     }
 }
 
 #[derive(Deserialize)]
-struct TeamAccess {
-    member: u8,
-    writer: u8,
+pub(super) struct TeamAccess {
+    pub(super) member: u8,
+    pub(super) writer: u8,
+    pub(super) owner: u8,
 }
 
 async fn team_access(db: &D1Database, user: &SessionUser, team: &str) -> Result<Option<TeamAccess>> {
@@ -151,10 +210,71 @@ async fn team_access(db: &D1Database, user: &SessionUser, team: &str) -> Result<
         "SELECT EXISTS (SELECT 1 FROM platform_memberships m WHERE {CONFIRMED_MEMBER} AND EXISTS ({ACTIVE_ACCOUNT})) AS member,
                 EXISTS (SELECT 1 FROM platform_memberships m JOIN json_each(m.roles) role
                     WHERE {CONFIRMED_MEMBER} AND EXISTS ({ACTIVE_ACCOUNT})
-                      AND role.value IN ('owner','developer','admin')) AS writer
+                      AND role.value IN ('owner','developer','admin')) AS writer,
+                EXISTS (SELECT 1 FROM platform_memberships m JOIN json_each(m.roles) role
+                    WHERE {CONFIRMED_MEMBER} AND EXISTS ({ACTIVE_ACCOUNT})
+                      AND role.value='owner') AS owner
          FROM platform_teams t WHERE (t.project_id,t.id)=('console',?7)"
     )).bind_refs(user.active_bindings(Date::now().as_millis()).iter().chain([&D1Type::Text(team)]))?
         .first(None).await
+}
+
+/// Loads a project and the organization it currently belongs to. Console routes
+/// under `/v1/projects/:projectId` derive their team from the project itself,
+/// like the reference, so a header cannot move them to another organization.
+pub(super) struct Owned {
+    pub(super) project: Project,
+    pub(super) team: String,
+    pub(super) sequence: String,
+}
+
+pub(super) async fn owned(db: &D1Database, raw: &str) -> Result<std::result::Result<Owned, Response>> {
+    let Some(id) = decode_id(raw) else {
+        return Ok(Err(invalid_parameter("projectId", "Value is not a valid identifier")?));
+    };
+    let project = db
+        .prepare(format!(
+            "SELECT {RAW_PROJECT} AS response, json_extract(p.project_metadata,'$.teamId') AS team,
+                    CAST(json_extract(p.project_metadata,'$.teamInternalId') AS TEXT) AS sequence
+             FROM platform_projects p WHERE p.id=?1 AND p.id<>'console'
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'"
+        ))
+        .bind_refs([&D1Type::Text(id.as_ref())])?
+        .first::<StoredProject>(None)
+        .await?;
+    match project {
+        Some(StoredProject { response, team, sequence }) => Ok(Ok(Owned {
+            project: serde_json::from_str(&response)?,
+            team: team.unwrap_or_default(),
+            sequence: sequence.unwrap_or_default(),
+        })),
+        None => Ok(Err(Denial::ProjectNotFound.response()?)),
+    }
+}
+
+#[derive(Deserialize)]
+struct StoredProject {
+    response: String,
+    team: Option<String>,
+    sequence: Option<String>,
+}
+
+pub(super) async fn require_writer(
+    db: &D1Database,
+    user: &SessionUser,
+    team: &str,
+) -> Result<std::result::Result<(), Response>> {
+    if team.is_empty() || !valid_id(team) {
+        return Ok(Err(team_missing()?));
+    }
+    match team_access(db, user, team).await? {
+        None => Ok(Err(team_missing()?)),
+        Some(membership) if membership.member == 0 => Ok(Err(Denial::Unauthorized.response()?)),
+        Some(membership) if membership.writer == 0 => {
+            Ok(Err(Denial::Scope { names: &["projects.write"], role: "users" }.response()?))
+        }
+        Some(_) => Ok(Ok(())),
+    }
 }
 
 fn visible_projects() -> String {
@@ -162,7 +282,8 @@ fn visible_projects() -> String {
         "FROM platform_projects p
          JOIN platform_teams t ON {TEAM_BINDING}
          JOIN platform_memberships m ON {CONFIRMED_MEMBER}
-         WHERE p.id<>'console' AND (?7='' OR t.id=?7) AND EXISTS ({ACTIVE_ACCOUNT})
+         WHERE p.id<>'console' AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+           AND (?7='' OR t.id=?7) AND EXISTS ({ACTIVE_ACCOUNT})
            AND ({CAN_READ})"
     )
 }
@@ -210,7 +331,7 @@ async fn get(db: &D1Database, user: &SessionUser, team: &str, raw: &str, format:
     }
 }
 
-fn project_model(project: &Project, format: Format) -> Result<Map<String, Value>> {
+pub(super) fn project_model(project: &Project, format: Format) -> Result<Map<String, Value>> {
     let mut model = project.view(&serde_json::from_str(&project.auth_policy)?)?;
     format.shape(&mut model);
     let Value::Object(fields) = model else {
@@ -219,6 +340,6 @@ fn project_model(project: &Project, format: Format) -> Result<Map<String, Value>
     Ok(fields)
 }
 
-fn team_missing() -> Result<Response> {
+pub(super) fn team_missing() -> Result<Response> {
     http::error(404, "team_not_found", "Team with the requested ID could not be found.")
 }

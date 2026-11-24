@@ -4,19 +4,29 @@ mod node;
 pub(crate) mod objects;
 mod output;
 
+use std::time::Duration;
+
+use futures_util::future::{Either, select};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use worker::{
-    Date, Env, Result,
+    Date, Delay, Env, Result,
     d1::{D1Database, D1Type},
 };
 
-use crate::{account::iso, identifiers};
+use crate::{account::iso, identifiers, origin};
 
 use artifacts::Artifact;
 
 const LEASE_MS: i64 = 120_000;
+const DEFAULT_BUILD_TIMEOUT_SECONDS: i64 = 900;
+const MAX_ATTEMPTS: u32 = 20;
+
+/// Normalizes a hosted repository tarball for the upload/build pipeline.
+pub(crate) fn normalize_remote_source(bytes: &[u8], root_directory: &str) -> Result<Vec<u8>, String> {
+    archive::normalize_remote(bytes, root_directory)
+}
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct BuildWake {
@@ -87,6 +97,7 @@ pub(crate) async fn scheduled(env: &Env) -> Result<()> {
 pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Result<()> {
     let lease = identifiers::unique()?;
     let now = Date::now().as_millis() as i64;
+    let lease_duration = lease_ms(env);
     let job = db
         .prepare(
             "UPDATE platform_compute_build_intents SET lease=?1,lease_until_ms=?2,attempts=attempts+1
@@ -97,7 +108,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Res
         )
         .bind_refs([
             &D1Type::Text(&lease),
-            &D1Type::Real((now + LEASE_MS) as f64),
+            &D1Type::Real((now + lease_duration) as f64),
             &D1Type::Real(now as f64),
             &D1Type::Text(&wake.project_id),
             &D1Type::Text(&wake.deployment_id),
@@ -110,7 +121,7 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Res
     let start = db
         .prepare(format!(
             "UPDATE platform_compute_deployments
-             SET status='building',build_started_at_ms=coalesce(build_started_at_ms,?4)
+             SET status='building',build_started_at_ms=?4
              WHERE (project_id,id)=(?1,?2) AND {CLAIMED} AND status IN ('waiting','building')"
         ))
         .bind_refs(bindings.iter().chain([&D1Type::Real(now as f64)]))?;
@@ -128,12 +139,112 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Res
         .bind_refs(bindings.iter())?;
     let result = db.batch(vec![start, load]).await?;
     let Some(deployment) = result[1].results::<Deployment>()?.into_iter().next() else { return Ok(()) };
-    let outcome = if job.attempts > 5 {
-        Err("Build could not be recovered after repeated storage interruptions.".to_owned())
-    } else {
-        artifacts::prepare(env, db, &job, &deployment, &lease).await?
+    if job.attempts > MAX_ATTEMPTS {
+        return finish(
+            db,
+            &job,
+            &deployment,
+            &lease,
+            Err("Build could not be recovered after repeated storage interruptions.".to_owned()),
+        )
+        .await
+        .map(|_| ());
+    }
+    let deadline = now + build_timeout_ms(env);
+    let outcome = with_heartbeat(
+        env,
+        db,
+        &job,
+        &deployment,
+        &lease,
+        lease_duration,
+        deadline,
+        fixture_delay_ms(env),
+    )
+    .await?;
+    finish(db, &job, &deployment, &lease, outcome).await.map(|_| ())
+}
+
+/// Runs the artifact build while renewing the D1 lease. A build that outlives
+/// the fixed lease is otherwise claimable twice; every renewal is fenced by the
+/// lease token, and the whole attempt is bounded by the configured timeout.
+#[allow(clippy::too_many_arguments)]
+async fn with_heartbeat(
+    env: &Env,
+    db: &D1Database,
+    job: &Job,
+    deployment: &Deployment,
+    lease: &str,
+    lease_duration: i64,
+    deadline: i64,
+    fixture_delay: u64,
+) -> Result<std::result::Result<Artifact, String>> {
+    let task = async {
+        let outcome = artifacts::prepare(env, db, job, deployment, lease).await;
+        if fixture_delay > 0 {
+            Delay::from(Duration::from_millis(fixture_delay)).await;
+        }
+        outcome
     };
-    finish(db, &job, &deployment, &lease, outcome).await
+    let mut task = Box::pin(task);
+    let interval = (lease_duration / 2).max(25);
+    let mut next = Date::now().as_millis() as i64 + interval;
+    loop {
+        let now = Date::now().as_millis() as i64;
+        if now >= deadline {
+            return Ok(Err("Build exceeded the configured build timeout.".to_owned()));
+        }
+        let wait = (next - now).max(0).min((deadline - now).max(0)) as u64;
+        match select(task, Box::pin(Delay::from(Duration::from_millis(wait)))).await {
+            Either::Left((outcome, _)) => return Ok(outcome),
+            Either::Right((_, pending)) => {
+                task = pending;
+                let renewed = db
+                    .prepare(
+                        "UPDATE platform_compute_build_intents SET lease_until_ms=?4
+                         WHERE (project_id,deployment_id,lease)=(?1,?2,?3) RETURNING attempts",
+                    )
+                    .bind_refs([
+                        &D1Type::Text(&job.project_id),
+                        &D1Type::Text(&job.deployment_id),
+                        &D1Type::Text(lease),
+                        &D1Type::Real((Date::now().as_millis() as i64 + lease_duration).min(deadline) as f64),
+                    ])?
+                    .first::<u32>(Some("attempts"))
+                    .await?;
+                if renewed.is_none() {
+                    return Ok(Err("Build lease was lost before completion.".to_owned()));
+                }
+                next = Date::now().as_millis() as i64 + interval;
+            }
+        }
+    }
+}
+
+fn lease_ms(env: &Env) -> i64 {
+    origin::variable(env, "_APP_COMPUTE_LEASE_MS")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(LEASE_MS)
+        .min(LEASE_MS)
+}
+
+fn build_timeout_ms(env: &Env) -> i64 {
+    let seconds = origin::variable(env, "_APP_COMPUTE_BUILD_TIMEOUT")
+        .or_else(|| origin::variable(env, "_APP_FUNCTIONS_BUILD_TIMEOUT"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(DEFAULT_BUILD_TIMEOUT_SECONDS)
+        .clamp(1, 3600);
+    seconds * 1000
+}
+
+/// Fixture-only pause between the artifact build and its completion, so the
+/// lease proof can observe renewal and a stolen lease deterministically.
+fn fixture_delay_ms(env: &Env) -> u64 {
+    origin::variable(env, "_APP_COMPUTE_BUILD_FIXTURE_DELAY_MS")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0)
+        .min(60_000)
 }
 
 async fn source(
@@ -185,7 +296,7 @@ async fn finish(
     deployment: &Deployment,
     lease: &str,
     output: std::result::Result<Artifact, String>,
-) -> Result<()> {
+) -> Result<bool> {
     let mut model: Value = serde_json::from_str(&deployment.document)?;
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
@@ -255,8 +366,10 @@ async fn finish(
         "DELETE FROM platform_compute_build_intents WHERE (project_id,deployment_id,lease)=(?1,?2,?3)
          AND EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?2) AND status IN ('ready','failed'))"
     ).bind_refs(base.iter())?);
-    db.batch(statements).await?;
-    Ok(())
+    let results = db.batch(statements).await?;
+    // The guarded update is the lease fence: a stolen or expired lease writes
+    // nothing, and the artifact publication statements share the same guard.
+    Ok(results.first().is_some_and(|result| result.results::<Value>().is_ok_and(|rows| !rows.is_empty())))
 }
 
 fn append_activation(

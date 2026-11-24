@@ -141,7 +141,8 @@ pub(super) async fn write(
         Some(resource)
     };
     let previous = current.as_ref().map(|row| row.model(kind, &id)).transpose()?;
-    let mut document = match fields::apply(env, kind, &input, previous.as_ref()) {
+    let plan = project_plan(env, db, grant).await?;
+    let mut document = match fields::apply(env, kind, &input, previous.as_ref(), &plan) {
         Ok(document) => document,
         Err(error) => return error.response(),
     };
@@ -228,6 +229,16 @@ pub(super) async fn write(
         return mutation.missing().await;
     }
     http::error(409, "general_conflict", "The resource changed while applying the update.")
+}
+
+async fn project_plan(env: &Env, db: &D1Database, grant: &Grant<'_>) -> Result<Value> {
+    let metadata = db
+        .prepare("SELECT project_metadata FROM platform_projects WHERE id=?1")
+        .bind_refs([&D1Type::Text(grant.project)])?
+        .first::<String>(Some("project_metadata"))
+        .await?
+        .unwrap_or_default();
+    Ok(super::descriptors::plan(env, &metadata))
 }
 
 pub(super) async fn delete(db: &D1Database, grant: &Grant<'_>, kind: Kind, id: &str, scopes: &str) -> Result<Response> {
