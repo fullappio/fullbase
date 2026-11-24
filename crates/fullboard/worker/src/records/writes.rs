@@ -174,10 +174,7 @@ impl Target<'_> {
                         &format!("You can only send one of the following parameters: data, {group}"),
                     );
                 }
-                Some(_) if transaction.is_some() => {
-                    return unsupported("Bulk creation cannot yet be staged in a transaction.");
-                }
-                Some(items) => return self.bulk_create(env, &body, items).await,
+                Some(items) => return self.bulk_create(env, &body, items, transaction.as_deref()).await,
                 None => {
                     return http::error(
                         400,
@@ -232,24 +229,12 @@ impl Target<'_> {
         if creating {
             if let Some(transaction) = transaction {
                 let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
-                let mut checked = data.clone();
+                let mut data = data;
                 let validation_error =
-                    match schema::validate(self.family, attributes, &mut checked, None, self.privileged) {
-                        Ok(()) => {
-                            data = checked;
-                            None
-                        }
-                        Err(schema::Problem::Invalid(message)) => {
-                            schema::strip_generated_fields(&mut data);
-                            if !self.privileged {
-                                data.remove("$createdAt");
-                                data.remove("$updatedAt");
-                            }
-                            Some(message)
-                        }
+                    match self.prepare_staged_create(&mut data, id, permissions.unwrap_or_default(), &schema) {
+                        Ok(error) => error,
                         Err(problem) => return problem.response(item),
                     };
-                self.stamp_create(&mut data, id, permissions.unwrap_or_default());
                 let mut args = self.args;
                 args[4] = &proof;
                 let result = transactions::stage_write(
@@ -377,6 +362,33 @@ impl Target<'_> {
         document.entry("$createdAt").or_insert_with(|| Value::from(now));
         document.entry("$updatedAt").or_insert_with(|| Value::from(now));
         Ok(())
+    }
+
+    fn prepare_staged_create(
+        &self,
+        document: &mut Map<String, Value>,
+        id: &str,
+        permissions: Vec<String>,
+        schema: &Schema,
+    ) -> std::result::Result<Option<String>, schema::Problem> {
+        let mut checked = document.clone();
+        let error = match schema::validate(self.family, &schema.attributes, &mut checked, None, self.privileged) {
+            Ok(()) => {
+                *document = checked;
+                None
+            }
+            Err(schema::Problem::Invalid(message)) => {
+                schema::strip_generated_fields(document);
+                if !self.privileged {
+                    document.remove("$createdAt");
+                    document.remove("$updatedAt");
+                }
+                Some(message)
+            }
+            Err(problem) => return Err(problem),
+        };
+        self.stamp_create(document, id, permissions);
+        Ok(error)
     }
 
     fn stamp_create(&self, document: &mut Map<String, Value>, id: &str, permissions: Vec<String>) {

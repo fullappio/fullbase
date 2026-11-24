@@ -10,7 +10,7 @@ use crate::{
     http,
     permissions::format as permission,
     records::numbers::{self, Direction, Domain, Failure},
-    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
 };
 
 impl Target<'_> {
@@ -189,7 +189,10 @@ impl Target<'_> {
                 action: "update",
                 previous: previous.as_ref(),
                 preview_patch: Some(&preview),
-                view_patch: view_patch.as_ref(),
+                view_patch: view_patch
+                    .as_ref()
+                    .zip(previous.as_ref())
+                    .map(|(patch, previous)| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
                 special: StagedAction::Numeric { error: error.as_ref(), unchanged },
             },
         )

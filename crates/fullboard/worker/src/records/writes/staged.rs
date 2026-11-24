@@ -6,7 +6,7 @@ use crate::{
     collections::collection_missing,
     http,
     records::RELATIONSHIPS,
-    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
 };
 
 impl Target<'_> {
@@ -79,7 +79,9 @@ impl Target<'_> {
                 action: "update",
                 previous: Some(&previous),
                 preview_patch: Some(&preview),
-                view_patch: view_patch.as_ref(),
+                view_patch: view_patch
+                    .as_ref()
+                    .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
                 special: StagedAction::Write,
             },
         )

@@ -9,7 +9,11 @@ use super::{
     same_unique_values, schema, upsert::prepare_replacement,
 };
 use crate::{
-    access::Denial, collections::collection_missing, databases::valid_id, http, identifiers, origin, permissions,
+    access::Denial,
+    collections::collection_missing,
+    databases::valid_id,
+    http, identifiers, origin, permissions,
+    transactions::{self, BulkCreateRow},
 };
 
 #[derive(Deserialize)]
@@ -40,11 +44,17 @@ impl Target<'_> {
                 &format!("Invalid `{group}` param: Value must be an array"),
             );
         };
-        self.write_batch(env, body, items, "upsert").await
+        self.write_batch(env, body, items, "upsert", None).await
     }
 
-    pub(super) async fn bulk_create(&self, env: &Env, body: &Map<String, Value>, items: &[Value]) -> Result<Response> {
-        self.write_batch(env, body, items, "create").await
+    pub(super) async fn bulk_create(
+        &self,
+        env: &Env,
+        body: &Map<String, Value>,
+        items: &[Value],
+        transaction: Option<&str>,
+    ) -> Result<Response> {
+        self.write_batch(env, body, items, "create", transaction).await
     }
 
     async fn write_batch(
@@ -53,6 +63,7 @@ impl Target<'_> {
         body: &Map<String, Value>,
         items: &[Value],
         action: &str,
+        transaction: Option<&str>,
     ) -> Result<Response> {
         let upsert = action == "upsert";
         let group = if self.tables() { "rows" } else { "documents" };
@@ -150,6 +161,9 @@ impl Target<'_> {
             }
             input.push(RecordInput { id, data: document, permissions });
         }
+        if let Some(transaction) = transaction {
+            return self.stage_bulk_create(input, transaction, &schema).await;
+        }
         for _ in 0..4 {
             let snapshots = if upsert { self.batch_snapshots(&input).await? } else { BTreeMap::new() };
             if let Some(response) = self.persist_batch(&input, &snapshots, action, &schema).await? {
@@ -157,6 +171,38 @@ impl Target<'_> {
             }
         }
         self.update_conflict()
+    }
+
+    async fn stage_bulk_create(
+        &self,
+        inputs: Vec<RecordInput>,
+        transaction: &str,
+        schema: &Schema,
+    ) -> Result<Response> {
+        let mut rows = Vec::with_capacity(inputs.len());
+        for RecordInput { id, data, permissions } in inputs {
+            let permissions = permissions.unwrap_or_default();
+            let mut payload = data.clone();
+            let validation_error = match self.prepare_staged_create(&mut payload, &id, permissions.clone(), schema) {
+                Ok(error) => error,
+                Err(problem) => return problem.response(self.item()),
+            };
+            let mut view = data;
+            schema::strip_generated_fields(&mut view);
+            self.stamp_create(&mut view, &id, permissions);
+            let view = (view != payload).then_some(view);
+            rows.push(BulkCreateRow { id, payload, view, validation_error });
+        }
+        let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+        let mut args = self.args;
+        args[4] = &proof;
+        if let Some(rejected) =
+            transactions::stage_bulk_create(self.db, args, self.family, transaction, &schema.revision, &rows).await?
+        {
+            return Ok(rejected);
+        }
+        let group = if self.tables() { "rows" } else { "documents" };
+        http::json_response(&json!({"total":rows.len(),(group):[]}))
     }
 
     async fn batch_snapshots(&self, input: &[RecordInput]) -> Result<BTreeMap<String, StoredRecord>> {

@@ -7,14 +7,19 @@ use worker::{
 
 use super::{MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query, wire};
 use crate::records::numbers;
+
+mod bulk;
 use crate::{
     access::Denial,
     databases::Family,
     http, identifiers, permissions,
     records::{RELATIONSHIPS, create_target, records, same_schema, same_unique_values},
 };
+pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
 
 const MAX_OPERATIONS: u32 = 100;
+const JOURNAL_END: &str = "SELECT coalesce(max(position),0) FROM platform_transaction_operations
+    WHERE (project_id,transaction_id)=(?1,?6)";
 
 #[derive(Deserialize)]
 pub(crate) struct Snapshot {
@@ -22,6 +27,7 @@ pub(crate) struct Snapshot {
     pub wire: Option<String>,
     pub preview_patch: Option<String>,
     pub view_patch: Option<String>,
+    pub merge_committed: u8,
     mutation_token: Option<String>,
     pub position: Option<u32>,
 }
@@ -76,7 +82,9 @@ pub(crate) async fn snapshot(
                 AND deleted.action='delete' AND deleted.position>created.position AND deleted.position<=(SELECT position FROM previous))
         )
         SELECT p.payload AS response,p.preview_patch,p.position,NULL AS mutation_token,v.patch AS view_patch,
-            CASE WHEN v.patch IS NOT NULL THEN json_patch({upsert_view},coalesce(p.preview_patch,'{{}}'))
+            coalesce(v.merge_committed,1) AS merge_committed,
+            CASE WHEN v.patch IS NOT NULL THEN json_patch(
+                CASE WHEN v.merge_committed=0 THEN v.patch ELSE {upsert_view} END,coalesce(p.preview_patch,'{{}}'))
                  WHEN EXISTS(SELECT 1 FROM visible) OR EXISTS(SELECT 1 FROM origin)
                  THEN json_patch(p.payload,coalesce(p.preview_patch,'{{}}')) END AS wire
         FROM previous p LEFT JOIN platform_transaction_views v
@@ -84,7 +92,7 @@ pub(crate) async fn snapshot(
         WHERE p.action IN ('create','update') AND json_type(p.numeric_error,'$.MissingRecord') IS NULL
           AND ({inspect}=1 OR v.patch IS NOT NULL OR EXISTS(SELECT 1 FROM visible) OR EXISTS(SELECT 1 FROM origin))
         UNION ALL
-        SELECT response,NULL AS preview_patch,NULL AS position,mutation_token,NULL AS view_patch,
+        SELECT response,NULL AS preview_patch,NULL AS position,mutation_token,NULL AS view_patch,1 AS merge_committed,
             (SELECT response FROM visible) AS wire FROM platform_data_records
         WHERE (project_id,database_id,collection_id,id)=(?1,?2,?3,?7) AND NOT EXISTS(SELECT 1 FROM previous)
           AND ({inspect}=1 OR EXISTS(SELECT 1 FROM visible))
@@ -107,8 +115,13 @@ pub(crate) struct StagedWrite<'a> {
     pub action: &'a str,
     pub previous: Option<&'a Snapshot>,
     pub preview_patch: Option<&'a Map<String, Value>>,
-    pub view_patch: Option<&'a Map<String, Value>>,
+    pub view_patch: Option<StagedView<'a>>,
     pub special: StagedAction<'a>,
+}
+
+pub(crate) struct StagedView<'a> {
+    pub patch: &'a Map<String, Value>,
+    pub merge_committed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -130,7 +143,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         StagedAction::Upsert { unchanged } => (None, unchanged),
     };
     let numeric_error = error.map(serde_json::to_string).transpose()?;
-    let view_patch = stage.view_patch.map(serde_json::to_string).transpose()?;
+    let view_patch = stage.view_patch.as_ref().map(|view| serde_json::to_string(view.patch)).transpose()?;
     if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
         || view_patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
     {
@@ -189,8 +202,8 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         .bind_refs(args[..6].iter())?;
     let insert = db.prepare(format!(
         "WITH previous AS MATERIALIZED ({LAST_OPERATION})
-         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write,upsert)
-         SELECT ?1,?6,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21 FROM platform_transactions t
+         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write,upsert)
+         SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21 FROM platform_transactions t
          WHERE {gate} AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations<{MAX_OPERATIONS}
            AND EXISTS({schema})
            AND (?13<>'delete' OR NOT EXISTS({RELATIONSHIPS}))
@@ -213,14 +226,19 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         ))
         .bind_refs(args[..10].iter())?;
     let mut statements = vec![state, insert, baseline, increment];
-    if let Some(patch) = &view_patch {
+    if let Some((patch, view)) = view_patch.as_ref().zip(stage.view_patch.as_ref()) {
         statements.push(
             db.prepare(
-                "INSERT INTO platform_transaction_views(project_id,transaction_id,position,patch)
-             SELECT project_id,transaction_id,position,?4 FROM platform_transaction_operations
+                "INSERT INTO platform_transaction_views(project_id,transaction_id,position,patch,merge_committed)
+             SELECT project_id,transaction_id,position,?4,?5 FROM platform_transaction_operations
              WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
             )
-            .bind_refs([stage.args[0], stage.transaction, &token, patch].map(D1Type::Text).iter())?,
+            .bind_refs(
+                [stage.args[0], stage.transaction, &token, patch]
+                    .map(D1Type::Text)
+                    .iter()
+                    .chain([&D1Type::Integer(i32::from(view.merge_committed))]),
+            )?,
         );
     }
     let results = db.batch(statements).await?;
@@ -247,18 +265,25 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     if !insert.results::<Value>()?.is_empty() {
         return Ok(None);
     }
-    let operations = state.map_or(0, |state| state.operations);
-    if operations >= MAX_OPERATIONS {
-        return http::error(
-            400,
-            "transaction_limit_exceeded",
-            &format!(
-                "Transaction already has {operations} operations, adding 1 would exceed the maximum of {MAX_OPERATIONS}"
-            ),
-        )
-        .map(Some);
+    if let Some(rejected) = stage_limit(state.as_ref())? {
+        return Ok(Some(rejected));
     }
     if upsert { conflict().map(Some) } else { Denial::Unauthorized.response().map(Some) }
+}
+
+fn stage_limit(state: Option<&TransactionStatus>) -> Result<Option<Response>> {
+    let operations = state.map_or(0, |state| state.operations);
+    if operations < MAX_OPERATIONS {
+        return Ok(None);
+    }
+    http::error(
+        400,
+        "transaction_limit_exceeded",
+        &format!(
+            "Transaction already has {operations} operations, adding 1 would exceed the maximum of {MAX_OPERATIONS}"
+        ),
+    )
+    .map(Some)
 }
 
 #[derive(Deserialize)]
@@ -328,12 +353,16 @@ async fn commit_batch(
     let bindings = [args[0], args[1], args[2], &token, grants, actor].map(D1Type::Text);
     let transition = db.prepare(format!(r#"
         WITH ops AS MATERIALIZED (
-            SELECT *,lag(action) OVER history AS previous_action,lag(payload) OVER history AS previous_payload
+            SELECT *,coalesce(operation_index,position) AS logical_index,
+                lag(action) OVER history AS previous_action,lag(payload) OVER history AS previous_payload
             FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3
             WINDOW history AS (PARTITION BY database_id,collection_id,record_id ORDER BY position)
         ), reason AS MATERIALIZED (
             SELECT CASE
-              WHEN (SELECT count(*) FROM ops)<>?7 OR EXISTS(SELECT 1 FROM ops WHERE action NOT IN ('create','update','delete')) THEN 'unsupported'
+              WHEN (SELECT count(DISTINCT logical_index) FROM ops)<>?7
+                OR EXISTS(SELECT 1 FROM ops WHERE logical_index>?7 OR action NOT IN ('create','update','delete'))
+                OR EXISTS(SELECT 1 FROM ops GROUP BY logical_index HAVING count(*)>1 AND min(bulk_create)=0)
+                THEN 'unsupported'
               WHEN EXISTS(SELECT 1 FROM ops operation
                    LEFT JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,operation.database_id,operation.collection_id)
                    LEFT JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
@@ -405,7 +434,7 @@ async fn commit_batch(
     let mut batch = vec![status_query(db, args, selection)?, transition];
     replay(db, &bindings[..4], count, &mut batch)?;
     batch.push(event_publication(db, &bindings, family)?);
-    batch.push(deleted_audiences(db, &bindings[..4])?);
+    batch.push(historical_audiences(db, &bindings[..4])?);
     batch.push(
         db.prepare(format!(
             "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
@@ -443,7 +472,7 @@ async fn commit_batch(
     }
 }
 
-// Each statement sees earlier writes from the same batch. The journal keeps the exact record removed by a deletion.
+// Each logical operation sees the earlier operations. Keep the row at the time of a bulk create or delete.
 fn replay(
     db: &D1Database,
     scope: &[D1Type<'_>],
@@ -451,34 +480,45 @@ fn replay(
     batch: &mut Vec<worker::d1::D1PreparedStatement>,
 ) -> Result<()> {
     let write = db.prepare(format!(r#"
+        WITH staged AS MATERIALIZED (
+            SELECT o.*,CASE WHEN o.action='create' THEN coalesce(s.last_sequence,0)+
+                    row_number() OVER (PARTITION BY o.database_id,o.collection_id ORDER BY o.position)
+                    ELSE r.source_sequence END AS sequence,
+                json_extract(r.response,'$."$createdAt"') AS original_creation,
+                coalesce(json_extract(r.response,'$."$sequence"'),'') AS original_sequence
+            FROM platform_transaction_operations o
+            LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
+            LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
+            WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
+              AND o.action<>'delete' AND o.skip_write=0 AND {COMMITTED}
+        )
         INSERT INTO platform_data_records(project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
-        SELECT o.project_id,o.database_id,o.collection_id,o.record_id,
-            CASE WHEN o.action='create' THEN coalesce(s.last_sequence,0)+1 ELSE r.source_sequence END,
-            CASE WHEN o.action='create' THEN json_set(o.payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},
-                '$."$sequence"',CAST(coalesce(s.last_sequence,0)+1 AS TEXT))
-            ELSE json_set(o.payload,'$."$createdAt"',json_extract(r.response,'$."$createdAt"'),'$."$updatedAt"',{TIMESTAMP},
-                '$."$sequence"',coalesce(json_extract(r.response,'$."$sequence"'),'')) END, ?4
-        FROM platform_transaction_operations o
-        LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
-        LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
-        WHERE (o.project_id,o.transaction_id,o.position)=(?1,?3,?5) AND o.action<>'delete' AND o.skip_write=0 AND {COMMITTED}
+        SELECT project_id,database_id,collection_id,record_id,sequence,
+            CASE WHEN action='create' THEN json_set(payload,'$."$createdAt"',{TIMESTAMP},'$."$updatedAt"',{TIMESTAMP},
+                '$."$sequence"',CAST(sequence AS TEXT))
+            ELSE json_set(payload,'$."$createdAt"',original_creation,'$."$updatedAt"',{TIMESTAMP},
+                '$."$sequence"',original_sequence) END, ?4
+        FROM staged WHERE 1 ORDER BY position
         ON CONFLICT(project_id,database_id,collection_id,id) DO UPDATE SET response=excluded.response,mutation_token=excluded.mutation_token
     "#));
-    let capture_delete = db.prepare(format!(r#"
+    let capture = db.prepare(format!(r#"
         UPDATE platform_transaction_operations AS o SET (payload,deleted_sequence)=(
-            SELECT r.response,CAST(coalesce(r.source_sequence,r.rowid) AS TEXT) FROM platform_data_records r
+            SELECT r.response,CASE WHEN o.action='delete' THEN CAST(coalesce(r.source_sequence,r.rowid) AS TEXT) END
+            FROM platform_data_records r
             WHERE (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id))
-        WHERE (o.project_id,o.transaction_id,o.position)=(?1,?3,?5) AND o.action='delete' AND {COMMITTED}
+        WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
+          AND (o.action='delete' OR o.bulk_create=1) AND {COMMITTED}
     "#));
     let delete = db.prepare(format!(r#"
         DELETE FROM platform_data_records AS r WHERE r.project_id=?1 AND {COMMITTED} AND EXISTS(
-            SELECT 1 FROM platform_transaction_operations o WHERE (o.project_id,o.transaction_id,o.position)=(?1,?3,?5)
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
               AND o.action='delete' AND (o.database_id,o.collection_id,o.record_id)=(r.database_id,r.collection_id,r.id))
     "#));
-    for position in 1..=count {
-        let position = D1Type::Integer(position as i32);
-        for statement in [&write, &capture_delete, &delete] {
-            batch.push(statement.bind_refs(scope.iter().chain([&position]))?);
+    for operation in 1..=count {
+        let index = D1Type::Integer(operation as i32);
+        for statement in [&write, &capture, &delete] {
+            batch.push(statement.bind_refs(scope.iter().chain([&index]))?);
         }
     }
     Ok(())
@@ -502,11 +542,11 @@ fn event_publication(
                  ELSE o.wire END,{TIMESTAMP},?4,o.position
         FROM (
             SELECT o.*,CASE WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
-                CASE WHEN o.action='delete' THEN o.payload ELSE r.response END AS wire
+                CASE WHEN o.action='delete' OR o.bulk_create=1 THEN o.payload ELSE r.response END AS wire
             FROM platform_transaction_operations o LEFT JOIN platform_data_records r
               ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
             WHERE o.project_id=?1 AND o.transaction_id=?3 AND {COMMITTED}
-              AND (o.action='delete' OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
+              AND (o.action='delete' OR o.bulk_create=1 OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
               AND (o.upsert=0 OR {authorized} OR EXISTS(
                 SELECT 1 FROM platform_collection_catalog c
                 WHERE (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
@@ -521,11 +561,12 @@ fn event_publication(
     "#)).bind_refs(bindings.iter().chain([&D1Type::Text(family.name())]))
 }
 
-fn deleted_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<worker::d1::D1PreparedStatement> {
+fn historical_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<worker::d1::D1PreparedStatement> {
     db.prepare(format!(r#"
         INSERT INTO platform_realtime_acl(outbox_id,parent_acl,child_security,resource_version,hidden_fields)
         SELECT e.id,coalesce(json_extract(c.response,'$."$permissions"'),'[]'),
-            coalesce(json_extract(c.response,'$.documentSecurity'),0),o.deleted_sequence,
+            coalesce(json_extract(c.response,'$.documentSecurity'),0),
+            CASE WHEN o.bulk_create=1 THEN json_extract(o.payload,'$."$sequence"') ELSE o.deleted_sequence END,
             (SELECT json_group_array(s.key) FROM platform_collection_schema s
               WHERE (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
                 AND s.kind='attribute' AND (coalesce(json_extract(s.definition,'$.status'),'available')<>'available'
@@ -535,7 +576,7 @@ fn deleted_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<worker:
           ON e.project_id=o.project_id AND e.transaction_token=?4 AND e.transaction_position=o.position
         JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
         JOIN platform_database_catalog d ON (d.project_id,d.id)=(o.project_id,o.database_id)
-        WHERE o.project_id=?1 AND o.transaction_id=?3 AND o.action='delete' AND {COMMITTED}
+        WHERE o.project_id=?1 AND o.transaction_id=?3 AND (o.action='delete' OR o.bulk_create=1) AND {COMMITTED}
           AND json_extract(c.response,'$.enabled')=1 AND json_extract(d.response,'$.enabled')=1
         ON CONFLICT(outbox_id) DO UPDATE SET parent_acl=excluded.parent_acl,child_security=excluded.child_security,
              resource_version=excluded.resource_version,hidden_fields=excluded.hidden_fields

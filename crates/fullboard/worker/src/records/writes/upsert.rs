@@ -6,7 +6,7 @@ use crate::{
     access::Denial,
     http,
     permissions::format as permission,
-    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
 };
 
 impl Target<'_> {
@@ -167,7 +167,7 @@ impl Target<'_> {
                     previous: previous.as_ref(),
                     validation_error: validation_error.as_deref(),
                     preview_patch: None,
-                    view_patch: Some(&view),
+                    view_patch: Some(StagedView { patch: &view, merge_committed: true }),
                     special: StagedAction::Upsert { unchanged },
                 },
             )

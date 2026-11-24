@@ -17,7 +17,9 @@ use crate::{
 };
 
 mod effects;
-pub(crate) use effects::{SnapshotAccess, StagedAction, StagedWrite, snapshot, stage_write};
+pub(crate) use effects::{
+    BulkCreateRow, SnapshotAccess, StagedAction, StagedView, StagedWrite, snapshot, stage_bulk_create, stage_write,
+};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -330,7 +332,8 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
         WITH committed AS MATERIALIZED ({committed}),
         staged AS MATERIALIZED (
             SELECT o.record_id AS cursor_key,o.action,
-                json_insert(json_patch(CASE WHEN v.patch IS NULL THEN o.payload ELSE {upsert_view} END,
+                json_insert(json_patch(CASE WHEN v.patch IS NULL THEN o.payload
+                    WHEN v.merge_committed=0 THEN v.patch ELSE {upsert_view} END,
                     coalesce(o.preview_patch,'{{}}')),
                     '$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
                 coalesce(stored.sequence,coalesce(s.last_sequence,0)+o.position) AS sequence, 1 AS eligible
