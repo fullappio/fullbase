@@ -53,8 +53,8 @@ unchanged cannot work.
 |---|---|---|
 | Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-95` |
 | D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
-| D1 migrations content | Pass — 115 files, 56 use triggers, 86 use `STRICT` (both D1-supported) | `migrations/` |
-| Local D1 state | **Stale** — 99 of 115 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
+| D1 migrations content | Pass — 116 files, 57 use triggers, 87 use `STRICT` (both D1-supported) | `migrations/` |
+| Local D1 state | **Stale** — 99 of 116 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
 | Queue producer + consumer | Declared with `max_retries = 5` and a local dead-letter queue name | `crates/fullboard/worker/wrangler.toml:69-80` |
 | R2 buckets | 5 declared with local names, including `AVATARS` | `crates/fullboard/worker/wrangler.toml:40-58` |
 | Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:82-95`, `crates/fullboard/worker/src/lib.rs:69-70` |
@@ -111,7 +111,7 @@ unchanged cannot work.
 
 | Binding | Type | Declared | Referenced by (Rust) | Migration / tag | Production note |
 |---|---|---|---|---|---|
-| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 115 files, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply all 115 migrations **before** the first request. Single database for every tenant. |
+| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 116 files, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply all 116 migrations **before** the first request. Single database for every tenant. |
 | `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:40-42` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
 | `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:44-46` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
 | `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:48-50` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
@@ -177,24 +177,24 @@ machine must build; nothing is committed to upload.
 ## 4. D1 and migrations
 
 - Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:34-38`).
-- 115 migration files, `0001_platform.sql` … `0131_relation_integrity.sql`.
-- Numbering gaps: **0102, 0104, 0113, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
-- Content uses D1-supported features: `STRICT` tables in 86 files, `CREATE TRIGGER` in 56 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
+- 116 migration files, `0001_platform.sql` … `0131_relation_integrity.sql`.
+- Numbering gaps: **0102, 0113, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
+- Content uses D1-supported features: `STRICT` tables in 87 files, `CREATE TRIGGER` in 57 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs:104-117`).
-- The newest files are the service/ledger batches: `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then the outbox and relation-integrity repairs `0130_outbox_autoincrement.sql` and `0131_relation_integrity.sql`.
-- The local database is **16 migrations behind**:
+- The newest files are the service/ledger batches: `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then the outbox and relation-integrity repairs `0130_outbox_autoincrement.sql` and `0131_relation_integrity.sql`.
+- The local database is **17 migrations behind**:
 
   | Local state | Value |
   |---|---|
   | Applied | 99 (`d1_migrations` last row `0099_list_cache.sql`) |
-  | Pending | `0100`, `0101`, `0103`, `0105`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131` |
+  | Pending | `0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131` |
   | Observed | 167 tables, 165 of them `platform_*` |
 
-  Until these are applied, routes for messaging metrics, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, the worker-job matrix and the relation-integrity constraints fail with `no such table` or keep the pre-0131 permissive behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
+  Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, the worker-job matrix and the relation-integrity constraints fail with `no such table` or keep the pre-0131 permissive behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
 
 **Production:** create the database, put the real `database_id` in the config,
 then `wrangler d1 migrations apply PLATFORM --remote`. No remote state exists
-for this deployment, so the first apply runs all 115 files.
+for this deployment, so the first apply runs all 116 files.
 
 Capacity note: one database serves every project and tenant; D1's per-database
 limit applies to the whole platform, including `platform_data_records`,

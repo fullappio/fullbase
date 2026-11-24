@@ -231,6 +231,17 @@ copies the R2 tree, then re-checks the restored D1 row counts and the R2
 inventory. It prints the restored row counts and summary. `--force` deletes and
 recreates the target directory; it does not merge.
 
+A restore does **not** apply migrations. The snapshot has the migration state
+at backup time; `d1.migrationDrift.missingFromDatabase` lists files the
+repository has that the snapshot does not. If the current Worker needs them,
+apply them to the restored copy before starting it:
+
+```sh
+cd crates/fullboard/worker
+./node_modules/.bin/wrangler d1 migrations apply PLATFORM --local \
+  --persist-to /tmp/fullboard-restore-check -y
+```
+
 ### 4.5 Validate the restored state with Wrangler
 
 The restored directory is a complete `--persist-to` target: it contains `v3/`.
@@ -443,6 +454,7 @@ These are inherent to the local state and the harness, not bugs:
 | Output directory not empty | Exit 1; choose a new directory |
 | Output inside the state (or vice versa) | Exit 1; prevents recursive copies |
 | `PRAGMA integrity_check` fails | Exit 1; the source or snapshot is corrupt |
+| D1 snapshot cannot open (busy/locked) | Stop `wrangler dev` and retry; the online-backup API normally works with a running writer |
 | Missing R2 blob | Backup records a warning; the default auto-verify (or any later `verify`/`restore`) fails |
 | Backup checksum mismatch | `verify` exits 1 and names the file |
 | Target state not empty | `restore` exits 1 unless `--force` |
