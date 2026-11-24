@@ -34,6 +34,8 @@ leur preuve de lot n'a pas été exécutée.
 | GraphQL | 22/22 |
 | Attributs spatiaux et index fulltext/spatial/trigram | 28/28, preuve D1 |
 | Realtime admin et impersonation | 3/3 candidate-only |
+| Tâches planifiées D1/R2 | 11/11 Miniflare |
+| Runtimes et spécifications | 15/15 Miniflare |
 
 ## Vague en cours
 
@@ -64,6 +66,12 @@ Les preuves D1 utilisent le module Python `sqlite3` sur
 `v3/d1/miniflare-D1DatabaseObject/*.sqlite`. Les preuves Storage, Messaging, Webhooks, Avatars,
 Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne lancer qu'un seul
 `worker-build` à la fois.
+
+## Commandes opérationnelles
+
+`fullboard-migration` expose `queue-count-*`, `queue-retry`, `maintenance`, `stats-resources`,
+`usage-setup`, `vars` et `doctor` contre un état local Wrangler/D1. Voir
+[`ops.rs`](../crates/fullboard/migration/src/ops.rs) et le RFC.
 
 ## Audits de couverture
 
