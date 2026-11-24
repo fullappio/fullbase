@@ -3,7 +3,7 @@
 Read-only audit of the calls made by `apps/console` against the routes served by
 `crates/fullboard/worker`.
 
-- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD a53272a8f3`. The original call-site
+- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD ffe678f1b2`. The original call-site
   enumeration was taken at 2026-11-24T21:16Z; the refresh rechecked every previously missing
   route family against the current worker route tables. The worker tree is still being
   modified, so re-run the commands at the end before treating a line number as stable.

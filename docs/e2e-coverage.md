@@ -1,6 +1,6 @@
 # E2E reference coverage → Rust migration parity
 
-**Status: read-only audit, refreshed 2026-11-24T23:25Z at `HEAD a53272a8f3`; tree in flux.**
+**Status: read-only audit, refreshed 2026-11-24T23:25Z at `HEAD ffe678f1b2`; tree in flux.**
 This report maps the reference E2E suites under `tests/e2e/` to the Rust migration parity
 artifacts under `crates/fullboard/migration/`. It still does **not** claim measured parity:
 the final A/B campaign described in `rfc/migration-rust-cloudflare.md` §3 has not run
@@ -75,8 +75,8 @@ neither; at this snapshot that set is empty.
 | Registered scenarios | 2,970 (2,924 HTTP + 46 realtime) |
 | Candidate-only manifests | 9 |
 | Candidate-only scenarios | 55 |
-| Proof-named artifacts under `fixtures/` | 144 (19 `.md`, 58 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
-| Substantive proof artifacts | 144 |
+| Proof-named artifacts under `fixtures/` | 146 (20 `.md`, 59 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
+| Substantive proof artifacts | 146 |
 | Services with at least one registered scenario | 20 |
 | Services with proof artifacts but no registered scenario | 16 |
 | Services with neither a scenario nor a proof | **0** |
@@ -100,7 +100,7 @@ Service status distribution:
 | Registered scenarios | 2,835 | 2,970 | +135 |
 | Candidate-only manifests | 4 | 9 | +5 |
 | Candidate-only scenarios | 35 | 55 | +20 |
-| Proof artifacts | 81 | 144 | +63 |
+| Proof artifacts | 81 | 146 | +65 |
 | Services with no scenario and no proof | 13 | 0 | −13 |
 
 The 15 new manifests are `account-mfa` (22), `account-session-invalidation` (25),
@@ -259,6 +259,7 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/graphql-proof.mjs` | GraphQL | introspection, variables/fragments/aliases/directives, partial errors, 204/file passthrough, batching, auth, isolation |
 | `fixtures/database-query-operators-proof.mjs` | Records | `search`/`notSearch`, spatial operators, fulltext index maintenance |
 | `fixtures/database-relation-join-proof.mjs` | Records joins | `join`/`innerJoin` existence filter, joined-row ACL, API-key bypass |
+| `fixtures/record-search-index-proof.mjs` | Records search | fulltext index maintenance across writes and deletes |
 | `fixtures/database-transaction-lifecycle-proof.mjs` | Transactions | create/read/list/delete, staged journal, ordering, commit/rollback, expiry, limits, isolation, encryption |
 | `fixtures/catalog-schema-proof.mjs` | Databases catalog | database/collection/attribute/index writes for Legacy, TablesDB, DocumentsDB, VectorsDB |
 | `fixtures/embeddings-proof.mjs` | Embeddings | `/v1/embeddings/text` batch, model, vector length, empty input, provider failure |
@@ -287,7 +288,7 @@ unless Appendix B marks its area `recorded`.
 | Alerts | Proof only | `tests/e2e/Services/Alerts/EvaluationCustomServerTest.php` — 3 / 29 | 0 | `alerts` | Monitor/alert reads, usage/probe monitor CRUD, ack and usage aggregation are proofed; no manifest. |
 | Avatars | Proof only | `tests/e2e/Services/Avatars/AvatarsBase.php` — 3 / 35 | 0 | `avatars`, `object-keys` | Generated art, photo lifecycle, project-scoped auth, SSRF/rate-limit and object-key isolation are proofed; no manifest. |
 | Console | Partial | `tests/e2e/Services/Console/ConsoleConsoleClientTest.php` — 4 / 7 | 8 / 8 | `console-admin`, `console-admin-access`, `console-key` | Bootstrap variables/scopes/providers/redirects registered; admin access and console keys proofed. Admin-mode termination lifecycle has no scenario. |
-| Databases | Partial | `tests/e2e/Services/Databases/DatabasesBase.php` — 40 / 462 | 774 / 768 | 51 DB/record proofs incl. `catalog-schema`, `database-query-operators`, `database-relation-join`, `database-transaction-lifecycle`, `embeddings` | Records, transactions, relationships, schema, cache and encryption are strong. Inner joins on record lists are proofed and aggregates are compiled but unproven; left/outer joins, joined projection, `Query.regex`, `orderRandom` and `groupByTimeBucket` remain 501; `database-spatial` is candidate-only. |
+| Databases | Partial | `tests/e2e/Services/Databases/DatabasesBase.php` — 40 / 462 | 774 / 768 | 52 DB/record proofs incl. `catalog-schema`, `database-query-operators`, `database-relation-join`, `record-search-index`, `database-transaction-lifecycle`, `embeddings` | Records, transactions, relationships, schema, cache and encryption are strong. Inner joins on record lists are proofed and aggregates are compiled but unproven; left/outer joins, joined projection, `Query.regex`, `orderRandom` and `groupByTimeBucket` remain 501; `database-spatial` is candidate-only. |
 | Functions | Partial | `tests/e2e/Services/Functions/FunctionsCustomServerTest.php` — 3 / 95 | 116 / 116 | `compute-execution`, `runtimes`, `deployment-upload`, `native-build`, `native-build-cleanup` | CRUD, deployments, uploads, variables, sync/async, recurring, events registered. Templates are now routed; retention and reserved-header/JWT matrices are proof/partial. |
 | FunctionsSchedule | Partial | `tests/e2e/Services/FunctionsSchedule/FunctionsScheduleTest.php` — 1 / 10 | 4 / 4 | `worker-scheduler` | `function-recurring` proves dispatch of a configured schedule. `/projects/:id/schedules` CRUD and consumption are still unproven. |
 | GraphQL | Partial | `tests/e2e/Services/GraphQL/AccountTest.php` — 24 / 304 | 48 / 48 | `graphql` | 48 scenarios against 304 reference methods; the adapter proof covers transport/errors. No route-wide field matrix. |
@@ -740,18 +741,18 @@ Registered: 140 manifests / 2970 scenarios. Candidate-only: 9 manifests / 55 sce
 
 ### Appendix B — Proof artifacts by area
 
-There are 144 proof-named files: 19 `.md`, 58 `.mjs`, 65 `.sql`, 1 `.rs` and 1 `.sh`. Names
+There are 146 proof-named files: 20 `.md`, 59 `.mjs`, 65 `.sql`, 1 `.rs` and 1 `.sh`. Names
 below are relative to `crates/fullboard/migration/fixtures/`. `candidate` means the file has
 not been executed in this audit; `recorded` means `migration-status.md` or the RFC records an
 executed count.
 
 | Area | Files | Artifacts (prefixes unless one file) | Status |
 |---|---:|---|---|
-| Databases / records / relationships / transactions | 51 | `database-*` (encryption, families, list-cache, many-to-one/many-to-many, nested relationships/depth, relationship cascades/deletes/oneway/peer-events/select/updates, relationships, schema-deletes, spatial, all `database-transaction-*`, `database-transactions`, `database-query-operators`, `database-transaction-lifecycle`, `database-relation-join`), `record-*`, `typed-records`, `bulk-records`, `collection-*`, `catalog-schema`, `embeddings` (`.md` + `.mjs`) | recorded for list-cache/relations/encryption; new proof files candidate |
+| Databases / records / relationships / transactions | 52 | `database-*` (encryption, families, list-cache, many-to-one/many-to-many, nested relationships/depth, relationship cascades/deletes/oneway/peer-events/select/updates, relationships, schema-deletes, spatial, all `database-transaction-*`, `database-transactions`, `database-query-operators`, `database-transaction-lifecycle`, `database-relation-join`, `record-search-index`), `record-*`, `typed-records`, `bulk-records`, `collection-*`, `catalog-schema`, `embeddings` (`.md` + `.mjs`) | recorded for list-cache/relations/encryption; new proof files candidate |
 | Relation / outbox integrity | 4 | `relation-integrity`, `record-relations`, `outbox-autoincrement`, `cleanup-indexes` | candidate |
 | Account / sessions / OAuth2 / passkeys / users | 20 | `account-flow`, `session-lifecycle` (`.md` + `.mjs`), `session-provider`, `session-refresh`, `oauth2-*`, `native-oidc`, `project-oauth2`, `access`, `passkey-device` (`.md` + `.mjs`), `users-admin` (`.md` + `.mjs`), `users-alerts-unsubscribed`, `impersonation` | candidate (SQL seed proofs are companion evidence) |
 | Messaging / MQTT / presences | 11 | `messaging` (dispatch, dispatch-hardening, providers, provider, message-import/write, push-ledger-import, target, target-sequence), `presences-mqtt` | recorded for dispatch/recipient order; others candidate |
-| Storage / S3 / object keys | 13 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy` (each `.md` + `.mjs`), `storage-pagination`, `s3-gateway`, `object-keys` | compression/upload-policy recorded; encryption/tokens/ACL/S3 candidate |
+| Storage / S3 / object keys | 14 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy`, `storage-pagination` (each `.md` + `.mjs`), `s3-gateway`, `object-keys` | compression/upload-policy recorded; encryption/tokens/ACL/S3 candidate |
 | Compute / scheduler / static sites / runtimes | 9 | `compute-execution`, `deployment-upload`, `native-build`, `native-build-cleanup`, `project-platform` (`.mjs` + `.sql`), `runtimes`, `static-sites`, `worker-scheduler` | scheduler/runtimes recorded; others candidate |
 | Console / health / HTTP core / compat | 13 | `abuse`, `abuse-writes`, `config-coverage`, `console-admin`, `console-admin-access`, `console-key`, `health`, `http-core`, `mock-routes`, `operations`, `origin`, `compat-proof.rs` + `compat-proof.sh` | candidate |
 | Realtime | 5 | `realtime-admin` (`.md` + `.sql`), `realtime-edges` (`.md` + `.mjs` + `.sql`) | admin recorded candidate-only; edges candidate |
@@ -770,7 +771,7 @@ executed count.
 
 Other runnable harnesses that are not named `*proof*`: `fixtures/fuzz-http.mjs` (negative-input
 fuzz boundary), `fixtures/new-services-smoke.mjs` (candidate smoke over the new services) and
-`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 144.
+`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 146.
 
 ### Appendix C — Reproducing the counts
 
@@ -812,7 +813,7 @@ jq -s 'map(.scenarios | length) | add' crates/fullboard/migration/scenarios/*.js
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_http.rs
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_realtime.rs
 
-# 144 proof-named files
+# 146 proof-named files
 ls crates/fullboard/migration/fixtures/*proof* | wc -l
 ```
 

@@ -6,7 +6,7 @@ Read-only audit of the **published SDK surface** against the routes served by
 counts `apps/console` call sites and deliberately ignores SDK methods the
 Console never calls. This report covers every method the SDK specs publish.
 
-- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD a53272a8f3`. The worker tree is
+- **Snapshot:** refreshed 2026-11-24T23:25Z at `HEAD ffe678f1b2`. The worker tree is
   still being modified, so counts describe this snapshot only.
 - **Not run:** the Worker was not built or deployed; no request was sent to a
   running instance. This is static source analysis. PHP is not installed, so
