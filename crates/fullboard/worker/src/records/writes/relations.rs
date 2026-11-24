@@ -6,7 +6,8 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{Schema, Target, relationship_ids, schema};
+use super::{Schema, Target, record_event_namespace, relationship_ids, schema};
+use crate::databases::Family;
 
 /// One relation attribute supplied by a staged operation. The action stores the target set of
 /// related ids, not a delta: the commit reconciles the stored state against it in the same batch,
@@ -115,6 +116,92 @@ pub(crate) fn effective_at(index: usize, transaction: &str) -> String {
               WHERE replacement.project_id=?1 AND replacement.transaction_id={transaction}
                 AND replacement.replaces_position=effective.position))"
     )
+}
+
+/// One peer `update` event: a `setNull` detach changes a related row before the deleted
+/// row disappears, so realtime receives that peer's new state too.
+///
+/// The peers are read from `platform_data_records` through `gate`, which the caller also
+/// applies to the detach UPDATE, so the event never announces a row the write skipped.
+/// These rows are realtime only: the reference publishes no webhook, function or audit.
+pub(crate) struct PeerUpdate<'a> {
+    /// Optional CTE the gate refers to, e.g. the immediate delete's `guard`.
+    pub cte: &'a str,
+    pub gate: &'a str,
+    /// Bindings of the gate, numbered from `?1`.
+    pub bindings: &'a [D1Type<'a>],
+    pub project: &'a str,
+    pub database: &'a str,
+    /// Collection of the peer that still stores the inverse key.
+    pub related: &'a str,
+    /// Deleted record the peer still points at.
+    pub target: &'a str,
+    /// JSON path of the inverse key in the peer response.
+    pub path: &'a str,
+    pub actor: &'a str,
+    /// Timestamp of the detach UPDATE, shared with the event payload.
+    pub now: &'a str,
+    pub family: Family,
+    pub token: Option<&'a str>,
+    pub position: Option<u32>,
+}
+
+pub(crate) fn peer_update(db: &D1Database, update: PeerUpdate<'_>) -> Result<D1PreparedStatement> {
+    let PeerUpdate {
+        cte,
+        gate,
+        bindings,
+        project,
+        database,
+        related,
+        target,
+        path,
+        actor,
+        now,
+        family,
+        token,
+        position,
+    } = update;
+    let (parents, children) = if family == Family::Tables { ("tables", "rows") } else { ("collections", "documents") };
+    let event = format!("{}.{database}.{parents}.{related}.{children}.", record_event_namespace(family));
+    let audit = if family == Family::Tables { "row.update" } else { "document.update" };
+    let first = bindings.len() + 1;
+    let (project_key, database_key, related_key, target_key) = (first, first + 1, first + 2, first + 3);
+    let (path_key, actor_key, now_key, event_key) = (first + 4, first + 5, first + 6, first + 7);
+    let (audit_key, token_key, position_key) = (first + 8, first + 9, first + 10);
+    // The peer stores the inverse key as a scalar, never a virtual `children`/`links` list.
+    let payload = if family == Family::Tables {
+        format!(
+            "json_set(json_remove(response,'$.\"$collectionId\"'),'$.\"$tableId\"',?{related_key},\
+             '$.\"$updatedAt\"',?{now_key},?{path_key},json('null'))"
+        )
+    } else {
+        format!("json_set(response,'$.\"$updatedAt\"',?{now_key},?{path_key},json('null'))")
+    };
+    let values = [
+        D1Type::Text(project),
+        D1Type::Text(database),
+        D1Type::Text(related),
+        D1Type::Text(target),
+        D1Type::Text(path),
+        D1Type::Text(actor),
+        D1Type::Text(now),
+        D1Type::Text(&event),
+        D1Type::Text(audit),
+        token.map_or(D1Type::Null, D1Type::Text),
+        position.map_or(D1Type::Null, |position| D1Type::Integer(position as i32)),
+    ];
+    db.prepare(format!(
+        r#"{cte}
+           INSERT INTO platform_outbox
+             (project_id,actor_id,event,audit_event,audit_resource,payload,created_at,realtime_only,transaction_token,transaction_position)
+           SELECT ?{project_key},?{actor_key},?{event_key} || json_extract(response,'$."$id"') || '.update',
+                  ?{audit_key},'',{payload},?{now_key},1,?{token_key},?{position_key}
+           FROM platform_data_records
+           WHERE project_id=?{project_key} AND database_id=?{database_key} AND collection_id=?{related_key}
+             AND json_extract(response,?{path_key})=?{target_key} AND {gate}"#
+    ))
+    .bind_refs(bindings.iter().chain(values.iter()))
 }
 
 pub(crate) async fn publish(

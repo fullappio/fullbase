@@ -494,7 +494,7 @@ async fn commit_batch(
     let unique_existing = same_unique_values("operation.payload", "stored.response");
     let unique_pending = same_unique_values("operation.payload", "past.payload");
     let bindings = [args[0], args[1], args[2], token, grants, actor].map(D1Type::Text);
-    let delete_effects = deletes::publish(db, args, &token).await?;
+    let delete_effects = deletes::publish(db, args, &token, actor, family).await?;
     let (nested_ctes, nested_reasons) = nested::reasons(family);
     let draft_binding = draft.map(|draft| D1Type::Text(&draft.id));
     // A restrict/cascade check must treat a peer deleted at an earlier logical index
@@ -881,7 +881,7 @@ fn historical_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<work
           ON e.project_id=o.project_id AND e.transaction_token=?4 AND e.transaction_position=o.position
         JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
         JOIN platform_database_catalog d ON (d.project_id,d.id)=(o.project_id,o.database_id)
-        WHERE o.project_id=?1 AND o.transaction_id=?3
+        WHERE o.project_id=?1 AND o.transaction_id=?3 AND e.realtime_only=0
           AND (o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)) AND {COMMITTED}
           AND json_extract(c.response,'$.enabled')=1 AND json_extract(d.response,'$.enabled')=1
         ON CONFLICT(outbox_id) DO UPDATE SET parent_acl=excluded.parent_acl,child_security=excluded.child_security,

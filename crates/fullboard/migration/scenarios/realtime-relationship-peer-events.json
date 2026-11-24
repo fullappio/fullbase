@@ -1,0 +1,218 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_relationship_peer_events",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 201,
+          "body": {
+            "databaseId": "relation-peer",
+            "name": "Relation peer"
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/relation-peer/collections",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 201,
+          "body": {
+            "collectionId": "relation-peer-a",
+            "name": "Relation peer A",
+            "documentSecurity": true
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/relation-peer/collections",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 201,
+          "body": {
+            "collectionId": "relation-peer-b",
+            "name": "Relation peer B",
+            "documentSecurity": true
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/relation-peer/collections/relation-peer-a/attributes/relationship",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 202,
+          "body": {
+            "relatedCollectionId": "relation-peer-b",
+            "type": "oneToMany",
+            "twoWay": true,
+            "key": "links",
+            "twoWayKey": "owner",
+            "onDelete": "setNull"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "settle",
+          "path": "/v1/realtime?project=parity-relationship"
+        },
+        {
+          "op": "read",
+          "socket": "settle",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "settle",
+          "timeout_ms": 3000
+        },
+        {
+          "op": "disconnect",
+          "socket": "settle"
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/relation-peer/collections/relation-peer-a/documents",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 201,
+          "body": {
+            "documentId": "peer-parent",
+            "data": {
+              "name": "Peer Parent"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/relation-peer/collections/relation-peer-b/documents",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 201,
+          "body": {
+            "documentId": "peer-child",
+            "data": {
+              "label": "Peer Child"
+            },
+            "permissions": [
+              "read(\"any\")"
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/databases/relation-peer/collections/relation-peer-a/documents/peer-parent",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "links": [
+                "peer-child"
+              ]
+            }
+          }
+        },
+        {
+          "op": "open",
+          "socket": "reader",
+          "path": "/v1/realtime?project=parity-relationship&channels%5B%5D=databases.relation-peer.collections.relation-peer-a.documents&channels%5B%5D=databases.relation-peer.collections.relation-peer-b.documents"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.relation-peer.collections.relation-peer-a.documents",
+              "databases.relation-peer.collections.relation-peer-b.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/databases/relation-peer/collections/relation-peer-a/documents/peer-parent",
+          "headers": {
+            "x-appwrite-project": "parity-relationship",
+            "x-appwrite-key": "standard_synthetic_parity-relationship"
+          },
+          "status": 204
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.relation-peer.collections.relation-peer-b.documents.peer-child.update",
+            "/data/payload/$id": "peer-child",
+            "/data/payload/label": "Peer Child"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.relation-peer.collections.relation-peer-a.documents.peer-parent.delete",
+            "/data/payload/$id": "peer-parent",
+            "/data/payload/name": "Peer Parent"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "reader",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}
