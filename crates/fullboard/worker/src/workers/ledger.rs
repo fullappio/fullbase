@@ -1,9 +1,15 @@
-//! Read and write the scheduled-task ledger (`platform_worker_jobs`).
+//! Read and write the scheduled-task ledger (`platform_worker_jobs`) and the
+//! claim that single-flights the Cron task matrix.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use worker::{Date, Env, Result, d1::D1Type};
+
+use crate::identifiers;
+
+const MATRIX: &str = "cron.matrix";
+const DEFAULT_LEASE_MS: i64 = 10 * 60 * 1000;
 
 #[derive(Deserialize)]
 struct Started {
@@ -14,6 +20,16 @@ struct Started {
 #[derive(Deserialize)]
 struct Cursor {
     cursor: String,
+    revision: i64,
+}
+
+/// A cursor position together with the revision that produced it. A writer may
+/// only advance the cursor while the stored revision still matches, so a run
+/// that read the row before a newer run advanced it cannot move it backwards.
+#[derive(Default)]
+pub(super) struct Position {
+    pub(super) cursor: String,
+    pub(super) revision: i64,
 }
 
 pub(super) async fn load(env: &Env) -> BTreeMap<String, i64> {
@@ -73,27 +89,158 @@ pub(super) async fn finish(env: &Env, name: &str, started: i64, observed: usize,
     Ok(())
 }
 
-pub(super) async fn cursor(env: &Env, name: &str) -> Result<String> {
-    Ok(env
+pub(super) async fn cursor(env: &Env, name: &str) -> Result<Position> {
+    let row = env
         .d1("PLATFORM")?
-        .prepare("SELECT cursor FROM platform_worker_jobs WHERE name=?1")
+        .prepare("SELECT cursor,revision FROM platform_worker_jobs WHERE name=?1")
         .bind_refs([&D1Type::Text(name)])?
         .first::<Cursor>(None)
-        .await?
-        .map_or_else(String::new, |row| row.cursor))
+        .await?;
+    Ok(row.map_or(Position { cursor: String::new(), revision: 0 }, |row| Position {
+        cursor: row.cursor,
+        revision: row.revision,
+    }))
 }
 
-pub(super) async fn set_cursor(env: &Env, name: &str, cursor: &str) -> Result<()> {
-    // Upsert: the gauge sweep advances its cursor before `finish` has inserted
-    // the task's first ledger row.
-    env.d1("PLATFORM")?
+/// Advance a cursor only when the row still carries the revision that was read.
+/// Returns `false` when another run already moved it, so the caller keeps its
+/// idempotent work but never overwrites a newer position.
+pub(super) async fn set_cursor(env: &Env, name: &str, read: &Position, next: &str) -> Result<bool> {
+    let updated = env
+        .d1("PLATFORM")?
         .prepare(
-            r#"INSERT INTO platform_worker_jobs(name,last_started_ms,last_finished_ms,runs,observed,cursor)
-               VALUES(?1,0,0,0,0,?2)
-               ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor"#,
+            r#"UPDATE platform_worker_jobs SET cursor=?3, revision=revision+1
+               WHERE name=?1 AND cursor=?2 AND revision=?4
+               RETURNING cursor"#,
         )
-        .bind_refs([&D1Type::Text(name), &D1Type::Text(cursor)])?
+        .bind_refs([
+            &D1Type::Text(name),
+            &D1Type::Text(&read.cursor),
+            &D1Type::Text(next),
+            &D1Type::Real(read.revision as f64),
+        ])?
+        .first::<String>(Some("cursor"))
+        .await?;
+    if updated.is_some() {
+        return Ok(true);
+    }
+    // The row may not exist yet (first sweep). Insert it once with revision 1;
+    // a concurrent creator wins and this run treats its own write as stale.
+    if read.cursor.is_empty() && read.revision == 0 {
+        let inserted = env
+            .d1("PLATFORM")?
+            .prepare(
+                r#"INSERT INTO platform_worker_jobs
+                       (name,last_started_ms,last_finished_ms,runs,observed,cursor,revision)
+                   VALUES (?1,0,0,0,0,?2,1)
+                   ON CONFLICT(name) DO NOTHING
+                   RETURNING name"#,
+            )
+            .bind_refs([&D1Type::Text(name), &D1Type::Text(next)])?
+            .first::<String>(Some("name"))
+            .await?;
+        return Ok(inserted.is_some());
+    }
+    Ok(false)
+}
+
+/// The Cron matrix lease. Only the invocation holding `token` may run the
+/// matrix; the claim expires so a crashed invocation is replaced instead of
+/// blocking every later Cron.
+pub(crate) struct Lease {
+    token: String,
+}
+
+impl Lease {
+    pub(super) async fn renew(&self, env: &Env) -> Result<bool> {
+        let db = env.d1("PLATFORM")?;
+        let until = Date::now().as_millis() as i64 + lease_ms(env);
+        let row = db
+            .prepare(
+                r#"UPDATE platform_worker_jobs SET lease_until_ms=?2
+                   WHERE name=?1 AND lease_token=?3
+                   RETURNING lease_token"#,
+            )
+            .bind_refs([&D1Type::Text(MATRIX), &D1Type::Real(until as f64), &D1Type::Text(&self.token)])?
+            .first::<String>(Some("lease_token"))
+            .await?;
+        Ok(row.is_some())
+    }
+
+    pub(super) async fn release(&self, env: &Env) -> Result<()> {
+        let db = env.d1("PLATFORM")?;
+        let now = Date::now().as_millis() as i64;
+        db.prepare(
+            r#"UPDATE platform_worker_jobs
+               SET lease_token=NULL, lease_until_ms=0, last_finished_ms=?2,
+                   last_success_ms=?2, runs=runs+1
+               WHERE name=?1 AND lease_token=?3"#,
+        )
+        .bind_refs([&D1Type::Text(MATRIX), &D1Type::Real(now as f64), &D1Type::Text(&self.token)])?
         .run()
         .await?;
-    Ok(())
+        Ok(())
+    }
+}
+
+/// Try to become the only invocation running the matrix. Returns `None` when a
+/// live claim already belongs to another invocation.
+pub(super) async fn acquire(env: &Env) -> Option<Lease> {
+    let db = match env.d1("PLATFORM") {
+        Ok(db) => db,
+        Err(error) => {
+            worker::console_error!("Cron matrix lease unavailable: {error}");
+            return None;
+        }
+    };
+    let token = match identifiers::mutation_token() {
+        Ok(token) => token,
+        Err(error) => {
+            worker::console_error!("Could not mint the Cron matrix token: {error}");
+            return None;
+        }
+    };
+    let now = Date::now().as_millis() as i64;
+    let until = now + lease_ms(env);
+    let prepared = db.prepare(
+        r#"INSERT INTO platform_worker_jobs
+               (name,last_started_ms,last_finished_ms,runs,observed,lease_token,lease_until_ms)
+           VALUES (?1,0,0,0,0,?2,?3)
+           ON CONFLICT(name) DO UPDATE SET
+               lease_token=excluded.lease_token, lease_until_ms=excluded.lease_until_ms
+           WHERE platform_worker_jobs.lease_until_ms<=?4
+           RETURNING lease_token"#,
+    );
+    let bound = match prepared.bind_refs([
+        &D1Type::Text(MATRIX),
+        &D1Type::Text(&token),
+        &D1Type::Real(until as f64),
+        &D1Type::Real(now as f64),
+    ]) {
+        Ok(bound) => bound,
+        Err(error) => {
+            worker::console_error!("Could not bind the Cron matrix lease: {error}");
+            return None;
+        }
+    };
+    match bound.first::<String>(Some("lease_token")).await {
+        Ok(Some(claimed)) if claimed == token => Some(Lease { token }),
+        Ok(_) => {
+            worker::console_log!("Cron matrix already leased by another invocation; skipping this run");
+            None
+        }
+        Err(error) => {
+            worker::console_error!("Could not acquire the Cron matrix lease: {error}");
+            None
+        }
+    }
+}
+
+fn lease_ms(env: &Env) -> i64 {
+    crate::origin::variable(env, "_APP_WORKER_CRON_LEASE")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_LEASE_MS / 1000)
+        .saturating_mul(1000)
+        .clamp(60_000, 3_600_000)
 }

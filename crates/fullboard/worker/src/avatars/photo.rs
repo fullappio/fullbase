@@ -42,6 +42,7 @@ use crate::{
     databases::valid_id,
     http, identifiers, project,
     session::SessionUser,
+    storage::keys,
 };
 
 const PHOTO_LIMIT: usize = 5 * 1024 * 1024;
@@ -219,12 +220,12 @@ async fn user(request: &mut Request, env: &Env, action: Action) -> Fallible {
             };
             if matches!(action, Action::Update) {
                 let upload = upload(request).await?;
-                replace(env, &db, &grant.project, Owner::User(session), &upload).await?;
+                replace(env, &db, &grant.project, Owner::User(&session.user_id), &upload).await?;
             } else {
                 let placeholder = fallback_png(RESOLUTION, RESOLUTION, USER_MARK)
                     .map_err(|_| worker::Error::RustError("the placeholder could not be rendered".into()))?;
                 let upload = Upload { bytes: placeholder, mime: "image/png".to_owned(), size: 0 };
-                replace(env, &db, &grant.project, Owner::User(session), &upload).await?;
+                replace(env, &db, &grant.project, Owner::User(&session.user_id), &upload).await?;
             }
             if matches!(action, Action::Delete) {
                 return Ok(Response::empty()?.with_status(204));
@@ -278,7 +279,7 @@ async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fa
                 return Ok(team_missing()?);
             };
             let photo = team_photo(&db, project, &team_id).await?;
-            team_picture(request, env, &team_id, &name, photo.as_ref()).await
+            team_picture(request, env, project, &team_id, &name, photo.as_ref()).await
         }
         Action::Update | Action::Delete => {
             if team_name_unchecked(&db, project, &team_id).await?.is_none() {
@@ -389,21 +390,31 @@ fn mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 enum Owner<'a> {
-    User(&'a SessionUser),
+    User(&'a str),
     Team(&'a str),
 }
 
 impl Owner<'_> {
     fn id(&self) -> &str {
         match self {
-            Self::User(user) => &user.user_id,
+            Self::User(user) => user,
             Self::Team(team) => team,
         }
     }
 
-    fn key(&self, photo: &str) -> String {
+    /// The project-namespaced key for a new photo.
+    fn key(&self, project: &str, photo: &str) -> Option<String> {
         match self {
-            Self::User(user) => format!("_photos/{}/{photo}", user.user_id),
+            Self::User(user) => keys::object(project, "avatars", &["users", user, photo]),
+            Self::Team(team) => keys::object(project, "avatars", &["teams", team, photo]),
+        }
+    }
+
+    /// The key the pre-namespacing writer used, kept so old photos stay
+    /// readable and are removed when they are replaced.
+    fn legacy_key(&self, photo: &str) -> String {
+        match self {
+            Self::User(user) => format!("_photos/{user}/{photo}"),
             Self::Team(team) => format!("_photos_teams/{team}/{photo}"),
         }
     }
@@ -412,7 +423,9 @@ impl Owner<'_> {
 /// Stores the bytes, records the photo metadata and publishes the update.
 async fn replace(env: &Env, db: &D1Database, project: &str, owner: Owner<'_>, upload: &Upload) -> Result<()> {
     let photo = identifiers::unique()?;
-    let key = owner.key(&photo);
+    let Some(key) = owner.key(project, &photo) else {
+        return Err(worker::Error::RustError("the photo key is invalid".to_owned()));
+    };
     let stamp = iso(Date::now().as_millis() as i64)?;
     let bucket = bucket(env)?;
     bucket
@@ -440,7 +453,7 @@ async fn replace(env: &Env, db: &D1Database, project: &str, owner: Owner<'_>, up
                 )
                 .bind_refs([
                     &D1Type::Text(project),
-                    &D1Type::Text(&user.user_id),
+                    &D1Type::Text(*user),
                     &D1Type::Text(&photo),
                     &D1Type::Text(&upload.mime),
                     &D1Type::Real(size),
@@ -450,13 +463,13 @@ async fn replace(env: &Env, db: &D1Database, project: &str, owner: Owner<'_>, up
                     "UPDATE platform_users SET account_profile=json_set(account_profile,'$.\"$updatedAt\"',?3)
                      WHERE project_id=?1 AND id=?2",
                 )
-                .bind_refs([&D1Type::Text(project), &D1Type::Text(&user.user_id), &D1Type::Text(&stamp)])?,
+                .bind_refs([&D1Type::Text(project), &D1Type::Text(*user), &D1Type::Text(&stamp)])?,
                 db.prepare(
                     "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
                      SELECT ?1,?2,'users.'||?2||'.update.avatar','user.update','user/'||?2,account_profile,?3
                      FROM platform_users WHERE project_id=?1 AND id=?2",
                 )
-                .bind_refs([&D1Type::Text(project), &D1Type::Text(&user.user_id), &D1Type::Text(&stamp)])?,
+                .bind_refs([&D1Type::Text(project), &D1Type::Text(*user), &D1Type::Text(&stamp)])?,
             ],
             Owner::Team(team) => vec![
                 db.prepare(
@@ -497,7 +510,10 @@ async fn replace(env: &Env, db: &D1Database, project: &str, owner: Owner<'_>, up
         return Err(error);
     }
     if !previous.is_empty() {
-        let _ = bucket.delete(owner.key(&previous)).await;
+        if let Some(key) = owner.key(project, &previous) {
+            let _ = bucket.delete(key).await;
+        }
+        let _ = bucket.delete(owner.legacy_key(&previous)).await;
     }
     Ok(())
 }
@@ -688,12 +704,10 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     };
 
     let profile = serde_json::from_str::<Value>(&profile)?;
-    let photo = if photo_user.is_empty() {
-        None
-    } else {
-        let project = if grant.admin && grant.session.is_none() { "console" } else { grant.project.as_str() };
-        user_photo_row(db, project, &photo_user).await?
-    };
+    // The D1 row and the object key resolve in the same project: a console
+    // admin reads the console user's own photo, not the target project's.
+    let photo_project = if grant.admin && grant.session.is_none() { "console" } else { grant.project.as_str() };
+    let photo = if photo_user.is_empty() { None } else { user_photo_row(db, photo_project, &photo_user).await? };
     let mut name = name.to_owned();
     if name.is_empty() {
         name = profile["name"].as_str().unwrap_or_default().to_owned();
@@ -708,7 +722,7 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     // Providers are tried in the reference order and the first one that decodes
     // answers the request, so a custom photo never costs a Gravatar round trip.
     if let Some(photo) = &photo
-        && let Some(bytes) = custom(env, &format!("_photos/{photo_user}/{}", photo.id)).await?
+        && let Some(bytes) = custom(env, photo_project, &Owner::User(&photo_user), &photo.id).await?
         && let Some(response) = render(bytes, &options)
     {
         return response;
@@ -764,13 +778,20 @@ fn initials_text_is_empty(name: &str) -> bool {
     !words.into_iter().any(|word| word.chars().next().is_some_and(|first| first.is_alphabetic() || first.is_numeric()))
 }
 
-async fn team_picture(request: &Request, env: &Env, team: &str, name: &str, photo: Option<&Photo>) -> Fallible {
+async fn team_picture(
+    request: &Request,
+    env: &Env,
+    project: &str,
+    team: &str,
+    name: &str,
+    photo: Option<&Photo>,
+) -> Fallible {
     let options = match Options::parse(request) {
         Ok(options) => options,
         Err(response) => return Ok(response),
     };
     if let Some(photo) = photo
-        && let Some(bytes) = custom(env, &format!("_photos_teams/{team}/{}", photo.id)).await?
+        && let Some(bytes) = custom(env, project, &Owner::Team(team), &photo.id).await?
         && let Some(response) = render(bytes, &options)
     {
         return response;
@@ -800,13 +821,21 @@ fn render(bytes: Vec<u8>, options: &Options) -> Option<Fallible> {
     })())
 }
 
-async fn custom(env: &Env, key: &str) -> Result<Option<Vec<u8>>> {
+/// Reads a custom photo: the project-namespaced key first, then the key the
+/// pre-namespacing writer used, so photos written before the prefix still load.
+async fn custom(env: &Env, project: &str, owner: &Owner<'_>, photo: &str) -> Result<Option<Vec<u8>>> {
     let bucket = bucket(env)?;
-    let Some(object) = bucket.get(key.to_owned()).execute().await? else {
-        return Ok(None);
-    };
-    let Some(body) = object.body() else { return Ok(None) };
-    Ok(Some(body.bytes().await?))
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(key) = owner.key(project, photo) {
+        candidates.push(key);
+    }
+    candidates.push(owner.legacy_key(photo));
+    for key in candidates {
+        let Some(object) = bucket.get(key).execute().await? else { continue };
+        let Some(body) = object.body() else { continue };
+        return Ok(Some(body.bytes().await?));
+    }
+    Ok(None)
 }
 
 async fn identity_photos(db: &D1Database, project: &str, user: &str, limit: usize) -> Result<Vec<Vec<u8>>> {

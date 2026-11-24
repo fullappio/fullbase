@@ -427,6 +427,15 @@ pub struct Cursor {
     pub before: bool,
 }
 
+/// One inner join. `main_attribute`/`joined_attribute` are column keys, or
+/// `$id` for the record id.
+pub struct Join {
+    pub collection: String,
+    pub alias: String,
+    pub main_attribute: String,
+    pub joined_attribute: String,
+}
+
 /// One aggregate expression of an `aggregate()` read.
 #[derive(Clone)]
 pub struct Aggregate {
@@ -470,6 +479,10 @@ pub struct QueryPlan<'a> {
     /// transaction view does not carry fulltext rows, so the read path refuses
     /// that combination instead of dropping staged records.
     pub fulltext: bool,
+    /// Inner joins declared by `join`/`innerJoin`. Only equality ON conditions
+    /// on a main attribute and a joined attribute are represented; the read
+    /// path turns each into a filtered EXISTS over the joined collection.
+    pub joins: Vec<Join>,
     pub aggregates: Vec<Aggregate>,
     /// Group expressions paired with the response key they are read under.
     pub group_by: Vec<(Field, String)>,
@@ -562,6 +575,7 @@ impl<'a> QueryPlan<'a> {
             selections: Vec::new(),
             relations: Vec::new(),
             fulltext: false,
+            joins: Vec::new(),
             aggregates: Vec::new(),
             group_by: Vec::new(),
             having: Vec::new(),
@@ -600,6 +614,11 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::Subscribers
                             | Catalog::ProxyRules
                             | Catalog::ComputeResources(_)
+                            | Catalog::Databases
+                            | Catalog::Collections
+                            | Catalog::Tables
+                            | Catalog::Buckets
+                            | Catalog::Files
                     ) {
                         return Err(QueryError::Unsupported);
                     }
@@ -649,15 +668,29 @@ impl<'a> QueryPlan<'a> {
                             query.order_explicit = true;
                         }
                         "cursorAfter" | "cursorBefore" => {
-                            let [Value::String(id)] = wire.values.as_slice() else {
-                                return Err(QueryError::Invalid);
-                            };
+                            let id = cursor_id(&wire.values).ok_or(QueryError::Invalid)?;
                             if !valid_id(id) {
                                 return Err(QueryError::Invalid);
                             }
                             if query.cursor.is_none() {
-                                query.cursor = Some(Cursor { id: id.clone(), before: wire.method == "cursorBefore" });
+                                query.cursor =
+                                    Some(Cursor { id: id.to_owned(), before: wire.method == "cursorBefore" });
                             }
+                        }
+                        "join" | "innerJoin" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            let join = parse_join(&wire)?;
+                            if query.joins.iter().any(|existing| existing.alias == join.alias) {
+                                return Err(QueryError::Invalid);
+                            }
+                            query.joins.push(join);
+                        }
+                        "leftJoin" => {
+                            // The joined document must be attached to the main row for a
+                            // left join; the single-table read path cannot project it.
+                            return Err(QueryError::Unsupported);
                         }
                         "count" | "countDistinct" | "sum" | "avg" | "min" | "max" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
@@ -833,27 +866,30 @@ impl<'a> QueryPlan<'a> {
                 name: String::new(),
             });
         }
-        if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
-            && !query.order.iter().any(|order| matches!(order.field.sql(), "cursor_key" | "sequence"))
-        {
-            let first = &query.order[0];
-            let descending = first.descending
+        // The reference always ends the order with `$sequence`, using the leading
+        // `$createdAt`/`$updatedAt` direction (ASC otherwise), then `$id` in the same
+        // direction. A cursor captured on two rows with equal sort values therefore
+        // addresses the same boundary on both engines.
+        if !query.order.iter().any(|order| order.field.sql() == "sequence") {
+            let leading = &query.order[0];
+            let descending = leading.descending
                 && matches!(
-                    first.field.sql(),
+                    leading.field.sql(),
                     "json_extract(response, '$.\"$createdAt\"')" | "json_extract(response, '$.\"$updatedAt\"')"
                 );
             query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending, name: String::new() });
         }
-        if !matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
-            || !query.order.iter().any(|order| order.field.sql() == "cursor_key")
-        {
-            let descending = if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions) {
-                query.order.last().is_some_and(|order| order.descending)
-            } else {
-                query.order[0].descending
-            };
-            query.order.push(Order { field: Field::TIE_BREAKER, descending, name: String::new() });
+        let sequence_descending =
+            query.order.iter().find(|order| order.field.sql() == "sequence").is_some_and(|order| order.descending);
+        if !query.order.iter().any(|order| order.field.sql() == "cursor_key") {
+            query.order.push(Order { field: Field::TIE_BREAKER, descending: sequence_descending, name: String::new() });
         }
+        let joins = std::mem::take(&mut query.joins);
+        for join in &joins {
+            let predicate = query.join_predicate(join)?;
+            query.predicates.push(predicate);
+        }
+        query.joins = joins;
         query.validate_shape()?;
         Ok(query)
     }
@@ -902,6 +938,12 @@ impl<'a> QueryPlan<'a> {
         if shaped && !self.relations.is_empty() {
             return Err(QueryError::Unsupported);
         }
+        if !self.joins.is_empty() && (shaped || self.distinct || self.vector.is_some()) {
+            return Err(QueryError::Unsupported);
+        }
+        if self.joins.is_empty() && self.order.iter().any(|order| order.name.contains('.')) {
+            return Err(QueryError::Unsupported);
+        }
         for having in &self.having {
             let aggregate = self.aggregates.iter().any(|aggregate| aggregate.alias == having.attribute);
             let grouped = self.group_by.iter().any(|(_, name)| name == &having.attribute);
@@ -910,6 +952,26 @@ impl<'a> QueryPlan<'a> {
             }
         }
         Ok(())
+    }
+
+    fn join_predicate(&mut self, join: &Join) -> Result<String, QueryError> {
+        let (_, family) = self.catalog.record_fields().ok_or(QueryError::Invalid)?;
+        let parameter = self.bind_values(&[Value::String(join.collection.clone())])?;
+        let joined = crate::records::records(family).replace("?3", &format!("?{parameter}"));
+        let main = if join.main_attribute == "$id" {
+            "cursor_key".to_owned()
+        } else {
+            Field::parse(&join.main_attribute, self.catalog)?.sql().to_owned()
+        };
+        let joined_attribute = if join.joined_attribute == "$id" {
+            "json_extract(joined.response, '$.$id')".to_owned()
+        } else {
+            if !valid_id(&join.joined_attribute) {
+                return Err(QueryError::Invalid);
+            }
+            format!("json_extract(joined.response, '$.{}')", join.joined_attribute)
+        };
+        Ok(format!("EXISTS (SELECT 1 FROM ({joined}) AS joined WHERE {main} = {joined_attribute})"))
     }
 
     fn aggregate_of(&self, wire: &Wire) -> Result<Aggregate, QueryError> {
@@ -1079,6 +1141,13 @@ impl<'a> QueryPlan<'a> {
         if depth > 12 {
             return Err(QueryError::Invalid);
         }
+        if let Some((alias, _)) = query.attribute.split_once('.')
+            && self.joins.iter().any(|join| join.alias == alias)
+        {
+            // Filters on a joined column need the joined row in the SELECT; the
+            // single-table read plan only uses the join for existence.
+            return Err(QueryError::Unsupported);
+        }
         if matches!(query.method.as_str(), "and" | "or") {
             if query.values.len() < 2 {
                 return Err(QueryError::Invalid);
@@ -1102,8 +1171,17 @@ impl<'a> QueryPlan<'a> {
             if matches!(self.catalog, Catalog::Records(..) | Catalog::RecordList(..)) {
                 return self.compile_search(&query);
             }
-            if matches!(self.catalog, Catalog::Identities) {
-                return Err(QueryError::Invalid);
+            if let Some(fields) = catalog_search_fields(self.catalog) {
+                if query.method == "notSearch" {
+                    return Err(QueryError::Unsupported);
+                }
+                let [Value::String(terms)] = query.values.as_slice() else {
+                    return Err(QueryError::Invalid);
+                };
+                if query.attribute != "search" {
+                    return Err(QueryError::Invalid);
+                }
+                return self.catalog_search(terms, fields);
             }
             if matches!(
                 self.catalog,
@@ -1302,7 +1380,32 @@ impl<'a> QueryPlan<'a> {
         Ok(self.values.len() + self.fixed_parameters)
     }
 
+    fn catalog_search(&mut self, terms: &str, fields: &[&str]) -> Result<String, QueryError> {
+        if terms.chars().count() > 256 {
+            return Err(QueryError::Invalid);
+        }
+        let tokens = terms
+            .split_whitespace()
+            .filter(|token| token.chars().any(char::is_alphanumeric))
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        if tokens.is_empty() {
+            return Ok("0".to_owned());
+        }
+        let haystack =
+            fields.iter().map(|field| format!("lower(coalesce({field}, ''))")).collect::<Vec<_>>().join(" || ' ' || ");
+        let mut predicates = Vec::with_capacity(tokens.len());
+        for token in tokens {
+            let parameter = self.bind_values(&[Value::String(token)])?;
+            predicates.push(format!("instr(({haystack}), json_extract(?{parameter}, '$[0]')) > 0"));
+        }
+        Ok(format!("({})", predicates.join(" AND ")))
+    }
+
     fn search(&mut self, terms: &str) -> Result<String, QueryError> {
+        if let Some(fields) = catalog_search_fields(self.catalog) {
+            return self.catalog_search(terms, fields);
+        }
         if terms.chars().count() > 256 {
             return Err(QueryError::Invalid);
         }
@@ -1334,10 +1437,11 @@ impl<'a> QueryPlan<'a> {
 
     /// Fulltext search over the attributes a `fulltext` index declares.
     ///
-    /// `platform_record_search` holds one row per (record, indexed attribute)
-    /// with that attribute's value. `?1` is the project for every record
-    /// source in this runtime (`records()`, the bulk-write selection and the
-    /// transaction view all bind project, database, collection first).
+    /// `platform_record_search_index` holds one row per (record, indexed
+    /// attribute) and `platform_record_search` indexes its terms by
+    /// `search_rowid`. `?1`/`?2`/`?3` are the project, database and collection
+    /// for every record source in this runtime (`records()`, the bulk-write
+    /// selection and the transaction view all bind them first).
     fn compile_search(&mut self, query: &Wire) -> Result<String, QueryError> {
         let [Value::String(terms)] = query.values.as_slice() else {
             return Err(QueryError::Invalid);
@@ -1353,13 +1457,15 @@ impl<'a> QueryPlan<'a> {
         let parameter = self.bind_values(&[Value::String(expression), Value::String(attribute.to_owned())])?;
         self.fulltext = true;
         let matched = format!(
-            "EXISTS (SELECT 1 FROM platform_record_search
+            "cursor_key IN (
+               SELECT mapping.record_id
+               FROM platform_record_search
+               JOIN platform_record_search_index AS mapping ON mapping.search_rowid = platform_record_search.rowid
                WHERE platform_record_search MATCH json_extract(?{parameter}, '$[0]')
-                 AND platform_record_search.project_id = ?1
-                 AND platform_record_search.database_id = json_extract(response, '$.$databaseId')
-                 AND platform_record_search.collection_id = json_extract(response, '$.$collectionId')
-                 AND platform_record_search.record_id = cursor_key
-                 AND platform_record_search.attribute = json_extract(?{parameter}, '$[1]'))"
+                 AND mapping.project_id = ?1
+                 AND mapping.database_id = ?2
+                 AND mapping.collection_id = ?3
+                 AND mapping.attribute = json_extract(?{parameter}, '$[1]'))"
         );
         Ok(if query.method == "notSearch" { format!("NOT ({matched})") } else { matched })
     }
@@ -1556,6 +1662,51 @@ fn vector_of(wire: &Wire, catalog: Catalog<'_>) -> Result<VectorQuery, QueryErro
     Ok(VectorQuery { field, metric, values: vector })
 }
 
+/// A cursor value is either the record id string or the PHP server SDK's
+/// `Document` shape `{"$id": "..."}`.
+fn cursor_id(values: &[Value]) -> Option<&str> {
+    match values {
+        [Value::String(id)] => Some(id),
+        [Value::Object(document)] => document.get("$id").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+fn parse_join(wire: &Wire) -> Result<Join, QueryError> {
+    if !valid_id(&wire.attribute) {
+        return Err(QueryError::Invalid);
+    }
+    let alias = if wire.alias.is_empty() { &wire.attribute } else { &wire.alias };
+    if !valid_alias(alias) {
+        return Err(QueryError::Invalid);
+    }
+    let [value] = wire.values.as_slice() else {
+        return Err(QueryError::Unsupported);
+    };
+    let condition = match value {
+        Value::String(encoded) => serde_json::from_str::<Wire>(encoded),
+        value => serde_json::from_value::<Wire>(value.clone()),
+    }
+    .map_err(|_| QueryError::Invalid)?;
+    if condition.method != "on" {
+        return Err(QueryError::Unsupported);
+    }
+    let [Value::String(left), Value::String(operator), Value::String(right)] = condition.values.as_slice() else {
+        return Err(QueryError::Invalid);
+    };
+    if operator != "=" {
+        return Err(QueryError::Unsupported);
+    }
+    let (main_attribute, joined_attribute) = match (left.as_str(), right.as_str()) {
+        ("$id", "$id") => ("$id".to_owned(), "$id".to_owned()),
+        (left, "$id") if valid_id(left) => (left.to_owned(), "$id".to_owned()),
+        ("$id", right) if valid_id(right) => ("$id".to_owned(), right.to_owned()),
+        (left, right) if valid_id(left) && valid_id(right) => (left.to_owned(), right.to_owned()),
+        _ => return Err(QueryError::Unsupported),
+    };
+    Ok(Join { collection: wire.attribute.clone(), alias: alias.clone(), main_attribute, joined_attribute })
+}
+
 fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {
     let [value] = wire.values.as_slice() else {
         return Err(QueryError::Invalid);
@@ -1568,6 +1719,25 @@ fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {
 /// exact phrase when the term is wrapped in a second pair of quotes, otherwise
 /// the OR of its tokens with a prefix match on the last one. Tokens are split
 /// on everything but letters, numbers, `_` and whitespace; FTS5 folds case.
+/// Catalogs whose reference list exposes `search` through the `search`
+/// attribute but has no dedicated FTS table in this runtime. The filter below
+/// tokenizes the term and matches every token as a case-folded substring over
+/// the id/name (or identity provider) fields. It is the documented D1
+/// approximation of the reference fulltext index.
+fn catalog_search_fields(catalog: Catalog<'_>) -> Option<&'static [&'static str]> {
+    match catalog {
+        Catalog::Databases | Catalog::Collections | Catalog::Tables | Catalog::Buckets | Catalog::Files => {
+            Some(&["cursor_key", "json_extract(response, '$.name')"])
+        }
+        Catalog::Identities => Some(&[
+            "json_extract(response, '$.provider')",
+            "json_extract(response, '$.providerUid')",
+            "json_extract(response, '$.providerEmail')",
+        ]),
+        _ => None,
+    }
+}
+
 fn fulltext_expression(terms: &str) -> String {
     let exact = terms.len() >= 2 && terms.starts_with('"') && terms.ends_with('"') && terms.matches('"').count() == 2;
     let mut sanitized = String::with_capacity(terms.len());

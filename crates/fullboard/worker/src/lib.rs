@@ -29,8 +29,8 @@ mod migrations;
 mod mock;
 mod mqtt;
 mod notifications;
-mod observability;
 mod oauth2_mock;
+mod observability;
 mod oidc_mock;
 mod origin;
 mod permissions;
@@ -72,7 +72,27 @@ pub use mqtt::MqttBroker;
 pub use realtime::Realtime;
 
 #[event(fetch)]
-pub async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Response> {
+pub async fn fetch(request: Request, env: Env, context: Context) -> Result<Response> {
+    let timer = observability::Timer::start(worker::Date::now().as_millis());
+    let route = observability::redact_route(&request.path());
+    let method = request.method();
+    let header_request_id = request.headers().get(observability::REQUEST_ID_HEADER).ok().flatten();
+    let header_cf_ray = request.headers().get(observability::CF_RAY_HEADER).ok().flatten();
+    let request_id = observability::request_id(header_request_id.as_deref(), header_cf_ray.as_deref());
+    let mut response = handle_request(request, env, context).await?;
+    http::log_server_error(
+        &route,
+        method.as_ref(),
+        response.status_code(),
+        &request_id,
+        timer,
+        observability::ErrorCategory::Internal,
+    );
+    response.headers_mut().set(observability::REQUEST_ID_HEADER, &request_id)?;
+    Ok(response)
+}
+
+async fn handle_request(mut request: Request, env: Env, context: Context) -> Result<Response> {
     let internal_error = || error(500, "general_server_error", "An internal server error occurred.");
     match project::proxy::route_host(&request, &env).await {
         Ok(Some(response)) => return Ok(response),
@@ -262,13 +282,16 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
 
         if let Some(route) = health::Route::lookup(&path) {
             let scope = match route {
-                health::Route::Version => Scope::Public,
+                // `usage` and `stats` are instance-wide aggregates. Their
+                // console-administrator check runs in the handler, so the
+                // project-key scope must not answer first.
+                health::Route::Version | health::Route::Usage | health::Route::Stats => Scope::Public,
                 _ => Scope::HealthRead,
             };
             if let Access::Denied(denial) = access::require(request, env, scope).await? {
                 return denial.response();
             }
-            return route.respond(env).await;
+            return route.respond(request, env).await;
         }
     }
 

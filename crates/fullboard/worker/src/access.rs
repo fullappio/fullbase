@@ -28,6 +28,7 @@ pub enum Scope {
     SessionsWrite,
     ProjectRead,
     ProjectWrite,
+    ProjectsRead,
     ProjectsWrite,
     ProjectOAuth2Read,
     ProjectOAuth2Write,
@@ -118,6 +119,7 @@ impl Scope {
             Self::SessionsWrite => &["sessions.write"],
             Self::ProjectRead => &["project.read"],
             Self::ProjectWrite => &["project.write"],
+            Self::ProjectsRead => &["projects.read"],
             Self::ProjectsWrite => &["projects.write"],
             Self::ProjectOAuth2Read => &["project.oauth2.read"],
             Self::ProjectOAuth2Write => &["project.oauth2.write"],
@@ -330,6 +332,120 @@ pub async fn require(request: &Request, env: &Env, scope: Scope) -> Result<Acces
     require_project(request, env, scope, &request_project(request)?).await
 }
 
+/// A console session in admin mode manages a project through its confirmed
+/// organization membership. The `GRANTED` predicate verifies that membership
+/// and the project's own read permission; this helper then admits the project
+/// scopes an owner/admin/developer role holds. Account scopes stay on the
+/// console project, where the admin's own account lives.
+async fn admin_access(request: &Request, db: &D1Database, scope: Scope, project: &str) -> Result<Access> {
+    if matches!(scope, Scope::Account | Scope::AccountMfa) {
+        return Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "admin" }));
+    }
+    let proof = match crate::project::console_proof(request, db).await? {
+        Ok((proof, _)) => proof,
+        Err(denial) => return Ok(Access::Denied(denial)),
+    };
+    let granted = db
+        .prepare(format!("SELECT 1 AS ok FROM platform_projects WHERE id=?1 AND {}", crate::project::GRANTED))
+        .bind_refs([project, proof.as_str(), "[]"].map(D1Type::Text).iter())?
+        .first::<u8>(Some("ok"))
+        .await?;
+    if granted.is_none() {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    }
+    let Some(user) = session::resolve(request, db, "console").await? else {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    };
+    Ok(Access::Granted { project: project.to_owned(), session: Some(user), key_digest: None })
+}
+
+enum Selector {
+    Id(String),
+    Email(String),
+    Phone(String),
+}
+
+fn impersonation_selector(request: &Request) -> Result<Option<Selector>> {
+    let headers = request.headers();
+    for (name, selector) in [
+        ("x-appwrite-impersonate-user-id", 0),
+        ("x-appwrite-impersonate-user-email", 1),
+        ("x-appwrite-impersonate-user-phone", 2),
+    ] {
+        if let Some(value) = headers.get(name)?.filter(|value| !value.is_empty()) {
+            return Ok(Some(match selector {
+                0 => Selector::Id(value),
+                1 => Selector::Email(value.to_ascii_lowercase()),
+                _ => Selector::Phone(value),
+            }));
+        }
+    }
+    for (name, value) in request.url()?.query_pairs() {
+        let selector = match name.as_ref() {
+            "impersonateUserId" | "impersonateuserid" => Selector::Id(value.into_owned()),
+            "impersonateEmail" | "impersonateemail" => Selector::Email(value.to_ascii_lowercase()),
+            "impersonatePhone" | "impersonatephone" => Selector::Phone(value.into_owned()),
+            _ => continue,
+        };
+        return Ok(Some(selector));
+    }
+    Ok(None)
+}
+
+/// Substitutes the impersonation target for the actor. Only an enabled actor
+/// carrying the `impersonator` flag can do this, and only for a user in the
+/// same project; an unknown target leaves the actor in place, like the
+/// reference. The actor's own MFA stays the gate, not the target's.
+async fn impersonate_target(
+    request: &Request,
+    db: &D1Database,
+    project: &str,
+    actor: SessionUser,
+    scope: Scope,
+) -> Result<Option<SessionUser>> {
+    if matches!(scope, Scope::AccountMfa) || actor.enabled == 0 {
+        return Ok(Some(actor));
+    }
+    let profile: serde_json::Value = serde_json::from_str(&actor.account_profile)?;
+    if profile["impersonator"] != true {
+        return Ok(Some(actor));
+    }
+    if actor.has_session() && actor.factors < u32::from(actor.minimum_factors) {
+        return Ok(Some(actor));
+    }
+    let Some(selector) = impersonation_selector(request)? else { return Ok(Some(actor)) };
+    let target = match selector {
+        Selector::Id(id) => session::resolve_user(db, project, &id).await?,
+        Selector::Email(email) => {
+            let id = db
+                .prepare("SELECT id FROM platform_users WHERE project_id=?1 AND email=?2")
+                .bind_refs([D1Type::Text(project), D1Type::Text(&email)].iter())?
+                .first::<String>(Some("id"))
+                .await?;
+            match id {
+                Some(id) => session::resolve_user(db, project, &id).await?,
+                None => None,
+            }
+        }
+        Selector::Phone(phone) => {
+            let id = db
+                .prepare(
+                    "SELECT id FROM platform_users WHERE project_id=?1 AND json_extract(account_profile,'$.phone')=?2",
+                )
+                .bind_refs([D1Type::Text(project), D1Type::Text(&phone)].iter())?
+                .first::<String>(Some("id"))
+                .await?;
+            match id {
+                Some(id) => session::resolve_user(db, project, &id).await?,
+                None => None,
+            }
+        }
+    };
+    let Some(mut target) = target else { return Ok(Some(actor)) };
+    target.impersonated_by = Some(actor.user_id.clone());
+    Ok(Some(target))
+}
+
 pub async fn require_project(request: &Request, env: &Env, scope: Scope, project: &str) -> Result<Access> {
     let headers = request.headers();
     let db = env.d1("PLATFORM")?;
@@ -344,8 +460,18 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
     let path = request.path();
     let service = path.split('/').nth(2).unwrap_or_default();
 
-    if admin_mode(request, project)? || headers.get("authorization")?.is_some_and(|value| !value.is_empty()) {
+    if headers.get("authorization")?.is_some_and(|value| !value.is_empty()) {
         return Ok(Access::Denied(Denial::UnsupportedCredentials));
+    }
+    if admin_mode(request, project)? {
+        // Admin mode is a console session acting on the project; a project key
+        // or JWT in admin mode is still refused here, as before.
+        if headers.get("x-appwrite-key")?.is_some_and(|value| !value.is_empty())
+            || headers.get("x-appwrite-jwt")?.is_some_and(|value| !value.is_empty())
+        {
+            return Ok(Access::Denied(Denial::UnsupportedCredentials));
+        }
+        return admin_access(request, &db, scope, project).await;
     }
 
     let jwt_user = match headers.get("x-appwrite-jwt")?.filter(|token| !token.is_empty()) {
@@ -408,6 +534,10 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         Some(user) => user,
         None => session::resolve(request, &db, project).await?,
     };
+    let session = match session {
+        Some(user) => impersonate_target(request, &db, project, user, scope).await?,
+        None => None,
+    };
     let role = if session.is_some() { "users" } else { "guests" };
     let permitted = match scope {
         Scope::Public
@@ -436,8 +566,9 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::PresencesWrite
         | Scope::ExecutionsRead => session.is_some(),
         Scope::UserDiscovery => session.as_ref().is_some_and(|user| {
-            serde_json::from_str::<serde_json::Value>(&user.account_profile)
-                .is_ok_and(|profile| profile["impersonator"] == true)
+            user.impersonated_by.is_some()
+                || serde_json::from_str::<serde_json::Value>(&user.account_profile)
+                    .is_ok_and(|profile| profile["impersonator"] == true)
         }),
         _ => false,
     };
