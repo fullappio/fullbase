@@ -4,6 +4,8 @@ use serde::Deserialize;
 use utopia_image::{Canvas, Error as ImageError, Gravity, Limits, OutputFormat, Transform};
 use worker::{Env, Request, Response, Result};
 
+use super::super::unsupported;
+use super::compression;
 use super::{FileRow, file_missing, invalid_parameter};
 use crate::http;
 
@@ -21,6 +23,9 @@ struct SourceFile {
     name: String,
     mime_type: String,
     size_original: u64,
+    size_actual: u64,
+    #[serde(default)]
+    compression: String,
 }
 
 struct Options {
@@ -73,15 +78,35 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow) -> Result
         memory: setting(env, "_APP_IMAGES_LIMIT_MEMORY", PIXEL_BUDGET).min(PIXEL_BUDGET),
     };
     let (canvas, original_format) = if image && metadata.size_original <= limit {
+        let compressed = !matches!(metadata.compression.as_str(), "" | compression::NONE);
+        if compressed && metadata.compression != compression::GZIP {
+            let message =
+                format!("File compression `{}` has not been ported; use `none` or `gzip`.", metadata.compression);
+            return unsupported(&message);
+        }
         let bucket = env.bucket("FILES")?;
         let Some(object) = bucket.get(file.object_key.clone()).execute().await? else {
             return file_missing();
         };
-        if object.size() != metadata.size_original {
+        let stored = if compressed { metadata.size_actual } else { metadata.size_original };
+        if object.size() != stored {
             return file_missing();
         }
         let Some(body) = object.body() else { return file_missing() };
-        let bytes = body.bytes().await?;
+        let mut bytes = body.bytes().await?;
+        if compressed {
+            bytes = match compression::gunzip(&bytes) {
+                Ok(decoded) => decoded,
+                Err(_) => return http::error(500, "general_server_error", "Failed to decompress the stored file."),
+            };
+            if bytes.len() as u64 != metadata.size_original {
+                return http::error(
+                    500,
+                    "general_server_error",
+                    "The stored file does not decompress to its recorded size.",
+                );
+            }
+        }
         let canvas = match Canvas::decode(&bytes, limits) {
             Ok(canvas) => canvas,
             Err(error) => {

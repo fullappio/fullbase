@@ -6,6 +6,7 @@ use worker::{
 };
 
 use super::super::caller;
+use super::compression;
 use super::multipart;
 use super::{
     Actor, BucketSettings, bucket_missing, extension_allowed, file_extension_error, grant_error, grants,
@@ -19,7 +20,7 @@ use crate::{
 };
 
 pub(super) const RESERVATION_MS: u64 = 15 * 60 * 1000;
-const SINGLE_UPLOAD_LIMIT: u64 = 20_000_000;
+pub(super) const SINGLE_UPLOAD_LIMIT: u64 = 20_000_000;
 pub(super) const BUCKET_ALLOWED: &str = r#"
     SELECT 1 FROM platform_storage_buckets b
     WHERE b.project_id = ?1 AND b.id = ?2 AND b.generation = ?3 AND b.policy_revision = CAST(?4 AS INTEGER)
@@ -71,8 +72,11 @@ pub(super) async fn create(
     if size <= SINGLE_UPLOAD_LIMIT && scanning && policy["antivirus"].as_bool().unwrap_or(true) {
         return unsupported("The configured antivirus scan has not been ported.");
     }
-    if size <= SINGLE_UPLOAD_LIMIT && policy["compression"].as_str().is_some_and(|value| value != "none") {
-        return unsupported("File compression has not been ported.");
+    let requested = policy["compression"].as_str().unwrap_or(compression::NONE);
+    if size <= SINGLE_UPLOAD_LIMIT && !compression::supported(requested) {
+        // The reference stores zstd too; this build has no zstd codec.
+        let message = format!("File compression `{requested}` has not been ported; use `none` or `gzip`.");
+        return unsupported(&message);
     }
     let name = file.name();
     if !valid_filename(&name) {
@@ -179,15 +183,30 @@ pub(super) async fn create(
     if size > maximum || size == 0 {
         return invalid_file_size();
     }
+    // Chunks are stored as they arrive, so a file sent in several requests is
+    // compressed (or not) once it is assembled. A single request is compressed
+    // here, after stripping and before it is stored: the signature and
+    // `sizeOriginal` describe the plaintext, `sizeActual` describes the bytes
+    // in R2. The reference skips compression above its 20 MB read buffer, and
+    // so does this path.
+    let algorithm =
+        if range.is_none() && requested == compression::GZIP { compression::GZIP } else { compression::NONE };
     let signature = if range.is_none() { format!("{:x}", Md5::digest(&bytes)) } else { String::new() };
+    if algorithm == compression::GZIP {
+        bytes = match compression::gzip(&bytes) {
+            Ok(bytes) => bytes,
+            Err(_) => return http::error(500, "general_server_error", "Failed to compress the uploaded file."),
+        };
+    }
+    let size_actual = bytes.len() as u64;
     let timestamp = time();
     let response = serde_json::to_string(&json!({
         "$id": id, "bucketId": bucket, "$createdAt": timestamp, "$updatedAt": timestamp,
         "$permissions": file_grants, "name": name, "folder": folder, "key": format!("{folder}{name}"),
         "signature": signature, "mimeType": if range.is_some() { "" } else { mime },
-        "sizeOriginal": size, "sizeActual": if range.is_some() { 0 } else { size },
+        "sizeOriginal": size, "sizeActual": if range.is_some() { 0 } else { size_actual },
         "chunksTotal": range.as_ref().map_or(1, |range| range.count), "chunksUploaded": u8::from(range.is_none()),
-        "compression": "none", "encryption": policy["encryption"].as_bool().unwrap_or(true)
+        "compression": algorithm, "encryption": policy["encryption"].as_bool().unwrap_or(true)
     }))?;
     if let Some(range) = range {
         let part = multipart::PartInput { range, mime, response, bytes };

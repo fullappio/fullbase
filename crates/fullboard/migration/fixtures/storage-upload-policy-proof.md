@@ -32,11 +32,11 @@ demande la suppression des métadonnées ou reçoit un SVG.
 - **Cohérence** : `sizeOriginal`, `sizeActual` et `signature` décrivent les
   octets réellement stockés dans R2. La réponse D1, l’objet R2 et ces trois
   champs sont vérifiés ensemble.
-- **Compression** : reste hors périmètre. `zstd` n’est pas une dépendance du
-  Worker, et `download`, `view`, `preview` et `push` devraient relire puis
-  décompresser le corps entier avant de découper un `Range`, ce qui contredit
-  le flux R2 actuel. Le bucket `gzip`/`zstd` renvoie donc toujours l’erreur
-  explicite « File compression has not been ported ».
+- **Compression** : `gzip` est couvert par
+  `storage-compression-proof.md` (envoi, `download`, `view`, `preview`,
+  `push`, `Range` et multipart). `zstd` reste hors périmètre faute de codec
+  dans le Worker et répond `501 general_service_unsupported`. Ce fichier ne
+  crée que des buckets `compression=none`.
 - **Antivirus** : hors périmètre, le profil local utilise
   `APP_STORAGE_ANTIVIRUS=disabled`.
 

@@ -2,6 +2,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use worker::{Env, Range, Request, Response, Result};
 
+use super::super::unsupported;
+use super::compression;
 use super::{FileRow, file_missing};
 use crate::http;
 
@@ -15,6 +17,8 @@ struct Metadata {
     name: String,
     mime_type: String,
     size_original: u64,
+    #[serde(default)]
+    compression: String,
 }
 
 pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download: bool) -> Result<Response> {
@@ -36,17 +40,63 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
         },
     };
     let r2 = env.bucket("FILES")?;
-    let mut get = r2.get(file.object_key.clone());
-    if let Some((start, end)) = range {
-        get = get.range(Range::OffsetWithLength { offset: start, length: end - start + 1 });
+    let compressed = !matches!(metadata.compression.as_str(), "" | compression::NONE);
+    if compressed && metadata.compression != compression::GZIP {
+        let message = format!("File compression `{}` has not been ported; use `none` or `gzip`.", metadata.compression);
+        return unsupported(&message);
     }
-    let Some(object) = get.execute().await? else {
-        return file_missing();
+    let mut response = if compressed {
+        // A compressed object is one gzip stream: the whole plaintext has to
+        // exist before a byte range can address it. `sizeOriginal` and the
+        // Range headers keep describing the plaintext, so a range slices the
+        // decompressed bytes instead of the stored ones.
+        let Some(object) = r2.get(file.object_key.clone()).execute().await? else {
+            return file_missing();
+        };
+        let Some(body) = object.body() else {
+            return file_missing();
+        };
+        let decoded = match compression::gunzip(&body.bytes().await?) {
+            Ok(decoded) => decoded,
+            Err(_) => return http::error(500, "general_server_error", "Failed to decompress the stored file."),
+        };
+        if decoded.len() as u64 != size {
+            return http::error(
+                500,
+                "general_server_error",
+                "The stored file does not decompress to its recorded size.",
+            );
+        }
+        let body = match range {
+            Some((start, end)) => match (usize::try_from(start), usize::try_from(end)) {
+                (Ok(start), Ok(end)) => match decoded.get(start..=end) {
+                    Some(body) => body,
+                    None => {
+                        return http::error(
+                            500,
+                            "general_server_error",
+                            "The stored file is shorter than its recorded size.",
+                        );
+                    }
+                },
+                _ => return http::error(500, "general_server_error", "The stored file is too large to serve."),
+            },
+            None => decoded.as_slice(),
+        };
+        Response::from_bytes(body.to_vec())?
+    } else {
+        let mut get = r2.get(file.object_key.clone());
+        if let Some((start, end)) = range {
+            get = get.range(Range::OffsetWithLength { offset: start, length: end - start + 1 });
+        }
+        let Some(object) = get.execute().await? else {
+            return file_missing();
+        };
+        let Some(body) = object.body() else {
+            return file_missing();
+        };
+        Response::from_stream(body.stream()?)?
     };
-    let Some(body) = object.body() else {
-        return file_missing();
-    };
-    let mut response = Response::from_stream(body.stream()?)?;
     if let Some((start, end)) = range {
         response = response.with_status(206);
         response.headers_mut().set("Content-Range", &format!("bytes {start}-{end}/{size}"))?;

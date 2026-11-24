@@ -6,12 +6,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::Sha256;
 use worker::{
-    Bucket, Date, Delay, Env, Request, Response, Result, UploadedPart,
+    Bucket, Date, Delay, Env, HttpMetadata, Request, Response, Result, UploadedPart,
     d1::{D1Database, D1Type},
 };
 
 use super::super::caller;
-use super::upload::{BUCKET_ALLOWED, RESERVATION_MS};
+use super::compression;
+use super::upload::{BUCKET_ALLOWED, RESERVATION_MS, SINGLE_UPLOAD_LIMIT};
 use super::{Actor, BucketSettings, bucket_missing, file_missing, time};
 use crate::{
     access::{Denial, Scope},
@@ -307,16 +308,16 @@ impl Target<'_> {
             .prepare(
                 r#"UPDATE platform_storage_files
                SET response = json_set(response, '$."$updatedAt"', ?4, '$.chunksUploaded', ?3)
-               WHERE object_key = ?1 AND lock_token = ?2 AND state = 'uploading' RETURNING response"#,
+               WHERE object_key = ?1 AND lock_token = ?2 AND state = 'uploading' RETURNING response, upload_mime"#,
             )
             .bind_refs([&D1Type::Text(object), &D1Type::Text(lock), &D1Type::Integer(received), &D1Type::Text(&now)])?
-            .first::<String>(Some("response"))
+            .first::<Snapshot>(None)
             .await?;
         let Some(snapshot) = snapshot else {
             return file_missing();
         };
         if parts.len() != usize::from(input.range.count) {
-            return model(&snapshot, 201);
+            return model(&snapshot.response, 201);
         }
         let s3_signature = multipart_signature(&parts)?;
         if parts.iter().map(|part| part.length).sum::<u64>() != input.range.total
@@ -343,12 +344,52 @@ impl Target<'_> {
         if stored.size() != input.range.total {
             return invalid_range();
         }
+        // The signature describes the plaintext, so it is computed before the
+        // assembled object is compressed.
         let signature = if input.range.count > 1
             && env.var("APP_STORAGE_SIGNATURE").ok().is_some_and(|value| value.to_string() == "local")
         {
             whole_signature(&bucket, object, input.range.total).await?
         } else {
             s3_signature
+        };
+        // The assembled plaintext is what the policy compresses. Like the
+        // single-request path, compression is skipped above the read buffer;
+        // chunks are otherwise stored compressed as one object, and the
+        // signature keeps describing the plaintext.
+        let policy: Value = serde_json::from_str(&self.settings.response)?;
+        let requested = policy["compression"].as_str().unwrap_or(compression::NONE);
+        let (algorithm, size) = if input.range.total <= SINGLE_UPLOAD_LIMIT && requested == compression::GZIP {
+            let Some(source) = bucket.get(object).execute().await? else {
+                return file_missing();
+            };
+            if source.size() != input.range.total {
+                return invalid_range();
+            }
+            let Some(body) = source.body() else {
+                return file_missing();
+            };
+            let packed = compression::gzip(&body.bytes().await?)
+                .map_err(|_| worker::Error::RustError("failed to compress the assembled upload".to_owned()))?;
+            let size = packed.len() as u64;
+            // Chunk 1 carries the MIME type of the assembled file; fall back
+            // to whatever R2 stored when it is unavailable.
+            let content_type = if snapshot.upload_mime.is_empty() {
+                source.http_metadata().content_type.filter(|value| !value.is_empty())
+            } else {
+                Some(snapshot.upload_mime)
+            };
+            let stored = bucket
+                .put(object, packed)
+                .http_metadata(HttpMetadata { content_type, ..HttpMetadata::default() })
+                .execute()
+                .await?;
+            if stored.is_none() {
+                return Err(worker::Error::RustError("R2 did not confirm the compressed upload".to_owned()));
+            }
+            (compression::GZIP, size)
+        } else {
+            (compression::NONE, stored.size())
         };
         let fresh = caller(request, env, Scope::FilesWrite).await?;
         let fresh = match fresh {
@@ -364,16 +405,16 @@ impl Target<'_> {
             Err(denial) => return denial.response(),
         };
         let grant = fresh.role_permissions("create")?;
-        let size = stored.size().to_string();
+        let size = size.to_string();
         let count = input.range.count.to_string();
         let ready = self.db.prepare(format!(
             r#"UPDATE platform_storage_files SET state = 'ready', upload_id = NULL, lock_token = NULL, lock_until_ms = 0,
                    response = json_set(response, '$."$updatedAt"', ?12, '$.chunksUploaded', CAST(?9 AS INTEGER),
                                              '$.sizeActual', CAST(?10 AS INTEGER), '$.signature', ?11,
-                                             '$.mimeType', upload_mime)
+                                             '$.mimeType', upload_mime, '$.compression', ?13)
                WHERE object_key = ?7 AND lock_token = ?8 AND state = 'uploading' AND upload_mime <> ''
                  AND EXISTS ({BUCKET_ALLOWED}) RETURNING response"#,
-        )).bind_refs(self.bucket_args(&grant, fresh.bypass()).into_iter().chain([object, lock, &count, &size, &signature, &now])
+        )).bind_refs(self.bucket_args(&grant, fresh.bypass()).into_iter().chain([object, lock, &count, &size, &signature, &now, algorithm])
             .map(D1Type::Text).collect::<Vec<_>>().iter())?.first::<String>(Some("response")).await?;
         match ready {
             Some(ready) => model(&ready, 201),
@@ -385,6 +426,12 @@ impl Target<'_> {
 #[derive(Deserialize)]
 struct Attached {
     upload_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    response: String,
+    upload_mime: String,
 }
 
 async fn release(db: &D1Database, object: &str, token: &str) -> Result<()> {

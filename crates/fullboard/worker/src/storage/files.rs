@@ -17,6 +17,7 @@ use crate::{
     http,
 };
 
+mod compression;
 mod delivery;
 mod multipart;
 mod preview;
