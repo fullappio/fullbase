@@ -10,7 +10,7 @@
           "socket": "unknown",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tYWN0b3IifQ==",
             "x-appwrite-mode": "admin",
             "x-appwrite-impersonate-user-id": "admin-target-missing"
           }
@@ -28,7 +28,7 @@
           "socket": "project_unknown",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLWFjdG9yIn0=",
             "x-appwrite-impersonate-user-id": "admin-user-missing"
           }
         },

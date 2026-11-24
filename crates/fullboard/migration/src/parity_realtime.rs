@@ -246,7 +246,11 @@ impl Endpoint {
                 let mut value: Value = serde_json::from_str(&text)?;
                 for (pointer, expected) in fields {
                     if value.pointer(pointer) != Some(expected) {
-                        return Err("WebSocket assertion failed".into());
+                        return Err(format!(
+                            "WebSocket assertion failed at {pointer}: expected {expected}, received {}",
+                            value.pointer(pointer).map_or_else(|| "nothing".to_owned(), ToString::to_string)
+                        )
+                        .into());
                     }
                 }
                 for pointer in normalize {

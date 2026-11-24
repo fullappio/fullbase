@@ -55,7 +55,7 @@ the project's own membership.
 | `realtime-admin-proof.sql` | D1 checks for projects, memberships, sessions, keys, outbox ACLs and isolation |
 
 The fixture session secrets are hashes of
-`synthetic-session-parity-admin-<user>`; the scenario cookies and session
+`synthetic-session-<user>`; the scenario cookies and session
 headers carry the base64 `{"id","secret"}` credential, as the SDKs do.
 
 ## Running the proof

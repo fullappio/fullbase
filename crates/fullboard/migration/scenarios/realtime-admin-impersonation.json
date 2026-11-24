@@ -10,7 +10,7 @@
           "socket": "owner",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yb290In0=",
             "x-appwrite-mode": "admin"
           }
         },
@@ -27,7 +27,7 @@
           "socket": "member_b",
           "path": "/v1/realtime?project=parity-admin-b&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcmVzdHJpY3RlZCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yZXN0cmljdGVkIn0=",
             "x-appwrite-mode": "admin"
           }
         },
@@ -44,7 +44,7 @@
           "socket": "stranger",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXN0cmFuZ2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLXN0cmFuZ2VyIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXN0cmFuZ2VyIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tc3RyYW5nZXIifQ==",
             "x-appwrite-mode": "admin"
           }
         },
@@ -61,7 +61,7 @@
           "socket": "wrong_project",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcmVzdHJpY3RlZCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJlc3RyaWN0ZWQiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yZXN0cmljdGVkIn0=",
             "x-appwrite-mode": "admin"
           }
         },
@@ -78,7 +78,7 @@
           "socket": "foreign_org",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLW90aGVyLW9yZyIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLXBhcml0eS1hZG1pbi1vdGhlci1vcmcifQ==",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLW90aGVyLW9yZyIsInNlY3JldCI6InN5bnRoZXRpYy1zZXNzaW9uLWFkbWluLW90aGVyLW9yZyJ9",
             "x-appwrite-mode": "admin"
           }
         },
@@ -101,7 +101,7 @@
           "socket": "owner",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yb290In0=",
             "x-appwrite-mode": "admin"
           }
         },
@@ -117,7 +117,7 @@
           "socket": "bob",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWJvYiJ9"
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYm9iIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tdXNlci1ib2IifQ=="
           }
         },
         {
@@ -198,7 +198,7 @@
           "socket": "carol",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tY2Fyb2wifQ=="
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLWNhcm9sIn0="
           }
         },
         {
@@ -251,7 +251,7 @@
           "socket": "impersonated",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLWFjdG9yIn0=",
             "x-appwrite-impersonate-user-id": "admin-user-bob"
           }
         },
@@ -268,7 +268,7 @@
           "socket": "carol",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tY2Fyb2wifQ=="
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItY2Fyb2wiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLWNhcm9sIn0="
           }
         },
         {
@@ -351,7 +351,7 @@
           "socket": "blocked",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1hY3RvciJ9",
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItYWN0b3IiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLWFjdG9yIn0=",
             "x-appwrite-impersonate-user-id": "admin-user-blocked"
           }
         },
@@ -374,7 +374,7 @@
           "socket": "ordinary",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItcGxhaW4iLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tdXNlci1wbGFpbiJ9",
+            "x-appwrite-session": "eyJpZCI6ImFkbWluLXVzZXItcGxhaW4iLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi11c2VyLXBsYWluIn0=",
             "x-appwrite-impersonate-user-id": "admin-user-bob"
           }
         },
@@ -397,7 +397,7 @@
           "socket": "target",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tYWN0b3IifQ==",
             "x-appwrite-mode": "admin",
             "x-appwrite-impersonate-user-id": "admin-target"
           }
@@ -415,7 +415,7 @@
           "socket": "restricted",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tYWN0b3IifQ==",
             "x-appwrite-mode": "admin",
             "x-appwrite-impersonate-user-id": "admin-restricted"
           }
@@ -433,7 +433,7 @@
           "socket": "stranger",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tYWN0b3IifQ==",
             "x-appwrite-mode": "admin",
             "x-appwrite-impersonate-user-id": "admin-stranger"
           }
@@ -451,7 +451,7 @@
           "socket": "blocked",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tcGFyaXR5LWFkbWluLWFjdG9yIn0=",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLWFjdG9yIiwic2VjcmV0Ijoic3ludGhldGljLXNlc3Npb24tYWRtaW4tYWN0b3IifQ==",
             "x-appwrite-mode": "admin",
             "x-appwrite-impersonate-user-id": "admin-blocked-target"
           }
@@ -475,7 +475,7 @@
           "socket": "a",
           "path": "/v1/realtime?project=parity-admin-a&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yb290In0=",
             "x-appwrite-mode": "admin"
           }
         },
@@ -491,7 +491,7 @@
           "socket": "b",
           "path": "/v1/realtime?project=parity-admin-b&channels[]=documents",
           "headers": {
-            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1wYXJpdHktYWRtaW4tcm9vdCJ9",
+            "cookie": "a_session_console=eyJpZCI6ImFkbWluLXJvb3QiLCJzZWNyZXQiOiJzeW50aGV0aWMtc2Vzc2lvbi1hZG1pbi1yb290In0=",
             "x-appwrite-mode": "admin"
           }
         },
