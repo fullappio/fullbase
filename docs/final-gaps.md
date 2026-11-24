@@ -1,20 +1,20 @@
 # Final gap review — Rust/Cloudflare port
 
-**Status: read-only review, 2026-11-24T22:46Z.** This is the consolidated list of
+**Status: read-only review, 2026-11-24T22:56Z.** This is the consolidated list of
 remaining gaps before the final campaign, as requested by the documentation index
 ([`docs/README.md`](README.md), "Pending documents"). It does not modify code,
 configuration, scenarios, the RFC or any existing document.
 
 - **Reference:** `f5ceb0b92ad128b13f81110b85f63d044d426654`, the commit the migration
   tool reads (`crates/fullboard/migration/src/main.rs`, `REFERENCE`).
-- **Candidate snapshot:** HEAD `092b41cc2521b020eb50c5f5c100064b1352ebe4` plus 160
+- **Candidate snapshot:** HEAD `2c1b24760300a3915510f0ca01194dae49d5fbe1` plus 139
   untracked paths; worker `src/` SHA-256
-  `cdd5dd3996b8cc08c1b2d062fe2d9dd4d6f5607a1739854b6d99cd561ef53392`.
+  `7edca67f69939b31f0c2907f6df544660d1aefae865ed34fb9d7b3e4cee238c6`.
 - **The tree was being written while this review ran.** The docs set grew from 20 to 32
-  files, HEAD moved through `a2479371`, `6b13f2fa` and `092b41cc`, and several worker
-  modules were committed between 22:00Z and 22:46Z. A documented gap can therefore close
-  between two reads. Every finding below was re-verified against the cited source at the
-  snapshot above; re-check the line before acting.
+  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc` and `2c1b2476`, and
+  several worker modules were committed between 22:00Z and 22:56Z. A documented gap can
+  therefore close between two reads. Every finding below was re-verified against the
+  cited source at the snapshot above; re-check the line before acting.
 - **Not run:** the Worker was not built or deployed, no request was sent to a running
   instance, and no A/B scenario was executed. This is static source analysis. The
   existing local proofs are the only runtime evidence.
@@ -57,35 +57,35 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   on success.
 - **Rust:** `crates/fullboard/worker/src/account/ldap.rs:33-43` returns **424
   `user_ldap_directory_error`** whenever hosts/baseDn are configured, and **501** when
-  they are not. `crates/fullboard/worker/src/project/ldap.rs:338-354` validates the
-  request shape, writes an audit row and returns **204** without any network call.
-- **Impact:** enterprise directory sign-in is impossible, and the Console's "test LDAP"
-  button reports success for a directory that was never contacted. The route is marked
+  they are not; it never attempts a bind. `crates/fullboard/worker/src/project/ldap.rs:338-349`
+  now returns **501 `general_service_unsupported`** for the test route (the earlier
+  false-success 204 was fixed during this review).
+- **Impact:** enterprise directory sign-in is impossible. The test route is now honest
+  about the missing transport, but the sign-in route replies 424 "could not be reached"
+  even when the directory is reachable, which misdescribes the cause. The route is marked
   `implemented` in `api-mapping.md`, so a route-level audit does not catch it.
-- **Evidence:** the two comments "The worker runtime has no LDAP transport"
-  (`project/ldap.rs:338`) and the unconditional 424 (`account/ldap.rs:36-41`).
-- **Status:** **new**. `api-mapping.md` says the route is implemented; no report states
-  that the transport is a stub. `e2e-coverage.md` only notes that the LDAP suites have no
-  scenario.
+- **Evidence:** the unconditional 424 (`account/ldap.rs:36-41`); the "no LDAP transport"
+  comment and 501 (`project/ldap.rs:338-349`).
+- **Status:** **new** as an unimplemented feature. `api-mapping.md` says the route is
+  implemented; no report states that the transport is absent. `e2e-coverage.md` only
+  notes that the LDAP suites have no scenario.
 
 ### A2 — Project SMTP settings are stored but never used; the SMTP test always succeeds
 
 - **Reference:** `Project/Http/Project/SMTP/Tests/Create.php:140-215` enqueues a mail
   with the supplied/configured SMTP host, port, credentials and sender; the mail worker
   reports a delivery error when the server refuses.
-- **Rust:** `crates/fullboard/worker/src/project/smtp.rs:282-300` sends through the
-  default `AUTH_EMAIL` binding, **discards the result** (`let _ = mailer.send(...)`) and
-  returns 204. `crates/fullboard/worker/src/email.rs:10-37` builds every message from
-  `AUTH_EMAIL_FROM`/`AUTH_EMAIL` only; the project `smtp` object is never read for
-  delivery.
-- **Impact:** saving project SMTP settings has no effect on transactional mail, and the
-  test button is a false positive. This is a functional gap behind a route that
-  `api-mapping.md`, `sdk-api-coverage.md` and `console-api-coverage.md` previously
-  listed as missing and now count as served.
-- **Evidence:** the comment "The worker runtime has no SMTP transport" and the ignored
-  `send` result (`project/smtp.rs:282-287`); `Mailer` construction only from
-  `AUTH_EMAIL` (`email.rs:10-37`).
-- **Status:** **new**.
+- **Rust:** `crates/fullboard/worker/src/project/smtp.rs:282-297` now returns **501
+  `general_service_unsupported`** for the test route (the earlier false-success 204 was
+  fixed during this review). The real gap remains: `crates/fullboard/worker/src/email.rs:10-37`
+  builds every message from `AUTH_EMAIL_FROM`/`AUTH_EMAIL` only; the project `smtp`
+  object is never read for delivery.
+- **Impact:** saving project SMTP settings has no effect on transactional mail — account,
+  MFA and team mail still go through `AUTH_EMAIL`, with no error or warning on the save.
+  The test route now refuses honestly, but configuration remains decorative.
+- **Evidence:** the "no SMTP transport" comment and 501 (`project/smtp.rs:282-297`);
+  `Mailer` construction only from `AUTH_EMAIL` (`email.rs:10-37`).
+- **Status:** **new** for the delivery path. The test false-success part is fixed.
 
 ### A3 — `/v1/projects/:projectId/schedules` writes rows that no worker consumes
 
@@ -116,19 +116,20 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   `Teams/Http/Memberships/Create.php:80`,
   `Tokens/Http/Tokens/Buckets/Files/Create.php:48`. `tests/e2e/General/AbuseTest.php`
   exercises document, transaction, file, membership, token and avatar limits.
-- **Rust:** `crates/fullboard/worker/src/access.rs:326-342` performs project/credential
-  checks only; `records/writes.rs` and `storage/files/upload.rs` have no throughput
-  counter or 429. The only limiters are the auth counters
-  (`account/abuse.rs`), GraphQL depth/complexity (`graphql/schema.rs`), generated avatars
-  (`avatars/generated.rs:191-212`) and videos (`videos/api.rs:163-206`).
-- **Impact:** 85 non-account reference routes that declare a limit accept unbounded
-  writes: 54 Databases, 11 Reviews, 4 Storage, 4 Proxy, 3 Tokens, 2 Usage, 2 Teams,
-  2 Organization, 2 Console and 1 Advisor declaration. This is an availability/abuse
-  exposure, not a data leak.
-- **Evidence:** the 134 labels; the absence of any `429`/`X-RateLimit` path in
-  `access.rs`, `records/writes.rs` or `storage/files/upload.rs`.
-- **Status:** **new as a code gap.** `e2e-coverage.md` risk #8 says no scenario covers
-  abuse; it does not state that the non-auth limits are unimplemented.
+- **Rust:** the shared write counter landed during this review
+  (`crates/fullboard/worker/src/access.rs:465-502`): it paces Databases/TablesDB/
+  DocumentsDB/VectorsDB writes (120/min create/update, 60/min delete), Storage file
+  writes and Tokens writes (60/min); Teams memberships use `Kind::TeamInvitation`. The
+  remaining reference families have no counter: **Reviews 11, Proxy 4, Usage 2,
+  Organization 2, Console 2, Advisor 1** (22 declarations).
+- **Impact:** the database/storage/token DoS surface is now covered; an authenticated
+  caller can still hammer review, proxy, usage, organization-transfer, console-alert and
+  advisor routes beyond the reference limits. This is an availability/abuse exposure,
+  not a data leak.
+- **Evidence:** `write_class` returns `None` for those namespaces
+  (`access.rs:486-502`); the 134 reference labels show the expected limits.
+- **Status:** **new residual**, much narrower than the pre-22:56 tree. `e2e-coverage.md`
+  risk #8 still says no scenario covers abuse.
 
 ### A5 — `deployments/vcs` works for GitHub only; every other provider returns 501
 
@@ -172,7 +173,7 @@ all 851 declarations now have an arm, so it is reported in §9 instead of here.*
 
 | ID | Gap | Evidence | Docs |
 |---|---|---|---|
-| **B2** | **Import residual**: no object mode for avatar photo bytes or video R2 artifacts; `reviewChats` has no table; `alertsUnsubscribed` is dropped by the project importer. The 11 service importers (`webhooks-sql`, `videos-sql`, `schedules-sql`, `vcs-sql`, …) and `record-relations-sql` now exist. | `main.rs:1353` usage (no `avatars-objects`/`videos-objects`); `services.rs:3992-3999` writes photo metadata only; `services.rs` has no review-chat writer | `data-import.md` §6.2-§6.4, §9 (its "29 missing" count is stale) |
+| **B2** | **Import residual**: no object mode for avatar photo bytes or video R2 artifacts; `reviewChats` has no table. The 11 service importers (`webhooks-sql`, `videos-sql`, `schedules-sql`, `vcs-sql`, …), `record-relations-sql` and `alertsUnsubscribed` in `users-sql` now exist. | `main.rs:1353` usage (no `avatars-objects`/`videos-objects`); `services.rs:3992-3999` writes photo metadata only; `services.rs` has no review-chat writer | `data-import.md` §6.2-§6.3, §9 (its "29 missing" count is stale) |
 | **B3** | **Console notifications are never created**: `platform_notifications` has read/update paths only; no `INSERT` in the Worker. | `notifications.rs` list/get/update; no `INSERT INTO platform_notifications` anywhere under `worker/src` | `data-model.md:1005` |
 | **B4** | **Monitors are never evaluated**: no evaluator job reads `platform_monitors`; the API can create a monitor but it cannot fire. | no `platform_monitor*` consumer in `workers/` or `events.rs` | `operations.md` §13.2 item 6 |
 | **B5** | **VCS webhook jobs have no consumer**: `platform_vcs_jobs` is inserted, never selected/updated, so a push never creates a deployment. | `vcs.rs:4936` insert; no `FROM platform_vcs_jobs`/`UPDATE platform_vcs_jobs` in `worker/src` | `data-model.md:1000` |
@@ -319,21 +320,21 @@ Ranking is by user impact first (broken flows, data loss, security), then by bre
 
 | # | Gap | Class | Why it ranks here |
 |---:|---|---|---|
-| 1 | LDAP authentication is a stub; LDAP test returns 204 without connecting (A1) | New | Enterprise sign-in is impossible and the Console gives a false success |
-| 2 | Project SMTP is not used for mail; test always succeeds (A2) | New | Custom email setup is decorative; operators cannot verify delivery |
+| 1 | LDAP authentication is a stub; the test now returns 501 (A1) | New | Enterprise sign-in is impossible; the test is honest but the feature is absent |
+| 2 | Project SMTP is not used for transactional mail; the test now returns 501 (A2) | New | Custom email setup is decorative; all mail still goes through `AUTH_EMAIL` |
 | 3 | Project schedules are never consumed (A3) | New | Scheduled executions/messages silently never fire |
-| 4 | General abuse/throughput limits are missing on 85 non-account routes (A4) | New | Unbounded writes and uploads; DoS exposure |
-| 5 | Avatar bytes, video artifacts, review chats and `alertsUnsubscribed` are not imported (B2) | Doc | Silent data loss at cutover; avatars/videos cannot be reconstructed |
-| 6 | Messaging does not deliver over email/SMS/APNs; only MQTT is published (B16) | Doc | The messaging product accepts and schedules messages but never sends them |
-| 7 | Phone OTP is never delivered; only mock numbers work (B15) | Doc | Phone login/verification is unusable outside test fixtures |
-| 8 | Monitors are never evaluated (B4) | Doc | Monitoring/alerting UI is inert |
-| 9 | VCS webhook jobs are never consumed (B5) | Doc | Git push does not create a deployment |
-| 10 | VCS deployment is GitHub-only (A5) | New | GitLab/Gitea/Bitbucket/Entire/Origin connections cannot deploy |
-| 11 | Migration import/export is synchronous behind a 202 (A6) | New | Large transfers can time out and retry ambiguously |
-| 12 | Console notifications are never inserted (B3) | Doc | Notification centre is permanently empty after migration |
-| 13 | No video transcoder (B6) | Doc | Renditions stay pending; video feature is metadata-only |
-| 14 | `worker-stats-usage` has no writer (B7) | Doc | Usage-event charts are empty |
-| 15 | Function/Site deployment retention and screenshots are absent (B17) | Doc | Old deployments accumulate; screenshot fields never refresh |
+| 4 | Avatar bytes, video artifacts and review chats are not imported (B2) | Doc | Silent data loss at cutover; avatars/videos cannot be reconstructed |
+| 5 | Messaging does not deliver over email/SMS/APNs; only MQTT is published (B16) | Doc | The messaging product accepts and schedules messages but never sends them |
+| 6 | Phone OTP is never delivered; only mock numbers work (B15) | Doc | Phone login/verification is unusable outside test fixtures |
+| 7 | Monitors are never evaluated (B4) | Doc | Monitoring/alerting UI is inert |
+| 8 | VCS webhook jobs are never consumed (B5) | Doc | Git push does not create a deployment |
+| 9 | VCS deployment is GitHub-only (A5) | New | GitLab/Gitea/Bitbucket/Entire/Origin connections cannot deploy |
+| 10 | Migration import/export is synchronous behind a 202 (A6) | New | Large transfers can time out and retry ambiguously |
+| 11 | Console notifications are never inserted (B3) | Doc | Notification centre is permanently empty after migration |
+| 12 | No video transcoder (B6) | Doc | Renditions stay pending; video feature is metadata-only |
+| 13 | `worker-stats-usage` has no writer (B7) | Doc | Usage-event charts are empty |
+| 14 | Function/Site deployment retention and screenshots are absent (B17) | Doc | Old deployments accumulate; screenshot fields never refresh |
+| 15 | Residual abuse limits on 22 review/proxy/usage/organization/console/advisor routes (A4) | New | Lower-volume DoS surface remains; DB/storage/tokens are now covered |
 | 16 | Error contract mismatches: F-01, F-08, F-09, F-10 (B21) | Doc | 501 on `Authorization`, unknown `general_conflict`, cursor 404, file 400 vs 403 |
 | 17 | DB `regex`, joins, aggregates and random order return 501 (B10) | Doc | Console offers operators that fail |
 | 18 | Storage `zstd` and antivirus return 501 (B11) | Doc | A bucket can be configured into a state that rejects uploads |
@@ -431,5 +432,6 @@ grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_real
 - "No remaining code gap found" means no *route-level* gap in the checked areas. It does
   not claim behavioural parity: the 2,970 registered scenarios have not been executed
   against the reference, and the partial behaviours in B3-B21 remain.
-- New findings A1/A2 are the two places where an endpoint reports success without doing
-  the work; they should be treated as functional blockers, not documentation bugs.
+- New finding A3 is the remaining place where an endpoint reports success (201) without
+  doing the work. A1/A2/A5 now fail explicitly; A4 is an absent control; A6 does the work
+  but in the wrong execution model.

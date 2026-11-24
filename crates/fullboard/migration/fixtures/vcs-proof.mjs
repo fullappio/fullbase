@@ -436,23 +436,6 @@ try {
     }
   }
   assert.equal((await request("/vcs/installations/install-a")).status, 200, "foreign DELETE changed nothing");
-  {
-    const credential = Buffer.from(JSON.stringify({ id: ownerSession, secret: consoleSecret })).toString("base64");
-    const cookie = `a_session_console=${encodeURIComponent(credential)}`;
-    const me = await request("/account", { project: "console", key: null, headers: { cookie } });
-    const meRaw = await request("/account", { project: "console", key: null, headers: { cookie: `a_session_console=${credential}` } });
-    console.error("cookie me", me.status, me.body);
-    console.error("cookie raw", meRaw.status, meRaw.body);
-    const meHeader = await request("/account", { project: "console", key: null, headers: { "x-appwrite-session": credential } });
-    const row = await db.prepare(
-      "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile, s.factors, " +
-      "(SELECT json_group_array(role) FROM platform_team_role_grants g WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles " +
-      "FROM platform_sessions s JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id " +
-      "JOIN platform_projects p ON p.id = s.project_id WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.secret_digest = ?3 " +
-      "AND s.expires_at_ms >= ?4 AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)"
-    ).bind("console", "console-owner", digest(consoleSecret), Date.now()).first();
-    console.error("header me", meHeader.status, meHeader.body, row);
-  }
   const ownerList = await request("/vcs/installations", { key: null, session: ownerSession, admin: true });
   assert.equal(ownerList.status, 200);
   assert.equal(ownerList.body.total, 4);
@@ -683,6 +666,27 @@ try {
   assert.equal(await countJobs(projectA, "webhook"), 1);
   passed("webhook_delivery_is_deduplicated");
 
+  // A delivery header is optional; the signed body digest is the fallback key,
+  // so a redelivery without one still does not duplicate the jobs.
+  const noDelivery = push(555, 42, "no-delivery-header");
+  const noDeliveryHeaders = {
+    "x-hub-signature-256": "sha256=" + createHmac("sha256", githubSecret).update(noDelivery).digest("hex"),
+  };
+  const firstNoDelivery = await webhook("github", "push", noDelivery, noDeliveryHeaders);
+  assert.equal(firstNoDelivery.status, 200);
+  const webhookJobs = await countJobs(projectA, "webhook");
+  const secondNoDelivery = await webhook("github", "push", noDelivery, noDeliveryHeaders);
+  assert.equal(secondNoDelivery.status, 200);
+  assert.equal(await countJobs(projectA, "webhook"), webhookJobs, "empty delivery header still deduplicates");
+  const fallback = await db
+    .prepare(
+      "SELECT delivery_id FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(projectA)
+    .first();
+  assert.match(fallback.delivery_id, /^sha256:[0-9a-f]{64}:push$/);
+  passed("empty_delivery_id_uses_body_digest");
+
   // GitLab: the token is compared as a plain shared secret.
   const gitlabBody = JSON.stringify({
     ref: "refs/heads/main",
@@ -865,6 +869,83 @@ try {
     assert.equal(rejected.status, 401, "Entire token without a bounded lifetime is rejected");
   }
   passed("entire_token_requires_exp_iat_and_bounded_lifetime");
+
+  // --- Receipt claim and installation writes are one batch --------------
+  const entireAuthorize = await request("/vcs/entire/authorize", { ...consoleCaller, parse: false });
+  assert.equal(entireAuthorize.status, 301);
+  const entireState = new URL(entireAuthorize.headers.get("location")).searchParams.get("state");
+  assert.ok(entireState);
+  const receiptToken = entireToken({
+    iss: "https://entire.example",
+    aud: ["plugin-proof"],
+    exp: now + 300,
+    iat: now - 10,
+    installation_id: "entire-install-1",
+    project: "entire-org",
+    state: entireState,
+    jti: "entire-receipt-f08",
+  });
+  const receiptPath =
+    "/vcs/entire/callback?receipt=" + encodeURIComponent(receiptToken) + "&state=" + encodeURIComponent(entireState);
+  await db.exec(
+    "CREATE TRIGGER vcs_forced_failure BEFORE INSERT ON platform_outbox " +
+      "WHEN NEW.project_id='vcs-project-a' AND NEW.event LIKE 'vcs.installations.%' " +
+      "BEGIN SELECT RAISE(ABORT, 'forced outbox failure'); END;",
+  );
+  const forced = await request(receiptPath, { key: null, session: ownerSession });
+  assert.equal(forced.status, 500, "the forced outbox failure fails the callback");
+  const locksAfterFailure = await db
+    .prepare(
+      "SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'state-%'",
+    )
+    .bind(projectA)
+    .first();
+  assert.equal(locksAfterFailure.total, 0, "a failed batch releases the state claim");
+  const receiptsAfterFailure = await db
+    .prepare(
+      "SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'receipt-%'",
+    )
+    .bind(projectA)
+    .first();
+  assert.equal(receiptsAfterFailure.total, 0, "a failed batch releases the receipt claim");
+  const installationsAfterFailure = await db
+    .prepare("SELECT count(*) AS total FROM platform_vcs_installations WHERE project_id=?1 AND provider='entire'")
+    .bind(projectA)
+    .first();
+  assert.equal(installationsAfterFailure.total, 0, "the installation was rolled back with the outbox");
+
+  await db.exec("DROP TRIGGER vcs_forced_failure");
+  const retriedReceipt = await request(receiptPath, { key: null, session: ownerSession, parse: false });
+  assert.equal(retriedReceipt.status, 301, "the same receipt succeeds after the transient failure");
+  const entireInstallation = await db
+    .prepare("SELECT id FROM platform_vcs_installations WHERE project_id=?1 AND provider='entire'")
+    .bind(projectA)
+    .first();
+  assert.ok(entireInstallation, "the installation is attached on retry");
+  const entireLocks = await db
+    .prepare("SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1")
+    .bind(projectA)
+    .first();
+  assert.equal(entireLocks.total, 2, "state and receipt are claimed exactly once");
+  const entireOutbox = await db
+    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id=?1 AND event=?2")
+    .bind(projectA, `vcs.installations.${entireInstallation.id}.create`)
+    .first();
+  assert.equal(entireOutbox.total, 1, "the outbox row is written once");
+  const replayedReceipt = await request(receiptPath, { key: null, session: ownerSession });
+  assert.equal(replayedReceipt.status, 400);
+  assert.equal(replayedReceipt.body.type, "general_argument_invalid");
+  assert.equal(
+    (
+      await db
+        .prepare("SELECT count(*) AS total FROM platform_vcs_installations WHERE project_id=?1 AND provider='entire'")
+        .bind(projectA)
+        .first()
+    ).total,
+    1,
+    "a receipt replay writes no second installation",
+  );
+  passed("receipt_claim_and_installation_write_are_atomic");
 
   // --- Provider redirects fail closed ------------------------------------
   redirectProviderCalls = true;

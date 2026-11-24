@@ -1,7 +1,7 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `72430d61a0` au
-rafraîchissement du 24 novembre 2026 (22:40 UTC), arbre en cours d'édition. La
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `7a2965edc6` au
+rafraîchissement du 24 novembre 2026 (22:57 UTC), arbre en cours d'édition. La
 référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
@@ -24,17 +24,19 @@ leur preuve de lot n'a pas été exécutée.
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **115 fichiers**, de `0001_platform.sql` à
-`0131_relation_integrity.sql`. Les numéros `0102`, `0104`, `0113`, `0115`–`0117` et
-`0120`–`0129` ne sont pas utilisés ; Wrangler suit les fichiers par nom et ignore ces
-trous.
+`crates/fullboard/worker/migrations` compte **117 fichiers**, de `0001_platform.sql` à
+`0133_record_batch_previous.sql`. Les numéros `0102`, `0113`, `0115`–`0117`,
+`0120`–`0129` et `0132` ne sont pas utilisés ; Wrangler suit les fichiers par nom et
+ignore ces trous.
 
-La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 16 en attente**
-(`0100`, `0101`, `0103`, `0105`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131`). Les
-dernières migrations couvrent les services (notifications/usage, plateforme projet, VCS,
-console admin, alertes), le registre des tâches planifiées (`0119_worker_jobs.sql`),
-l'identifiant monotone de l'outbox (`0130_outbox_autoincrement.sql`) et les contraintes
-d'intégrité des relations (`0131_relation_integrity.sql`).
+La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 18 en attente**
+(`0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`, `0131`, `0133`). Les
+dernières migrations couvrent les services (identité/adresses, notifications/usage,
+plateforme projet, VCS, console admin, alertes), le registre des tâches planifiées
+(`0119_worker_jobs.sql`), l'identifiant monotone de l'outbox
+(`0130_outbox_autoincrement.sql`), les contraintes d'intégrité des relations
+(`0131_relation_integrity.sql`) et l'instantané de la ligne précédente pour les lots
+d'écriture (`0133_record_batch_previous.sql`).
 
 ## Lots déjà commités
 

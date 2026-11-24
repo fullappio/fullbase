@@ -64,7 +64,8 @@ scope.
 
 The seed creates two independent tenants, each with:
 
-- one project and one all-scope synthetic key;
+- one project and one multi-scope synthetic key (health, documents,
+  collections, files, buckets, messages);
 - one legacy database `load-db` with one collection `items` and one
   `by-ordinal` key index;
 - 2,000 records by default (the collection is large enough for list pages and
@@ -319,6 +320,10 @@ Local diagnostic envelopes from `docs/performance.md` §6.2:
 | W (record create) | 120 / 300 ms | 300 / 800 ms | 500 / 1,200 ms |
 | D1 (1 MiB storage download) | 300 / 700 ms | 600 / 1,500 ms | 800 / 2,000 ms |
 
+The D1 envelope assumes the default 1 MiB objects. If `--file-size` is changed,
+keep the result as an indicative comparison instead of applying the envelope
+literally.
+
 The hard-gate checks applied by the harness are: no 5xx, an error rate below the
 profile maximum, the completed-RPS floor, and the p95/p99 envelopes. Client 4xx
 responses are reported separately as a likely seed/scope problem and are not
@@ -344,7 +349,11 @@ Each real run writes to `--out` (default
 `requests.jsonl` does **not** contain `x-appwrite-key`, cookies, JWTs or request
 bodies. Paths contain only the seeded resource ids and query strings. Keep the
 output under `/tmp`: at 400 RPS for 20 min it is roughly 480,000 lines and
-around 100 MB, plus the D1 state growth from record creates.
+100–200 MB, plus the D1 state growth from record creates.
+
+`perfId` is the value sent in the `x-perf-id` header. `recordId` is the
+`documentId` sent by a create, so a 2xx create can be matched to the persisted
+`platform_data_records` row and its outbox event without logging the body.
 
 The harness does not produce `d1-before.json`, `d1-after.json`,
 `queue-samples.jsonl`, `r2-manifest.json` or `do-state.json` from

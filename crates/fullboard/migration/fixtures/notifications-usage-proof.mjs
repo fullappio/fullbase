@@ -347,6 +347,33 @@ function client(runtime) {
   };
 }
 
+let uploadSequence = 0;
+async function upload(bucket, bytes) {
+  uploadSequence += 1;
+  const boundary = "notifications-usage-" + uploadSequence;
+  const fileId = "usage-live-file";
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="fileId"\r\n\r\n${fileId}\r\n`),
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="live.txt"\r\n` +
+        "Content-Type: text/plain\r\n\r\n",
+    ),
+    bytes,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const response = await runtime.dispatchFetch(`http://127.0.0.1/v1/storage/buckets/${bucket}/files`, {
+    method: "POST",
+    headers: {
+      "x-appwrite-project": project,
+      "x-appwrite-key": key,
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+    },
+    body,
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
 function trackingToken(claims) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const header = encode({ typ: "JWT", alg: "HS256" });
@@ -604,14 +631,54 @@ try {
   ]);
   passed("usage_range_and_period_aliases");
 
-  // 10. The live storage snapshot is real D1 data, not a fabricated series.
-  const storage = await request("/v1/usage/gauges?metrics[]=files.storage");
+  // 10. Real mutations write the bounded producers: a user and a stored file.
+  const createdUser = await request("/v1/users", {
+    method: "POST",
+    body: {
+      userId: "usage-live-user",
+      email: "usage-live@example.test",
+      password: "password123",
+      name: "Usage Live User",
+    },
+  });
+  assert.equal(createdUser.status, 201, createdUser.text ?? "");
+  const createdBucket = await request("/v1/storage/buckets", {
+    method: "POST",
+    body: {
+      bucketId: "usage-live",
+      name: "Usage live bucket",
+      maximumFileSize: 20_000_000,
+      allowedFileExtensions: [],
+      stripMetadata: false,
+      encryption: false,
+      antivirus: false,
+      compression: "none",
+      enabled: true,
+      fileSecurity: false,
+      transformations: true,
+      permissions: [],
+    },
+  });
+  assert.equal(createdBucket.status, 201, createdBucket.text ?? "");
+  const uploaded = await upload("usage-live", Buffer.from("usage live storage\n"));
+  assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+  const liveStorage = 300 + uploaded.body.sizeActual;
+  const recent =
+    "startAt=" +
+    encodeURIComponent(new Date(Date.now() - 120_000).toISOString()) +
+    "&endAt=" +
+    encodeURIComponent(new Date(Date.now() + 120_000).toISOString());
+  const users = await request(`/v1/usage/gauges?metrics[]=users&${recent}`);
+  assert.equal(users.status, 200);
+  assert.equal(users.body.metrics[0].points.at(-1)?.value, 1);
+  const storage = await request(`/v1/usage/gauges?metrics[]=files.storage&${recent}`);
   assert.equal(storage.status, 200);
-  assert.equal(storage.body.metrics[0].points.length, 1);
-  assert.equal(storage.body.metrics[0].points[0].value, 300);
+  assert.equal(storage.body.metrics[0].points.at(-1)?.value, liveStorage);
+  const storageAlias = await request(`/v1/usage/gauges?metrics[]=storage&${recent}`);
+  assert.equal(storageAlias.body.metrics[0].points.at(-1)?.value, liveStorage);
   const oldStorage = await request("/v1/usage/gauges?metrics[]=files.storage&" + window);
   assert.deepEqual(oldStorage.body.metrics[0].points, []);
-  passed("usage_live_storage_snapshot");
+  passed("usage_mutation_producers");
 
   // 11. Scopes and validation answer the reference errors.
   const noScope = await request("/v1/usage/events?metrics[]=proof.events", { key: readOnlyKey });

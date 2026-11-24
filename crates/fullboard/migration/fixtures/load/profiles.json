@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "defaultProfile": "nominal",
+  "defaultTenants": [
+    {
+      "project": "perf-load-a",
+      "key": "standard_synthetic_perf_load_a"
+    },
+    {
+      "project": "perf-load-b",
+      "key": "standard_synthetic_perf_load_b"
+    }
+  ],
+  "resources": {
+    "database": "load-db",
+    "collection": "items",
+    "bucket": "load-files"
+  },
+  "profiles": {
+    "nominal": {
+      "description": "Steady mixed traffic on two symmetric tenants.",
+      "durationSeconds": 300,
+      "warmupSeconds": 30,
+      "concurrency": 16,
+      "targetRps": 60,
+      "completedRpsFloor": 55,
+      "maxServerErrors": 0,
+      "errorRateMax": 0.001,
+      "tenantShares": [50, 50],
+      "mix": {
+        "health": 15,
+        "records-list": 35,
+        "records-create": 20,
+        "storage-download": 15,
+        "messaging-list": 15
+      },
+      "latencyMs": {
+        "R": { "p95": 80, "p99": 200 },
+        "W": { "p95": 120, "p99": 300 },
+        "D1": { "p95": 300, "p99": 700 }
+      }
+    },
+    "peak": {
+      "description": "High concurrency on two symmetric tenants; the local D1 queue is the expected first bottleneck.",
+      "durationSeconds": 300,
+      "warmupSeconds": 30,
+      "concurrency": 64,
+      "targetRps": 400,
+      "completedRpsFloor": 360,
+      "maxServerErrors": 0,
+      "errorRateMax": 0.005,
+      "tenantShares": [50, 50],
+      "mix": {
+        "health": 8,
+        "records-list": 40,
+        "records-create": 25,
+        "storage-download": 17,
+        "messaging-list": 10
+      },
+      "latencyMs": {
+        "R": { "p95": 200, "p99": 500 },
+        "W": { "p95": 300, "p99": 800 },
+        "D1": { "p95": 600, "p99": 1500 }
+      }
+    },
+    "noisy": {
+      "description": "One hot tenant takes 80% of the traffic and most writes; the small tenant is the isolation probe.",
+      "durationSeconds": 300,
+      "warmupSeconds": 30,
+      "concurrency": 48,
+      "targetRps": 200,
+      "completedRpsFloor": 180,
+      "maxServerErrors": 0,
+      "errorRateMax": 0.01,
+      "tenantShares": [80, 20],
+      "mix": {
+        "health": 5,
+        "records-list": 30,
+        "records-create": 35,
+        "storage-download": 20,
+        "messaging-list": 10
+      },
+      "latencyMs": {
+        "R": { "p95": 250, "p99": 600 },
+        "W": { "p95": 500, "p99": 1200 },
+        "D1": { "p95": 800, "p99": 2000 }
+      }
+    }
+  }
+}

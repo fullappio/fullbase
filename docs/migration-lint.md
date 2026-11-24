@@ -5,9 +5,9 @@ Read-only audit. No migration, Rust source, configuration, RFC, or existing docu
 | | |
 |---|---|
 | Scope | All SQL under `crates/fullboard/worker/migrations/`; cross-checks against `crates/fullboard/worker/src/**` and `src/workers/**` |
-| Migration snapshot | 2026-11-24T22:39:30Z, 115 files, aggregate SHA-256 of the sorted per-file hashes `9dc8e0ed4e6e532f68b926600f43258f1138ae3460edbfba2f46abb87076f387` |
-| Repository snapshot | HEAD `b3bee21fba` plus the working tree; `0107`, `0109`, `0111`, `0118`, `0130` and `0131` were edited/added while this audit was running and were re-snapshotted |
-| Verification | All 799 statements replayed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`: zero errors. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the final schema |
+| Migration snapshot | 2026-11-24T22:55:33Z, 116 files, aggregate SHA-256 of the sorted per-file hashes `a7f1275068fb3f77157fcc4ba2392f7be4663d1fc72c73bd478351fc955fc859` |
+| Repository snapshot | HEAD `7a2965edc6` plus the working tree; `0104`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130` and `0131` were edited/added while this audit was running and were re-snapshotted |
+| Verification | All 818 statements replayed in SQLite 3.45.1 with `PRAGMA foreign_keys=ON`: zero errors. `EXPLAIN QUERY PLAN` used for cleanup and lookup paths. 883 static Rust SQL literals prepared against the final schema |
 | Not executed | Any remote D1/Miniflare deployment, any migration application, any write. The local `.wrangler` D1 database is at `0099_list_cache.sql` (99 rows), not at this snapshot |
 | Audience | Migration author / on-call operator. Line numbers are a snapshot; prefer the cited object name when a file moves |
 
@@ -20,26 +20,26 @@ The most important problems:
 1. The record full-text table cannot delete by its tenant/record keys; every record write scans the whole FTS table and every collection deletion is quadratic in the number of records.
 2. Deleting a project is one synchronous `DELETE` that fans out through many per-row triggers on a single-threaded 10 GB D1 database.
 3. The `0130` outbox rebuild fixes rowid reuse for non-empty tables but cannot recover an already-deleted high-water mark, and it copies/deletes/restores every outbox and delivery row in one migration.
-4. Pending webhook deliveries are cascade-deleted with the outbox after 7 days even though the delivery code advertises a 30-day pending retention.
+4. The current `0106` fixed the webhook cascade, but the fix edits an already-authored migration; a database that applied the old file will not run it again.
 5. Several scheduled cleanup queries perform full table scans because their filter columns are not indexed.
 
 ## 1. Inventory
 
 | Object | Count | Notes |
 |---|---:|---|
-| Migration files | 115 | `0001` through `0131` |
-| SQL statements | 799 | Split by `sqlite3.complete_statement`, trigger bodies preserved |
-| Application tables | 146 | All 146 `STRICT` |
+| Migration files | 116 | `0001` through `0131` |
+| SQL statements | 818 | Split by `sqlite3.complete_statement`, trigger bodies preserved |
+| Application tables | 149 | All 149 `STRICT` |
 | FTS5 virtual tables | 13 | `platform_*_search` |
 | FTS shadow tables | 65 | `*_config`, `*_content`, `*_data`, `*_docsize`, `*_idx`; necessarily non-`STRICT` |
-| Total `sqlite_master` tables | 224 | 146 application + 13 virtual + 65 shadow |
+| Total `sqlite_master` tables | 227 | 149 application + 13 virtual + 65 shadow |
 | Views | 21 | |
-| Explicit indexes | 175 | Does not count implicit PK/UNIQUE autoindexes |
-| Triggers | 160 | Spread over 43 tables |
+| Explicit indexes | 177 | Does not count implicit PK/UNIQUE autoindexes |
+| Triggers | 170 | Spread over 45 tables |
 | Largest SQL statement | 3,419 bytes | `0118_alerts.sql:1`; far below D1's 100 KB limit |
 | Largest column count | 43 | `platform_monitors`; below D1's 100-column limit |
 
-Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules` 9, `platform_compute_resources` 8, `platform_data_records` 8, `platform_collection_schema` 6, `platform_compute_deployments` 6, `platform_outbox` 6. On a single-threaded D1 database, every additional trigger is on the critical path of every write.
+Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules` 9, `platform_compute_resources` 8, `platform_data_records` 8, `platform_identities` 6, `platform_collection_schema` 6, `platform_compute_deployments` 6, `platform_outbox` 6. On a single-threaded D1 database, every additional trigger is on the critical path of every write.
 
 ## 2. Numbering, naming and collisions
 

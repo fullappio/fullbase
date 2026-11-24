@@ -307,6 +307,13 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/session-jwt.json"),
         include_str!("../scenarios/teams.json"),
         include_str!("../scenarios/users.json"),
+        include_str!("../scenarios/users-impersonation.json"),
+        include_str!("../scenarios/account-mfa.json"),
+        include_str!("../scenarios/account-session-invalidation.json"),
+        include_str!("../scenarios/storage-acl.json"),
+        include_str!("../scenarios/organization-keys.json"),
+        include_str!("../scenarios/organization-transfers.json"),
+        include_str!("../scenarios/database-relation-permissions.json"),
     ] {
         let manifest: Manifest = serde_json::from_str(manifest)?;
         for scenario in manifest.scenarios {

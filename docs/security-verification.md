@@ -21,22 +21,22 @@ Status legend:
 | 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:42-72`; `vcs-proof.mjs` foreign-console scenario |
 | 2 | High | Storage encryption placeholder key | **Fixed** | `storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs` placeholder scenario |
 | 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:168-170`, `468-493`, AWS vectors at `:517-567`; `s3-gateway-proof.mjs` |
-| 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:708-717`, `859-909`, `777-781`, `176-226` |
+| 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:713-722`, `867-917`, `786`, `178-223` |
 | 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:190-217`, `events.rs:54-56`, `webhooks.rs:220` |
 | 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1372-1448`; `migrations-api-proof.mjs` encrypted round trip |
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:95-109`, `138-156`, `406-410` |
-| 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2358-2363`; `vcs-proof.mjs` provider-redirect scenario |
-| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:962-983`, `migrations/providers.rs:336-356` |
+| 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:970-991`, `migrations/providers.rs:336-356` |
 | 11 | Low | S3 signed-header rules | **Partially fixed** | `s3/auth.rs:127-138`, `266-282`; `s3.rs:1601-1617` |
 | 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:884-916` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:775-814` |
-| 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4235-4256`, call at `:4201`; `vcs-proof.mjs:856-861` |
+| 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4356-4377`, call at `:4318`; `vcs-proof.mjs:874-879` |
 | 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:513-526` |
-| 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:477-485`; `avatars-proof.mjs:414-418` |
-| 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-41`, `111-121`, `176-226`; `avatars-proof.mjs:706-732` |
+| 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
+| 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
 | 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
-| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:820-829`, `911-913` |
+| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:824-833`, `919-921` |
 | 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:844-882` |
 
 **Counts:** 14 Fixed, 3 Partially fixed, 3 Open, 0 Not reproducible.
@@ -66,7 +66,7 @@ Status legend:
 
 The admin branch therefore cannot read another tenant's installations: every later query still uses `caller.project`, e.g. `installation_row` (`vcs.rs:573-579`), `installation_for_project` (`vcs.rs:582-589`), `get_installation` (`vcs.rs:617`), `delete_installation` (`vcs.rs:625`), and `authorize_redirect` (`vcs.rs:1384`).
 
-**Proof.** `crates/fullboard/migration/fixtures/vcs-proof.mjs:405-448` seeds a console account (`console-foreign`) that is only a member of project B's console team, then calls twelve project-A VCS routes with `mode=admin` and asserts 401/404 plus absence of the protected fields. It also asserts the foreign `DELETE` changed nothing and that project B still works for its owner. Scenario: `vcs_project_membership_and_permissions_required`. This is a proof fixture; no run output is committed.
+**Proof.** `crates/fullboard/migration/fixtures/vcs-proof.mjs:405-466` seeds a console account (`console-foreign`) that is only a member of project B's console team, then calls twelve project-A VCS routes with `mode=admin` and asserts 401/404 plus absence of the protected fields. It also asserts the foreign `DELETE` changed nothing and that project B still works for its owner. Scenario: `vcs_project_membership_and_permissions_required`. This is a proof fixture; no run output is committed.
 
 **Residual / new issue.** No cross-tenant bypass found. The branch reuses the same `GRANTED` predicate as the reference; the scope list is only consulted in the key branch of `GRANTED`, which matches `migrations::Grant::authenticate` (console sessions are not scope-limited).
 
@@ -84,7 +84,7 @@ The admin branch therefore cannot read another tenant's installations: every lat
 
 `master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:193-194`); the multipart finalize path does the same (`storage/files/multipart.rs:366-367`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
 
-**Proof.** `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs:578-594` restarts Miniflare on the same D1/R2 state with `_APP_OPENSSL_KEY_V1=your-secret-key`, creates a bucket that requests encryption, uploads a file, and asserts a `500 general_server_error` with `Encryption key is not configured… _APP_OPENSSL_KEY_V1` and no D1 row. Scenario: `placeholder_key_rejected`. The scenario table and expected output are in `storage-encryption-proof.md:52-57` and `:132`. `docs/release-notes.md:46` records the encryption proof as 12 scenarios verified, including the placeholder case.
+**Proof.** `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs:581-593` restarts Miniflare on the same D1/R2 state with `_APP_OPENSSL_KEY_V1=your-secret-key`, creates a bucket that requests encryption, uploads a file, and asserts a `500 general_server_error` with `Encryption key is not configured… _APP_OPENSSL_KEY_V1` and no D1 row. Scenario: `placeholder_key_rejected`. The scenario table and expected output are in `storage-encryption-proof.md:52-57` and `:132`. `docs/release-notes.md:46` records the encryption proof as 12 scenarios verified, including the placeholder case.
 
 **Residual / new issue.** This is intentionally fail-closed for existing data too: an object already encrypted with the placeholder becomes unreadable after the fix (500 on delivery). That is a data-availability consequence for a deployment that shipped the placeholder, not a bypass. The requested Rust unit test for `master_key` is not present; the Miniflare proof is the only executable check.
 
@@ -105,7 +105,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **Signed-header rules (also Finding 11).** `s3/auth.rs:133-134` now requires `host` in `SignedHeaders` for both forms and `x-amz-content-sha256` for header-signed requests. `verify_signed_amz_headers` (`:253-264`) requires every other `x-amz-*` header to be signed. `verify_payload` (`:266-282`) rejects `UNSIGNED-PAYLOAD` for header-authenticated requests.
 
-**Proof.** Unit tests exercise the AWS S3 “GET Object” header-signed vector and the presigned-URL vector, plus a comparison test that rejects raw-vs-hex and uppercase (`s3/auth.rs:517-567`). `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` drives real header-signed and presigned operations: valid presigned GET at `:490-495`, invalid signature at `:540-546`, unsigned `x-amz-*` header at `:548-555`, and `signed_header_rules` at `:555-582` (unsigned payload rejected, missing `host` rejected, missing `x-amz-content-sha256` rejected).
+**Proof.** Unit tests exercise the AWS S3 “GET Object” header-signed vector and the presigned-URL vector, plus a comparison test that rejects raw-vs-hex and uppercase (`s3/auth.rs:517-567`). `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` drives real header-signed and presigned operations: valid presigned GET at `:490-496`, invalid signature at `:540-547`, unsigned `x-amz-*` header at `:549-556`, and `signed_header_rules` at `:558-605` (unsigned payload rejected, missing `host` rejected, missing `x-amz-content-sha256` rejected).
 
 **Runtime caveat.** `docs/release-notes.md:48` explicitly says: “The S3 SigV4 finding still needs runtime re-verification although the working tree now compares a hex-encoded HMAC.” Do not treat the proof fixture as a recorded pass.
 
@@ -117,21 +117,21 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **What changed.**
 
-- `avatars/generated.rs:708-717` validates the caller URL with `public_url` and then resolves the **entire top-level redirect chain in the worker** before contacting the browser service.
-- `screenshot_destination` (`:859-909`) uses `RequestRedirect::Manual`, re-runs `public_url` on every hop, caps the chain at `MAX_REDIRECTS`, and returns fixed `avatar_remote_url_failed` messages for non-public hops and too many redirects.
-- The browser request is built with the final URL and `allowRedirects: false` (`:777-781`), so a compliant browser service does not follow a second redirect chain.
-- The route is rate-limited: `throttle` (`:176-226`) is applied to `image`, `favicon` and `screenshot` (`:111-121`), 60 requests per 60 s per project + caller address.
+- `avatars/generated.rs:713-722` validates the caller URL with `public_url` and then resolves the **entire top-level redirect chain in the worker** before contacting the browser service.
+- `screenshot_destination` (`:867-917`) uses `RequestRedirect::Manual`, re-runs `public_url` on every hop, caps the chain at `MAX_REDIRECTS`, and returns fixed `avatar_remote_url_failed` messages for non-public hops and too many redirects.
+- The browser request is built with the final URL and `allowRedirects: false` (`:786`), so a compliant browser service does not follow a second redirect chain.
+- The worker→browser call itself now uses `RequestRedirect::Error` and requires a 2xx response (`:818-834`); a redirect from the browser service is refused instead of followed.
+- The route is rate-limited: `throttle` (`:178-223`) is applied to `image`, `favicon` and `screenshot` (`:117-121`), 60 requests per 60 s per project + caller address.
 
-**Proof.** `crates/fullboard/migration/fixtures/avatars-proof.mjs` blocks `10.0.0.5`, `169.254.169.254`, `127.0.0.1` and `localhost` in its outbound stub (`:94-110`). It asserts private destinations for all three routes (`:428-449`), that the browser receives `allowRedirects:false` and the validated final URL (`:452-510`), and that the 61st screenshot request returns 429 (`:706-732`).
+**Proof.** `crates/fullboard/migration/fixtures/avatars-proof.mjs` blocks `10.0.0.5`, `169.254.169.254`, `127.0.0.1` and `localhost` in its outbound stub (`:125-134`). It asserts private destinations for all three routes (`:474-494`), that the browser receives `allowRedirects:false` and the validated final URL (`:496-545`), that a browser-service redirect is refused (`:548-571`), and that the 61st screenshot request returns 429 after rotating `X-Forwarded-For` (`:770-811`).
 
 **Residual bypass (flagged).**
 
-- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:760-780` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
-- The browser request still uses `RequestRedirect::Follow` for the worker→browser call (`:810`). That is to the configured trusted `_APP_BROWSER_HOST`, but a compromised/misconfigured browser host or a proxy in front of it could redirect.
+- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:765-785` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
 - DNS rebinding is still possible: the worker resolves the hostname for its pre-flight GET, and the browser resolves it again when rendering. A hostname that answers public for the worker and private for the browser is not detected.
-- `allowRedirects` is a request field with no in-repo browser contract. If the deployed browser service ignores it, the top-level redirect mitigation is advisory.
+- `allowRedirects` is a request field with no in-repo browser contract. If the deployed browser service ignores it, top-level page navigation can redirect; the worker only refuses a redirect returned directly to its own POST.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:760-816` plus the browser-service deployment (`_APP_BROWSER_HOST`).
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:765-834` plus the browser-service deployment (`_APP_BROWSER_HOST`).
 
 ---
 
@@ -146,7 +146,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 - `delivery.rs:220-253`: `prune` still removes delivered/failed/skipped rows after 7 days, and now removes `pending`/`sending` rows after 30 days (`PENDING_RETENTION_MS`, `:37`), logging the expired count.
 - The deployment has a per-minute Cron Trigger (`crates/fullboard/worker/wrangler.toml:64`).
 
-**Proof.** `crates/fullboard/migration/fixtures/webhooks-proof.mjs:139-154` invokes `worker.scheduled` for every settle, and `:339-342` asserts a `GET /v1/webhooks` does not produce an outbound request. The delivery still succeeds through the scheduler (`signed_delivery_from_outbox`). This is a proof fixture; no run output is committed.
+**Proof.** `crates/fullboard/migration/fixtures/webhooks-proof.mjs:141-154` invokes `worker.scheduled` for every settle, and `:344-346` asserts a `GET /v1/webhooks` does not produce an outbound request. The delivery still succeeds through the scheduler (`signed_delivery_from_outbox`). This is a proof fixture; no run output is committed.
 
 **Residual / new issue.** Delivery now depends on the Cron Trigger; a deployment without the scheduled handler would queue forever. The budget is checked before claiming the next row (`delivery.rs:198-201`), so a pass can overshoot 20 s by one 15 s delivery (up to ~75 s). That is a scheduler latency issue, not an API-request block.
 
@@ -162,7 +162,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 - `create_export_file` creates a per-file `Envelope` when `encryption::master_key(env)` is present (`:1389-1394`), encrypts the CSV/JSON bytes (`:1391-1394`), writes the object with `open-ssl-*` custom metadata (`:1395-1401`), records `sizeActual` as the stored (encrypted) length and `encryption: envelope.is_some()` (`:1421-1426`).
 - `read_object` (`:729-757`) opens the envelope from R2 custom metadata and decrypts before parsing, so an encrypted upload created by the normal storage path can now be imported. It also checks `head.size()` against `stored_limit()` **before** `bucket.get`, then checks the streamed length and the plaintext length.
 
-**Proof.** `crates/fullboard/migration/fixtures/migrations-api-proof.mjs:749-807` uploads an encrypted JSON file, asserts the R2 custom metadata contains `open-ssl-cipher`/`open-ssl-key`, asserts the stored bytes do not contain the plaintext marker, downloads and imports it. `:809-842` exports the collection, asserts `encryption:true`, `sizeActual > sizeOriginal`, the same custom metadata, non-plaintext bytes, a successful download, and a re-import of the encrypted export. Scenarios: `encrypted_import` and `encrypted_export_round_trip`.
+**Proof.** `crates/fullboard/migration/fixtures/migrations-api-proof.mjs:750-805` uploads an encrypted JSON file, asserts the R2 custom metadata contains `open-ssl-cipher`/`open-ssl-key`, asserts the stored bytes do not contain the plaintext marker, downloads and imports it. `:807-840` exports the collection, asserts `encryption:true`, `sizeActual > sizeOriginal`, the same custom metadata, non-plaintext bytes, a successful download, and a re-import of the encrypted export. Scenarios: `encrypted_import` and `encrypted_export_round_trip`.
 
 **Residual / new issue (flagged).** The export chooses encryption from the presence of the master key, not from the default bucket's `encryption` policy. If the bucket was created earlier with `encryption=true` and the key is later removed, `create_export_file` writes plaintext (with `encryption:false` in the file model) while the bucket model still says `encryption=true`. Normal storage uploads fail closed in that state (`upload.rs:193-194`); exports do not. The file model is truthful, but the bucket policy is not applied. This is an edge-case policy gap, not the original “both claim encrypted” defect.
 
@@ -182,7 +182,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 The session itself was already resolved and checked by `session::resolve` (`vcs.rs:461-472`), which covers expiry, invalidation, user enabled, password-reset and factors (`session.rs:69-113`).
 
-**Proof.** `vcs-proof.mjs:445-448` seeds `limited-a` as a confirmed `developer` in project A whose `$permissions` grants only `read("team:team-a/owner")`, then asserts `GET /vcs/installations` with that project session returns `401 general_unauthorized_scope` and no `installations`. The owner session still lists four installations. Scenario: `vcs_project_membership_and_permissions_required` (same block as Finding 1).
+**Proof.** `vcs-proof.mjs:462-466` seeds `limited-a` as a confirmed `developer` in project A whose `$permissions` grants only `read("team:team-a/owner")`, then asserts `GET /vcs/installations` with that project session returns `401 general_unauthorized_scope` and no `installations`. The owner session still lists four installations. Scenario: `vcs_project_membership_and_permissions_required` (same block as Finding 1).
 
 **Residual / new issue (flagged).** The inline SQL differs from `project::GRANTED` in two ways: it does not require `m.team_id` to equal the project's `project_metadata.teamId`, and it omits the `teamInternalId` / `team.source_sequence` guard (`project.rs:51-61`). It only grants when an explicit `$permissions` entry names that same team, so this is not a cross-tenant path, but it is a consistency gap with the shared predicate. The review recommended reusing `project::GRANTED`; that was not done literally.
 
@@ -194,7 +194,7 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 
 **Code path.** `webhooks/delivery.rs:95-109` `printable_url` now clears userinfo, **query** and fragment, leaving only origin/path. `failure_log` (`:138-156`) writes a fixed `URL:`, `Method:`, optional `Status code:`/body, or `Client Error: {error}`. Transport failures are replaced with the fixed `Transport error` category in the `unwrap_or_else` at `:406-410`; every other `Outcome::Failed` constructed in `step` uses a fixed message (`:293-297`, `:311-315`, `:326-330`, `:344-348`), and the 3xx/4xx path deliberately uses `error: String::new()` (`:388-401`). The log is stored through `failure` at `:472-489`.
 
-**Proof.** `webhooks-proof.mjs:426-445` configures a failing webhook with `?token=log-secret`, then asserts the stored log contains the path but neither the signing key nor `log-secret`. `:529-542` asserts a transport error is logged as `Client Error: Transport error` and contains neither `transport-secret-token` nor the raw `internal detail` text. Scenario `transport_error_redacted`; the query-redaction assertion is inside `retry_failure_accounting_and_pause`.
+**Proof.** `webhooks-proof.mjs:427-449` configures a failing webhook with `?token=log-secret`, then asserts the stored log contains the path but neither the signing key nor `log-secret`. `:534-547` asserts a transport error is logged as `Client Error: Transport error` and contains neither `transport-secret-token` nor the raw `internal detail` text. Scenario `transport_error_redacted`; the query-redaction assertion is inside `retry_failure_accounting_and_pause`.
 
 **Residual / new issue.** If a stored URL cannot be parsed by `Url::parse`, `printable_url` returns the raw string (`:107`), including any query. Webhook creation validates the URL, so this requires legacy/corrupt data. The receiver's response body is still logged (capped at 10,000 chars); that is intentional reference behaviour, not the reviewed defect.
 
@@ -207,10 +207,10 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 **Code path.**
 
 - `vcs.rs:1002-1031` `send` builds every provider request with `RequestRedirect::Error` (`:1016`), so a provider redirect fails the request instead of forwarding `Authorization: Bearer …` or the OAuth token-exchange body (which contains the client secret).
-- `verify_receipt` (`vcs.rs:2317-2383`) now requires `exp` and `iat` (`:2358-2363`), rejects `exp <= iat`, caps `exp-iat` at 3600 s, allows 300 s clock skew, and checks `nbf`; the Entire branch additionally checks `aud` and `installation_id` (`:2370-2378`).
-- The receipt lock is still `receipt-<sha256(receipt_id)>` scoped to `state.project_id` (`:1823-1833`), not explicitly to the provider. The receipt signature is provider-specific (Origin JWKS vs Entire JWKS), so a receipt cannot cross providers, but the lock itself is not provider-bound.
+- `verify_receipt` (`vcs.rs:2434-2500`) now requires `exp` and `iat` (`:2476-2481`), rejects `exp <= iat`, caps `exp-iat` at 3600 s, allows 300 s clock skew, and checks `nbf`; the Entire branch additionally checks `aud` and `installation_id` (`:2485-2498`).
+- The receipt lock now uses `receipt-<sha256(full receipt)>` (`:1903-1908`), inserted into the project-scoped `platform_vcs_state_locks` table in the same batch as the state claim (`:1912-1929`). It is not explicitly provider-bound, but the receipt signature is provider-specific (Origin JWKS vs Entire JWKS), so a receipt cannot cross providers.
 
-**Proof.** `vcs-proof.mjs:847-854` turns on a provider redirect to `https://evil.example/token` for the GitHub App token endpoint and asserts the VCS call returns `400 general_provider_failure` and `evilRedirectHits === 0`. Scenario: `provider_redirects_do_not_forward_tokens`. `:823-845` tests Entire event tokens with missing `exp`, missing `iat`, and an over-long lifetime; all return 401. There is **no** proof scenario for Origin/Entire **installation receipts** or for token-exchange redirects specifically.
+**Proof.** `vcs-proof.mjs:865-872` turns on a provider redirect to `https://evil.example/token` for the GitHub App token endpoint and asserts the VCS call returns `400 general_provider_failure` and `evilRedirectHits === 0`. Scenario: `provider_redirects_do_not_forward_tokens`. `:834-863` tests Entire event tokens with missing `exp`, missing `iat`, and an over-long lifetime; all return 401. There is **no** proof scenario for Origin/Entire **installation receipts** or for token-exchange redirects specifically.
 
 ---
 
@@ -221,12 +221,12 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 No DNS resolution or address pinning was added.
 
 - Webhooks validate labels and a public suffix at creation and again at delivery (`webhooks/url.rs:44-84`); no address is resolved, and `deliverable` is syntactic.
-- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:962-983`), but the comment at `:965-967` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
+- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:970-991`), but the comment at `:973-975` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
 - Migrations `public_host` parses IP literals and rejects private ranges (`migrations/providers.rs:336-356`), but does not resolve hostnames. Provider outbound access is disabled (`providers.rs:288-291` returns 501), so this one is dormant.
 
 **Impact:** a public-looking hostname whose DNS answer becomes loopback/RFC1918/link-local at connect time passes validation. On Cloudflare Workers private-IP fetch destinations are generally blocked, but self-hosted/Workers-for-Platforms and the browser service may differ. The screenshot path is covered in Finding 4; the webhook path is project-admin controlled; the avatar image/favicon paths are public.
 
-**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:962-983`, `crates/fullboard/worker/src/migrations/providers.rs:336-356`.
+**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:970-991`, `crates/fullboard/worker/src/migrations/providers.rs:336-356`.
 
 ---
 
@@ -245,7 +245,7 @@ No DNS resolution or address pinning was added.
 
 **Residual bypass (flagged).** `verify_payload` still returns `Ok(())` for an empty value or any value starting with `streaming-` (`:272-274`). `s3.rs:1601-1617` implements the unsigned `aws-chunked` decoder and only rejects `STREAMING-AWS4-HMAC-SHA256-*` (`:1603-1604`); `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (and other unsigned streaming forms) are decoded without chunk signatures. The canonical request uses the literal streaming token as the payload hash (`s3/auth.rs:394-401`), so the body itself is not bound by the SigV4 signature. A captured header-signed request declaring such a form can have its chunked body replaced within the 15-minute clock window. The review asked to reject `UNSIGNED-PAYLOAD` and unsupported `STREAMING-*` or implement keyed chunk-signature verification; only the first part is done.
 
-**Proof.** `s3-gateway-proof.mjs:555-582` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; it does not exercise `STREAMING-*`.
+**Proof.** `s3-gateway-proof.mjs:558-605` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; it does not exercise `STREAMING-*`.
 
 **Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:266-282`, `crates/fullboard/worker/src/s3.rs:1601-1617`.
 
@@ -257,7 +257,7 @@ No DNS resolution or address pinning was added.
 
 **Code path.** `migrations/providers.rs:336-356` now strips `[`/`]`, trims the trailing dot, lowercases, and then parses the result as `IpAddr` before the label fallback. `public_address` (`:358-388`) handles IPv4 and IPv6 separately; the IPv6 branch rejects loopback/unspecified/multicast/unique-local/link-local and then recurses through `to_ipv4_mapped()` (`:382-384`), so `::ffff:127.0.0.1`, `::ffff:7f00:1`, `::ffff:a00:1` and `::ffff:10.0.0.1` are judged as their IPv4 addresses. The deprecated IPv4-compatible `::/96` range is rejected by the final segment check (`:385`).
 
-**Proof.** `migrations-api-proof.mjs:884-916` submits `https://[::ffff:127.0.0.1]/v1`, `https://[::ffff:7f00:1]/v1`, `https://[::ffff:a00:1]/v1` and a Supabase `databaseHost` of `::ffff:10.0.0.1`; all return `400 general_argument_invalid`. Scenario: `mapped_address_rejected`.
+**Proof.** `migrations-api-proof.mjs:882-914` submits `https://[::ffff:127.0.0.1]/v1`, `https://[::ffff:7f00:1]/v1`, `https://[::ffff:a00:1]/v1` and a Supabase `databaseHost` of `::ffff:10.0.0.1`; all return `400 general_argument_invalid`. Scenario: `mapped_address_rejected`.
 
 **Residual / new issue.** Provider outbound is still disabled, so this path remains dormant in production (`providers.rs:288-291`).
 
@@ -272,9 +272,9 @@ No DNS resolution or address pinning was added.
 - `authorize_redirect` validates both `success` and `failure` through `registered_redirect` before signing (`vcs.rs:1401-1410`); `registered_redirect` requires an `http(s)` URL on a deployment host (`:1326-1340`, `http.rs:7-23`).
 - The signed `State` includes the provider (`vcs.rs:1172-1180`, payload at `:1203`), and the callback rejects a state minted for a different provider (`:1533-1539`).
 - The callback re-validates the signed success/failure URLs before using them as a `Location` (`:1540-1548`).
-- PKCE is generated and stored for GitLab and Gitea (`pkce_enabled` `:1342-1344`, `store_pkce` `:1352-1366`), added to the authorize URL (`:1448-1462`), consumed once in the callback (`:1597-1603`), and sent as `code_verifier` in token exchange (`:2048-2069`).
+- PKCE is generated and stored for GitLab and Gitea (`pkce_enabled` `:1342-1344`, `store_pkce` `:1352-1366`), added to the authorize URL (`:1448-1462`), consumed once in the callback (`:1591-1597`), and sent as `code_verifier` in token exchange (`:2127-2189`).
 
-**Proof.** `vcs-proof.mjs:775-814` asserts:
+**Proof.** `vcs-proof.mjs:794-832` asserts:
 
 - GitHub authorize works and has no PKCE parameters;
 - `success=https://evil.example/phish` returns `400 general_argument_invalid`;
@@ -383,7 +383,7 @@ Err(error) => return screenshot_failed(&error.to_string()),
 
 `stored_limit` (`:29-31`) adds the envelope overhead for the maximum plaintext, so an encrypted 20 MB import is accepted while a larger object is rejected before materialization.
 
-**Proof.** `migrations-api-proof.mjs:844-882` creates a 20,100,000-byte R2 object, inserts the storage row, starts an import, and asserts the job is `failed` with `exceeds the 20000000 byte limit`. Scenario: `import_size_bound`.
+**Proof.** `migrations-api-proof.mjs:843-880` creates a 20,100,000-byte R2 object, inserts the storage row, starts an import, and asserts the job is `failed` with `exceeds the 20000000 byte limit`. Scenario: `import_size_bound`.
 
 ---
 

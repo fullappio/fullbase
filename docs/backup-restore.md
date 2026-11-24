@@ -80,7 +80,10 @@ Not covered:
 - Optional: the pinned Wrangler at
   `crates/fullboard/worker/node_modules/.bin/wrangler` for the supplementary
   `d1 export` and for post-restore validation. The harness itself does not
-  require Node, Wrangler or the Worker bundle.
+  require Node, Wrangler or the Worker bundle. If the config or database name
+  is not the tracked one, set `FULLBOARD_BACKUP_WRANGLER_CONFIG` and
+  `FULLBOARD_BACKUP_D1_NAME` (and, for a non-default state path,
+  `FULLBOARD_BACKUP_D1_FILE`).
 - Free disk space at least the size of the local state (the harness makes a
   full copy; there is no incremental or deduplicated mode). Check before a
   large backup:
@@ -158,7 +161,7 @@ Expected result on the tracked local state (numbers move with the state):
 backup-local: D1 snapshot (mode=ro) from v3/d1/miniflare-D1DatabaseObject/<hash>.sqlite
 backup-local: wrote /home/.../fullboard-backups/20261124T223604Z
 D1: 146 rows in 166 tables, 99 migrations, integrity ok
-D1 migrations: 99 applied, 115 files in the repo, 16 pending, 0 unknown
+D1 migrations: 99 applied, 118 files in the repo, 19 pending, 0 unknown
 R2: 0 objects in 0 bucket(s), 0 bytes
 Warnings: 1 (see manifest.json)
 backup-local: verified /home/.../fullboard-backups/20261124T223604Z
@@ -416,7 +419,8 @@ These are inherent to the local state and the harness, not bugs:
    `database_id`; the per-bucket metadata file names are derived from the
    bucket names. Restoring under a different `wrangler.toml` leaves the files
    where Miniflare will not look for them. Restore with the same binding names
-   and ids, or treat the backup as an archive only.
+   and ids, and with a Miniflare/SQLite generation that can open the snapshot;
+   otherwise treat the backup as an archive only.
 7. **Queue, cache, KV, Flagship and observability state are not included.**
    The local queue is simulated; the D1 outbox and scheduled recovery are the
    durable paths. A lost local queue does not need a restore.

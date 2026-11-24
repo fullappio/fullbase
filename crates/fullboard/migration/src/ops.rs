@@ -46,6 +46,18 @@
 //! with a limit (or a fixed batch), tolerate a database whose migrations have
 //! not run yet where a count can safely report zero, and exit non-zero on a
 //! failed statement.
+//!
+//! Limits: `queue-count-*` reports durable ledger rows, not transient broker
+//! depth; the outbox has no failure or claim marker, so `events` only appears in
+//! the success counts and the scheduler retries pending events. `queue-retry`
+//! requeues webhook and VCS ledger rows only, and does not re-enable a webhook
+//! disabled by its own failure threshold. `maintenance` deletes D1 rows only:
+//! the Worker's R2 garbage collector still removes the objects, and the
+//! `r2GcPending` counts tell an operator how much cleanup is waiting. The
+//! `stats-resources` page is resumable with `--after <project-id>`; it writes
+//! gauges for one bounded project page per run. `usage-setup` verifies the
+//! local usage tables; the D1 migrations own their schema and this command never
+//! creates or alters tables.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -102,7 +114,7 @@ const VARIABLES: &[(&str, bool, bool)] = &[
     ("APP_LOCALE", false, true),
     ("APP_STORAGE_ANTIVIRUS", false, false),
     ("APP_STORAGE_SIGNATURE", false, false),
-    ("_APP_OPENSSL_KEY_V1", true, true),
+    ("_APP_OPENSSL_KEY_V1", true, false),
     ("_APP_OPENSSL_KEY_CURRENT", false, false),
     ("_APP_OPENSSL_KEY_OLDEST", false, false),
     ("_APP_USAGE_STATS", false, false),
@@ -808,8 +820,9 @@ fn resource_metrics(now: i64) -> Vec<Metric> {
 
 fn stats_resources(args: &[String]) -> Result<()> {
     let (binary, config, state, rest) = location(args, "stats-resources")?;
-    let values = flags(rest, &["limit"])?;
+    let values = flags(rest, &["limit", "after"])?;
     let limit = number(&values, "limit", DEFAULT_PROJECTS, 1, MAX_PROJECTS)?;
+    let after = values.get("after").cloned().unwrap_or_default();
     let engine = Engine::new(binary, config, state)?;
     let tables = engine.tables()?;
     let now = now_ms()?;
@@ -822,9 +835,12 @@ fn stats_resources(args: &[String]) -> Result<()> {
 
     let mut projects = Vec::new();
     if tables.contains("platform_projects") {
-        let rows = engine.run(&format!("SELECT id FROM platform_projects ORDER BY id LIMIT {limit}"))?;
+        let rows = engine
+            .run(&format!("SELECT id FROM platform_projects WHERE id>{} ORDER BY id LIMIT {limit}", literal(&after)))?;
         projects = rows.iter().filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
     }
+    let next =
+        if projects.len() < limit as usize { String::new() } else { projects.last().cloned().unwrap_or_default() };
     if projects.is_empty() {
         write_record(
             &mut io::stdout().lock(),
@@ -833,6 +849,7 @@ fn stats_resources(args: &[String]) -> Result<()> {
                 "projects": 0,
                 "gaugesWritten": 0,
                 "resources": [],
+                "next": next,
                 "missingTables": missing.into_iter().collect::<Vec<_>>(),
             }),
         )?;
@@ -899,6 +916,7 @@ fn stats_resources(args: &[String]) -> Result<()> {
             "projects": rows.len(),
             "gaugesWritten": gauge_written,
             "resources": resources,
+            "next": next,
             "missingTables": missing.into_iter().collect::<Vec<_>>(),
         }),
     )
@@ -1189,37 +1207,30 @@ fn doctor(args: &[String]) -> Result<()> {
         }
         None => checks.push(json!({"name": "locale", "status": "fail", "detail": "APP_LOCALE is not set"})),
     }
-    match resolved.get("_APP_OPENSSL_KEY_V1") {
-        None => checks.push(json!({
-            "name": "encryption",
-            "status": "fail",
-            "detail": "_APP_OPENSSL_KEY_V1 is not set",
-        })),
-        Some((value, _)) if value.is_empty() || value.as_str() == INSECURE_KEY => checks.push(json!({
-            "name": "encryption",
-            "status": "fail",
-            "detail": "_APP_OPENSSL_KEY_V1 is empty or the shipped placeholder",
-        })),
-        Some((_, source)) => checks.push(json!({
-            "name": "encryption",
-            "status": "pass",
-            "detail": format!("_APP_OPENSSL_KEY_V1 set via {source}"),
-        })),
-    }
     let version = resolved.get("_APP_OPENSSL_KEY_CURRENT").map(|(value, _)| value.as_str()).unwrap_or("1");
     match version.parse::<u32>() {
         Ok(version) if version > 0 => {
             let name = format!("_APP_OPENSSL_KEY_V{version}");
-            let status = if resolved.contains_key(&name) { "pass" } else { "fail" };
-            let detail = if status == "pass" {
-                format!("current encryption key version {version} is configured")
-            } else {
-                format!("{name} is not configured")
-            };
-            checks.push(json!({"name": "encryption_version", "status": status, "detail": detail}));
+            match resolved.get(&name) {
+                None => checks.push(json!({
+                    "name": "encryption",
+                    "status": "fail",
+                    "detail": format!("{name} is not set"),
+                })),
+                Some((value, _)) if value.is_empty() || value.as_str() == INSECURE_KEY => checks.push(json!({
+                    "name": "encryption",
+                    "status": "fail",
+                    "detail": format!("{name} is empty or the shipped placeholder"),
+                })),
+                Some((_, source)) => checks.push(json!({
+                    "name": "encryption",
+                    "status": "pass",
+                    "detail": format!("{name} set via {source}"),
+                })),
+            }
         }
         _ => checks.push(json!({
-            "name": "encryption_version",
+            "name": "encryption",
             "status": "fail",
             "detail": "_APP_OPENSSL_KEY_CURRENT is not a positive whole number",
         })),
