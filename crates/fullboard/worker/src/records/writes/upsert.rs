@@ -217,10 +217,16 @@ impl Target<'_> {
                 }
                 return Ok(rejected);
             }
+            // Appwrite exposes the pending upsert over the document it is replacing.
+            let mut response = match previous.as_ref() {
+                Some(previous) => serde_json::from_str::<Map<String, Value>>(&previous.response)?,
+                None => Map::new(),
+            };
+            response.extend(view);
             for key in ["$createdAt", "$updatedAt", "$sequence"] {
-                view.entry(key.to_owned()).or_insert_with(|| Value::from(""));
+                response.entry(key.to_owned()).or_insert_with(|| Value::from(""));
             }
-            let model = self.public_record(&serde_json::to_string(&view)?, schema)?;
+            let model = self.public_record(&serde_json::to_string(&response)?, schema)?;
             return Ok(http::json_response(&model)?.with_status(201));
         }
         self.update_conflict()
