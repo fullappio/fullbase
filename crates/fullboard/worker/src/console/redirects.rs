@@ -1,5 +1,6 @@
 use worker::{Env, Request, Response, Result, Url};
 
+use super::{php_query, php_urlencode, web_headers};
 use crate::{http, origin};
 
 pub(crate) enum Route {
@@ -13,9 +14,9 @@ pub(crate) enum Route {
 impl Route {
     pub(super) fn lookup(path: &str) -> Option<Self> {
         match path {
-            "/" | "/mfa" => Some(Self::PreservePath),
+            "/" | "/mfa" | "/auth" => Some(Self::PreservePath),
             "/login" => Some(Self::Login),
-            "/register" => Some(Self::Register),
+            "/register" | "/register/" => Some(Self::Register),
             "/recover" => Some(Self::Recover),
             "/invite" => Some(Self::Invite),
             path if path.starts_with("/auth/") => Some(Self::PreservePath),
@@ -41,26 +42,36 @@ impl Route {
             return http::route_not_found();
         }
         let path = match self {
-            Self::PreservePath => request_url.path(),
-            Self::Login => "/sign-in",
-            Self::Register => "/sign-up",
-            Self::Invite => "/join",
+            Self::PreservePath => request_url.path().to_owned(),
+            Self::Login => "/sign-in".to_owned(),
+            Self::Register => "/sign-up".to_owned(),
+            Self::Invite => "/join".to_owned(),
             Self::Recover => {
                 let has = |key| {
-                    request_url
-                        .query_pairs()
+                    php_query(request_url.query())
+                        .into_iter()
                         .filter(|(name, _)| name == key)
-                        .last()
+                        .next_back()
                         .is_some_and(|(_, value)| !value.is_empty() && value != "0")
                 };
-                if has("userId") && has("secret") { "/reset" } else { "/recovery" }
+                if has("userId") && has("secret") { "/reset".to_owned() } else { "/recovery".to_owned() }
             }
         };
         let mut target = Url::parse(&format!("{}{path}", console.as_str().trim_end_matches('/')))?;
-        target.set_query(request_url.query());
+        target.set_query(None);
+        target.set_fragment(None);
+        let params = php_query(request_url.query());
+        if !params.is_empty() {
+            let query = params
+                .iter()
+                .map(|(name, value)| format!("{}={}", php_urlencode(name), php_urlencode(value)))
+                .collect::<Vec<_>>()
+                .join("&");
+            target.set_query(Some(&query));
+        }
         target.set_fragment(request_url.fragment());
         let mut response = Response::empty()?.with_status(302);
         response.headers_mut().set("Location", target.as_str())?;
-        Ok(response)
+        web_headers(response, request)
     }
 }

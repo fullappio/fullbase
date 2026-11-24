@@ -1,4 +1,6 @@
+mod alerts;
 mod redirects;
+mod templates;
 
 use serde_json::{Map, Value, json};
 use utopia_domains::Domain;
@@ -25,14 +27,22 @@ pub(crate) enum Route {
     Variables,
     Resources,
     Catalogue { field: &'static str, data: &'static str },
+    EmailTemplate(String),
+    Alerts(alerts::Route),
     Versions,
     Redirect(redirects::Route),
 }
 
 impl Route {
     pub fn lookup(method: &Method, path: &str) -> Option<Self> {
+        if let Some(route) = alerts::Route::lookup(method, path) {
+            return Some(Self::Alerts(route));
+        }
         if *method != Method::Get {
             return None;
+        }
+        if let Some(template) = templates::lookup(path) {
+            return Some(Self::EmailTemplate(template));
         }
         match path {
             "/v1/console/variables" => Some(Self::Variables),
@@ -45,13 +55,15 @@ impl Route {
         }
     }
 
-    pub async fn respond(self, request: &Request, env: &Env) -> Result<Response> {
+    pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
         match self {
             Self::Redirect(route) => route.respond(request, env),
+            Self::Alerts(route) => route.respond(request, env).await,
+            Self::EmailTemplate(template) => templates::respond(request, env, &template).await,
             Self::Versions => {
                 let mut data: Map<String, Value> = serde_json::from_str(VERSIONS)?;
                 data.insert("server".to_owned(), http::API_VERSION.into());
-                http::json_response(&data)
+                web_headers(http::json_response(&data)?, request)
             }
             Self::Catalogue { field, data } => {
                 if let Access::Denied(denial) = access::require(request, env, Scope::Public).await? {
@@ -80,6 +92,104 @@ impl Route {
             }
         }
     }
+}
+
+/// The headers the reference Console web group adds to every page it serves.
+pub(crate) fn web_headers(mut response: Response, request: &Request) -> Result<Response> {
+    let url = request.url()?;
+    let mut uri = url.path().to_owned();
+    if let Some(query) = url.query() {
+        uri.push('?');
+        uri.push_str(query);
+    }
+    let headers = response.headers_mut();
+    headers.set("X-Frame-Options", "SAMEORIGIN")?;
+    headers.set("X-XSS-Protection", &format!("1; mode=block; report=/v1/xss?url={}", php_urlencode(&uri)))?;
+    headers.set("X-UA-Compatible", "IE=Edge")?;
+    Ok(response)
+}
+
+/// PHP `urlencode`, which the reference uses when it builds the XSS report URL.
+pub(crate) fn php_urlencode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+            encoded.push(char::from(byte));
+        } else if byte == b' ' {
+            encoded.push('+');
+        } else {
+            encoded.push('%');
+            encoded.push_str(&format!("{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// PHP `http_build_query` over the parsed query string, which the reference applies
+/// to every redirect. The console keeps the parameters it is given, re-encoded.
+pub(crate) fn php_query(query: Option<&str>) -> Vec<(String, String)> {
+    enum Slot {
+        Scalar(String),
+        Array(Vec<(String, String)>),
+    }
+
+    let Some(query) = query.filter(|query| !query.is_empty()) else { return Vec::new() };
+    let Ok(url) = worker::Url::parse(&format!("http://query.invalid/?{query}")) else { return Vec::new() };
+    let mut order: Vec<String> = Vec::new();
+    let mut slots: Vec<(String, Slot)> = Vec::new();
+    for (raw_key, raw_value) in url.query_pairs() {
+        let key = raw_key.into_owned();
+        let value = raw_value.into_owned();
+        if let Some((base, index)) =
+            key.split_once('[').and_then(|(base, tail)| tail.strip_suffix(']').map(|index| (php_name(base), index)))
+        {
+            let position = slots.iter().position(|(name, _)| *name == base).unwrap_or_else(|| {
+                order.push(base.clone());
+                slots.push((base.clone(), Slot::Array(Vec::new())));
+                slots.len() - 1
+            });
+            if !matches!(slots[position].1, Slot::Array(..)) {
+                slots[position].1 = Slot::Array(Vec::new());
+            }
+            let Slot::Array(entries) = &mut slots[position].1 else { continue };
+            let index = if index.is_empty() {
+                entries
+                    .iter()
+                    .filter_map(|(key, _)| key.parse::<usize>().ok())
+                    .max()
+                    .map_or(0, |index| index + 1)
+                    .to_string()
+            } else {
+                php_name(index)
+            };
+            entries.push((index, value));
+            continue;
+        }
+        let key = php_name(&key);
+        if let Some((_, slot)) = slots.iter_mut().find(|(name, _)| *name == key) {
+            *slot = Slot::Scalar(value);
+        } else {
+            order.push(key.clone());
+            slots.push((key, Slot::Scalar(value)));
+        }
+    }
+    let mut result = Vec::new();
+    for name in order {
+        let Some((_, slot)) = slots.iter().find(|(candidate, _)| *candidate == name) else { continue };
+        match slot {
+            Slot::Scalar(value) => result.push((name, value.clone())),
+            Slot::Array(entries) => {
+                for (index, value) in entries {
+                    result.push((format!("{name}[{index}]"), value.clone()));
+                }
+            }
+        }
+    }
+    result
+}
+
+fn php_name(value: &str) -> String {
+    value.replace(['.', ' '], "_")
 }
 
 fn include_total(request: &Request) -> Result<Option<bool>> {
@@ -116,7 +226,7 @@ fn variables(env: &Env) -> Result<Response> {
         "_APP_VCS_PROVIDERS_WITH_REPOSITORY_CREATION":[],
         "_APP_VCS_PROVIDERS_WITH_PUBLIC_REPOSITORIES":[],
         "_APP_DOMAIN_ENABLED":domain_enabled,
-        "_APP_REVIEWS_ENABLED":false,
+        "_APP_REVIEWS_ENABLED":value("_APP_REVIEWS_SECRET") != "",
         "_APP_DOMAIN_SITES":first("_APP_DOMAIN_SITES"),
         "_APP_DOMAIN_FUNCTIONS":first("_APP_DOMAIN_FUNCTIONS"),
         "_APP_OPTIONS_FORCE_HTTPS":value("_APP_OPTIONS_FORCE_HTTPS"),
@@ -141,6 +251,45 @@ fn variables(env: &Env) -> Result<Response> {
     Ok(response)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{php_query, php_urlencode};
+
+    #[test]
+    fn builds_the_reference_query_string() {
+        assert_eq!(
+            php_query(Some("redirect=%2Fconsole&space=a+b")),
+            vec![("redirect".to_owned(), "/console".to_owned()), ("space".to_owned(), "a b".to_owned())]
+        );
+        assert_eq!(php_query(Some("a=1&a=2")), vec![("a".to_owned(), "2".to_owned())]);
+        assert_eq!(
+            php_query(Some("a[]=1&a[]=2&b=3")),
+            vec![
+                ("a[0]".to_owned(), "1".to_owned()),
+                ("a[1]".to_owned(), "2".to_owned()),
+                ("b".to_owned(), "3".to_owned()),
+            ]
+        );
+        assert_eq!(php_query(Some("a.b=1")), vec![("a_b".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            php_query(Some("a[3]=1&a[]=2&a[foo]=3&a[]=4")),
+            vec![
+                ("a[3]".to_owned(), "1".to_owned()),
+                ("a[4]".to_owned(), "2".to_owned()),
+                ("a[foo]".to_owned(), "3".to_owned()),
+                ("a[5]".to_owned(), "4".to_owned()),
+            ]
+        );
+        assert_eq!(php_query(None), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn encodes_the_xss_report_url_like_php() {
+        assert_eq!(php_urlencode("/login?a=b c"), "%2Flogin%3Fa%3Db+c");
+        assert_eq!(php_urlencode("a~b"), "a%7Eb");
+    }
+}
+
 async fn resource(request: &Request, env: &Env, user: &SessionUser) -> Result<Response> {
     let db = env.d1("PLATFORM")?;
     let now = Date::now().as_millis();
@@ -158,6 +307,9 @@ async fn resource(request: &Request, env: &Env, user: &SessionUser) -> Result<Re
         return invalid_parameter("type", "Value must be one of (rules)");
     }
     let value = param("value");
+    if value.chars().count() > 256 {
+        return invalid_parameter("value", "Value must be a valid string and no longer than 256 chars");
+    }
     let domain = value.to_ascii_lowercase();
     if !proxy::valid_domain(&domain) || proxy::disposition(env, &domain, &url).is_none() {
         return http::error(

@@ -13,6 +13,7 @@ use crate::{
     http, identifiers, permissions, project,
 };
 
+mod indexes;
 pub(crate) mod schema;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub struct Route<'a> {
     database: Option<&'a str>,
     family: Family,
     operation: Operation,
+    extra: Option<indexes::Route<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,15 @@ impl<'a> Route<'a> {
     }
 
     pub fn lookup(path: &'a str, method: Method) -> Option<Self> {
+        if let Some(extra) = indexes::Route::lookup(path, &method) {
+            return Some(Self {
+                id: None,
+                database: None,
+                family: Family::Legacy,
+                operation: Operation::Update,
+                extra: Some(extra),
+            });
+        }
         let operation = match method {
             Method::Post => Operation::Create,
             Method::Put => Operation::Update,
@@ -89,10 +100,13 @@ impl<'a> Route<'a> {
         {
             return None;
         }
-        Some(Self { id, database, family, operation })
+        Some(Self { id, database, family, operation, extra: None })
     }
 
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        if let Some(extra) = self.extra {
+            return extra.respond(request, env).await;
+        }
         let scope =
             if self.database.is_some() { self.family.collection_scope(true) } else { self.family.write_scope() };
         let db = env.d1("PLATFORM")?;
@@ -141,6 +155,46 @@ impl<'a> Route<'a> {
             Ok(data) => data,
             Err(problem) => return problem.response(),
         };
+        if creating && self.database.is_some() {
+            // The reference resolves the parent and inserts the collection row
+            // before it validates the inline attributes and indexes. Preserve
+            // that precedence so a missing database is a 404 and a duplicate ID
+            // is a 409 even when the schema body is also invalid.
+            let types = self.family.allowed_types();
+            let present = db
+                .prepare(format!(
+                    "SELECT EXISTS(SELECT 1 FROM platform_database_catalog
+                       WHERE project_id=?1 AND id=?2 AND type IN {types}) AS present"
+                ))
+                .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&database)])?
+                .first::<u8>(Some("present"))
+                .await?;
+            if present != Some(1) {
+                let missing = if self.family == Family::Vectors { "%s".to_owned() } else { database.to_string() };
+                return database_missing(&missing);
+            }
+            let duplicate = db
+                .prepare(
+                    "SELECT EXISTS(SELECT 1 FROM platform_collection_catalog
+                       WHERE project_id=?1 AND database_id=?2 AND id=?3) AS present",
+                )
+                .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&database), &D1Type::Text(&id)])?
+                .first::<u8>(Some("present"))
+                .await?;
+            if duplicate == Some(1) {
+                let duplicate = if self.family == Family::Vectors { "%s".to_owned() } else { id.clone() };
+                return duplicate_entity(entity, true, &duplicate);
+            }
+        }
+        let purge = match flag(&body, "purge", false) {
+            Ok(purge) => {
+                purge
+                    && self.operation == Operation::Update
+                    && self.database.is_some()
+                    && self.family != Family::Vectors
+            }
+            Err(problem) => return problem.response(),
+        };
         let definitions = if creating && self.database.is_some() {
             match schema::parse(&body, self.family, &data, &now) {
                 Ok(definitions) => definitions,
@@ -156,7 +210,7 @@ impl<'a> Route<'a> {
             parameters: [&grant.project, &id, &grant.proof, &grant.scopes, &database, &grant.actor],
             entity,
         };
-        target.apply(data, definitions, &now).await
+        target.apply(data, definitions, &now, purge).await
     }
 
     fn parameters(
@@ -170,20 +224,39 @@ impl<'a> Route<'a> {
             return Ok(Map::new());
         }
         let creating = self.operation == Operation::Create;
+        let vectors = self.database.is_some() && self.family == Family::Vectors;
         let mut output = Map::new();
         let name = text(body, "name", 128)?;
-        if creating && name.is_none_or(str::is_empty) {
-            return Err(Input::invalid("Invalid `name` param: Expected a non-empty string of at most 128 characters"));
+        // The reference marks the name required but validates it with Text(128),
+        // whose minimum is zero: an explicit empty name is accepted, while a
+        // missing one fails before the action runs.
+        if creating && name.is_none() {
+            return Err(Input::invalid("Param \"name\" is not optional."));
         }
-        if let Some(name) = name.filter(|value| !value.is_empty()) {
-            output.insert("name".to_owned(), Value::from(name));
+        if let Some(name) = name {
+            // Legacy, TablesDB and DocumentsDB ignore an empty name on update
+            // (`if ($name)`); VectorsDB assigns `$name ?? existing`, so the
+            // empty string replaces the current name there.
+            if creating || !name.is_empty() || vectors {
+                output.insert("name".to_owned(), Value::from(name));
+            }
         }
         if let Some(description) = text(body, "description", 1024)?.or(creating.then_some("")) {
             output.insert("description".to_owned(), Value::from(description));
         }
-        let vectors = self.database.is_some() && self.family == Family::Vectors;
-        if !(vectors && !creating && body.get("enabled").is_some_and(Value::is_null)) {
-            output.insert("enabled".to_owned(), Value::from(flag(body, "enabled", true)?));
+        let enabled = match body.get("enabled") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(value)) => Some(*value),
+            Some(_) => return Err(Input::invalid("Invalid `enabled` param: Expected a boolean")),
+        };
+        if creating || !vectors {
+            // A non-nullable Boolean treats an explicit null as omitted and
+            // applies the default, so every other family resets `enabled`.
+            output.insert("enabled".to_owned(), Value::from(enabled.unwrap_or(true)));
+        } else if let Some(enabled) = enabled {
+            // VectorsDB update takes a nullable Boolean and falls back to the
+            // stored value when the parameter is omitted or null.
+            output.insert("enabled".to_owned(), Value::from(enabled));
         }
         if vectors {
             let dimension = body.get("dimension").filter(|value| !value.is_null());
@@ -198,7 +271,6 @@ impl<'a> Route<'a> {
         if self.database.is_some() {
             let field = if self.tables() { "rowSecurity" } else { "documentSecurity" };
             output.insert("documentSecurity".to_owned(), Value::from(flag(body, field, false)?));
-            flag(body, "purge", false)?;
             if let Some(value) = body.get("permissions").filter(|value| !value.is_null()) {
                 output.insert("$permissions".to_owned(), Value::from(collection_grants(value)?));
             } else if creating {
@@ -235,6 +307,7 @@ impl Target<'_> {
         data: Map<String, Value>,
         definitions: Vec<schema::Definition>,
         now: &str,
+        purge: bool,
     ) -> Result<Response> {
         let [_, id, _, _, database, _] = self.parameters;
         let operation = self.route.operation;
@@ -352,16 +425,28 @@ impl Target<'_> {
                 &[&patch, &token, now],
             )?);
         }
+        if purge && collection && !deleting {
+            // The reference `purge` parameter drops every cached list response
+            // for the collection in the same operation that changes it.
+            statements.push(
+                self.bind_prefix(
+                    "DELETE FROM platform_list_cache
+                 WHERE project_id = ?1 AND database_id = ?5 AND collection_id = ?2"
+                        .to_owned(),
+                    5,
+                    &[],
+                )?,
+            );
+        }
         let event_index = statements.len();
         statements.push(outbox);
         if deleting {
-            if collection {
-                match self.delete_collection() {
-                    Ok(cleanup) => statements.extend(cleanup),
-                    Err(error) => {
-                        worker::console_error!("collection cleanup preparation failed: {error}");
-                        return Err(error);
-                    }
+            let cleanup = if collection { self.delete_collection() } else { self.delete_database() };
+            match cleanup {
+                Ok(cleanup) => statements.extend(cleanup),
+                Err(error) => {
+                    worker::console_error!("catalog cleanup preparation failed: {error}");
+                    return Err(error);
                 }
             }
             statements.push(self.bind(format!("DELETE FROM {table} AS c WHERE {target}"), &[])?);
@@ -390,16 +475,9 @@ impl Target<'_> {
         let event = results.get(event_index).ok_or_else(result_error)?.results::<Event>()?.pop();
         let Some(event) = event else {
             if creating {
-                let article = if collection { "A " } else { "" };
-                let entity = if collection { self.entity } else { "Database" };
+                let entity = if collection { self.entity } else { "database" };
                 let id = if vector_write { "%s" } else { id };
-                return http::error(
-                    409,
-                    &format!("{}_already_exists", self.entity),
-                    &format!(
-                        "{article}{entity} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
-                    ),
-                );
+                return duplicate_entity(entity, collection, id);
             }
             return if collection {
                 collection_missing(self.route.tables(), if vector_write { "%s" } else { id })
@@ -507,6 +585,61 @@ impl Target<'_> {
         ])
     }
 
+    /// Remove the collections of one database and every project-scoped row
+    /// that points at them.
+    ///
+    /// `platform_collection_catalog` cascades the schema, rows, sequences and
+    /// schema jobs, but `platform_record_relations` and `platform_list_cache`
+    /// have no foreign key to a collection: a database deleted without these
+    /// statements would leave junction rows and cached responses for a
+    /// database and collection pair that can be recreated with the same IDs.
+    /// The statements run in the caller's batch after the event snapshot, so
+    /// the delete and its audit stay atomic.
+    fn delete_database(&self) -> Result<Vec<D1PreparedStatement>> {
+        Ok(vec![
+            self.bind_prefix(
+                "DELETE FROM platform_record_relations WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_list_cache WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_data_records WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_record_import_parts WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_collection_schema WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_schema_jobs WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_record_sequences WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+            self.bind_prefix(
+                "DELETE FROM platform_collection_catalog WHERE project_id = ?1 AND database_id = ?2".to_owned(),
+                2,
+                &[],
+            )?,
+        ])
+    }
+
     fn bind_prefix(&self, sql: String, count: usize, extra: &[&str]) -> Result<D1PreparedStatement> {
         let args =
             self.parameters[..count].iter().copied().chain(extra.iter().copied()).map(D1Type::Text).collect::<Vec<_>>();
@@ -517,6 +650,18 @@ impl Target<'_> {
         let args = self.parameters.into_iter().chain(extra.iter().copied()).map(D1Type::Text).collect::<Vec<_>>();
         self.db.prepare(sql).bind_refs(args.iter())
     }
+}
+
+fn duplicate_entity(entity: &str, collection: bool, id: &str) -> Result<Response> {
+    let article = if collection { "A " } else { "" };
+    let display = if collection { entity.to_owned() } else { "Database".to_owned() };
+    http::error(
+        409,
+        &format!("{entity}_already_exists"),
+        &format!(
+            "{article}{display} with the requested ID '{id}' already exists. Try again with a different ID or use ID.unique() to generate a unique ID."
+        ),
+    )
 }
 
 pub(crate) struct Input {
@@ -532,6 +677,14 @@ impl Input {
 
     pub(crate) fn unsupported(message: impl Into<String>) -> Self {
         Self { message: message.into(), code: "general_query_unsupported", status: 501 }
+    }
+
+    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
+        Self { message: message.into(), code: "general_bad_request", status: 400 }
+    }
+
+    pub(crate) fn coded(status: u16, code: &'static str, message: impl Into<String>) -> Self {
+        Self { message: message.into(), code, status }
     }
 
     pub(crate) fn response(self) -> Result<Response> {

@@ -331,7 +331,11 @@ const request = async (
     merged["x-appwrite-key"] = key;
   }
   if (session) {
-    const credential = Buffer.from(JSON.stringify({ id: session, secret: consoleSecret })).toString("base64");
+    const sessionUser =
+      session === ownerSession ? "console-owner" : session === foreignSession ? "console-foreign" : "limited-a";
+    const credential = Buffer.from(
+      JSON.stringify({ id: sessionUser, secret: consoleSecret, sessionId: session }),
+    ).toString("base64");
     merged["x-appwrite-session"] = credential;
     const sessionProject = session === limitedSession ? project : "console";
     merged.cookie = `a_session_${sessionProject}=${encodeURIComponent(credential)}`;

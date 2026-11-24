@@ -575,6 +575,23 @@ try {
   );
   passed("bucket_total_size_follows_size_actual");
 
+  // A shipped placeholder key must fail closed exactly like a missing key.
+  // Restart with the same persisted D1/R2 state but the placeholder binding.
+  await runtime.dispose();
+  runtime = createRuntime("your-secret-key", "storage-encryption-placeholder-events");
+  db = await runtime.getD1Database("PLATFORM");
+  r2 = await runtime.getR2Bucket("FILES");
+  await createBucket("placeholder-sealed");
+  const placeholder = await upload("placeholder-sealed", "secret.txt", plaintext, {
+    fileId: "placeholder-file",
+    status: 500,
+  });
+  assert.equal(placeholder.model.type, "general_server_error");
+  assert.match(placeholder.model.message, /Encryption key is not configured/);
+  assert.match(placeholder.model.message, /_APP_OPENSSL_KEY_V1/);
+  assert.equal(await row("placeholder-sealed", "placeholder-file"), null, "placeholder key leaves no D1 row");
+  passed("placeholder_key_rejected");
+
   process.stdout.write(
     JSON.stringify({
       suite: "storage-encryption-proof",

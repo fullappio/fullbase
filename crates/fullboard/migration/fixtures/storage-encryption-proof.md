@@ -47,11 +47,14 @@ objet déjà stocké.
   seuls les segments couverts sont lus à leur décalage chiffré
   (`index × (65536 + 28)`), déchiffrés, puis la tranche claire est renvoyée :
   `Content-Range` et `Content-Length` décrivent le clair.
-- **Clé absente** : si le bucket demande le chiffrement et que
-  `_APP_OPENSSL_KEY_V{version}` manque, l’envoi répond
+- **Clé absente ou factice** : si le bucket demande le chiffrement et que
+  `_APP_OPENSSL_KEY_V{version}` manque, est vide ou vaut le placeholder
+  `your-secret-key` livré par défaut, l’envoi répond
   `500 general_server_error` avec le message de la référence
   (`Encryption key is not configured…`) au lieu d’écrire en clair. La même
-  vérification a lieu au dernier morceau d’un envoi multipart.
+  vérification a lieu au dernier morceau d’un envoi multipart. La preuve
+  redémarre Miniflare avec `_APP_OPENSSL_KEY_V1=your-secret-key` sur le même
+  état D1/R2 et vérifie qu’aucune ligne n’est créée.
 - **Authentification** : AES-256-GCM vient de Web Crypto (`crypto.subtle`),
   la primitive déjà disponible dans le runtime, donc aucune dépendance native
   n’est ajoutée. Une enveloppe ou un segment corrompu échoue à
@@ -105,7 +108,7 @@ node crates/fullboard/migration/fixtures/storage-encryption-proof.mjs \
 La preuve crée les projets `storage-encryption` et
 `storage-encryption-other`, leurs clés synthétiques
 `standard_synthetic_storage_encryption_key` et
-`standard_synthetic_storage_encryption_other_key`, et trois buckets :
+`standard_synthetic_storage_encryption_other_key`, puis les buckets suivants :
 
 | Bucket | Politique |
 |---|---|
@@ -114,6 +117,7 @@ La preuve crée les projets `storage-encryption` et
 | `switching` | `encryption=true`, puis `false`, puis `true` |
 | `zstd-sealed` | `encryption=true`, `compression=zstd` |
 | `scan-disabled` | `encryption=false`, `compression=none`, `antivirus=true` |
+| `placeholder-sealed` | `encryption=true`, créé avec `_APP_OPENSSL_KEY_V1=your-secret-key` |
 
 | Scénario | Attendu |
 |---|---|
@@ -125,6 +129,7 @@ La preuve crée les projets `storage-encryption` et
 | `multipart_compression_and_encryption` | deux morceaux sur le bucket `gzip` donnent un objet gzip puis chiffré une seule fois ; le déchiffrement rend un flux gzip, la décompression rend l’assemblage, `sizeActual` chiffre la taille compressée, `view` et `Range` rendent le clair |
 | `wrong_credential_and_cross_project_denied` | une clé d’un autre projet, une clé inconnue et l’accès anonyme à un fichier chiffré répondent `401 user_unauthorized` |
 | `zstd_unsupported_and_antivirus_disabled` | un envoi vers `compression=zstd` répond `501 general_service_unsupported` avec un message qui nomme `zstd` et ne crée aucune ligne D1 (le fichier reste introuvable en `404`) ; `/v1/health/anti-virus` répond `{"status":"disabled","version":""}`, un bucket `antivirus=true` est accepté sans analyse et stocke les octets tels quels, sans enveloppe de chiffrement |
+| `placeholder_key_rejected` | après redémarrage avec `_APP_OPENSSL_KEY_V1=your-secret-key`, l’envoi répond `500 general_server_error` avec `Encryption key is not configured… _APP_OPENSSL_KEY_V1`, et aucune ligne D1 n’est créée |
 | `compression_then_encryption` | le déchiffrement de l’objet donne un flux gzip (magie `1f 8b`) dont la décompression rend le clair ; `sizeActual` chiffre la taille compressée ; `view`, `Range` et `preview` rendent le clair |
 | `policy_change_keeps_old_objects` | après `encryption=false`, l’objet chiffré se lit encore ; le nouvel objet est stocké en clair sans enveloppe ; après retour à `true`, l’objet clair se lit encore et le suivant est chiffré |
 | `bucket_total_size_follows_size_actual` | `totalSize` de chaque bucket est la somme des `sizeActual` stockés, chiffrés comme clairs |

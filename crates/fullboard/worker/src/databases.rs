@@ -205,3 +205,12 @@ pub fn valid_id(id: &str) -> bool {
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
+
+/// Schema keys follow the reference `Key` validator rather than `CustomId`:
+/// system indexes (`_key_metadata`, `_fulltext_search`, ...) start with an
+/// underscore, so the first byte may be alphanumeric or `_`.
+pub(crate) fn valid_key(key: &str) -> bool {
+    key.len() <= 36
+        && key.as_bytes().first().is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}

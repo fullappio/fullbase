@@ -135,7 +135,7 @@ async function object(bucket, fileId) {
   };
 }
 
-async function createBucket(bucketId, compression) {
+async function createBucket(bucketId, compression, policy = {}) {
   await jsonRequest("DELETE", "/storage/buckets/" + bucketId, { status: 204 }).catch(() => undefined);
   await jsonRequest("POST", "/storage/buckets", {
     status: 201,
@@ -152,6 +152,7 @@ async function createBucket(bucketId, compression) {
       fileSecurity: false,
       transformations: true,
       permissions: [],
+      ...policy,
     },
   });
 }
@@ -185,11 +186,16 @@ try {
     db.prepare("INSERT OR IGNORE INTO platform_projects(id) VALUES(?)").bind(project),
     db
       .prepare("INSERT OR IGNORE INTO platform_project_keys(project_id, secret_digest, scopes) VALUES(?, ?, ?)")
-      .bind(project, digest, JSON.stringify(["files.read", "files.write", "buckets.read", "buckets.write"])),
+      .bind(
+        project,
+        digest,
+        JSON.stringify(["files.read", "files.write", "buckets.read", "buckets.write", "health.read"]),
+      ),
   ]);
   await createBucket("compressed", "gzip");
   await createBucket("plain", "none");
   await createBucket("zstd-bucket", "zstd");
+  await createBucket("scan-disabled", "none", { antivirus: true });
 
   // Compression on a single request: the model and R2 describe the same file.
   await upload("compressed", "report.txt", plaintext, { fileId: "text-gzip" });
@@ -303,9 +309,29 @@ try {
   // zstd stays an explicit 501, and never leaves a row behind.
   const zstd = await upload("zstd-bucket", "note.txt", plaintext, { fileId: "zstd-file", status: 501 });
   assert.equal(zstd.model.type, "general_service_unsupported");
+  assert.equal(zstd.model.code, 501);
   assert.match(zstd.model.message, /zstd/);
+  assert.match(zstd.model.message, /has not been ported/);
   assert.equal(await row("zstd-bucket", "zstd-file"), null, "rejected zstd upload leaves no D1 row");
+  const zstdFile = await raw("GET", "/storage/buckets/zstd-bucket/files/zstd-file");
+  assert.equal(zstdFile.status, 404, "rejected zstd upload is not addressable");
   passed("zstd_unsupported");
+
+  // Antivirus: the instance reports the disabled probe, and a bucket that
+  // records antivirus=true still accepts an upload because scanning is
+  // disabled. No quarantine path exists in this deployment.
+  const health = await jsonRequest("GET", "/health/anti-virus");
+  assert.equal(health.status, "disabled");
+  assert.equal(health.version, "");
+  const compressedPolicy = await jsonRequest("GET", "/storage/buckets/compressed");
+  assert.equal(compressedPolicy.antivirus, false);
+  const scanPolicy = await jsonRequest("GET", "/storage/buckets/scan-disabled");
+  assert.equal(scanPolicy.antivirus, true, "the bucket policy is recorded");
+  await upload("scan-disabled", "scan.txt", plaintext, { fileId: "scan-file" });
+  const scanFile = await object("scan-disabled", "scan-file");
+  assert.equal(scanFile.model.sizeOriginal, plaintext.length);
+  assert.ok(scanFile.bytes.equals(plaintext), "disabled scanning stores the upload unchanged");
+  passed("antivirus_disabled_probe_and_state");
 
   // Buckets without compression keep the bytes they receive.
   await upload("plain", "note.txt", plaintext, { fileId: "text-plain" });

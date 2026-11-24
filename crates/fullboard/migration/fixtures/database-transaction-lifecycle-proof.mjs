@@ -1,0 +1,804 @@
+// Database transaction lifecycle proof.
+//
+// Exercises the surface the `/v1/{databases,tablesdb,documentsdb,vectorsdb}/transactions`
+// routes own, against a real Worker on a migrated local D1:
+//
+//   create, read, list and delete of a transaction, the staged create / update / upsert /
+//   delete / increment journal across two collections, operation ordering at commit, commit
+//   through the body and through the query string, the idempotent repeat of commit and
+//   rollback, rollback discarding the journal, expiry answering 410 and the scheduled sweep
+//   removing the expired transaction with everything it staged, a permission failure at
+//   commit applying nothing, the operation-count limit, project isolation, and the deferred
+//   encryption contract (the journal holds the envelope, the reader and the event hold the
+//   caller's plaintext).
+//
+// Run after building the Worker and applying the migrations in a fresh local state:
+//
+//   cd crates/fullboard/worker
+//   RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true \
+//     worker-build --profile worker --out-dir build -- --locked
+//   rm -rf /tmp/fullboard-transactions-state
+//   CI=1 ./node_modules/.bin/wrangler d1 migrations apply fullboard-platform-local \
+//     --local --persist-to /tmp/fullboard-transactions-state
+//
+//   cd ../../..
+//   node crates/fullboard/migration/fixtures/database-transaction-lifecycle-proof.mjs \
+//     crates/fullboard/worker/build /tmp/fullboard-transactions-state/v3
+//
+// The proof seeds two projects, a project key in each, one session user, five collections and
+// five records. It never talks to a second implementation: every assertion is the reference
+// contract written down as an HTTP status, a D1 row, or an event payload.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const [bundle, dataDirectory] = process.argv.slice(2);
+if (!bundle || !dataDirectory) {
+  throw new Error("Usage: node database-transaction-lifecycle-proof.mjs <worker bundle> <local D1 persistence>");
+}
+
+const require = createRequire(new URL("../../worker/package.json", import.meta.url));
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
+
+const project = "txn-lifecycle";
+const other = "txn-lifecycle-isolated";
+const key = "standard_synthetic_txn_lifecycle";
+const otherKey = "standard_synthetic_txn_lifecycle_isolated";
+const instanceKey = "synthetic-fullboard-transaction-lifecycle-key";
+const user = "txn-owner";
+const userSecret = "txn-owner-secret";
+const session = Buffer.from(JSON.stringify({ id: user, secret: userSecret })).toString("base64");
+const plaintext = "Deferred secret value that must never reach the transaction log";
+const stamp = "2026-03-01T00:00:00.000+00:00";
+
+const scenarios = [];
+const passed = (scenario) => scenarios.push({ id: "transaction-lifecycle:" + scenario, status: "passed" });
+
+function options() {
+  return convertV4MiniflareOptions({
+    host: "127.0.0.1",
+    port: 0,
+    modules: [
+      { type: "ESModule", path: resolve(bundle, "index.js") },
+      { type: "CompiledWasm", path: resolve(bundle, "index_bg.wasm") },
+    ],
+    modulesRoot: resolve(bundle),
+    compatibilityDate: "2026-11-19",
+    compatibilityFlags: ["enable_ctx_exports"],
+    d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000000" },
+    resourcePersistencePath: resolve(dataDirectory),
+    queueProducers: { EVENTS: "transaction-lifecycle-events" },
+    queueConsumers: { "transaction-lifecycle-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
+    durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
+    r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
+    bindings: {
+      APP_LOCALE: "en",
+      APP_STORAGE_ANTIVIRUS: "disabled",
+      _APP_OPENSSL_KEY_CURRENT: "1",
+      _APP_OPENSSL_KEY_V1: instanceKey,
+    },
+  });
+}
+
+function client(runtime) {
+  return async function request(path, { method = "GET", projectId = project, secret = key, session: cookie, body } = {}) {
+    const headers = { "x-appwrite-project": projectId };
+    if (secret !== null) {
+      headers["x-appwrite-key"] = secret;
+    }
+    if (cookie) {
+      headers["x-appwrite-session"] = cookie;
+    }
+    const init = { method, headers };
+    if (body !== undefined) {
+      headers["content-type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const response = await runtime.dispatchFetch("http://127.0.0.1" + path, init);
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
+}
+
+function collection(id, permissions, attributes) {
+  return JSON.stringify({
+    $id: id,
+    $createdAt: stamp,
+    $updatedAt: stamp,
+    $permissions: permissions,
+    databaseId: "txn-db",
+    name: id,
+    description: "",
+    enabled: true,
+    documentSecurity: false,
+    bytesMax: 65535,
+    bytesUsed: 0,
+    attributes: attributes.map((entry) => entry.definition),
+    indexes: [],
+  });
+}
+
+function attribute(key, definition, validation) {
+  const base = { ...definition, key, status: "available", required: definition.required ?? false };
+  return {
+    key,
+    definition: base,
+    validation: validation ? { ...validation, key, status: "available" } : null,
+  };
+}
+
+const tag = attribute("tag", { type: "string", size: 64, array: false, required: true });
+const title = attribute("title", { type: "string", size: 256, array: false });
+const counter = attribute(
+  "count",
+  { type: "integer", min: 0, max: 1000000, array: false, default: 0 },
+  { type: "integer", min: 0, max: 1000000, array: false, default: 0, signed: true },
+);
+const note = attribute("note", {
+  type: "string",
+  size: 256,
+  array: false,
+  required: true,
+  encrypt: true,
+  filters: ["encrypt"],
+});
+
+const collections = [
+  ["txn-items", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [tag, title, counter]],
+  ["txn-archive", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [tag]],
+  ["txn-secured", ["create(\"users\")", "read(\"users\")", "update(\"users\")", "delete(\"users\")"], [tag, title]],
+  ["txn-sealed", ["read(\"any\")", "create(\"any\")", "update(\"any\")"], [title, note]],
+];
+
+async function seed(db) {
+  const statements = [
+    db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(project),
+    db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(other),
+    db
+      .prepare("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
+      .bind(project, createHash("sha256").update(key).digest("hex"), JSON.stringify(["documents.read", "documents.write"])),
+    db
+      .prepare("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
+      .bind(
+        other,
+        createHash("sha256").update(otherKey).digest("hex"),
+        JSON.stringify(["documents.read", "documents.write"]),
+      ),
+    db
+      .prepare(
+        "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) " +
+          "VALUES(?,?,1,0,1,'{}','{}')",
+      )
+      .bind(project, user),
+    db
+      .prepare(
+        "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) " +
+          "VALUES(?,?,?,?,CAST(unixepoch('subsec')*1000 AS INTEGER),CAST(unixepoch('subsec')*1000 AS INTEGER)+86400000,1)",
+      )
+      .bind(project, user, user, createHash("sha256").update(userSecret).digest("hex")),
+  ];
+  for (const target of [project, other]) {
+    statements.push(
+      db
+        .prepare("INSERT INTO platform_database_catalog(project_id,id,type,response) VALUES(?,?,?,?)")
+        .bind(target, "txn-db", "legacy", JSON.stringify({ $id: "txn-db", name: "txn-db", enabled: true, type: "legacy" })),
+    );
+  }
+  const install = (target, id, permissions, attributes) => {
+    statements.push(
+      db
+        .prepare("INSERT INTO platform_collection_catalog(project_id,database_id,id,response) VALUES(?,?,?,?)")
+        .bind(target, "txn-db", id, collection(id, permissions, attributes)),
+    );
+    attributes.forEach((entry, position) => {
+      statements.push(
+        db
+          .prepare(
+            "INSERT INTO platform_collection_schema(project_id,database_id,collection_id,kind,key,position,definition,detail,validation) " +
+              "VALUES(?,?,?,'attribute',?,?,?,NULL,?)",
+          )
+          .bind(
+            target,
+            "txn-db",
+            id,
+            entry.key,
+            position,
+            JSON.stringify(entry.definition),
+            entry.validation === null ? null : JSON.stringify(entry.validation),
+          ),
+      );
+    });
+  };
+  for (const [id, permissions, attributes] of collections) {
+    install(project, id, permissions, attributes);
+  }
+  // The isolated project shares the collection id so a cross-project request has a plausible
+  // target; only its records differ.
+  install(other, "txn-items", ["read(\"any\")"], [tag]);
+
+  const records = [
+    [project, "txn-items", "seed-a", { tag: "seed-a", count: 0, $permissions: ['read("any")'] }],
+    [project, "txn-items", "seed-b", { tag: "seed-b", $permissions: ['read("any")'] }],
+    [project, "txn-secured", "secured-seed", { tag: "secured-seed", title: "before", $permissions: [] }],
+    [other, "txn-items", "foreign-only", { tag: "foreign-only", $permissions: ['read("any")'] }],
+    [other, "txn-items", "seed-a", { tag: "isolated", count: 0, $permissions: ['read("any")'] }],
+  ];
+  for (const [target, collectionId, id, body] of records) {
+    statements.push(
+      db
+        .prepare("INSERT INTO platform_data_records(project_id,database_id,collection_id,id,response) VALUES(?,?,?,?,?)")
+        .bind(target, "txn-db", collectionId, id, JSON.stringify({ $id: id, ...body })),
+    );
+  }
+  await db.batch(statements);
+}
+
+async function count(db, sql, ...args) {
+  const row = await db
+    .prepare(sql)
+    .bind(...args)
+    .first();
+  return Object.values(row ?? { n: 0 })[0];
+}
+
+const runtime = new Miniflare(options());
+const db = await runtime.getD1Database("PLATFORM");
+try {
+  await seed(db);
+  const request = client(runtime);
+
+  // ---------------------------------------------------------------- create, read, list, delete
+
+  const created = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.status, "pending");
+  assert.equal(created.body.operations, 0);
+  const lifetime = new Date(created.body.expiresAt).getTime() - new Date(created.body.$createdAt).getTime();
+  assert.ok(Math.abs(lifetime - 3600_000) < 2_000, "expiresAt is the creation time plus the TTL");
+  const mixed = created.body.$id;
+
+  const fetched = await request("/v1/databases/transactions/" + mixed);
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.status, "pending");
+  assert.equal(fetched.body.$id, mixed);
+  assert.equal(fetched.body.expiresAt, created.body.expiresAt);
+
+  const listed = await request(
+    "/v1/databases/transactions?queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "equal", attribute: "status", values: ["pending"] })),
+  );
+  assert.equal(listed.status, 200);
+  assert.ok(listed.body.transactions.some((transaction) => transaction.$id === mixed), "the open transaction is listed");
+
+  const noTotal = await request("/v1/databases/transactions?total=false");
+  assert.equal(noTotal.status, 200);
+  assert.equal(noTotal.body.total, 0, "total=false skips the count");
+  passed("create_read_list");
+
+  // ------------------------------------------------------- staged writes stay inside the journal
+
+  const staged = await request("/v1/databases/transactions/" + mixed + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-items",
+          documentId: "mixed-new",
+          data: { tag: "first", $permissions: ['read("any")'] },
+        },
+        { action: "update", databaseId: "txn-db", collectionId: "txn-items", documentId: "seed-a", data: { tag: "updated" } },
+        {
+          action: "increment",
+          databaseId: "txn-db",
+          collectionId: "txn-items",
+          documentId: "seed-a",
+          data: { attribute: "count", value: 2 },
+        },
+        {
+          action: "upsert",
+          databaseId: "txn-db",
+          collectionId: "txn-archive",
+          documentId: "mixed-upsert",
+          data: { tag: "upserted", $permissions: ['read("any")'] },
+        },
+        { action: "delete", databaseId: "txn-db", collectionId: "txn-items", documentId: "seed-b" },
+        {
+          action: "update",
+          databaseId: "txn-db",
+          collectionId: "txn-items",
+          documentId: "mixed-new",
+          data: { tag: "second" },
+        },
+      ],
+    },
+  });
+  assert.equal(staged.status, 201);
+  assert.equal(staged.body.status, "pending");
+  assert.equal(staged.body.operations, 6, "each staged operation counts once");
+  assert.equal(staged.body.$id, mixed);
+
+  const hidden = await request("/v1/databases/txn-db/collections/txn-items/documents/mixed-new");
+  assert.equal(hidden.status, 404, "a staged create is invisible outside its transaction");
+  const inside = await request(
+    "/v1/databases/txn-db/collections/txn-items/documents/mixed-new?transactionId=" + mixed,
+  );
+  assert.equal(inside.status, 200);
+  assert.equal(inside.body.tag, "first");
+  const insideList = await request("/v1/databases/txn-db/collections/txn-items/documents?transactionId=" + mixed);
+  assert.equal(insideList.status, 200);
+  assert.equal(insideList.body.total, 2, "the pending view lists the staged create beside the committed rows");
+  const insideUpdate = await request(
+    "/v1/databases/txn-db/collections/txn-items/documents/seed-a?transactionId=" + mixed,
+  );
+  assert.equal(insideUpdate.status, 200);
+  assert.equal(insideUpdate.body.tag, "updated", "the pending view shows the staged update");
+  assert.equal(insideUpdate.body.count, 2, "the pending view shows the staged increment");
+  const insideDelete = await request(
+    "/v1/databases/txn-db/collections/txn-items/documents/seed-b?transactionId=" + mixed,
+  );
+  assert.equal(insideDelete.status, 404, "the pending view hides a staged delete");
+
+  const journal = await db
+    .prepare(
+      "SELECT position,action,record_id FROM platform_transaction_operations WHERE project_id=? AND transaction_id=? ORDER BY position",
+    )
+    .bind(project, mixed)
+    .all();
+  assert.equal(journal.results.length, 6, "the journal is persisted in D1");
+  assert.deepEqual(
+    journal.results.map((row) => row.action).sort(),
+    ["create", "delete", "increment", "update", "update", "upsert"],
+  );
+  passed("staged_operations_are_private");
+
+  // ------------------------------------------------------------------ commit applies in order
+
+  const eventsBefore = await count(db, "SELECT coalesce(max(id),0) AS n FROM platform_outbox WHERE project_id=?", project);
+  // The commit travels in the query string: Utopia resolves a param from the body and then the query.
+  const committed = await request("/v1/databases/transactions/" + mixed + "?commit=true", { method: "PATCH" });
+  assert.equal(committed.status, 200);
+  assert.equal(committed.body.status, "committed");
+  assert.equal(committed.body.operations, 6);
+
+  const chained = await request("/v1/databases/txn-db/collections/txn-items/documents/mixed-new");
+  assert.equal(chained.status, 200);
+  assert.equal(chained.body.tag, "second", "the last staged update wins");
+  const updated = await request("/v1/databases/txn-db/collections/txn-items/documents/seed-a");
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.tag, "updated");
+  assert.equal(updated.body.count, 2, "the increment is applied after the update");
+  assert.ok(updated.body.$createdAt, "an updated record keeps its creation date");
+  const upserted = await request("/v1/databases/txn-db/collections/txn-archive/documents/mixed-upsert");
+  assert.equal(upserted.status, 200);
+  assert.equal(upserted.body.tag, "upserted");
+  const deleted = await request("/v1/databases/txn-db/collections/txn-items/documents/seed-b");
+  assert.equal(deleted.status, 404, "the staged delete is applied");
+
+  const events = await db
+    .prepare(
+      "SELECT event,payload FROM platform_outbox WHERE project_id=? AND id>? ORDER BY id",
+    )
+    .bind(project, eventsBefore)
+    .all();
+  assert.equal(events.results.length, 6, "one event per staged operation");
+  assert.deepEqual(
+    events.results.map((row) => row.event.slice(row.event.lastIndexOf(".") + 1)),
+    ["create", "update", "update", "update", "delete", "update"],
+    "the events follow the journal order",
+  );
+  assert.equal(JSON.parse(events.results[5].payload).tag, "second", "the last event carries the final value");
+  passed("commit_applies_in_order");
+
+  // ------------------------------------------------------------ an idempotent repeat changes nothing
+
+  const repeated = await request("/v1/databases/transactions/" + mixed, { method: "PATCH", body: { commit: true } });
+  assert.equal(repeated.status, 400);
+  assert.equal(repeated.body.type, "transaction_not_ready");
+  const afterRepeat = await request("/v1/databases/txn-db/collections/txn-items/documents/mixed-new");
+  assert.equal(afterRepeat.body.tag, "second", "a repeated commit applies nothing");
+  assert.equal(afterRepeat.body.$updatedAt, chained.body.$updatedAt, "a repeated commit rewrites no record");
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_outbox WHERE project_id=? AND id>?", project, eventsBefore),
+    6,
+    "a repeated commit publishes no event",
+  );
+  const repeatedRollback = await request("/v1/databases/transactions/" + mixed, {
+    method: "PATCH",
+    body: { rollback: true },
+  });
+  assert.equal(repeatedRollback.status, 400);
+  assert.equal(repeatedRollback.body.type, "transaction_not_ready", "a committed transaction cannot be rolled back");
+  passed("idempotent_commit");
+
+  // -------------------------------------------------------------------------- delete, then 404
+
+  const removed = await request("/v1/databases/transactions/" + mixed, { method: "DELETE" });
+  assert.equal(removed.status, 204);
+  assert.equal((await request("/v1/databases/transactions/" + mixed)).status, 404);
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_operations WHERE project_id=? AND transaction_id=?", project, mixed),
+    0,
+    "deleting a transaction removes its journal",
+  );
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_views WHERE project_id=? AND transaction_id=?", project, mixed),
+    0,
+    "deleting a transaction removes its staged view",
+  );
+  assert.equal((await request("/v1/databases/txn-db/collections/txn-items/documents/mixed-new")).status, 200, "committed records survive");
+  passed("delete_removes_staged_objects");
+
+  // ------------------------------------------------------------------------------ rollback
+
+  const cancel = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(cancel.status, 201);
+  const cancelled = cancel.body.$id;
+  const cancelStage = await request("/v1/databases/transactions/" + cancelled + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-items",
+          documentId: "rolled-back",
+          data: { tag: "rolled-back" },
+        },
+      ],
+    },
+  });
+  assert.equal(cancelStage.status, 201);
+  const rolled = await request("/v1/databases/transactions/" + cancelled, { method: "PATCH", body: { rollback: true } });
+  assert.equal(rolled.status, 200);
+  assert.equal(rolled.body.status, "failed", "the reference marks a rollback failed");
+  assert.equal(rolled.body.operations, 1);
+  assert.equal((await request("/v1/databases/txn-db/collections/txn-items/documents/rolled-back")).status, 404);
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_operations WHERE project_id=? AND transaction_id=?", project, cancelled),
+    0,
+    "rollback discards the journal",
+  );
+  const repeatRollback = await request("/v1/databases/transactions/" + cancelled, { method: "PATCH", body: { rollback: true } });
+  assert.equal(repeatRollback.status, 400);
+  assert.equal(repeatRollback.body.type, "transaction_not_ready");
+  const commitAfterRollback = await request("/v1/databases/transactions/" + cancelled, { method: "PATCH", body: { commit: true } });
+  assert.equal(commitAfterRollback.status, 400);
+  assert.equal(commitAfterRollback.body.type, "transaction_not_ready");
+  passed("rollback_discards_and_is_idempotent");
+
+  // ------------------------------------------------------------------------------- expiry
+
+  const expiring = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 60 } });
+  assert.equal(expiring.status, 201);
+  const expired = expiring.body.$id;
+  const expiredStage = await request("/v1/databases/transactions/" + expired + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-items",
+          documentId: "expired-write",
+          data: { tag: "expired-write" },
+        },
+      ],
+    },
+  });
+  assert.equal(expiredStage.status, 201);
+  await db
+    .prepare("UPDATE platform_transactions SET expires_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)-5000 WHERE project_id=? AND id=?")
+    .bind(project, expired)
+    .run();
+
+  const expiredCommit = await request("/v1/databases/transactions/" + expired, { method: "PATCH", body: { commit: true } });
+  assert.equal(expiredCommit.status, 410);
+  assert.equal(expiredCommit.body.type, "transaction_expired");
+  const expiredStageAgain = await request("/v1/databases/transactions/" + expired + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        { action: "delete", databaseId: "txn-db", collectionId: "txn-items", documentId: "seed-a" },
+      ],
+    },
+  });
+  assert.equal(expiredStageAgain.status, 410);
+  assert.equal(expiredStageAgain.body.type, "transaction_expired");
+  assert.equal((await request("/v1/databases/transactions/" + expired)).status, 200, "an expired transaction stays readable");
+  assert.equal((await request("/v1/databases/txn-db/collections/txn-items/documents/expired-write")).status, 404);
+  passed("expiry_rejects_commit_and_stage");
+
+  // The scheduled sweep owns the removal; clear the task ledger so it runs now, and age the row
+  // past the one-minute grace the sweep keeps for a commit that started at the boundary.
+  await db.prepare("DELETE FROM platform_worker_jobs").run();
+  await db
+    .prepare("UPDATE platform_transactions SET expires_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)-120000 WHERE project_id=? AND id=?")
+    .bind(project, expired)
+    .run();
+  const scheduled = await runtime.dispatchFetch("http://127.0.0.1/cdn-cgi/local/scheduled?format=json");
+  assert.ok(scheduled.status < 500, "the scheduled handler runs");
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transactions WHERE project_id=? AND id=?", project, expired),
+    0,
+    "the sweep removes the expired transaction",
+  );
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_operations WHERE project_id=? AND transaction_id=?", project, expired),
+    0,
+    "the sweep removes the staged journal",
+  );
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_views WHERE project_id=? AND transaction_id=?", project, expired),
+    0,
+    "the sweep removes the staged view",
+  );
+  passed("scheduled_sweep_removes_expired");
+
+  // ---------------------------------------------------------------- permission failure at commit
+
+  const denied = await request("/v1/databases/transactions", { method: "POST", session, secret: null, body: { ttl: 3600 } });
+  assert.equal(denied.status, 201, "a session user opens its own transaction");
+  const secured = denied.body.$id;
+  const securedStage = await request("/v1/databases/transactions/" + secured + "/operations", {
+    method: "POST",
+    session,
+    secret: null,
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-secured",
+          documentId: "secured-new",
+          data: { tag: "secured-new", title: "created" },
+        },
+        {
+          action: "update",
+          databaseId: "txn-db",
+          collectionId: "txn-secured",
+          documentId: "secured-seed",
+          data: { title: "changed" },
+        },
+      ],
+    },
+  });
+  assert.equal(securedStage.status, 201);
+  assert.equal(securedStage.body.operations, 2);
+  // The collection loses every grant between staging and commit.
+  await db
+    .prepare("UPDATE platform_collection_catalog SET response=json_set(response,'$.\"$permissions\"',json('[]')) WHERE project_id=? AND id='txn-secured'")
+    .bind(project)
+    .run();
+  const refused = await request("/v1/databases/transactions/" + secured, { method: "PATCH", session, secret: null, body: { commit: true } });
+  assert.equal(refused.status, 401);
+  assert.equal(refused.body.type, "user_unauthorized");
+  assert.equal((await request("/v1/databases/txn-db/collections/txn-secured/documents/secured-new")).status, 404, "a refused commit writes nothing");
+  const untouched = await request("/v1/databases/txn-db/collections/txn-secured/documents/secured-seed");
+  assert.equal(untouched.status, 200);
+  assert.equal(untouched.body.title, "before", "a refused commit applies no update");
+  const failedRead = await request("/v1/databases/transactions/" + secured, { session, secret: null });
+  assert.equal(failedRead.body.status, "failed");
+  assert.equal(failedRead.body.operations, 2, "the journal of a refused commit is retained");
+  const retryRefused = await request("/v1/databases/transactions/" + secured, {
+    method: "PATCH",
+    session,
+    secret: null,
+    body: { commit: true },
+  });
+  assert.equal(retryRefused.status, 400);
+  assert.equal(retryRefused.body.type, "transaction_not_ready");
+  passed("permission_failure_applies_nothing");
+
+  // -------------------------------------------------------------------- operation count limit
+
+  const limited = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(limited.status, 201);
+  const bounded = limited.body.$id;
+  const batch = (prefix, size) =>
+    Array.from({ length: size }, (_, index) => ({
+      action: "create",
+      databaseId: "txn-db",
+      collectionId: "txn-items",
+      documentId: `${prefix}-${index}`,
+      data: { tag: `${prefix}-${index}` },
+    }));
+  const first = await request("/v1/databases/transactions/" + bounded + "/operations", {
+    method: "POST",
+    body: { operations: batch("limit", 100) },
+  });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.operations, 100);
+  const overflow = await request("/v1/databases/transactions/" + bounded + "/operations", {
+    method: "POST",
+    body: { operations: batch("overflow", 1) },
+  });
+  assert.equal(overflow.status, 400);
+  assert.equal(overflow.body.type, "transaction_limit_exceeded");
+  assert.match(overflow.body.message, /already has 100 operations, adding 1 would exceed the maximum of 100/);
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_transaction_operations WHERE project_id=? AND transaction_id=?", project, bounded),
+    100,
+    "the rejected batch adds no journal row",
+  );
+  passed("operation_limit");
+
+  // ------------------------------------------------------------------------- project isolation
+
+  const foreign = await request("/v1/databases/transactions/" + bounded, {
+    projectId: other,
+    secret: otherKey,
+  });
+  assert.equal(foreign.status, 404, "a transaction is invisible to another project");
+  const foreignCommit = await request("/v1/databases/transactions/" + bounded, {
+    method: "PATCH",
+    projectId: other,
+    secret: otherKey,
+    body: { commit: true },
+  });
+  assert.equal(foreignCommit.status, 404);
+  const foreignStage = await request("/v1/databases/transactions/" + bounded + "/operations", {
+    method: "POST",
+    projectId: other,
+    secret: otherKey,
+    body: {
+      operations: [
+        { action: "create", databaseId: "txn-db", collectionId: "txn-items", documentId: "cross", data: { tag: "cross" } },
+      ],
+    },
+  });
+  assert.equal(foreignStage.status, 404);
+  const foreignDelete = await request("/v1/databases/transactions/" + bounded, {
+    method: "DELETE",
+    projectId: other,
+    secret: otherKey,
+  });
+  assert.equal(foreignDelete.status, 404);
+  const crossRecord = await request("/v1/databases/transactions/" + bounded + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        { action: "delete", databaseId: "txn-db", collectionId: "txn-items", documentId: "foreign-only" },
+      ],
+    },
+  });
+  assert.equal(crossRecord.status, 404, "a record of another project cannot be targeted");
+  assert.equal(crossRecord.body.type, "document_not_found");
+  const foreignRecord = await request("/v1/databases/txn-db/collections/txn-items/documents/foreign-only", {
+    projectId: other,
+    secret: otherKey,
+  });
+  assert.equal(foreignRecord.status, 200);
+  assert.equal(foreignRecord.body.tag, "isolated", "the isolated project keeps its own row");
+  passed("project_isolation");
+
+  // ------------------------------------------------------------------- deferred encryption
+
+  const sealed = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(sealed.status, 201);
+  const sealedTxn = sealed.body.$id;
+  const sealedStage = await request("/v1/databases/transactions/" + sealedTxn + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-sealed",
+          documentId: "sealed-new",
+          data: { title: "sealed", note: plaintext, $permissions: ['read("any")'] },
+        },
+      ],
+    },
+  });
+  assert.equal(sealedStage.status, 201);
+  const sealedJournal = await db
+    .prepare(
+      "SELECT payload,preview_patch FROM platform_transaction_operations WHERE project_id=? AND transaction_id=?",
+    )
+    .bind(project, sealedTxn)
+    .first();
+  assert.match(sealedJournal.payload, /aes-128-gcm/, "the journal holds the envelope");
+  assert.ok(!sealedJournal.payload.includes(plaintext), "the journal holds no plaintext");
+  assert.ok(!(sealedJournal.preview_patch ?? "").includes(plaintext), "the pending patch holds no plaintext");
+  // Every staged object of the transaction, not just the journal header.
+  const sealedScan = await db
+    .prepare(
+      `SELECT
+         (SELECT count(*) FROM platform_transaction_operations
+          WHERE project_id=?1 AND transaction_id=?2 AND instr(payload,?3)>0) AS operations,
+         (SELECT count(*) FROM platform_transaction_views
+          WHERE project_id=?1 AND transaction_id=?2 AND instr(patch,?3)>0) AS views,
+         (SELECT count(*) FROM platform_transaction_patches
+          WHERE project_id=?1 AND transaction_id=?2 AND instr(patch,?3)>0) AS patches,
+         (SELECT count(*) FROM platform_transaction_baselines
+          WHERE project_id=?1 AND transaction_id=?2 AND instr(response,?3)>0) AS baselines`,
+    )
+    .bind(project, sealedTxn, plaintext)
+    .first();
+  assert.deepEqual(sealedScan, { operations: 0, views: 0, patches: 0, baselines: 0 }, "no staged object holds the plaintext");
+  const plaintextRead = await request(
+    "/v1/databases/txn-db/collections/txn-sealed/documents/sealed-new?transactionId=" + sealedTxn,
+  );
+  assert.equal(plaintextRead.status, 200);
+  assert.equal(plaintextRead.body.note, plaintext, "the transaction reader still sees the caller's plaintext");
+  const sealedEvents = await count(db, "SELECT coalesce(max(id),0) AS n FROM platform_outbox WHERE project_id=?", project);
+  const sealedCommit = await request("/v1/databases/transactions/" + sealedTxn, { method: "PATCH", body: { commit: true } });
+  assert.equal(sealedCommit.status, 200);
+  const sealedRow = await db
+    .prepare(
+      "SELECT response FROM platform_data_records WHERE project_id=? AND database_id='txn-db' AND collection_id='txn-sealed' AND id='sealed-new'",
+    )
+    .bind(project)
+    .first();
+  assert.match(sealedRow.response, /aes-128-gcm/, "the committed row holds the envelope");
+  assert.ok(!sealedRow.response.includes(plaintext));
+  const sealedEvent = await db
+    .prepare("SELECT payload FROM platform_outbox WHERE project_id=? AND id>? ORDER BY id LIMIT 1")
+    .bind(project, sealedEvents)
+    .first();
+  assert.equal(JSON.parse(sealedEvent.payload).note, plaintext, "the committed event carries the plaintext");
+  passed("deferred_encryption");
+
+  // ------------------------------------------------------------------- no orphan staged object
+
+  const orphans = await db
+    .prepare(
+      `SELECT
+         (SELECT count(*) FROM platform_transaction_operations o WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transactions t WHERE (t.project_id,t.id)=(o.project_id,o.transaction_id))) AS operations,
+         (SELECT count(*) FROM platform_transaction_baselines b WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(b.project_id,b.transaction_id,b.position))) AS baselines,
+         (SELECT count(*) FROM platform_transaction_views v WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(v.project_id,v.transaction_id,v.position))) AS views,
+         (SELECT count(*) FROM platform_transaction_patches p WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(p.project_id,p.transaction_id,p.position))) AS patches,
+         (SELECT count(*) FROM platform_transaction_upsert_specs s WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(s.project_id,s.transaction_id,s.position))) AS upsert_specs,
+         (SELECT count(*) FROM platform_transaction_numeric_specs s WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(s.project_id,s.transaction_id,s.position))) AS numeric_specs,
+         (SELECT count(*) FROM platform_transaction_upsert_inputs i WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(i.project_id,i.transaction_id,i.operation_position))) AS upsert_inputs,
+         (SELECT count(*) FROM platform_transaction_relations r WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(r.project_id,r.transaction_id,r.position))) AS relations,
+         (SELECT count(*) FROM platform_transaction_nested_specs n WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transaction_operations o
+            WHERE (o.project_id,o.transaction_id,o.position)=(n.project_id,n.transaction_id,n.position))) AS nested,
+         (SELECT count(*) FROM platform_transaction_operator_fences f WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transactions t WHERE (t.project_id,t.id)=(f.project_id,f.transaction_id))) AS fences,
+         (SELECT count(*) FROM platform_record_delete_plan d WHERE NOT EXISTS(
+            SELECT 1 FROM platform_transactions t WHERE (t.project_id,t.id)=(d.project_id,d.scope_id))) AS plans` ,
+    )
+    .first();
+  assert.deepEqual(orphans, {
+    operations: 0,
+    baselines: 0,
+    views: 0,
+    patches: 0,
+    upsert_specs: 0,
+    numeric_specs: 0,
+    upsert_inputs: 0,
+    relations: 0,
+    nested: 0,
+    fences: 0,
+    plans: 0,
+  }, "no staged object outlives its transaction");
+  passed("no_orphan_staged_object");
+
+  process.stdout.write(
+    JSON.stringify({ suite: "database-transaction-lifecycle-proof", scope: "candidate", status: "passed", scenarios }) +
+      "\n",
+  );
+} finally {
+  await runtime.dispose();
+}

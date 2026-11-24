@@ -34,9 +34,18 @@ pub(super) struct Route {
     name: String,
     pub(super) method: String,
     pub(super) path: String,
+    #[serde(default)]
+    pub(super) path_args: BTreeMap<String, String>,
     description: String,
     pub(super) model: String,
     pub(super) args: BTreeMap<String, Argument>,
+}
+
+impl Route {
+    /// The argument that fills a `:segment`, following the reference's param aliases.
+    pub(super) fn argument<'a>(&'a self, segment: &'a str) -> &'a str {
+        self.path_args.get(segment).map(String::as_str).unwrap_or(segment)
+    }
 }
 
 #[derive(Deserialize)]
@@ -131,12 +140,21 @@ fn build(
                 let mut values = Map::new();
                 for (name, value) in context.args.iter() {
                     let mut value = value.as_value().clone().into_json().map_err(|_| internal())?;
-                    if let Some(argument) = route.args.get(name.as_str())
-                        && argument.graphql_type.trim_end_matches('!') == "Assoc"
-                        && let Some(encoded) = value.as_str()
-                    {
-                        value = serde_json::from_str(encoded)
-                            .map_err(|_| async_graphql::Error::new("Invalid associative JSON argument."))?;
+                    if let Some(argument) = route.args.get(name.as_str()) {
+                        let declared = argument.graphql_type.trim_end_matches('!');
+                        // GraphQL list input coercion: a single value for a list
+                        // argument is a list of one, as webonyx does before a
+                        // resolver receives its arguments.
+                        if declared.starts_with('[') && declared.ends_with(']') && !value.is_null() && !value.is_array()
+                        {
+                            value = Value::Array(vec![value]);
+                        }
+                        if declared == "Assoc"
+                            && let Some(encoded) = value.as_str()
+                        {
+                            value = serde_json::from_str(encoded)
+                                .map_err(|_| async_graphql::Error::new("Invalid associative JSON argument."))?;
+                        }
                     }
                     values.insert(name.to_string(), value);
                 }
@@ -297,18 +315,47 @@ fn convert(value: Value, ty: &str, types: &[&String]) -> async_graphql::Result<O
             .ok_or_else(|| async_graphql::Error::new("Unknown union type."))?;
         FieldValue::owned_any(value).with_type(variant)
     } else if SCALARS.contains(&ty) {
-        let value = if ty == "String" && value.is_number() {
-            Value::String(value.to_string())
-        } else if ty == "Assoc" && !value.is_string() {
-            Value::String(value.to_string())
-        } else {
-            value
-        };
+        let value = coerce(ty, value);
         FieldValue::value(GraphValue::from_json(value).map_err(|_| internal())?)
     } else {
         FieldValue::owned_any(value)
     };
     Ok(Some(field))
+}
+
+/// graphql-php scalar output coercion: scalars accept the JSON shape a REST
+/// handler returns and serialize it as the declared model type.
+fn coerce(ty: &str, value: Value) -> Value {
+    match ty {
+        "String" => match value {
+            Value::Number(_) | Value::Bool(_) => Value::String(value.to_string()),
+            value => value,
+        },
+        "ID" => match value {
+            Value::Number(_) => Value::String(value.to_string()),
+            value => value,
+        },
+        "Int" => match value {
+            Value::Bool(flag) => Value::from(u8::from(flag)),
+            value => value,
+        },
+        "Float" => match value {
+            Value::Bool(flag) => Value::from(u8::from(flag)),
+            value => value,
+        },
+        "Boolean" => match value {
+            Value::Number(number) => Value::Bool(number.as_f64().is_some_and(|number| number != 0.0)),
+            value => value,
+        },
+        "Assoc" => {
+            if value.is_string() {
+                value
+            } else {
+                Value::String(value.to_string())
+            }
+        }
+        _ => value,
+    }
 }
 
 fn union_type(ty: &str, value: &Value) -> Option<String> {

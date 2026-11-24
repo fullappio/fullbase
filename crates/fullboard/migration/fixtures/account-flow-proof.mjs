@@ -385,7 +385,7 @@ try {
 
   const migrations = resolve(here, "../../worker/migrations");
   for (const migration of readdirSync(migrations)
-    .filter((name) => name.endsWith(".sql") && name <= "0104_")
+    .filter((name) => name.endsWith(".sql") && Number(name.slice(0, 4)) <= 104)
     .sort()) {
     try {
       local.exec(readFileSync(resolve(migrations, migration), "utf8"));
@@ -948,6 +948,37 @@ try {
   const identities = await request("GET", "/account/identities", { cookie: linked.cookie });
   assert.ok(identities.body.identities.some((entry) => entry.provider === "mock"));
   passed("oauth_verified_email_links_and_revokes_unverified_credentials");
+
+  // A held refresh lease refuses a second exchange; two simultaneous renewals yield
+  // one renewal and one conflict rather than spending the refresh token twice.
+  const oauthAgain = await oauth("mock");
+  assert.equal(oauthAgain.location, success);
+  const currentOAuth = await request("GET", "/account/sessions/current", { cookie: oauthAgain.cookie });
+  await db
+    .prepare(
+      "INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms) VALUES(?,?,?,?,?)",
+    )
+    .bind(project, "oauth-link-user", currentOAuth.body.$id, "held", Date.now() + 30_000)
+    .run();
+  const blockedRefresh = await request("PATCH", "/account/sessions/current", {
+    cookie: oauthAgain.cookie,
+    status: 409,
+  });
+  assert.equal(blockedRefresh.body.type, "general_conflict");
+  await db
+    .prepare("DELETE FROM platform_session_refresh WHERE (project_id,user_id,session_id)=(?,?,?)")
+    .bind(project, "oauth-link-user", currentOAuth.body.$id)
+    .run();
+  const refreshPair = await Promise.all([
+    request("PATCH", "/account/sessions/current", { cookie: oauthAgain.cookie, status: null }),
+    request("PATCH", "/account/sessions/current", { cookie: oauthAgain.cookie, status: null }),
+  ]);
+  const refreshStatuses = refreshPair.map((entry) => entry.status).sort();
+  assert.ok(refreshStatuses.includes(200));
+  assert.ok(refreshStatuses.every((status) => status === 200 || status === 409));
+  const refreshedSession = await request("GET", "/account/sessions/current", { cookie: oauthAgain.cookie });
+  assert.ok(refreshedSession.body.providerRefreshToken);
+  passed("concurrent_oauth_refresh_cannot_double_spend");
 
   await addUser("oauth-unverified-user", { email: "useroauthunverified@localhost.test" });
   const unverified = await oauth("mock-unverified");

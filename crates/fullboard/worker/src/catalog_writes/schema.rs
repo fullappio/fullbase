@@ -2,15 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use utopia_emails::Email;
 
 use super::{Input, flag, text};
 use crate::{
-    databases::{Family, valid_id},
+    databases::{Family, valid_key},
     records::schema::normalize_default,
 };
 
 /// Reference `APP_DATABASE_ENCRYPT_SIZE_MIN`: the smallest string attribute that may be encrypted.
 const ENCRYPT_MIN_SIZE: u64 = 150;
+/// Reference `Database::LENGTH_KEY`, the longest enum element.
+const KEY_MAX: usize = 36;
 
 #[derive(Serialize)]
 pub(crate) struct Definition {
@@ -63,7 +66,7 @@ pub(super) fn parse(
         let entry = entry
             .as_object()
             .ok_or_else(|| Input::invalid(format!("Index at position {position} must be an object")))?;
-        let definition = index(entry, &attributes, position, now, family)?;
+        let definition = index_inline(entry, &attributes, position, now, family)?;
         if !keys.insert(definition.key.clone()) {
             return Err(Input::invalid(format!("Duplicate index key: {}", definition.key)));
         }
@@ -167,6 +170,23 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         return Err(Input::invalid(format!("Invalid format for attribute '{key}': {format}")));
     }
 
+    // `signed` and `min`/`max` only describe the numeric types. The reference
+    // rejects them on every other type instead of silently dropping them.
+    let numeric = matches!(kind, "integer" | "bigint" | "double");
+    if entry.get("signed").is_some_and(|value| !value.is_null()) && !numeric {
+        return Err(Input::invalid(format!(
+            "Attribute '{key}': 'signed' can only be used with integer, bigint or float types"
+        )));
+    }
+    if (entry.get("min").is_some_and(|value| !value.is_null())
+        || entry.get("max").is_some_and(|value| !value.is_null()))
+        && !numeric
+    {
+        return Err(Input::invalid(format!(
+            "Attribute '{key}': min/max can only be used with integer, bigint or float types"
+        )));
+    }
+
     let required = flag(entry, "required", false)?;
     let array = flag(entry, "array", false)?;
     let signed = flag(entry, "signed", true)?;
@@ -196,12 +216,16 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
             .filter(|value| !value.is_null())
             .map(|value| {
                 value
-                    .as_u64()
-                    .filter(|value| *value > 0 && *value <= 1_073_741_824)
+                    .as_i64()
+                    .filter(|value| *value <= 1_073_741_824)
+                    .map(|value| value.max(0) as u64)
                     .ok_or_else(|| Input::invalid(format!("Invalid size for attribute '{key}'")))
             })
             .transpose()?;
-        let size = requested.unwrap_or(format_size);
+        // The reference resolves a zero (or negative) size like an omitted one:
+        // formatted strings fall back to the format width, and an unformatted
+        // string then fails the positive-size check.
+        let size = requested.filter(|size| *size > 0).unwrap_or(format_size);
         if size == 0 {
             return Err(Input::invalid(format!("Attribute '{key}' requires a positive size")));
         }
@@ -222,14 +246,20 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         definition.insert("format".to_owned(), Value::from(if kind == "datetime" { "datetime" } else { format }));
     }
     if encrypt && size < ENCRYPT_MIN_SIZE {
-        return Err(Input::invalid(format!(
+        return Err(Input::bad_request(format!(
             "Size too small. Encrypted strings require a minimum size of {ENCRYPT_MIN_SIZE} characters."
         )));
     }
     if format == "enum" {
         let elements = list(entry, "elements")?;
-        if elements.is_empty() || elements.iter().any(|value| value.as_str().is_none_or(str::is_empty)) {
-            return Err(Input::invalid(format!("Attribute '{key}' requires a non-empty list of enum elements")));
+        if elements.is_empty()
+            || elements
+                .iter()
+                .any(|value| value.as_str().is_none_or(|value| value.is_empty() || value.chars().count() > KEY_MAX))
+        {
+            return Err(Input::invalid(format!(
+                "Attribute '{key}' requires a non-empty list of enum elements of at most {KEY_MAX} characters"
+            )));
         }
         definition.insert("elements".to_owned(), Value::from(elements.to_vec()));
     }
@@ -275,7 +305,7 @@ pub(crate) fn attribute(entry: &Map<String, Value>, position: usize, now: &str) 
         validation.insert("min".to_owned(), definition["min"].clone());
         validation.insert("max".to_owned(), definition["max"].clone());
     }
-    normalize_default(&validation, &mut default).map_err(Input::invalid)?;
+    normalize_default_for(format, kind, &validation, &mut default, key)?;
     definition.insert("default".to_owned(), default.clone());
     validation.insert("default".to_owned(), default);
     Ok(Definition { kind: "attribute", key: key.to_owned(), position, definition, validation: Some(validation) })
@@ -288,17 +318,41 @@ pub(crate) fn index(
     now: &str,
     family: Family,
 ) -> Result<Definition, Input> {
+    index_with(entry, known, position, now, family, false)
+}
+
+/// Inline indexes run from the collection/table create body. The reference
+/// validates them with the adapter's index definition after the body's own
+/// `IndexesValidator`, and reports every reference error as `index_invalid` /
+/// `column_index_invalid` rather than the dedicated endpoint's dependency
+/// codes.
+fn index_inline(
+    entry: &Map<String, Value>,
+    known: &BTreeMap<String, KnownAttribute>,
+    position: usize,
+    now: &str,
+    family: Family,
+) -> Result<Definition, Input> {
+    index_with(entry, known, position, now, family, true)
+}
+
+fn index_with(
+    entry: &Map<String, Value>,
+    known: &BTreeMap<String, KnownAttribute>,
+    position: usize,
+    now: &str,
+    family: Family,
+    inline: bool,
+) -> Result<Definition, Input> {
     let key = key(entry, "index")?;
+    let tables = family == Family::Tables;
     let field = text(entry, "type", 64)?.ok_or_else(|| Input::invalid(format!("Index '{key}' must have a type")))?;
     match field {
         "key" | "unique" => {}
-        "spatial" if family == Family::Documents => {
-            return Err(Input::invalid("Spatial indexes are not supported"));
-        }
-        "trigram" if family == Family::Documents => {
-            return Err(Input::invalid("Trigram indexes are not supported"));
-        }
-        "fulltext" | "spatial" | "trigram" => {}
+        "fulltext" if family != Family::Vectors => {}
+        "spatial" | "trigram" if matches!(family, Family::Legacy | Family::Tables) => {}
+        "object" if family == Family::Vectors => {}
+        "hnsw_euclidean" | "hnsw_dot" | "hnsw_cosine" if family == Family::Vectors => {}
         _ => return Err(Input::invalid(format!("Invalid type for index '{key}': {field}"))),
     }
     let names = if family == Family::Tables && entry.contains_key("columns") { "columns" } else { "attributes" };
@@ -306,21 +360,51 @@ pub(crate) fn index(
     if attributes.is_empty() {
         return Err(Input::invalid(format!("Index '{key}' must have at least one attribute")));
     }
+    let invalid_index =
+        |message: String| Input::coded(400, if tables { "column_index_invalid" } else { "index_invalid" }, message);
     let mut fields = BTreeSet::new();
     for attribute in attributes {
         let attribute =
             attribute.as_str().ok_or_else(|| Input::invalid(format!("Invalid attribute in index '{key}'")))?;
         if !fields.insert(attribute) {
-            return Err(Input::invalid(format!("Duplicate attribute '{attribute}' in index '{key}'")));
+            return Err(invalid_index(format!("Duplicate attribute '{attribute}' in index '{key}'")));
         }
         if !matches!(attribute, "$id" | "$createdAt" | "$updatedAt") {
             match known.get(attribute) {
+                Some(KnownAttribute { array: false, kind }) if kind == "relationship" => {
+                    if inline {
+                        return Err(invalid_index(format!(
+                            "Cannot create an index for a relationship {}: {attribute}",
+                            if tables { "table" } else { "collection" }
+                        )));
+                    }
+                    return Err(Input::coded(
+                        400,
+                        if tables { "column_type_invalid" } else { "attribute_type_invalid" },
+                        format!("The {} '{attribute}' type is invalid.", if tables { "column" } else { "attribute" }),
+                    ));
+                }
                 Some(KnownAttribute { array: false, .. }) => {}
                 Some(KnownAttribute { array: true, .. }) => {
-                    return Err(Input::invalid("Creating indexes on array attributes is not currently supported."));
+                    return Err(invalid_index(
+                        "Creating indexes on array attributes is not currently supported.".to_owned(),
+                    ));
                 }
-                None if family == Family::Documents && valid_id(attribute) => {}
-                None => return Err(Input::invalid(format!("Unknown attribute '{attribute}' in index '{key}'"))),
+                None if family == Family::Documents && valid_key(attribute) => {}
+                None if inline => {
+                    return Err(invalid_index(format!("Unknown attribute '{attribute}' in index '{key}'")));
+                }
+                None => {
+                    let (code, entity) =
+                        if tables { ("column_unknown", "column") } else { ("attribute_unknown", "attribute") };
+                    return Err(Input::coded(
+                        400,
+                        code,
+                        format!(
+                            "The {entity} '{attribute}' required for the index could not be found. Please confirm all your {entity}s are in the available state."
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -349,11 +433,41 @@ pub(crate) fn index(
     let non_null = |values: &[Value]| values.iter().any(|value| !value.is_null() && value.as_u64() != Some(0));
     if defined {
         match field {
+            "object" => {
+                if attributes.len() != 1 {
+                    return Err(invalid_index("Object index must have exactly one attribute".to_owned()));
+                }
+                let attribute = attributes[0].as_str().unwrap_or_default();
+                let kind = named(attribute).unwrap_or_default();
+                if kind != "object" {
+                    return Err(invalid_index(format!(
+                        "Object index can only be created on object attributes. Attribute \"{attribute}\" is of type \"{kind}\""
+                    )));
+                }
+                if orders.iter().any(|value| !value.is_null()) || non_null(lengths) {
+                    return Err(invalid_index("Object indexes do not support orders or lengths".to_owned()));
+                }
+            }
+            "hnsw_euclidean" | "hnsw_dot" | "hnsw_cosine" => {
+                if attributes.len() != 1 {
+                    return Err(invalid_index("Vector indexes must have exactly one attribute".to_owned()));
+                }
+                let attribute = attributes[0].as_str().unwrap_or_default();
+                let kind = named(attribute).unwrap_or_default();
+                if kind != "vector" {
+                    return Err(invalid_index(format!(
+                        "Vector indexes can only be created on vector attributes. Attribute \"{attribute}\" is of type \"{kind}\""
+                    )));
+                }
+                if orders.iter().any(|value| !value.is_null()) || non_null(lengths) {
+                    return Err(invalid_index("Vector indexes do not support orders or lengths".to_owned()));
+                }
+            }
             "fulltext" => {
                 for attribute in attributes {
                     let Some(attribute) = attribute.as_str() else { continue };
                     if !named(attribute).is_some_and(string_attribute) {
-                        return Err(Input::invalid(format!(
+                        return Err(invalid_index(format!(
                             "Attribute \"{attribute}\" cannot be part of a fulltext index, must be of type string"
                         )));
                     }
@@ -363,31 +477,34 @@ pub(crate) fn index(
                 for attribute in attributes {
                     let Some(attribute) = attribute.as_str() else { continue };
                     if !named(attribute).is_some_and(string_attribute) {
-                        return Err(Input::invalid("Trigram index can only be created on string type attributes"));
+                        return Err(invalid_index(
+                            "Trigram index can only be created on string type attributes".to_owned(),
+                        ));
                     }
                 }
                 if orders.iter().any(|value| !value.is_null()) || non_null(lengths) {
-                    return Err(Input::invalid("Trigram indexes do not support orders or lengths"));
+                    return Err(invalid_index("Trigram indexes do not support orders or lengths".to_owned()));
                 }
             }
             "spatial" => {
                 if attributes.len() != 1 {
-                    return Err(Input::invalid("Spatial index must have exactly one attribute"));
+                    return Err(invalid_index("Spatial index must have exactly one attribute".to_owned()));
                 }
                 let attribute = attributes[0].as_str().unwrap_or_default();
                 let kind = named(attribute).unwrap_or_default();
                 if !spatial_attribute(kind) {
-                    return Err(Input::invalid(format!(
+                    return Err(invalid_index(format!(
                         "Spatial index can only be created on spatial attributes (point, linestring, polygon). Attribute \"{attribute}\" is of type \"{kind}\""
                     )));
                 }
                 if orders.iter().any(|value| !value.is_null()) {
-                    return Err(Input::invalid(
-                        "Spatial indexes with explicit orders are not supported. Remove the orders to create this index.",
+                    return Err(invalid_index(
+                        "Spatial indexes with explicit orders are not supported. Remove the orders to create this index."
+                            .to_owned(),
                     ));
                 }
                 if non_null(lengths) {
-                    return Err(Input::invalid(format!("Cannot set a length on \"{kind}\" attributes")));
+                    return Err(invalid_index(format!("Cannot set a length on \"{kind}\" attributes")));
                 }
             }
             _ => {
@@ -395,8 +512,13 @@ pub(crate) fn index(
                     let Some(attribute) = attribute.as_str() else { continue };
                     let kind = named(attribute).unwrap_or_default();
                     if spatial_attribute(kind) {
-                        return Err(Input::invalid(format!(
+                        return Err(invalid_index(format!(
                             "Cannot create {field} index on spatial attribute \"{attribute}\". Spatial attributes require spatial indexes."
+                        )));
+                    }
+                    if matches!(kind, "vector" | "object") {
+                        return Err(invalid_index(format!(
+                            "Cannot create {field} index on {kind} attribute \"{attribute}\"."
                         )));
                     }
                 }
@@ -416,6 +538,50 @@ pub(crate) fn index(
     Ok(Definition { kind: "index", key: key.to_owned(), position, definition, validation: None })
 }
 
+/// Validate and normalize an attribute default.
+///
+/// The shared record validator understands the plain types and the `enum` and
+/// `ip` formats, but not the email and url formats that the schema endpoints
+/// accept. Validate those two here, then let it check the type, size and range
+/// with the format removed.
+fn normalize_default_for(
+    format: &str,
+    kind: &str,
+    validation: &Map<String, Value>,
+    default: &mut Value,
+    key: &str,
+) -> Result<(), Input> {
+    if default.is_null() {
+        return Ok(());
+    }
+    if matches!(format, "email" | "url") {
+        let Some(value) = default.as_str() else {
+            return Err(Input::invalid(format!("Default value for {kind} attribute '{key}' must be a string")));
+        };
+        let valid = match format {
+            "email" => Email::new(value).is_ok_and(|email| email.is_valid()),
+            _ => valid_url(value),
+        };
+        if !valid {
+            return Err(Input::invalid(format!("Default value for {format} attribute '{key}' is invalid")));
+        }
+        let mut neutral = validation.clone();
+        neutral.remove("format");
+        return normalize_default(&neutral, default).map_err(Input::invalid);
+    }
+    normalize_default(validation, default).map_err(Input::invalid)
+}
+
+/// PHP `FILTER_VALIDATE_URL` accepts a scheme followed by a non-empty rest and
+/// no whitespace; this mirrors the defaults the schema endpoints can store.
+fn valid_url(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once("://") else { return false };
+    !scheme.is_empty()
+        && !rest.is_empty()
+        && !value.chars().any(char::is_whitespace)
+        && scheme.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.'))
+}
+
 fn map(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(value) => value,
@@ -432,7 +598,7 @@ fn spatial_attribute(kind: &str) -> bool {
 }
 
 fn key<'a>(entry: &'a Map<String, Value>, entity: &str) -> Result<&'a str, Input> {
-    text(entry, "key", 36)?.filter(|key| valid_id(key)).ok_or_else(|| Input::invalid(format!("Invalid {entity} key")))
+    text(entry, "key", 36)?.filter(|key| valid_key(key)).ok_or_else(|| Input::invalid(format!("Invalid {entity} key")))
 }
 
 fn list<'a>(body: &'a Map<String, Value>, field: &str) -> Result<&'a [Value], Input> {

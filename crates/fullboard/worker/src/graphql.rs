@@ -27,12 +27,20 @@ const MAX_INPUT: usize = 512_000;
 const MAX_OUTPUT: usize = 4_000_000;
 const MAX_UPLOAD: usize = 20_000_000;
 
+/// Appwrite's `general_feature_unsupported` message. A field whose REST route
+/// is not ported to this worker must fail with a reference error rather than a
+/// fabricated payload or the router's `general_route_not_found` detail.
+const UNSUPPORTED: &str = "This feature is not supported with your current configuration.";
+
 pub fn matches(request: &Request) -> bool {
     matches!(request.method(), Method::Get | Method::Post)
         && matches!(request.path().as_str(), "/v1/graphql" | "/v1/graphql/mutation")
 }
 
 pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
+    if request.method() == Method::Get && request.path() != "/v1/graphql" {
+        return http::error(404, "general_route_not_found", "Route not found.");
+    }
     let access = access::require(request, env, Scope::Graphql).await?;
     let (project, trusted) = match access {
         Access::Granted { project, key_digest, .. } => (project, key_digest.is_some()),
@@ -58,9 +66,6 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     let config = schema::Config::new(env);
     let source = request.url()?;
     let get = request.method() == Method::Get;
-    if get && request.path() != "/v1/graphql" {
-        return http::error(404, "general_route_not_found", "Route not found.");
-    }
     let (wire, uploads) = match transport::read(request, &source).await? {
         Ok(payload) => payload,
         Err(response) => return Ok(response),
@@ -99,6 +104,15 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         let mut response = Response::from_body(body)?.with_status(sent.status);
         for (name, value) in &sent.headers {
             response.headers_mut().append(name, value)?;
+        }
+        for cookie in effects.cookies.values() {
+            response.headers_mut().append("Set-Cookie", cookie)?;
+        }
+        if let Some(value) = &effects.fallback {
+            response.headers_mut().set("X-Fallback-Cookies", value)?;
+        }
+        if effects.private {
+            response.headers_mut().set("Cache-Control", "private, no-store")?;
         }
         reservation.headers(&mut response)?;
         return Ok(response);
@@ -205,42 +219,56 @@ impl ResolverContext {
     async fn execute(&self, route: &Route, arguments: Map<String, Value>) -> async_graphql::Result<Value> {
         let mut request =
             self.request(route, &arguments).map_err(|_| async_graphql::Error::new("Invalid request parameters."))?;
-        if crate::project::request_target(&request).map_err(|_| internal())? != self.project {
+        // The console project is the one admin surface where a route names a
+        // project other than the GraphQL caller's; the REST handler still
+        // authorizes that target. Every other route must stay inside the
+        // project selected by the outer request.
+        if self.project != "console"
+            && crate::project::request_target(&request).map_err(|_| internal())? != self.project
+        {
             return Err(async_graphql::Error::new("The requested route does not belong to this project."));
         }
         let mut response = crate::dispatch_rest(&mut request, &self.env).await.map_err(|_| internal())?;
         let status = response.status_code();
         let content = response.headers().get("content-type").map_err(|_| internal())?.unwrap_or_default();
+        let cookies = response.headers().get_all("Set-Cookie").map_err(|_| internal())?;
+        let fallback = response.headers().get("X-Fallback-Cookies").map_err(|_| internal())?;
+        let cache = response.headers().get("Cache-Control").map_err(|_| internal())?;
+        if !cookies.is_empty() || fallback.is_some() || cache.is_some() {
+            let mut effects = self.effects.lock().await;
+            if status < 400
+                && cache.as_deref().is_some_and(|value| {
+                    value.split(',').map(str::trim).any(|directive| {
+                        directive.eq_ignore_ascii_case("private") || directive.eq_ignore_ascii_case("no-store")
+                    })
+                })
+            {
+                effects.private = true;
+            }
+            for cookie in cookies {
+                if let Some((name, _)) = cookie.split_once('=') {
+                    effects.cookies.insert(name.to_owned(), cookie);
+                }
+            }
+            if fallback.is_some() {
+                effects.fallback = fallback;
+            }
+        }
         if status == 204 || (300..400).contains(&status) || (status < 300 && !content.starts_with("application/json")) {
             let body = transport::response_bytes(&mut response, MAX_OUTPUT).await.map_err(|_| internal())?;
             let headers = response.headers().entries().collect();
             self.effects.lock().await.sent.get_or_insert(Sent { status, headers, body });
             return Ok(Value::Null);
         }
-        if status < 400 {
-            let cookies = response.headers().get_all("Set-Cookie").map_err(|_| internal())?;
-            let fallback = response.headers().get("X-Fallback-Cookies").map_err(|_| internal())?;
-            let private = response.headers().get("Cache-Control").map_err(|_| internal())?.is_some_and(|value| {
-                value.split(',').map(str::trim).any(|directive| {
-                    directive.eq_ignore_ascii_case("private") || directive.eq_ignore_ascii_case("no-store")
-                })
-            });
-            if !cookies.is_empty() || fallback.is_some() || private {
-                let mut effects = self.effects.lock().await;
-                effects.private |= private;
-                for cookie in cookies {
-                    if let Some((name, _)) = cookie.split_once('=') {
-                        effects.cookies.insert(name.to_owned(), cookie);
-                    }
-                }
-                if fallback.is_some() {
-                    effects.fallback = fallback;
-                }
-            }
-        }
         if content.starts_with("application/json") {
             let data = transport::response_json(&mut response, MAX_OUTPUT).await.map_err(|_| internal())?;
             if !(200..400).contains(&status) {
+                // The REST route does not exist in this build: refuse the
+                // field with the reference's unsupported error, never with a
+                // fabricated payload.
+                if data["type"] == "general_route_not_found" {
+                    return Err(async_graphql::Error::new(UNSUPPORTED));
+                }
                 let message = data["message"].as_str().unwrap_or("An internal server error occurred.");
                 return Err(async_graphql::Error::new(message));
             }
@@ -257,6 +285,7 @@ impl ResolverContext {
             path.clear();
             for segment in route.path.trim_start_matches('/').split('/') {
                 let value = if let Some(name) = segment.strip_prefix(':') {
+                    let name = route.argument(name);
                     arguments.get(name).and_then(Value::as_str).ok_or("missing URL argument")?
                 } else {
                     segment

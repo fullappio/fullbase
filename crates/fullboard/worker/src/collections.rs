@@ -10,7 +10,7 @@ use crate::{
     access::Scope,
     catalog_page::{self, Page},
     database_queries::Catalog,
-    databases::{Family, Grant, valid_id},
+    databases::{Family, Grant, valid_id, valid_key},
     http, project,
 };
 
@@ -132,7 +132,7 @@ impl<'a> Route<'a> {
             let Some(encoded_key) = key else {
                 return self.list_schema(request, &db, parent_args, kind).await;
             };
-            let Some(key) = decode_id(encoded_key) else {
+            let Some(key) = decode_key(encoded_key) else {
                 return invalid_id("key");
             };
             let row = db
@@ -335,6 +335,10 @@ fn rename(value: &mut Map<String, Value>, old: &str, new: &str) {
 
 pub(crate) fn decode_id(value: &str) -> Option<std::borrow::Cow<'_, str>> {
     percent_decode_str(value).decode_utf8().ok().filter(|id| valid_id(id))
+}
+
+pub(crate) fn decode_key(value: &str) -> Option<std::borrow::Cow<'_, str>> {
+    percent_decode_str(value).decode_utf8().ok().filter(|key| valid_key(key))
 }
 
 fn nonempty(value: &str) -> Option<&str> {

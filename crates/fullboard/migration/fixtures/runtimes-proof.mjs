@@ -90,11 +90,14 @@ async function boot(bindings = {}) {
 }
 
 function client(runtime) {
-  return async function request(path) {
-    const response = await runtime.dispatchFetch("http://127.0.0.1" + path, {
-      method: "GET",
-      headers: { "x-appwrite-project": project, "x-appwrite-key": key },
-    });
+  return async function request(path, { method = "GET", json } = {}) {
+    const headers = { "x-appwrite-project": project, "x-appwrite-key": key };
+    let body;
+    if (json !== undefined) {
+      headers["content-type"] = "application/json";
+      body = JSON.stringify(json);
+    }
+    const response = await runtime.dispatchFetch("http://127.0.0.1" + path, { method, headers, body });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
@@ -110,6 +113,82 @@ async function seed(db) {
   ]);
 }
 
+async function seedCompute(db, { runtime, domain }) {
+  const document = JSON.stringify({
+    $id: "runtime-arch",
+    $createdAt: "2026-01-01T00:00:00.000+00:00",
+    $updatedAt: "2026-01-01T00:00:00.000+00:00",
+    name: "Runtime architecture probe",
+    runtime,
+    version: "v5",
+    runtimeSpecification: "s-1vcpu-512mb",
+    buildRuntime: runtime,
+    scopes: ["users.read"],
+    execute: ["any"],
+    entrypoint: "index.js",
+    logging: false,
+  });
+  await db.batch([
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,enabled,request_timeout_seconds,execute_roles,document) VALUES(?,?,?,?,?,1,30,?,?)",
+      )
+      .bind(project, "function", "runtime-arch", "1", "runtime-arch-build", '["any"]', document),
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status,document) VALUES(?,?,?,?,?,?,?,?,?)",
+      )
+      .bind(
+        project,
+        "runtime-arch-build",
+        "function",
+        "runtime-arch",
+        "1",
+        "1",
+        Date.parse("2026-01-01T00:00:00.000+00:00"),
+        "ready",
+        JSON.stringify({
+          $id: "runtime-arch-build",
+          $createdAt: "2026-01-01T00:00:00.000+00:00",
+          resourceId: "runtime-arch",
+          resourceType: "functions",
+          status: "ready",
+          type: "manual",
+        }),
+      ),
+  ]);
+  if (domain) {
+    await db
+      .prepare(
+        "INSERT OR REPLACE INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document) VALUES(?,?,?,1,?,?)",
+      )
+      .bind(
+        project,
+        "runtime-arch-rule",
+        domain,
+        JSON.stringify({ deploymentInternalId: "1", deploymentResourceInternalId: "1" }),
+        JSON.stringify({
+          $id: "runtime-arch-rule",
+          $createdAt: "2026-01-01T00:00:00.000+00:00",
+          $updatedAt: "2026-01-01T00:00:00.000+00:00",
+          domain,
+          type: "deployment",
+          trigger: "manual",
+          status: "verified",
+          deploymentId: "runtime-arch-build",
+          deploymentVcsResourceType: "function",
+          deploymentResourceType: "function",
+          deploymentResourceId: "runtime-arch",
+          deploymentVcsProviderBranch: "",
+          certificateId: "",
+          search: domain,
+          owner: "Appwrite",
+          region: "",
+        }),
+      );
+  }
+}
+
 async function withRuntime(bindings, body) {
   const { runtime, db } = await boot(bindings);
   try {
@@ -120,7 +199,7 @@ async function withRuntime(bindings, body) {
       throw new Error("D1 state has no platform schema; apply the migrations first (see the header)");
     }
     await seed(db);
-    return await body(client(runtime), db);
+    return await body(client(runtime), db, runtime);
   } finally {
     await runtime.dispose();
   }
@@ -311,6 +390,134 @@ await withRuntime({ _APP_SITES_RUNTIMES: "inconnu" }, async (request) => {
   assert.equal(frameworks.body.total, 0);
   assert.deepEqual(frameworks.body.frameworks, []);
   passed("unknown_sites_runtime_drops_every_framework");
+});
+
+
+// Architecture filtering applies to frameworks and writes, not only to the
+// runtime descriptor list.
+await withRuntime({ APP_RUNTIME_ARCH: "armv7", _APP_SITES_RUNTIMES: "node-22,node-24" }, async (request) => {
+  const supported = new Set(catalog.filter((runtime) => runtime.supports.includes("armv7")).map((runtime) => runtime["$id"]));
+  const allowed = ["node-22", "node-24"].filter((id) => supported.has(id));
+  const response = await request("/v1/sites/frameworks");
+  assert.equal(response.status, 200);
+  for (const framework of response.body.frameworks) {
+    assert.ok(framework.runtimes.length > 0, framework.key + " keeps a supported build runtime");
+    for (const runtime of framework.runtimes) {
+      assert.ok(supported.has(runtime), framework.key + " advertises a runtime this host supports: " + runtime);
+      assert.ok(allowed.includes(runtime), framework.key + " stays inside _APP_SITES_RUNTIMES: " + runtime);
+    }
+    assert.ok(allowed.includes(framework.buildRuntime), framework.key + " aligns buildRuntime");
+  }
+  assert.ok(!response.body.frameworks.some((framework) => framework.key === "flutter"), "x86-only frameworks are dropped");
+  assert.ok(!JSON.stringify(response.body).includes("node-25"), "arm64-only runtimes never leak");
+  assert.ok(!JSON.stringify(response.body).includes("deno-1.21"), "x86-only runtimes never leak");
+  passed("framework_architecture_filter");
+});
+
+await withRuntime({ APP_RUNTIME_ARCH: "armv7", _APP_FUNCTIONS_RUNTIMES: "node-22,node-24" }, async (request, db, runtime) => {
+  const supported = catalog.filter((runtime) => runtime.supports.includes("armv7")).map((runtime) => runtime["$id"]);
+  const unsupported = catalog.find((runtime) => !runtime.supports.includes("armv7"));
+  if (unsupported) {
+    const rejected = await request("/v1/functions", {
+      method: "POST",
+      json: { functionId: "arch-runtime-denied", name: "Arch runtime denied", runtime: unsupported["$id"] },
+    });
+    assert.equal(rejected.status, 400, "the boot WhiteList rejects an architecture-unsupported runtime");
+    assert.equal(rejected.body.type, "general_argument_invalid");
+  }
+  const outsideAllowlist = supported.find(
+    (id) => catalog.find((runtime) => runtime["$id"] === id).key === "node" && !["node-22", "node-24"].includes(id),
+  );
+  if (outsideAllowlist) {
+    const rejected = await request("/v1/functions", {
+      method: "POST",
+      json: { functionId: "arch-runtime-allowlist", name: "Allowlist denied", runtime: outsideAllowlist },
+    });
+    assert.equal(rejected.status, 404, "an allowlisted boot runtime still rejects a runtime outside _APP_FUNCTIONS_RUNTIMES");
+    assert.equal(rejected.body.type, "function_runtime_unsupported");
+  }
+  const runtimeId = unsupported ? unsupported["$id"] : "deno-1.21";
+  await seedCompute(db, { runtime: runtimeId, domain: "runtime-arch.example.com" });
+  const execution = await request("/v1/functions/runtime-arch/executions", { method: "POST", json: {} });
+  assert.equal(execution.status, 404);
+  assert.equal(execution.body.type, "function_runtime_unsupported");
+  const domain = await runtime.dispatchFetch("http://runtime-arch.example.com/");
+  assert.equal(domain.status, 404);
+  assert.equal((await domain.json()).type, "function_runtime_unsupported");
+  passed("execution_rejects_unsupported_runtime");
+});
+
+await withRuntime({ _APP_COMPUTE_CPUS: "8", _APP_COMPUTE_MEMORY: "8192" }, async (request, db) => {
+  const plan = {
+    runtimeSpecifications: ["s-1vcpu-512mb"],
+    buildSpecifications: ["s-1vcpu-512mb", "s-2vcpu-2gb"],
+  };
+  await db
+    .prepare("UPDATE platform_projects SET project_metadata=? WHERE id=?")
+    .bind(JSON.stringify({ plan }), project)
+    .run();
+  const specifications = [
+    ["s-0.5vcpu-512mb", 0.5, 512],
+    ["s-1vcpu-512mb", 1, 512],
+    ["s-1vcpu-1gb", 1, 1024],
+    ["s-2vcpu-2gb", 2, 2048],
+    ["s-2vcpu-4gb", 2, 4096],
+    ["s-4vcpu-4gb", 4, 4096],
+    ["s-4vcpu-8gb", 4, 8192],
+    ["s-8vcpu-4gb", 8, 4096],
+    ["s-8vcpu-8gb", 8, 8192],
+  ];
+  const expected = (key) => {
+    const listed = plan[key];
+    const enabled = (spec) => listed.includes(spec[0]);
+    const cpus = Math.max(0, ...specifications.filter(enabled).map((spec) => spec[1]));
+    const memory = Math.max(0, ...specifications.filter(enabled).map((spec) => spec[2]));
+    return specifications
+      .filter((spec) => enabled(spec) || spec[1] > cpus || spec[2] > memory)
+      .map((spec) => [spec[0], enabled(spec)]);
+  };
+  for (const [path, key] of [
+    ["/v1/functions/specifications", "runtimeSpecifications"],
+    ["/v1/functions/specifications?type=builds", "buildSpecifications"],
+  ]) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.specifications.map((specification) => [specification.slug, specification.enabled]),
+      expected(key),
+    );
+    assert.deepEqual(Object.keys(response.body.specifications[0]), ["memory", "cpus", "enabled", "slug"]);
+  }
+  const runtimes = await request("/v1/functions/specifications");
+  assert.equal(runtimes.body.specifications.find((spec) => spec.slug === "s-1vcpu-512mb").enabled, true);
+  assert.equal(runtimes.body.specifications.find((spec) => spec.slug === "s-2vcpu-2gb").enabled, false);
+  assert.ok(!runtimes.body.specifications.some((spec) => spec.slug === "s-0.5vcpu-512mb"), "below-plan sizes are hidden");
+  const withoutTotal = await request("/v1/functions/specifications?total=false");
+  assert.equal(withoutTotal.body.total, 0);
+  const outside = await request("/v1/functions", {
+    method: "POST",
+    json: {
+      functionId: "plan-specification-denied",
+      name: "Plan specification denied",
+      runtime: "node-22",
+      runtimeSpecification: "s-2vcpu-4gb",
+    },
+  });
+  assert.equal(outside.status, 400);
+  assert.equal(outside.body.type, "general_argument_invalid");
+  const inside = await request("/v1/functions", {
+    method: "POST",
+    json: {
+      functionId: "plan-specification-accepted",
+      name: "Plan specification accepted",
+      runtime: "node-22",
+      runtimeSpecification: "s-1vcpu-512mb",
+    },
+  });
+  assert.equal(inside.status, 201);
+  assert.equal(inside.body.runtimeSpecification, "s-1vcpu-512mb");
+  assert.equal(inside.body.buildSpecification, "s-1vcpu-512mb", "the plan picks its smallest build size");
+  passed("specifications_follow_plan_lists_and_key_order");
 });
 
 process.stdout.write(

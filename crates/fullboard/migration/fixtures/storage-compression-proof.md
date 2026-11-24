@@ -33,8 +33,13 @@ plusieurs morceaux.
   `sizeOriginal` répond `500 general_server_error` au lieu de servir des
   octets incohérents. Un bucket `none` garde le chemin R2 natif, y compris le
   `Range` direct.
-- **Antivirus** : hors périmètre, le profil local utilise
-  `APP_STORAGE_ANTIVIRUS=disabled`.
+- **Antivirus** : reste désactivé (`APP_STORAGE_ANTIVIRUS=disabled`) ;
+  `/v1/health/anti-virus` répond `{"status":"disabled","version":""}` et un
+  bucket qui enregistre `antivirus=true` accepte l’envoi sans analyse. Aucun
+  scénario positif de quarantaine ou d’infection n’est couvert ; l’analyse
+  antivirus n’est pas portée.
+- **S3 et ACL** : le gateway `/v1/s3` n’est pas exercé ici, et la matrice ACL
+  est couverte par `storage-acl-proof.md`.
 
 ## Exécution
 
@@ -63,6 +68,7 @@ La preuve crée le projet `storage-compression`, sa clé synthétique
 | `compressed` | `compression=gzip`, `encryption=false`, `antivirus=false` |
 | `plain` | `compression=none` |
 | `zstd-bucket` | `compression=zstd` |
+| `scan-disabled` | `compression=none`, `antivirus=true` |
 
 | Scénario | Attendu |
 |---|---|
@@ -74,7 +80,8 @@ La preuve crée le projet `storage-compression`, sa clé synthétique
 | `push_and_push_range` | le JWT `push` renvoie le corps complet puis une tranche correcte, avec `Cache-Control: private, max-age=3888000` |
 | `preview_after_decompression` | l’aperçu d’un PNG compressé est un PNG valide, et `view` renvoie le PNG d’origine |
 | `multipart_gzip_after_assembly` | deux morceaux de 5 Mo + 1 Ko donnent un objet gzip unique, `sizeActual` compressé, signature claire et `Range` correct |
-| `zstd_unsupported` | l’envoi répond `501 general_service_unsupported`, aucune ligne D1 |
+| `zstd_unsupported` | l’envoi répond `501 general_service_unsupported` avec `code: 501` et un message qui nomme `zstd` ; aucune ligne D1 et le fichier reste `404` |
+| `antivirus_disabled_probe_and_state` | `/v1/health/anti-virus` répond `{"status":"disabled","version":""}`, le bucket `compressed` expose `antivirus=false`, et `scan-disabled` (`antivirus=true`) accepte l’envoi sans analyse et stocke les octets inchangés |
 | `none_unchanged` | le bucket `none` stocke et sert les octets inchangés, avec `Range` natif |
 | `bucket_total_size_follows_size_actual` | `totalSize` du bucket `compressed` = somme des `sizeActual` compressés |
 

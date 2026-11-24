@@ -599,6 +599,22 @@ try {
   await request("GET", "/account", { jwt: ambiguousBound, status: 401 });
   const ambiguousLegacy = signJwt({ userId: "jwt-user", sessionId: "jwt-shared", iat: nowSeconds, exp: nowSeconds + 3600 });
   await request("GET", "/account", { jwt: ambiguousLegacy, status: 401 });
+
+  // An owner row that names another project is refused even when the token
+  // carries this project; the session is not accepted from a foreign project.
+  await addSession(project, "jwt-user", { id: "jwt-owner-mismatch", secret: "jwt-owner-mismatch" });
+  await db
+    .prepare("UPDATE platform_jwt_session_owners SET project_id=? WHERE session_id=?")
+    .bind(foreign, "jwt-owner-mismatch")
+    .run();
+  const mismatched = signJwt({
+    projectId: project,
+    userId: "jwt-user",
+    sessionId: "jwt-owner-mismatch",
+    iat: nowSeconds,
+    exp: nowSeconds + 3600,
+  });
+  await request("GET", "/account", { jwt: mismatched, status: 401 });
   passed("jwt_binds_project_session_owner_and_ambiguity");
 
   // ------------------------------------------------------- renewal rotation
@@ -702,6 +718,10 @@ try {
 
   // ------------------------------------------------------ cross-project denial
   await addUser(foreign, "foreign-user", "foreign@proof.test");
+  // The same user ID exists in both projects with different secrets: project A's
+  // credential must not resolve project B's row just because the user matches.
+  await addUser(foreign, "flow-user", "flow-foreign@proof.test");
+  await addSession(foreign, "flow-user", { id: "flow-foreign-session", secret: "flow-foreign-secret" });
   const foreignSession = await addSession(foreign, "foreign-user", { id: "foreign-session", secret: "foreign-secret" });
   await request("GET", "/account", { cookie: cookie(foreign, foreignSession.credential) });
   await request("GET", "/account", { projectId: foreign, headers: { "x-appwrite-session": createdSecret }, status: 401 });

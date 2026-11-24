@@ -33,6 +33,9 @@ pub(super) async fn read(request: &mut Request, url: &Url) -> Parsed {
                     if value.len() > MAX_INPUT {
                         return oversized();
                     }
+                    if name.as_ref() == "operationName" && value.is_empty() {
+                        continue;
+                    }
                     query.insert(name.into_owned(), Value::String(value.into_owned()));
                 }
                 "variables" if !value.is_empty() => {
@@ -91,6 +94,9 @@ pub(super) async fn read(request: &mut Request, url: &Url) -> Parsed {
         for (key, value) in source.query_pairs() {
             match key.as_ref() {
                 "query" | "operationName" => {
+                    if value.is_empty() && key.as_ref() == "operationName" {
+                        continue;
+                    }
                     payload.insert(key.into_owned(), Value::String(value.into_owned()));
                 }
                 "variables" => {

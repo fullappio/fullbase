@@ -37,8 +37,9 @@ demande la suppression des métadonnées ou reçoit un SVG.
   `push`, `Range` et multipart). `zstd` reste hors périmètre faute de codec
   dans le Worker et répond `501 general_service_unsupported`. Ce fichier ne
   crée que des buckets `compression=none`.
-- **Antivirus** : hors périmètre, le profil local utilise
-  `APP_STORAGE_ANTIVIRUS=disabled`.
+- **Antivirus** : reste désactivé (`APP_STORAGE_ANTIVIRUS=disabled`,
+  `antivirus=false`). Aucun scénario positif de quarantaine ou d’infection
+  n’est couvert ; l’analyse antivirus n’est pas portée.
 
 ## Exécution
 
