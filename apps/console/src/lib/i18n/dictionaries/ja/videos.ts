@@ -76,7 +76,6 @@ export const jaVideosDictionary: Record<string, string> = {
 
   // Profiles
   'Create profile': 'プロファイルを作成',
-  Presets: 'プリセット',
   'Custom profile': 'カスタムプロファイル',
   'Create custom profile': 'カスタムプロファイルを作成',
   'Choose a preset to add a rendition quality. Video codec is chosen by the server when encoding.':
@@ -143,7 +142,6 @@ export const jaVideosDictionary: Record<string, string> = {
     'ソースを HLS、DASH、CMAF のレンディションにエンコードし、アダプティブビットレートで配信します。',
   'Encode the source into one rendition per profile. Progress updates live while the worker encodes.':
     'プロファイルごとに 1 つのレンディションをエンコードします。エンコード中の進捗はリアルタイムで更新されます。',
-  Output: '出力',
   'Manage profiles': 'プロファイルを管理',
   'No profiles. Create a profile first.':
     'プロファイルがありません。先にプロファイルを作成してください。',
@@ -181,7 +179,6 @@ export const jaVideosDictionary: Record<string, string> = {
   '1 rendition selected': '1 件のレンディションを選択中',
   'renditions selected': '件のレンディションを選択中',
   rendition: 'レンディション',
-  'Successfully deleted': '削除しました',
 
   // Subtitles
   'Create subtitle': '字幕を作成',
@@ -207,7 +204,6 @@ export const jaVideosDictionary: Record<string, string> = {
     'バケットを選択し、.vtt または .srt ファイルを選ぶかアップロードしてください。',
   Language: '言語',
   'Select language': '言語を選択',
-  'Search languages...': '言語を検索...',
   'No languages found': '言語が見つかりません',
   "Shown in the player's subtitle menu. Letters, numbers, spaces, and - . , ( ) _ ' only.":
     "プレーヤーの字幕メニューに表示されます。半角英字、数字、スペース、- . , ( ) _ ' のみ使用できます。",
@@ -234,7 +230,6 @@ export const jaVideosDictionary: Record<string, string> = {
   // Player
   'Available once a rendition is ready.':
     'レンディションの準備ができると利用できます。',
-  Source: 'ソース',
   'Stream format': 'ストリーム形式',
   'Original file': '元のファイル',
   'No ready HLS renditions': '準備完了の HLS レンディションがありません',
@@ -288,7 +283,6 @@ export const jaVideosDictionary: Record<string, string> = {
   'Buffered ahead': '先読み済み',
   'Buffered ranges': 'バッファ済み範囲',
   'Buffer visualizer': 'バッファビジュアライザー',
-  Stats: '統計',
   Level: 'レベル',
   Lock: '固定',
   Reload: '再読み込み',
@@ -501,7 +495,6 @@ export const jaVideosDictionary: Record<string, string> = {
   'Profile name': 'プロファイル名',
   'Video bitrate (kbps)': '動画ビットレート (kbps)',
   'Audio bitrate (kbps)': '音声ビットレート (kbps)',
-  Progress: '進捗',
   'Started at': '開始',
   'Ended at': '終了',
   Started: '開始済み',
@@ -873,7 +866,6 @@ export const jaVideosDictionary: Record<string, string> = {
   'Embed video': '動画を埋め込む',
   'Copy the iframe snippet below. Optionally set a start time for playback.':
     '以下の iframe コードをコピーしてください。必要に応じて再生の開始時刻を指定できます。',
-  'Start time': '開始時刻',
   'Custom start time': '開始時刻を指定',
   'Embed plays from the beginning.': '埋め込みは最初から再生されます。',
   'Playback begins at this time when the embed loads.':
@@ -888,7 +880,6 @@ export const jaVideosDictionary: Record<string, string> = {
 
   // Create video wizard
   'Encoding settings': 'エンコード設定',
-  Upload: 'アップロード',
   Demo: 'デモ',
   'Advanced settings': '詳細設定',
   'Serves both HLS and DASH.': 'HLS と DASH の両方に対応します。',
@@ -896,7 +887,6 @@ export const jaVideosDictionary: Record<string, string> = {
     'Safari と iOS でネイティブ再生できます。',
   'Not supported natively on Safari.':
     'Safari ではネイティブ再生に対応していません。',
-  Review: '確認',
   'Uploaded from your computer': 'コンピューターからアップロード',
   'File in Storage': 'ストレージ内のファイル',
   'Demo video by Blender Studio': 'Blender Studio のデモ動画',

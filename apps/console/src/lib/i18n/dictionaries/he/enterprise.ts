@@ -20,7 +20,6 @@ export const heEnterpriseDictionary: Record<string, string> = {
   // Section eyebrows
   Customers: 'לקוחות',
   'Why Appwrite': 'למה Appwrite',
-  'Enterprise plan': 'תוכנית Enterprise',
 
   // Consolidation
   'Without a platform': 'בלי פלטפורמה',

@@ -24,12 +24,10 @@ export const heSolutionsDictionary: Record<string, string> = {
   'Auth, databases, storage, functions, messaging, and hosting in one project. Start on the Free plan. Move to Pro when people are using the product. The APIs stay the same.':
     'אימות, מסדי נתונים, אחסון, פונקציות, הודעות ואירוח בפרויקט אחד. מתחילים בתוכנית Free. עוברים ל-Pro כשיש משתמשים. ה-API נשאר אותו API.',
   'Project live': 'הפרויקט באוויר',
-  Deployed: 'נפרס',
   'Same APIs on Free and Pro': 'אותם API ב-Free וב-Pro',
   'Free plan to start': 'תוכנית Free כדי להתחיל',
   'Plan to start building': 'תוכנית כדי להתחיל לבנות',
   'When the product has users': 'כשיש למוצר משתמשים',
-  'Function runtimes': 'סביבות ריצה לפונקציות',
   'Console for the whole stack': 'Console אחד לכל ה-stack',
   'Self-host the same platform': 'אותה פלטפורמה, באירוח עצמי',
   'Teams already shipping on Appwrite': 'צוותים שכבר משחררים עם Appwrite',
@@ -54,7 +52,6 @@ export const heSolutionsDictionary: Record<string, string> = {
     'זהות, מסד נתונים, קבצים, מקום להריץ קוד, ומקום לארח את האתר. Appwrite מחליף את הרשימה הזו בפרויקט אחד.',
   'One signup': 'הרשמה אחת',
   'Same APIs later': 'אותם API אחר כך',
-  'What you get': 'מה מקבלים',
   'The backend, the site, then the firewall': 'ה-backend, האתר, ואז ה-Firewall',
   'That is the order. The same project moves to Pro when you need higher limits, and the APIs stay the same.':
     'זה הסדר. אותו פרויקט עובר ל-Pro כשצריך מגבלות גבוהות יותר, וה-API נשאר אותו API.',
@@ -68,7 +65,6 @@ export const heSolutionsDictionary: Record<string, string> = {
   'Host the web app next to the API.': 'מארחים את אפליקציית הווב ליד ה-API.',
   'Email, SMS, and push from the same project.': 'אימייל, SMS ופוש מאותו פרויקט.',
   'Live updates when data changes.': 'עדכונים חיים כשהנתונים משתנים.',
-  Deploy: 'פריסה',
   'Search, buy, and connect a domain from the Console.':
     'מחפשים, קונים ומחברים דומיין מה-Console.',
   'Deny, rate limit, or redirect traffic on the project.':
@@ -143,7 +139,6 @@ export const heSolutionsDictionary: Record<string, string> = {
   'Client work': 'עבודת לקוח',
   'Project per client': 'פרויקט לכל לקוח',
   'Users, data, and files stay inside that project.': 'משתמשים, נתונים וקבצים נשארים בתוך הפרויקט הזה.',
-  'API keys': 'מפתחות API',
   'Server keys scoped to the project you are shipping.': 'מפתחות שרת שתחומים לפרויקט שמשחררים.',
   'Team permissions': 'הרשאות צוות',
   'Your developers and the client team, with different access.':
@@ -233,7 +228,6 @@ export const heSolutionsDictionary: Record<string, string> = {
   'Enterprise plan': 'תוכנית Enterprise',
   'SSO, SLAs, and custom limits when procurement starts.':
     'SSO, SLA ומגבלות מותאמות כשהרכש מתחיל.',
-  'Self-hosted edition': 'מהדורת אירוח עצמי',
   'The same platform, in your environment.': 'אותה פלטפורמה, בסביבה שלכם.',
   'Same SDKs': 'אותם SDK',
   'The pilot code keeps calling the same APIs.': 'קוד הפיילוט ממשיך לקרוא לאותם API.',

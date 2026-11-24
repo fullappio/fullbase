@@ -20,7 +20,6 @@ export const heMarketingDictionary: Record<string, string> = {
   '3 members · Owner access': '3 חברים · הרשאת בעלים',
   '3 targets': '3 יעדים',
   '3 topics': '3 נושאים',
-  '30 days': '30 יום',
   '30+ providers': 'יותר מ-30 ספקים',
   '30s limit': 'מגבלת 30 שניות',
   '4/7 compliant': '4/7 תואמים',
@@ -44,11 +43,8 @@ export const heMarketingDictionary: Record<string, string> = {
   'A special thanks to Appwrite for providing robust features and seamless functionality.':
     'תודה מיוחדת ל-Appwrite על יכולות חזקות ופונקציונליות חלקה.',
   'Accepted startups receive:': 'סטארטאפים שמתקבלים מקבלים:',
-  'Access': 'גישה',
   'Access the Education plan': 'גישה לתוכנית Education',
   'Account alerts': 'התראות חשבון',
-  'Active': 'פעיל',
-  'Active deployment': 'פריסה פעילה',
   'Active now · 2h ago': 'פעיל כעת · לפני שעתיים',
   'Activity logs': 'יומני פעילות',
   'Add slash commands to your Discord servers.': 'הוסיפו פקודות סלאש לשרתי ה-Discord שלכם.',
@@ -58,15 +54,11 @@ export const heMarketingDictionary: Record<string, string> = {
   'Additional GB-hours': 'שעות GB נוספות',
   'Additional MiniLM embeddings': 'MiniLM embeddings נוספים',
   'Additional Nomic embeddings': 'Nomic embeddings נוספים',
-  'Additional projects': 'פרויקטים נוספים',
-  'Additional reads': 'קריאות נוספות',
   'Additional screenshots': 'צילומי מסך נוספים',
   'Additional storage': 'אחסון נוסף',
   'Additional transformations': 'טרנספורמציות נוספות',
   'Additional users': 'משתמשים נוספים',
-  'Additional writes': 'כתיבות נוספות',
   'Advanced observability': 'יכולות Observability מתקדמות',
-  Advisor: 'יועץ',
   'After': 'אחרי',
   'Agencies and consultancies': 'סוכנויות וחברות ייעוץ',
   'AI Arena': 'AI Arena',
@@ -74,29 +66,21 @@ export const heMarketingDictionary: Record<string, string> = {
   'AI-native team': 'צוות AI-native',
   'AI-powered development': 'פיתוח מבוסס AI',
   'Alerts': 'התראות',
-  'Algorithm': 'אלגוריתם',
-  'All': 'הכול',
   'All categories': 'כל הקטגוריות',
   'All in one platform': 'הכול בפלטפורמה אחת',
   'All platform services included': 'כל שירותי הפלטפורמה כלולים',
   'All-in-one platform': 'פלטפורמת הכול-באחד',
-  'Allow': 'אפשר',
   'Allow admin panel': 'אפשר גישה לפאנל הניהול',
-  'Allowed': 'מאושר',
-  'Analytics': 'אנליטיקה',
-  'and': 'וכן',
   'and more below': 'ועוד למטה',
   'And more': 'ועוד',
   'Angel Investor': "משקיע אנג'ל",
   'Angel Investors': "משקיעי אנג'ל",
   'Announcements': 'הכרזות',
-  'Anonymous': 'אנונימי',
   "Any other details you'd like to share?": 'פרטים נוספים שתרצו לשתף?',
   "Any student enrolled in the GitHub Student Developer Pack can apply for free and receive Appwrite's Education plan for six months.": // pragma: allowlist secret
     'כל סטודנט הרשום ל-GitHub Student Developer Pack יכול להגיש מועמדות בחינם ולקבל את תוכנית ה-Education של Appwrite למשך שישה חודשים.', // pragma: allowlist secret
   'Anyone can join and help Appwrite become better.': 'כל אחד יכול להצטרף ולעזור ל-Appwrite להשתפר.', // pragma: allowlist secret
   'API bandwidth': 'רוחב פס API',
-  'App': 'אפליקציה',
   'Applies to new files in this bucket': 'חל על קבצים חדשים בבאקט זה',
   'Apply now': 'הגישו מועמדות',
   'Apply to the program': 'הגישו מועמדות לתוכנית',
@@ -165,23 +149,18 @@ export const heMarketingDictionary: Record<string, string> = {
   'Async': 'אסינכרוני',
   'Attach Storage to existing object-storage pipelines without rebuilding upload flows.': 'חברו אחסון לתהליכי object storage קיימים בלי לבנות מחדש את תהליכי ההעלאה.',
   'Audited security controls': 'בקרות אבטחה מבוקרות',
-  'Auth methods': 'שיטות התחברות',
   'Auth UI': 'ממשק אימות',
   'Auth user': 'משתמש אימות',
   'Auth, databases, storage, functions, messaging, hosting, and network security in one stack your teams already know how to operate.':
     'אימות, מסדי נתונים, אחסון, פונקציות, הודעות, אירוח ואבטחת רשת בסטאק אחד שהצוותים שלכם כבר יודעים לתפעל.',
-  'Authenticator app': 'אפליקציית אימות',
   'Auto-build on push with branch and path filters.': 'בנייה אוטומטית בכל push עם מסנני ענפים ונתיבים.',
   'Auto-scales with demand, schedules, and events': 'מתרחב אוטומטית לפי ביקוש, תזמונים ואירועים',
   'Automatic TLS': 'TLS אוטומטי',
   'Back to catalog': 'חזרה לקטלוג',
   'Back to form': 'חזרה לטופס',
   'Backed by top investors': 'בגיבוי משקיעים מובילים',
-  'Background': 'רקע',
-  'Backups': 'גיבויים',
   'Backups retention': 'שמירת גיבויים',
   'Badge': 'תג',
-  'Bandwidth': 'רוחב פס',
   'Become a Partner': 'הפכו לשותפים',
   'Before': 'לפני',
   'Behind the scenes: portrait setup for the first Init in Prague': 'מאחורי הקלעים: הכנת צילומי פורטרט ל-Init הראשון בפראג',
@@ -189,11 +168,8 @@ export const heMarketingDictionary: Record<string, string> = {
   'Benchmark': 'השוואת ביצועים',
   'Benefits of Appwrite for startups': 'היתרונות של Appwrite לסטארטאפים', // pragma: allowlist secret
   'Beyond early stage': 'מעבר לשלב מוקדם',
-  'Block': 'חסימה',
   'Block suspicious IPs': 'חסמו כתובות IP חשודות',
-  'Blocked': 'נחסם',
   'Blog': 'בלוג',
-  'Body': 'Body',
   'Boost businesses with Appwrite': 'האיצו עסקים עם Appwrite', // pragma: allowlist secret
   'Bootstrapped above $5M ARR': 'בוטסטראפ מעל 5 מיליון דולר ARR',
   'Bootstrapped companies with more than $5M in annual recurring revenue.': 'חברות בוטסטראפ עם יותר מ-5 מיליון דולר בהכנסות שנתיות חוזרות.',
@@ -203,11 +179,7 @@ export const heMarketingDictionary: Record<string, string> = {
   'Brand refresh': 'רענון מותג',
   'Bucket compression': 'דחיסת באקט',
   'Bucket permissions apply to all files': 'הרשאות הבאקט חלות על כל הקבצים',
-  'Buckets': 'באקטים',
   'Budget caps and alerts': 'תקרות תקציב והתראות',
-  'Build': 'בנייה',
-  'Build duration': 'משך בנייה',
-  'Build logs': 'לוגי בנייה',
   'Build triggers': 'טריגרים לבנייה',
   'Build with any framework': 'בנו עם כל פריימוורק',
   'Build your next project with Appwrite': 'בנו את הפרויקט הבא שלכם עם Appwrite', // pragma: allowlist secret
@@ -216,7 +188,6 @@ export const heMarketingDictionary: Record<string, string> = {
     'בנו, פרסו, אבטחו ונטרו את האפליקציה שלכם מפלטפורמה אחת, הכול תחת מנוי אחד.',
   'Building on Appwrite Cloud': 'בנייה על Appwrite Cloud', // pragma: allowlist secret
   'Building on Appwrite?': 'בונים על Appwrite?', // pragma: allowlist secret
-  'Builds': 'בניות',
   'Built by a community of 800+ contributors': 'נבנה על ידי קהילה של יותר מ-800 תורמים',
   'Built for scale': 'בנוי לצמיחה',
   'Built into every Appwrite project: backend APIs, serverless functions, and hosted websites, with requests and assets served through our CDN and DDoS protection at the network edge. Choose global regions and edges to optimize latency, compliance, and data residency.': // pragma: allowlist secret
@@ -225,27 +196,20 @@ export const heMarketingDictionary: Record<string, string> = {
   'Bulk operations': 'פעולות בכמות גדולה',
   'Business': 'עסקים',
   'Businesses primarily offering services rather than building their own software product.': 'עסקים שמציעים בעיקר שירותים ואינם בונים מוצר תוכנה משלהם.',
-  'Buy domain': 'קנו דומיין',
   'By asset type': 'לפי סוג נכס',
   'By region': 'לפי אזור',
   'By trigger': 'לפי טריגר',
-  'Cache': 'מטמון',
   'Cache hit': 'פגיעת מטמון',
   'California privacy': 'פרטיות קליפורניה',
   'Campaign message': 'הודעת קמפיין',
   'Can I use the Education plan for commercial purposes?': 'האם אפשר להשתמש בתוכנית Education למטרות מסחריות?',
   'Can we self-host Appwrite?': 'האם אפשר לארח את Appwrite באופן עצמאי?', // pragma: allowlist secret
-  'Cancel': 'ביטול',
   'Careers': 'קריירה',
-  'Catalog': 'קטלוג',
-  'Category': 'קטגוריה',
   'CDN cached': 'שמור ב-CDN',
   'CDN edge': 'קצה CDN',
   'CDN locations': 'מיקומי CDN',
   'Centralized identity for console access with enterprise authentication policies.': 'זהות מרכזית לגישה לקונסולה עם מדיניות אימות ארגונית.',
   'Certificates are issued when a hostname is verified.': 'תעודות מונפקות כאשר שם המארח מאומת.',
-  'Challenge': 'אתגר',
-  'Challenged': 'נדרש אימות',
   'Chat': "צ'אט",
   'Check our Open Issues': 'עיינו ב-Issues הפתוחים שלנו',
   'Check your inbox': 'בדקו את תיבת הדואר',
@@ -266,10 +230,8 @@ export const heMarketingDictionary: Record<string, string> = {
   'Co-Founder': 'מייסד שותף',
   'Co-founder & Partner': 'מייסד שותף ופרטנר',
   'Co-marketing': 'שיווק משותף',
-  'Code': 'קוד',
   'CTO': 'סמנכ"ל טכנולוגיות',
   'Collaborate on the same page in real time': 'שתפו פעולה על אותו עמוד בזמן אמת',
-  'Coming soon': 'בקרוב',
   'Commits': 'קומיטים',
   'Common flows': 'תרחישים נפוצים',
   'Common questions about plans, billing, and usage limits.': 'שאלות נפוצות על תוכניות, חיוב ומגבלות שימוש.',
@@ -283,22 +245,16 @@ export const heMarketingDictionary: Record<string, string> = {
   'Company size': 'גודל החברה',
   'Company URL': 'כתובת אתר החברה',
   'Company website': 'אתר החברה',
-  'Compare': 'השוואה',
   'Compare plan limits, included capabilities, and scaling options.': 'השוו מגבלות תוכנית, יכולות כלולות ואפשרויות הרחבה.',
   'Compare plans': 'השוואת תוכניות',
   'Compare plans sections': 'מקטעי השוואת תוכניות',
   'Complete the application form on this page with your full name, email, company name, and website.':
     'מלאו את טופס המועמדות בעמוד זה עם שם מלא, אימייל, שם החברה ואתר.',
-  'Completed': 'הושלם',
-  'Compliance': 'תאימות רגולטורית',
   'Compliance artifacts, agreements, and enterprise governance built for security reviews and procurement. Enterprise plans include access to SOC 2 reporting, data processing agreements, and advanced identity controls.':
     'מסמכי תאימות, הסכמים וממשל ארגוני שנבנו לסקרי אבטחה ורכש. תוכניות Enterprise כוללות גישה לדוחות SOC 2, הסכמי עיבוד נתונים ובקרות זהות מתקדמות.',
   'Compliance options for regulated industries and enterprise procurement requirements.': 'אפשרויות תאימות לתעשיות מפוקחות ולדרישות רכש ארגוניות.',
   'Compose message': 'חיבור הודעה',
-  'Compute': 'מחשוב',
   'Compute options': 'אפשרויות מחשוב',
-  'Compute tier': 'דרגת מחשוב',
-  'Concurrent connections': 'חיבורים מקבילים',
   'Config': 'קונפיגורציה',
   'Connect a repository for automatic builds on push, branch previews, and production deploys.':
     'חברו Git repo לבניות אוטומטיות בכל push, לתצוגות מקדימות של ענפים ולפריסות פרודקשן.',
@@ -307,34 +263,22 @@ export const heMarketingDictionary: Record<string, string> = {
   'Connect Slack, Discord, WhatsApp, and other chat surfaces for team and user notifications.':
     "חברו את Slack, Discord, WhatsApp וממשקי צ'אט נוספים להתראות לצוות ולמשתמשים.",
   "Connect your favorite AI productivity tools with Appwrite's MCP.": 'חברו את כלי ה-AI המועדפים עליכם עם ה-MCP של Appwrite.', // pragma: allowlist secret
-  'Connected': 'מחובר',
   'Connected websites and apps': 'אתרים ואפליקציות מחוברים',
   'Console 2.0': 'Console 2.0',
   'Console 2.0 launch': 'השקת Console 2.0',
   'Consultancy': 'חברת ייעוץ',
-  'Contact sales': 'דברו עם מכירות',
   'contact us': 'צרו איתנו קשר',
   'Contact us': 'צרו קשר',
-  'Content': 'תוכן',
   'Content compression': 'דחיסת תוכן',
   'Content delivery network': 'רשת אספקת תוכן',
   'Continents': 'יבשות',
-  'Continue': 'המשך',
   'Contractual availability commitments for mission-critical production workloads.': 'התחייבויות זמינות חוזיות לעומסי פרודקשן קריטיים.',
   'Contributors': 'תורמים',
-  'Cookies Policy': 'מדיניות עוגיות',
-  'Copied': 'הועתק',
-  'Copied to clipboard': 'הועתק ללוח',
-  'Copy': 'העתקה',
-  'Copy URL': 'העתקת כתובת',
   'Cost/1M': 'עלות למיליון',
-  'Countries': 'מדינות',
   'CPU and memory': 'מעבד וזיכרון',
-  'Create an account': 'צרו חשבון',
   'Create content': 'צרו תוכן',
   'Create your Appwrite account through the Education program sign up page. Once verified, the Education plan will be applied to your account.': // pragma: allowlist secret
     'צרו את חשבון ה-Appwrite שלכם דרך עמוד ההרשמה של תוכנית Education. לאחר האימות, תוכנית ה-Education תוחל על החשבון שלכם.', // pragma: allowlist secret
-  'Created': 'נוצר',
   'Creating a site from starter templates and popular frameworks': 'יצירת אתר מתבניות התחלה ומפריימוורקים פופולריים',
   'Cron schedules trigger functions automatically': 'תזמוני Cron מפעילים פונקציות אוטומטית',
   'Custom backup policies': 'מדיניות גיבוי מותאמת',
@@ -350,14 +294,10 @@ export const heMarketingDictionary: Record<string, string> = {
   'Database events': 'אירועי מסד נתונים',
   'Database pricing': 'תמחור מסדי נתונים',
   'Database types': 'סוגי מסדי נתונים',
-  'Databases': 'מסדי נתונים',
-  'Day': 'יום',
   'DB operations / month': 'פעולות מסד נתונים / חודש',
   'DDoS mitigation': 'הגנת DDoS',
-  'Dedicated': 'ייעודי',
   'Dedicated compute': 'מחשוב ייעודי',
   'Dedicated compute tiers': 'דרגות מחשוב ייעודי',
-  'Dedicated databases': 'מסדי נתונים ייעודיים',
   'Dedicated partner for onboarding and ongoing success.': 'שותף ייעודי לקליטה ולהצלחה מתמשכת.',
   'Dedicated success management, priority response times, and direct access to Appwrite engineers when you need them.': // pragma: allowlist secret
     'ניהול הצלחה ייעודי, זמני תגובה מועדפים וגישה ישירה למהנדסי Appwrite כשאתם זקוקים להם.', // pragma: allowlist secret
@@ -368,12 +308,8 @@ export const heMarketingDictionary: Record<string, string> = {
   'Delivery': 'מסירה',
   'Delivery path': 'נתיב מסירה',
   'Deploy and host web applications': 'פרסו וארחו אפליקציות ווב',
-  'Deployment ID': 'מזהה פריסה',
-  'Deployments': 'פריסות',
-  'Design': 'עיצוב',
   'Designed for the AI agents in your workflow': 'מתוכנן לסוכני ה-AI בתהליך העבודה שלכם',
   'Designing the new website': 'עיצוב האתר החדש',
-  'Details': 'פרטים',
   'Grow your skills with Pro resources on Appwrite Cloud, join a community of open-source contributors, and build with the framework of your choice.': // pragma: allowlist secret
     'פתחו את הכישורים שלכם עם משאבי Pro ב-Appwrite Cloud, הצטרפו לקהילה של תורמי קוד פתוח ובנו עם הפריימוורק שתבחרו.', // pragma: allowlist secret
   'Develop your skills': 'פתחו את הכישורים שלכם',
@@ -389,17 +325,11 @@ export const heMarketingDictionary: Record<string, string> = {
   "Discover Appwrite's community across platforms and join the fun.": 'גלו את קהילת Appwrite בפלטפורמות השונות והצטרפו לחגיגה.', // pragma: allowlist secret
   'Discover infinite possibilities': 'גלו אפשרויות אינסופיות',
   "Discover our plans and find the one that fits your project's needs.": 'גלו את התוכניות שלנו ומצאו את זו שמתאימה לצורכי הפרויקט שלכם.',
-  'Docs': 'דוקומנטציה',
-  'Documents': 'מסמכים',
   'Does the Appwrite Startups program include web hosting?': 'האם תוכנית הסטארטאפים של Appwrite כוללת אירוח אתרים?', // pragma: allowlist secret
   'Does the Education plan include any add-ons?': 'האם תוכנית Education כוללת תוספים?',
-  'Domains': 'דומיינים',
-  'Download': 'הורידו',
   'Download assets': 'הורידו נכסים',
   'Draft hero copy': 'טיוטת טקסט ראשי',
   'Draft your message once...': 'נסחו את ההודעה פעם אחת...',
-  'Duration': 'משך',
-  'Duration:': 'משך:',
   'Early access': 'גישה מוקדמת',
   'Early hand-drawn logo sketches from the Appwrite rebrand process': 'סקיצות לוגו מוקדמות בציור יד מתהליך המיתוג מחדש של Appwrite', // pragma: allowlist secret
   'Early-stage company': 'חברה בשלב מוקדם',
@@ -407,7 +337,6 @@ export const heMarketingDictionary: Record<string, string> = {
     'קבלו גישה חינמית דרך GitHub Education לבניית הפרויקט הבא שלכם על Appwrite Cloud. הירשמו ל-GitHub Student Developer Pack כדי לקבל שישה חודשים של Appwrite Cloud עם משאבי Pro.', // pragma: allowlist secret
   'Edge compute': 'מחשוב קצה',
   'Edges': 'נקודות קצה',
-  'Edit': 'עריכה',
   'Edit your code and the function restarts automatically. Deploy when you are ready.': 'ערכו את הקוד והפונקציה תופעל מחדש אוטומטית. פרסו כשאתם מוכנים.',
   'Edits sync instantly for everyone in the doc': 'עריכות מסתנכרנות מיידית לכל מי שבמסמך',
   'Education Program': 'תוכנית Education',
@@ -415,23 +344,16 @@ export const heMarketingDictionary: Record<string, string> = {
   'Eldad Fux, Founder and CEO of Appwrite': 'אלדד פוקס, מייסד ומנכ"ל Appwrite', // pragma: allowlist secret
   'Eliminate friction and abstract complexity for every creator. We build Appwrite for agents and developers, giving them the tools and experience they need to create and innovate without limits and with minimum concerns.': // pragma: allowlist secret
     'לבטל חיכוך ולהפשיט מורכבות עבור כל יוצר. אנחנו בונים את Appwrite לסוכנים ולמפתחים, ומעניקים להם את הכלים והחוויה שהם צריכים כדי ליצור ולחדש בלי גבולות ועם מינימום דאגות.', // pragma: allowlist secret
-  'Email': 'אימייל',
   'Email address': 'כתובת אימייל',
   'Email link sign-in': 'התחברות בקישור אימייל',
-  'Email OTP': 'Email OTP',
   'Email policies': 'מדיניות אימייל',
   'Email the team a weekly sales and usage digest': 'שלחו לצוות סיכום שבועי של מכירות ושימוש',
   'Email, SMS, and push from a single SDK client.': 'אימייל, SMS והתראות פוש מלקוח SDK אחד.',
   'Email, SMS, and push from one message': 'אימייל, SMS ופוש מהודעה אחת',
-  'Email/Password': 'אימייל/סיסמה',
-  'Emails': 'אימיילים',
   "Empower your team and elevate your customers' experiences with the newest technology.": 'העצימו את הצוות ושדרגו את חוויית הלקוחות שלכם עם הטכנולוגיה החדשה ביותר.',
   'Enable OAuth 2 sign-in for external accounts.': 'הפעילו התחברות OAuth 2 לחשבונות חיצוניים.',
   'Enable per-file permissions on individual uploads.': 'הפעילו הרשאות ברמת קובץ להעלאות בודדות.',
-  'Enabled': 'מופעל',
   'Encrypt new uploads at rest so leaked files stay unreadable.': 'הצפינו העלאות חדשות בזמן אחסון, כך שגם קבצים שדלפו יישארו בלתי קריאים.',
-  'Encrypted': 'מוצפן',
-  'Encryption': 'הצפנה',
   'Engineer at DevKind': 'מהנדס ב-DevKind',
   'Engineering': 'הנדסה',
   'Enhanced network-level DDoS mitigation for high-traffic production workloads and mission-critical availability.':
@@ -440,8 +362,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Enroll on GitHub Education': 'הירשמו ל-GitHub Education',
   'Enroll to the GitHub Student Developer Pack': 'הירשמו ל-GitHub Student Developer Pack',
   'Enter the password to continue.': 'הזינו את הסיסמה כדי להמשיך.',
-  'Enter verification code': 'הזינו קוד אימות',
-  'Enterprise': 'אנטרפרייז',
   'Enterprise customers receive a dedicated success manager, 24/7 support on Slack, and priority response times. We also help with onboarding, architecture reviews, and ongoing optimization.':
     'לקוחות Enterprise מקבלים מנהל הצלחה ייעודי, תמיכה 24/7 ב-Slack וזמני תגובה מועדפים. אנחנו גם מסייעים בקליטה, בסקירות ארכיטקטורה ובאופטימיזציה שוטפת.',
   'Enterprise is designed for organizations with production workloads that need custom resource limits, premium support, compliance options, or deployment flexibility beyond the Pro plan.':
@@ -450,7 +370,6 @@ export const heMarketingDictionary: Record<string, string> = {
     'תוכניות Enterprise יכולות לכלול תמיכה ב-SOC-2 וב-HIPAA, לצד SSO, יומני פעילות ומדיניות גיבוי מותאמת לתהליכי אבטחה וממשל.',
   'Enterprise support': 'תמיכת אנטרפרייז',
   'Error submitting form. Please contact support.': 'שגיאה בשליחת הטופס. פנו לתמיכה.',
-  'Errors': 'שגיאות',
   'EU data processing': 'עיבוד נתונים באיחוד האירופי',
   'Evaluating vendors': 'בוחנים ספקים',
   'Just researching': 'בשלב מחקר ראשוני',
@@ -459,7 +378,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Event triggers': 'טריגרים מאירועים',
   'Event-driven': 'מונע אירועים',
   'Every day at midnight': 'כל יום בחצות',
-  'Every hour': 'כל שעה',
   'Every Monday at 9 AM': 'כל יום שני ב-9 בבוקר',
   'Every plan includes the full Appwrite platform toolkit.': 'כל תוכנית כוללת את מלוא ערכת הכלים של פלטפורמת Appwrite.', // pragma: allowlist secret
   'Everyday thousands of companies are built on top of Appwrite. Benefit from our network as an Appwrite Partner.': // pragma: allowlist secret
@@ -467,12 +385,9 @@ export const heMarketingDictionary: Record<string, string> = {
   'Everything you need to develop, deploy, and scale your applications.': 'כל מה שצריך כדי לפתח, לפרוס ולהרחיב את האפליקציות שלכם.',
   'Everything your app needs,': 'כל מה שהאפליקציה שלכם צריכה,',
   'Execution details': 'פרטי הרצה',
-  'Execution ID': 'מזהה הרצה',
   'Execution logs': 'לוגי הרצה',
   'Execution modes': 'מצבי הרצה',
-  'Executions': 'הרצות',
   'Experts': 'מומחים',
-  'Expires': 'פג תוקף',
   'Explore open roles or learn how Appwriters join from the community.': 'גלו משרות פתוחות או למדו איך Appwriters מצטרפים מהקהילה.', // pragma: allowlist secret
   'Explore the partner program': 'גלו את תוכנית השותפים',
   'Exploring options': 'בוחנים אפשרויות',
@@ -488,8 +403,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'File size limit': 'מגבלת גודל קובץ',
   'File tokens': 'טוקני קבצים',
   'File-level rules override bucket defaults for sensitive assets.': 'כללים ברמת קובץ גוברים על ברירות המחדל של הבאקט עבור נכסים רגישים.',
-  'files': 'קבצים',
-  'Files': 'קבצים',
   'Fill out the contact form on this page. Our sales team will review your use case and schedule a conversation to scope resources, support, and deployment options.':
     'מלאו את טופס יצירת הקשר בעמוד זה. צוות המכירות שלנו יבחן את תרחיש השימוש שלכם ויתאם שיחה להגדרת משאבים, תמיכה ואפשרויות פריסה.',
   'Filter requests before they reach your APIs': 'סננו בקשות לפני שהן מגיעות לממשקי ה-API שלכם',
@@ -502,9 +415,7 @@ export const heMarketingDictionary: Record<string, string> = {
   'Find your next career at Appwrite and join a remote team building the platform developers and agents rely on.': // pragma: allowlist secret
     'מצאו את הקריירה הבאה שלכם ב-Appwrite והצטרפו לצוות מרוחק שבונה את הפלטפורמה שמפתחים וסוכנים סומכים עליה.', // pragma: allowlist secret
   'Fine-grained access control beyond standard owner and developer roles.': 'בקרת גישה מדויקת מעבר לתפקידי בעלים ומפתח סטנדרטיים.',
-  Firewall: 'חומת אש',
   'Firewall and WAF': 'חומת אש ו-WAF',
-  'First name': 'שם פרטי',
   'Fixed monthly compute tiers with reserved CPU, memory, and connections.': 'דרגות מחשוב חודשיות קבועות עם מעבד, זיכרון וחיבורים שמורים.',
   'Flat org structure': 'מבנה ארגוני שטוח',
   'followers': 'עוקבים',
@@ -517,8 +428,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'For innovative software companies striving to create solutions that integrate seamlessly with our platform. Partner with Appwrite to create a better developer experience.': // pragma: allowlist secret
     'לחברות תוכנה חדשניות ששואפות ליצור פתרונות שמשתלבים בצורה חלקה עם הפלטפורמה שלנו. שתפו פעולה עם Appwrite ליצירת חוויית מפתח טובה יותר.', // pragma: allowlist secret
   'For production applications that need powerful functionality and resources to scale.': 'לאפליקציות פרודקשן שזקוקות ליכולות עוצמתיות ולמשאבים כדי לגדול.',
-  'For production applications that scale with included resources and pay as you go.':
-    'לאפליקציות פרודקשן שגדלות עם משאבים כלולים ו-Pay as you go.',
   'Pay as you go when you exceed included limits':
     'Pay as you go כשחורגים מהמכסות הכלולות',
   'Forks': 'פורקים',
@@ -537,8 +446,6 @@ export const heMarketingDictionary: Record<string, string> = {
     'תשתית מנוהלת במלואה עם תוכנית שמותאמת לצרכים שלכם: מגבלות מוגדלות, תמחור קבוע וצפוי, הסכמי SLA לזמינות ו-CDN גלובלי.',
   'Function domain': 'דומיין פונקציה',
   'Function templates': 'תבניות פונקציות',
-  'Functions': 'פונקציות',
-  'GB-hours': 'שעות GB',
   'Generated · active deployment': 'נוצר · פריסה פעילה',
   'Generated domain': 'דומיין שנוצר',
   'Get access to Appwrite Cloud and build your entire backend with Appwrite.': 'קבלו גישה ל-Appwrite Cloud ובנו את כל ה-backend שלכם עם Appwrite.', // pragma: allowlist secret
@@ -553,10 +460,8 @@ export const heMarketingDictionary: Record<string, string> = {
   'Get started': 'התחילו עכשיו',
   'Get Started': 'התחילו עכשיו',
   'Get started today': 'התחילו עוד היום',
-  'Getting started': 'צעדים ראשונים',
   'Git branch · staging': 'ענף Git · staging',
   'Git push': 'Git push',
-  'Git repository': 'Git repo',
   'GitHub and Origin': 'GitHub ו-Origin',
   'GitHub stars': 'כוכבי GitHub',
   'GitHub Stars': 'כוכבי GitHub',
@@ -569,20 +474,16 @@ export const heMarketingDictionary: Record<string, string> = {
   'Go to Appwrite Docs': 'מעבר לדוקומנטציית Appwrite', // pragma: allowlist secret
   'Go to the Appwrite Console and select the organization you wish to add credits to. In your organization overview, you can switch to the billing tab. Here, you need to go to the bottom of the page, where you will find the ability to add credits, as well as see the status of your credits. Credits are only relevant to Pro organizations since Free organizations are 100% free.': // pragma: allowlist secret
     'עברו לקונסולת Appwrite ובחרו את הארגון שאליו תרצו להוסיף קרדיטים. בסקירת הארגון תוכלו לעבור ללשונית החיוב. שם, בתחתית העמוד, תמצאו את האפשרות להוסיף קרדיטים ולראות את סטטוס הקרדיטים שלכם. קרדיטים רלוונטיים רק לארגוני Pro, שכן ארגוני Free הם חינמיים לחלוטין.', // pragma: allowlist secret
-  "Go to the Appwrite Console and select the organization you wish to view. Here, you will find a usage tab with an overview of all your project's usage stats.": // pragma: allowlist secret
-    'עברו לקונסולת Appwrite ובחרו את הארגון שתרצו לצפות בו. שם תמצאו לשונית שימוש עם סקירה של כל נתוני השימוש של הפרויקט שלכם.', // pragma: allowlist secret
   'Go to the Appwrite Console and use the drop-down menu in the top right corner to navigate to your organization overview by clicking on your organization. This will bring you to your overview, where you can select the billing tab. Here you will find your overview, payment history and methods, billing address, set a budget cap, and add your credits.': // pragma: allowlist secret
     'עברו לקונסולת Appwrite והשתמשו בתפריט הנפתח בפינה העליונה כדי לנווט לסקירת הארגון בלחיצה על הארגון שלכם. משם תוכלו לבחור בלשונית החיוב, שבה תמצאו סקירה, היסטוריית תשלומים ואמצעי תשלום, כתובת חיוב, הגדרת תקרת תקציב והוספת קרדיטים.', // pragma: allowlist secret
   'Gold': 'זהב',
   'Golden Kitty Award': 'פרס Golden Kitty',
-  'Gravity': 'מוקד חיתוך',
   'Group targets for broadcasts without managing recipient lists.': 'קבצו יעדים לשידורים בלי לנהל רשימות נמענים.',
   'Growing together': 'צומחים יחד',
   'gzip or zstd shrinks stored files and outbound traffic automatically.': 'gzip או zstd מכווצים אוטומטית קבצים מאוחסנים ותעבורה יוצאת.',
   'HA read replicas': 'רפליקות קריאה בזמינות גבוהה',
   'HA replicas': 'רפליקות בזמינות גבוהה',
   'Hands-on sessions to onboard your developers.': 'מפגשים מעשיים לקליטת המפתחים שלכם.',
-  'Headers': 'Headers',
   'Healthcare workloads': 'עומסי בריאות',
   'Help others discover Appwrite with videos and blogs.': 'עזרו לאחרים לגלות את Appwrite עם סרטונים ובלוגים.', // pragma: allowlist secret
   'Helping others': 'עזרה לאחרים',
@@ -590,9 +491,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'History: 5': 'היסטוריה: 5',
   'Hit': 'פגיעה',
   'Hot reload': 'Hot reload',
-  'How can I apply credits to my organization?': 'איך מוסיפים קרדיטים לארגון שלי?',
-  'How can I join the OSS program?': 'איך מצטרפים לתוכנית ה-OSS?',
-  'How can I join the Startups program?': 'איך מצטרפים לתוכנית הסטארטאפים?',
   'How do I apply?': 'איך מגישים מועמדות?',
   'How do we get started?': 'איך מתחילים?',
   'How is Enterprise pricing determined?': 'איך נקבע תמחור ה-Enterprise?',
@@ -604,24 +502,16 @@ export const heMarketingDictionary: Record<string, string> = {
   'Hybrid apps are supported too. Frameworks like Next.js, Nuxt, and SvelteKit can mix static pages with server-rendered routes in the same site.':
     'גם אפליקציות היברידיות נתמכות. פריימוורקים כמו Next.js, Nuxt ו-SvelteKit יכולים לשלב עמודים סטטיים עם נתיבים מרונדרים בשרת באותו אתר.',
   'I am already using another backend provider. How do I migrate to Appwrite?': 'אני כבר משתמש בספק backend אחר. איך עוברים ל-Appwrite?', // pragma: allowlist secret
-  'I have a Free plan account. How do I upgrade to a paid plan?': 'יש לי חשבון בתוכנית Free. איך משדרגים לתוכנית בתשלום?',
   'I need to sign a BAA. Can I do this with Appwrite?': 'אני צריך לחתום על BAA. אפשר לעשות זאת עם Appwrite?', // pragma: allowlist secret
-  'I work with sensitive data and need to sign a BAA. Does Appwrite provide this?': 'אני עובד עם נתונים רגישים וצריך לחתום על BAA. האם Appwrite מספקת זאת?', // pragma: allowlist secret
   "I'm already an Appwrite user. Can I still apply?": 'אני כבר משתמש ב-Appwrite. האם עדיין אפשר להגיש מועמדות?', // pragma: allowlist secret
-  'Identity': 'זהות',
   'If accepted, we activate your program benefits and share next steps to build on Appwrite Cloud.': // pragma: allowlist secret
     'אם תתקבלו, נפעיל את הטבות התוכנית ונשתף את הצעדים הבאים לבנייה על Appwrite Cloud.', // pragma: allowlist secret
-  'If you want to upgrade to a paid plan, you can do so in your Appwrite dashboard, select your organization, and change your plan in the Billing section.': // pragma: allowlist secret
-    'כדי לשדרג לתוכנית בתשלום, היכנסו ללוח הבקרה של Appwrite, בחרו את הארגון שלכם ושנו את התוכנית באזור החיוב.', // pragma: allowlist secret
   "If you're a student with the GitHub Student Developer Pack, you can use the Appwrite Education plan free for six months to build your next project.": // pragma: allowlist secret
     'אם אתם סטודנטים עם GitHub Student Developer Pack, תוכלו להשתמש בתוכנית ה-Education של Appwrite בחינם למשך שישה חודשים כדי לבנות את הפרויקט הבא שלכם.', // pragma: allowlist secret
   "If you're already enrolled in the GitHub Student Developer Pack, click the 'Sign up' button on this page and fill in your details. If you're not enrolled with GitHub Education yet, first apply for the GitHub Student Developer Pack, then come back and sign up to Appwrite Cloud here.": // pragma: allowlist secret
     "אם אתם כבר רשומים ל-GitHub Student Developer Pack, לחצו על כפתור 'הרשמה' בעמוד זה ומלאו את הפרטים. אם אינכם רשומים עדיין ל-GitHub Education, הגישו קודם מועמדות ל-GitHub Student Developer Pack, ואז חזרו והירשמו כאן ל-Appwrite Cloud.", // pragma: allowlist secret
   'If your needs grow beyond the program, contact us to discuss Enterprise options and a tailored plan for your organization.':
     'אם הצרכים שלכם גדלים מעבר לתוכנית, צרו קשר כדי לדון באפשרויות Enterprise ובתוכנית מותאמת לארגון שלכם.',
-  'Image transformations': 'טרנספורמציות תמונה',
-  'Images': 'תמונות',
-  'Impersonate user': 'התחזות למשתמש',
   'Implement search functionalities': 'הטמיעו יכולות חיפוש',
   'Improve documentation': 'שפרו את הדוקומנטציה',
   'In app notifications': 'התראות בתוך האפליקציה',
@@ -665,51 +555,37 @@ export const heMarketingDictionary: Record<string, string> = {
   'K-Collect reduced infrastructure costs by 700%':
     'K-Collect הורידו את עלויות התשתית ב-700%',
   'Kickstart your developer journey with Appwrite': 'התניעו את מסע הפיתוח שלכם עם Appwrite', // pragma: allowlist secret
-  'Last 30 days': '30 הימים האחרונים',
-  'Last name': 'שם משפחה',
   'Later-stage funding': 'גיוס בשלב מאוחר',
   'LangX handled millions of requests using Appwrite':
     'LangX טיפלה במיליוני בקשות באמצעות Appwrite', // pragma: allowlist secret
   'Launch homepage v2': 'השקת עמוד בית v2',
   'Launch landing page': 'השקת עמוד נחיתה',
   'Launch plan': 'תוכנית השקה',
-  'Launch week is live. Follow daily drops, live sessions, and giveaways.': 'שבוע ההשקות בעיצומו. עקבו אחרי חשיפות יומיות, שידורים חיים והגרלות.',
   'Lean and effective': 'רזה ואפקטיבי',
-  'Learn more': 'למדו עוד',
   'Learn more about': 'למדו עוד על',
   'Light Grey': 'אפור בהיר',
-  'Live': 'Live',
   'Live now': 'בשידור חי',
   'Loading online participants…': 'טוען משתתפים אונליין…',
   'Log drains': 'ייצוא לוגים',
-  'Logging': 'רישום לוגים',
   'Logomark': 'סמל הלוגו',
   'Logotype': 'לוגוטייפ',
-  'Logs': 'לוגים',
   'Logs retention': 'שמירת לוגים',
   'Loved by teams building in production': 'אהובה על צוותים שבונים בפרודקשן',
   'Low latency worldwide': 'זמן תגובה נמוך בכל העולם',
   'Machine learning and AI capabilities': 'יכולות למידת מכונה ו-AI',
-  'Magic URL': 'Magic URL',
   'Majik Kids built a Fair Pay audio platform for children on Appwrite Cloud':
     'Majik Kids בנו פלטפורמת אודיו Fair Pay לילדים על Appwrite Cloud', // pragma: allowlist secret
   'Manage A, CNAME, TXT, and other records in one place.': 'נהלו רשומות A, CNAME, TXT ואחרות במקום אחד.',
   'Manage database systems': 'נהלו מערכות מסדי נתונים',
-  'Manual': 'ידני',
   'Manual upload': 'העלאה ידנית',
   'Map each hostname to a deployment, branch, or redirect.': 'מפו כל שם מארח לפריסה, לענף או להפניה.',
   'Marketing site': 'אתר שיווקי',
   'matches': 'התאמות',
   'Max message size': 'גודל הודעה מרבי',
-  'members': 'חברים',
-  'Memory': 'זיכרון',
-  'Messages': 'הודעות', // pragma: allowlist secret
-  'Messaging': 'הודעות',
   'Messaging announcement': 'הכרזת הודעות',
   'Messaging docs': 'דוקומנטציית הודעות',
   'Messaging expanded the platform with email, push, and SMS capabilities, giving teams native tools for user communication and notifications.':
     'שירות ההודעות הרחיב את הפלטפורמה עם יכולות אימייל, פוש ו-SMS, והעניק לצוותים כלים נייטיביים לתקשורת עם משתמשים ולהתראות.',
-  'Method': 'מתודה',
   'MFA enabled': 'MFA מופעל',
   'Min 12 chars': 'לפחות 12 תווים',
   'Miss': 'החטאה',
@@ -723,21 +599,16 @@ export const heMarketingDictionary: Record<string, string> = {
   'More providers': 'עוד ספקים',
   'Move your data to Appwrite': 'העבירו את הנתונים שלכם ל-Appwrite',
   'My functions': 'הפונקציות שלי',
-  'N/A': 'לא זמין',
   'mySHOEFITTER sized 12,000+ feet accurately for major EU retailers':
     'mySHOEFITTER מדדו במדויק יותר מ-12,000 רגליים לקמעונאים גדולים באירופה',
-  'Name': 'שם',
   'Naming': 'שם המותג',
   'Native PostgreSQL and MySQL': 'PostgreSQL ו-MySQL נייטיביים',
   'Nearest PoP': 'נקודת ה-PoP הקרובה',
-  'Network': 'רשת',
   'Network protections included with every Appwrite project': 'הגנות רשת כלולות בכל פרויקט Appwrite', // pragma: allowlist secret
   'News': 'חדשות',
   'Newsletters': 'ניוזלטרים',
   'No Appwrite branding on emails': 'ללא מיתוג Appwrite באימיילים', // pragma: allowlist secret
-  'No errors found.': 'לא נמצאו שגיאות.',
   'No funding or revenue yet?': 'עדיין בלי גיוס או הכנסות?',
-  'No headers found.': 'לא נמצאו Headers.',
   'No matching log lines.': 'אין שורות לוג תואמות.',
   'No open roles right now.': 'אין משרות פתוחות כרגע.',
   'No one else online yet. You are connected.': 'עדיין אין אף אחד אחר אונליין. אתם מחוברים.',
@@ -746,8 +617,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Not sure yet': 'עדיין לא בטוחים',
   'Notifications': 'התראות',
   'Number of projects': 'מספר פרויקטים',
-  'of original': 'מהמקור',
-  'Official': 'רשמי',
   'Works great with your favorite agents': 'עובד מצוין עם הסוכנים האהובים עליכם',
   'on GitHub': 'ב-GitHub',
   'On this page': 'בעמוד זה',
@@ -764,24 +633,19 @@ export const heMarketingDictionary: Record<string, string> = {
   'One-click signup via GitHub, Google, Apple, and more.': 'הרשמה בלחיצה אחת דרך GitHub, Google, Apple ועוד.',
   'One-time backup codes when authenticator access is unavailable.': 'קודי גיבוי חד-פעמיים כשאין גישה לאפליקציית האימות.',
   'online': 'מחובר',
-  'Open': 'פתוח',
   'Open Issues': 'Issues פתוחים',
-  'Open preview': 'פתחו תצוגה מקדימה',
   'Open roles': 'משרות פתוחות',
   'Open source fund': 'קרן קוד פתוח',
   'Open-source': 'קוד פתוח',
   'Open-source alternative to Hacker News.': 'אלטרנטיבה בקוד פתוח ל-Hacker News.',
   'Open-source launch': 'השקת קוד פתוח',
-  'or': 'או',
   'or Appwrite DBs': 'או Appwrite DBs',
   'Organization members': 'חברי ארגון',
   'Organization roles': 'תפקידי ארגון',
-  'Original': 'מקור',
   'OSS Contributors': 'תורמי קוד פתוח',
   'OSS fund announcement': 'הכרזת קרן ה-OSS',
   'Other ways to help': 'דרכים נוספות לעזור',
   'Others': 'אחרים',
-  'OTP verification': 'אימות OTP',
   'Our mission': 'המשימה שלנו',
   'Our story': 'הסיפור שלנו',
   'Our team evaluates your application against the program criteria and follows up by email.': 'הצוות שלנו בוחן את המועמדות מול קריטריוני התוכנית וחוזר אליכם באימייל.',
@@ -791,7 +655,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Outside the program': 'מחוץ לתוכנית',
   'Over half a million developers scale with Appwrite': 'יותר מחצי מיליון מפתחים צומחים עם Appwrite', // pragma: allowlist secret
   'Overall': 'סה"כ',
-  'Overview': 'סקירה כללית',
   'Package manager stores are cached between builds. Deployment retention removes old inactive deployments to save storage. Path filters help Turborepo monorepos skip unnecessary deploys.':
     'מאגרי מנהל החבילות נשמרים במטמון בין בניות. שמירת פריסות מסירה פריסות ישנות ולא פעילות כדי לחסוך אחסון. מסנני נתיבים עוזרים למונו-ריפו של Turborepo לדלג על פריסות מיותרות.',
   'Package your source as .tar.gz and upload from the Console when you need a one-off deploy.': 'ארזו את קוד המקור כקובץ tar.gz והעלו אותו מהקונסולה כשאתם צריכים פריסה חד-פעמית.',
@@ -806,25 +669,19 @@ export const heMarketingDictionary: Record<string, string> = {
   'Pass a user JWT so Server SDKs inside the function respect Auth permissions.': 'העבירו JWT של משתמש כדי ש-SDKs של השרת בתוך הפונקציה יכבדו הרשאות אימות.',
   'Password policies': 'מדיניות סיסמאות',
   'Password protected': 'מוגן בסיסמה',
-  'Password reset': 'איפוס סיסמה',
-  'Path': 'נתיב',
   'Pay for storage and database operations. No fixed compute fee.': 'שלמו על אחסון ופעולות מסד נתונים. ללא עלות מחשוב קבועה.',
-  'Payments': 'תשלומים',
   'Payments with Stripe': 'תשלומים עם Stripe',
-  'Phone': 'טלפון',
   'Phone OTP': 'Phone OTP',
   'Phone SMS': 'SMS לטלפון',
   'Pick a preset or write a custom cron expression.': 'בחרו תבנית מוכנה או כתבו ביטוי cron מותאם.',
   'Pick the plan that fits your stage. Upgrade anytime as your app grows.': 'בחרו את התוכנית שמתאימה לשלב שלכם. שדרגו בכל עת כשהאפליקציה גדלה.',
   'Pin your version. Deploy isolated. Built for production.': 'נעצו גרסה. פרסו בסביבה מבודדת. בנוי לפרודקשן.',
-  'Platform': 'פלטפורמה',
   'Platform events, cron schedules, and queued executions. Uses your configured timeout.': 'אירועי פלטפורמה, תזמוני cron והרצות בתור. משתמש בזמן הקצוב שהגדרתם.',
   'Platforms with Model Context Protocol support': 'פלטפורמות עם תמיכה ב-Model Context Protocol',
   'Platinum': 'פלטינה',
   'Please share more information about your use case': 'שתפו מידע נוסף על תרחיש השימוש שלכם',
   'Point-in-time recovery': 'שחזור לנקודת זמן',
   'PoP locations': 'מיקומי PoP',
-  'Popular': 'פופולרי',
   'Popular integrations to get started quickly.': 'אינטגרציות פופולריות להתחלה מהירה.',
   'Pre-built integrations to skip boilerplate.': 'אינטגרציות מוכנות מראש שחוסכות קוד תשתית.',
   'Preferred deployment': 'פריסה מועדפת',
@@ -832,16 +689,11 @@ export const heMarketingDictionary: Record<string, string> = {
   'Presences announcement': 'הכרזת Presences',
   'Presences docs': 'דוקומנטציית Presences',
   'Present at meetups': 'הרצו במיטאפים',
-  'Preset': 'Preset',
-  'Presets': 'Presets',
-  'Preview': 'תצוגה מקדימה',
   'Preview URL': 'כתובת תצוגה מקדימה',
-  'Price': 'מחיר',
   'Pricing aligned to your usage profile across bandwidth, storage, and compute.': 'תמחור מותאם לפרופיל השימוש שלכם ברוחב פס, אחסון ומחשוב.',
   'Pricing is based on your usage profile, support requirements, and deployment model. Cloud Enterprise plans offer customized limits with predictable fixed pricing. Our team works with you to build a plan that matches your scale and procurement process.':
     'התמחור מבוסס על פרופיל השימוש, דרישות התמיכה ומודל הפריסה שלכם. תוכניות Cloud Enterprise מציעות מגבלות מותאמות עם תמחור קבוע וצפוי. הצוות שלנו עובד איתכם לבניית תוכנית שמתאימה לקנה המידה ולתהליך הרכש שלכם.',
   'Priority support': 'תמיכה מועדפת',
-  'Privacy Policy': 'מדיניות פרטיות',
   'Private Slack channel': 'ערוץ Slack פרטי',
   'Processed once': 'מעובד פעם אחת',
   'Product': 'מוצר',
@@ -849,26 +701,21 @@ export const heMarketingDictionary: Record<string, string> = {
   'Product visuals': 'חומרים ויזואליים של המוצר',
   'Product-first team': 'צוות ממוקד מוצר',
   'Product-focused startup': 'סטארטאפ ממוקד מוצר',
-  'Production': 'פרודקשן',
   'products': 'מוצרים',
   'Program announcement': 'הכרזת התוכנית',
   'Program members receive Appwrite Cloud Pro for 12 months, cloud credits, unlimited team members, premium email support, training workshops, a private Slack channel with our team, a dedicated program manager, and founder swag.': // pragma: allowlist secret
     'חברי התוכנית מקבלים Appwrite Cloud Pro ל-12 חודשים, קרדיטים לענן, חברי צוות ללא הגבלה, תמיכת אימייל פרימיום, סדנאות הדרכה, ערוץ Slack פרטי עם הצוות שלנו, מנהל תוכנית ייעודי ומתנות למייסדים.', // pragma: allowlist secret
-  'Project ID': 'מזהה פרויקט',
   'Project-scoped endpoint with SigV4 signing.': 'נקודת קצה ברמת פרויקט עם חתימת SigV4.',
   'Promote a previous deployment without rebuilding.': 'הפכו פריסה קודמת לפריסה הפעילה בלי לבנות מחדש.',
   'Prompt ChatGPT': 'שלחו פרומפט ל-ChatGPT',
   'Protect': 'הגנה',
   'Protection': 'הגנה',
   'Provider type': 'סוג ספק',
-  'Providers': 'ספקים',
   'Public beta announcement': 'הכרזת הבטא הציבורית',
   'Public link': 'קישור ציבורי',
   'Pull Requests': 'Pull Requests',
-  'Push': 'פוש',
   'Push notifications': 'התראות פוש',
   'Push to main': 'push ל-main',
-  'Query': 'שאילתה',
   'Radar shipped a polished iOS hub for every kind of media recommendation':
     'Radar השיקו מרכז iOS מלוטש לכל סוג של המלצות מדיה',
   'Rate limit API endpoints': 'הגבילו קצב לנקודות קצה של ה-API',
@@ -877,26 +724,18 @@ export const heMarketingDictionary: Record<string, string> = {
   'React when rows are created or updated': 'הגיבו כששורות נוצרות או מתעדכנות',
   'Read customer story': 'קראו את סיפור הלקוח',
   'Read our case studies': 'קראו את מקרי הבוחן שלנו',
-  'Reads': 'קריאות',
   'Reads and writes': 'קריאות וכתיבות',
-  'Ready': 'מוכן',
   'Ready · 3 days ago': 'מוכן · לפני 3 ימים',
   'Ready · yesterday': 'מוכן · אתמול',
   'Ready to buy': 'מוכנים לרכישה',
-  'Ready to deploy': 'מוכן לפריסה',
   'Ready to get started?': 'מוכנים להתחיל?',
   'Real-time communication platforms': 'פלטפורמות תקשורת בזמן אמת',
-  'Realtime': 'Realtime',
   'Rebrand announcement': 'הכרזת המיתוג מחדש',
   'Receive card payments and store paid orders.': 'קבלו תשלומי כרטיסי אשראי ושמרו הזמנות ששולמו.',
   'Recently online': 'אונליין לאחרונה',
-  'Recovery codes': 'קודי שחזור',
-  'Redirect': 'הפניה',
-  'Redo': 'ביצוע מחדש',
   'Reload list': 'טעינת הרשימה מחדש',
   'Reduce vendor sprawl and integration overhead. Appwrite unifies the backend services enterprise teams need to build, deploy, and protect modern applications without juggling multiple contracts or stitching vendors together.': // pragma: allowlist secret
     'צמצמו ריבוי ספקים ותקורת אינטגרציות. Appwrite מאחדת את שירותי ה-backend שצוותי ארגון צריכים כדי לבנות, לפרוס ולהגן על אפליקציות מודרניות בלי ללהטט בין חוזים או לתפור ספקים יחד.', // pragma: allowlist secret
-  'Region': 'אזור',
   'Region cache': 'מטמון אזורי',
   'Register a domain in Appwrite without leaving the Console.': 'רשמו דומיין ב-Appwrite בלי לצאת מהקונסולה.', // pragma: allowlist secret
   'Register domains where you build': 'רשמו דומיינים היכן שאתם בונים',
@@ -912,28 +751,21 @@ export const heMarketingDictionary: Record<string, string> = {
   'Replace separate email, SMS, and push SDKs with one API and delivery log.': 'החליפו SDKs נפרדים לאימייל, SMS ופוש ב-API אחד וביומן מסירה אחד.',
   'Report bugs': 'דווחו על באגים',
   'Reports, cleanups, and recurring background jobs.': 'דוחות, ניקויים ומשימות רקע חוזרות.',
-  'Request': 'בקשה',
   'Request a demo': 'בקשו דמו',
   'Request details': 'פרטי בקשה',
-  'Request logs': 'לוגי בקשות',
-  'Requests': 'בקשות',
   'Requests / month': 'בקשות / חודש',
   'Requests evaluated against active rules': 'בקשות נבחנות מול כללים פעילים',
-  'Reset all': 'איפוס הכול',
   'Resize, crop, format, quality, borders, and rotation. No duplicate uploads.': 'שינוי גודל, חיתוך, פורמט, איכות, מסגרות וסיבוב. בלי העלאות כפולות.',
-  'Resources': 'משאבים',
   'Resources for presenting the Appwrite brand to maintain consistency while using our logos, colors, and other brand elements across various platforms and materials.': // pragma: allowlist secret
     'משאבים להצגת מותג Appwrite לשמירה על עקביות בשימוש בלוגואים, בצבעים וברכיבי מותג נוספים בפלטפורמות ובחומרים שונים.', // pragma: allowlist secret
   'Response bodies are not stored by default.': 'גופי תגובה אינם נשמרים כברירת מחדל.',
   'result': 'תוצאה',
-  'results': 'תוצאות',
   'Retention and recovery settings aligned to your disaster recovery requirements.': 'הגדרות שמירה ושחזור בהתאם לדרישות התאוששות מאסון שלכם.',
   'Review pricing section': 'סקירת מקטע התמחור',
   'Rollback': 'שחזור גרסה',
   'Rollbacks switch which deployment is served. No code is deleted, modified, or rebuilt, so recovery is near-instant with zero downtime.':
     'שחזור גרסה מחליף את הפריסה המוגשת. שום קוד לא נמחק, משתנה או נבנה מחדש, כך שההתאוששות כמעט מיידית וללא השבתה.',
   'Round-the-clock Slack and email from our engineering team.': 'זמינות מסביב לשעון ב-Slack ובאימייל מצוות ההנדסה שלנו.',
-  'rows': 'שורות',
   'Run Appwrite on your own infrastructure': 'הריצו את Appwrite על התשתית שלכם',
   'Run Enterprise on fully managed Appwrite Cloud or as a premium self-hosted edition in your environment.': // pragma: allowlist secret
     'הריצו את Enterprise על Appwrite Cloud בניהול מלא או כמהדורת פרימיום באירוח עצמי בסביבה שלכם.', // pragma: allowlist secret
@@ -942,20 +774,14 @@ export const heMarketingDictionary: Record<string, string> = {
   'Save on development and cloud costs and reduce risk at an early stage.': 'חסכו בעלויות פיתוח וענן והפחיתו סיכון בשלב מוקדם.',
   'Scale': 'צמיחה',
   'Scale effortlessly': 'גדלו ללא מאמץ',
-  'Schedule message': 'תזמון הודעה',
   'Scheduled executions': 'הרצות מתוזמנות',
   'Scheduled send': 'שליחה מתוזמנת',
   'Schedules': 'תזמונים',
-  'Screenshots': 'צילומי מסך',
   'Seamlessly deploy your code': 'פרסו את הקוד בצורה חלקה',
-  'Search': 'חיפוש',
   'Search 160+ TLDs with live pricing. Manage DNS and connect Sites, Functions, or APIs next to the rest of your backend.': // pragma: allowlist secret
     'חפשו ביותר מ-160 סיומות דומיין עם תמחור חי. נהלו DNS וחברו אתרים, פונקציות או API לצד שאר ה-backend שלכם.', // pragma: allowlist secret
   'Search integrations...': 'חיפוש אינטגרציות',
-  'Search logs...': 'חיפוש בלוגים...',
-  'Search templates...': 'חיפוש תבניות…',
   'Secure online payment processing': 'עיבוד תשלומים מקוון ומאובטח',
-  'Security': 'אבטחה',
   'Security alerts': 'התראות אבטחה',
   'Security and compliance': 'אבטחה ותאימות',
   'Security docs': 'דוקומנטציית אבטחה',
@@ -964,7 +790,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Seed funding': 'גיוס Seed',
   'Seed round coverage': 'סיקור סבב ה-Seed',
   'Select deployment': 'בחירת פריסה',
-  'Selected': 'נבחר',
   'Self-hosted edition': 'מהדורת אירוח עצמי',
   'Send email when users sign up': 'שלחו אימייל כשמשתמשים נרשמים',
   'Send magic link': 'שלחו Magic Link',
@@ -978,13 +803,9 @@ export const heMarketingDictionary: Record<string, string> = {
   'Series A': 'סבב Series A',
   'Series A coverage': 'סיקור ה-Series A',
   'Serve WebP or AVIF without storing duplicate files.': 'הגישו WebP או AVIF בלי לאחסן קבצים כפולים.',
-  'Server': 'שרת',
   'Server-side rendering': 'רינדור בצד השרת',
-  'Serverless': 'Serverless',
   'Serverless read/write quotas and overage rates are in': 'מכסות קריאה/כתיבה ב-serverless ותעריפי חריגה מפורטים תחת',
   'Session verified': 'הסשן אומת',
-  'Sessions': 'סשנים',
-  'Settings': 'הגדרות',
   'Share tables, buckets, and functions without building custom RBAC.': 'שתפו טבלאות, באקטים ופונקציות בלי לבנות RBAC מותאם.',
   'Share without session cookies or bucket permissions.': 'שתפו בלי עוגיות סשן או הרשאות באקט.',
   'Share your experience and represent Appwrite in public.': 'שתפו את הניסיון שלכם וייצגו את Appwrite בציבור.', // pragma: allowlist secret
@@ -1004,21 +825,15 @@ export const heMarketingDictionary: Record<string, string> = {
   'Sign in to join the event and see who is online.':
     'התחברו כדי להצטרף לאירוע ולראות מי אונליין.',
   'Sign in to your account': 'התחברו לחשבון שלכם',
-  'Sign up': 'הירשמו',
   'Sign up for the Student Developer pack and explore the benefits.': 'הירשמו ל-Student Developer Pack וגלו את ההטבות.',
   'Sign up now': 'הירשמו עכשיו',
   'Silver': 'כסף',
   'Single Sign-On (SSO)': 'כניסה מאוחדת (SSO)',
-  'Site': 'אתר',
-  'Sites': 'אתרים',
   'Sites docs': 'דוקומנטציית אתרים',
-  'Size': 'גודל',
-  'Size & crop': 'גודל וחיתוך',
   'Slack support': 'תמיכה ב-Slack',
   'SOC 2 Type II report': 'דוח SOC 2 Type II',
   'SOC-2 and HIPAA': 'SOC-2 ו-HIPAA',
   'SOC-2, HIPAA, and BAA': 'SOC-2, HIPAA ו-BAA',
-  'Social providers': 'ספקי OAuth',
   'Socialaize runs hundreds of thousands of function executions per day on Cloud':
     'Socialaize מריצים מאות אלפי הרצות פונקציות ביום על Cloud',
   'Software development transforms our everyday lives, shaped by the creativity and innovation of developers and the AI agents they work with. At Appwrite, we enable them to build products the world loves by removing technical barriers with our backend platform.': // pragma: allowlist secret
@@ -1083,9 +898,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Starting soon': 'מתחיל בקרוב',
   'Static assets': 'נכסים סטטיים',
   'Static, SPA, and PWA': 'סטטי, SPA ו-PWA',
-  'Status': 'סטטוס',
-  'Step': 'שלב',
-  'Storage': 'אחסון',
   'Storage files and transformed previews inherit Appwrite CDN delivery and regional caching automatically. No separate CDN setup required.': // pragma: allowlist secret
     'קבצי אחסון ותצוגות מקדימות מעובדות יורשים אוטומטית את אספקת ה-CDN של Appwrite ואת המטמון האזורי. אין צורך בהקמת CDN נפרדת.', // pragma: allowlist secret
   'Storage for data and media': 'אחסון לנתונים ולמדיה',
@@ -1096,42 +908,30 @@ export const heMarketingDictionary: Record<string, string> = {
   'Strong preset': 'תבנית חזקה',
   'Students with access to the Education plan can create 2 projects with equal usage limits as the Appwrite Pro plan (minus email support) at no cost. We also have a special channel for Education program members in the Appwrite Discord server for support, which will feature exclusive events, hackathons, etc.': // pragma: allowlist secret
     'סטודנטים עם גישה לתוכנית ה-Education יכולים ליצור 2 פרויקטים עם מגבלות שימוש זהות לתוכנית Appwrite Pro (למעט תמיכת אימייל) ללא עלות. יש לנו גם ערוץ ייעודי לחברי תוכנית ה-Education בשרת ה-Discord של Appwrite לתמיכה, שיכלול אירועים בלעדיים, האקתונים ועוד.', // pragma: allowlist secret
-  'Subject': 'נושא',
   'Submit application': 'שלחו מועמדות',
   'Submit new ideas': 'הציעו רעיונות חדשים',
   'Submit your application': 'שלחו את המועמדות שלכם',
   'Subscribe user targets from Auth or pick them in the Console when you create a topic.': 'רשמו יעדי משתמשים מאימות או בחרו אותם בקונסולה בעת יצירת נושא.',
   'Subscriber audiences': 'קהלי מנויים',
-  'subscribers': 'מנויים',
   'Sub-50ms latency': 'זמן תגובה מתחת ל-50ms',
-  'Subscribers': 'מנויים',
   'Suggest features, integrations, or SDKs for our roadmap.': 'הציעו יכולות, אינטגרציות או SDKs למפת הדרכים שלנו.',
-  'Support': 'תמיכה',
   'Support developers with their projects and contributions.': 'תמכו במפתחים בפרויקטים ובתרומות שלהם.',
   'Supported Git providers': 'ספקי Git נתמכים',
   'Sync': 'סינכרוני',
   'Sync HTTP for APIs and webhooks.': 'HTTP סינכרוני לממשקי API ול-webhooks.',
   'Sync with Meilisearch': 'סנכרון עם Meilisearch',
   'Table of contents': 'תוכן עניינים',
-  'Target': 'יעד',
-  'targets': 'יעדים',
-  'Targets': 'יעדים',
   'Targets are created when users verify email or phone in Auth, or when your app registers push device tokens.':
     'יעדים נוצרים כשמשתמשים מאמתים אימייל או טלפון באימות, או כשהאפליקציה שלכם רושמת טוקני פוש של מכשירים.',
   'Teach AI agents your backend, so they always make the right call.': 'למדו את סוכני ה-AI את ה-backend שלכם, כדי שתמיד יקבלו את ההחלטה הנכונה.',
-  'Team': 'צוות',
   'Team Appwrite': 'צוות Appwrite', // pragma: allowlist secret
   'Team Appwrite at Camp 3.0, New York City': 'צוות Appwrite ב-Camp 3.0, ניו יורק', // pragma: allowlist secret
   'Team Appwrite at Camp 5.0, Barcelona': 'צוות Appwrite ב-Camp 5.0, ברצלונה', // pragma: allowlist secret
   'Team composition:': 'הרכב הצוות:',
-  'Teams': 'צוותים',
   'Teams and developers who ship integrations, tools, or services on Appwrite can join our partner program for verified catalog placement, co-marketing, training, and engineering support.': // pragma: allowlist secret
     'צוותים ומפתחים שמשחררים אינטגרציות, כלים או שירותים על Appwrite יכולים להצטרף לתוכנית השותפים שלנו למיקום מאומת בקטלוג, שיווק משותף, הדרכה ותמיכה הנדסית.', // pragma: allowlist secret
   'Technology Partner Program': 'תוכנית שותפי טכנולוגיה',
-  'Templates': 'תבניות',
-  'Terminal': 'טרמינל',
   'Terms and Conditions': 'תנאים והגבלות',
-  'Terms of Service': 'תנאי שירות',
   Terms: 'תנאים',
   Cookies: 'עוגיות',
   'Text embeddings (MiniLM)': 'Text embeddings (MiniLM)',
@@ -1182,47 +982,32 @@ export const heMarketingDictionary: Record<string, string> = {
   'This form is protected by reCAPTCHA, and the Google': 'הטופס מוגן באמצעות reCAPTCHA, וחלים עליו',
   'This program is open to all Appwrite users who are verified members of the GitHub Student Developer Pack.': // pragma: allowlist secret
     'התוכנית פתוחה לכל משתמשי Appwrite שהם חברים מאומתים ב-GitHub Student Developer Pack.', // pragma: allowlist secret
-  'Tier': 'דרגה',
-  'Time': 'זמן',
   'Time-based': 'מבוסס זמן',
-  'Timeline': 'לוח זמנים',
-  'Title': 'כותרת',
   'TLS encryption': 'הצפנת TLS',
   'to register and connect your domain.': 'כדי לרשום ולחבר את הדומיין שלכם.',
   'Top GitHub projects': 'פרויקטים מובילים ב-GitHub',
   'Top paths': 'נתיבים מובילים',
-  'Topic': 'נושא',
-  'Topics': 'נושאים',
   'TOTP codes from Google Authenticator, 1Password, and similar apps.': 'קודי TOTP מ-Google Authenticator, מ-1Password ומאפליקציות דומות.',
   'Track console actions across your organization for security and governance.': 'עקבו אחרי פעולות בקונסולה בכל הארגון לצורכי אבטחה וממשל.',
-  'Traffic': 'תעבורה',
   'Traffic rules': 'כללי תעבורה',
   'Training': 'הדרכה',
-  'Transform': 'טרנספורמציה',
-  'Trigger': 'טריגר',
   'Trust center': 'מרכז אמון',
   'Try adjusting or clearing your filters.': 'נסו להתאים או לנקות את המסננים.',
   'Type II certified': 'מוסמך Type II',
   'Typing': 'מקליד',
-  'Undo': 'ביטול פעולה',
   'UNDO went from idea to paying customers tracking 9,000+ circular assets':
     'UNDO עברו מרעיון ללקוחות משלמים שעוקבים אחרי יותר מ-9,000 נכסים מעגליים',
   'Unleashing creativity and innovation in every creator': 'משחררים יצירתיות וחדשנות בכל יוצר',
   'Unlocks on': 'נפתח בתאריך',
-  'Upload': 'העלאה',
   'Uptime SLA': 'SLA לזמינות',
   'Uptime SLAs': 'הסכמי SLA לזמינות',
-  'Use case': 'תרחיש שימוש',
   'Use one platform for backend development and web hosting and reduce vendors.': 'השתמשו בפלטפורמה אחת לפיתוח backend ולאירוח אתרים וצמצמו ספקים.',
   'Use these product visuals to enhance your articles, presentations, and content related to Appwrite.': // pragma: allowlist secret
     'השתמשו בחומרים הוויזואליים האלה של המוצר כדי להעשיר מאמרים, מצגות ותוכן שקשור ל-Appwrite.', // pragma: allowlist secret
   'User authentication and authorization': 'אימות והרשאות משתמשים',
-  'Users': 'משתמשים',
   'VC-backed companies that have raised beyond Series A.': 'חברות בגיבוי הון סיכון שגייסו מעבר ל-Series A.',
   'Vendor': 'ספק',
-  'Verified': 'מאומת',
   'Verify events and sync billing state': 'אמתו אירועים וסנכרנו את מצב החיוב',
-  'View': 'צפייה',
   'View all contributors': 'צפו בכל התורמים',
   'View all Open Issues': 'צפו בכל ה-Issues הפתוחים',
   'View all projects': 'צפו בכל הפרויקטים',
@@ -1231,7 +1016,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'View full benchmark': 'צפו בהשוואת הביצועים המלאה',
   'View leaderboard': 'צפו בטבלת הדירוג',
   'View Logs': 'צפו בלוגים',
-  'View on GitHub': 'צפו ב-GitHub',
   'View pricing plans': 'צפו בתוכניות התמחור',
   'View Pro plan': 'צפו בתוכנית Pro',
   'viewing': 'צופה',
@@ -1260,18 +1044,14 @@ export const heMarketingDictionary: Record<string, string> = {
     'אנחנו מקבלים בברכה סטארטאפים ממוקדי מוצר בני 5 שנים או פחות שגייסו הון (מ-pre-seed ועד Series A) או הגיעו בבוטסטראפ להכנסות של עד 5 מיליון דולר בהכנסות שנתיות חוזרות. חברות ללא גיוס וללא הכנסות אינן זכאיות. התוכנית אינה פתוחה לסוכנויות, לחברות ייעוץ או למשווקים.',
   'We will have a dedicated partner catalog, an official partner badge, and other visibility opportunities.':
     'יהיו לנו קטלוג שותפים ייעודי, תג שותף רשמי והזדמנויות חשיפה נוספות.',
-  'Webhooks': 'Webhooks',
   'Webhooks, sync jobs, and reactive workflows.': 'Webhooks, משימות סנכרון ותהליכים תגובתיים.',
   'Weekly digest': 'סיכום שבועי',
   'Weekly product digest': 'סיכום מוצר שבועי',
-  'Welcome back': 'ברוכים השבים',
   'What are the limits of the Pro plan?': 'מהן המגבלות של תוכנית Pro?',
   'What compliance options are available?': 'אילו אפשרויות תאימות זמינות?',
   'What does the Education plan offer?': 'מה מציעה תוכנית ה-Education?',
   'What happens after I apply?': 'מה קורה אחרי שמגישים מועמדות?',
   'What happens after I sign up?': 'מה קורה אחרי ההרשמה?',
-  'What happens if I reach a resource limit in my Free plan?': 'מה קורה אם אני מגיע למגבלת משאבים בתוכנית ה-Free שלי?',
-  'What happens if I reach a resource limit in my Pro plan?': 'מה קורה אם אני מגיע למגבלת משאבים בתוכנית ה-Pro שלי?',
   'What happens if we scale overnight?': 'מה קורה אם נגדל בן לילה?',
   'What if we have no funding or revenue yet?': 'מה אם עדיין אין לנו גיוס או הכנסות?',
   'What if we need more resources than the Startups program offers?': 'מה אם נצטרך יותר משאבים ממה שתוכנית הסטארטאפים מציעה?',
@@ -1283,16 +1063,12 @@ export const heMarketingDictionary: Record<string, string> = {
   "What's included in the Appwrite Startups program?": 'מה כלול בתוכנית הסטארטאפים של Appwrite?', // pragma: allowlist secret
   'When something happens': 'כשמשהו קורה',
   'When the clock hits': 'כשמגיעה השעה',
-  'Where can I find an overview of my organization usage stats?': 'איפה אפשר למצוא סקירה של נתוני השימוש של הארגון שלי?',
-  'Where can I find information about my invoices and other billing information?': 'איפה אפשר למצוא מידע על חשבוניות ופרטי חיוב נוספים?',
   'While prioritizing recognizability, the logotype is the recommended choice. Using the Appwrite logomark is suitable for situations where space constraints make it challenging to showcase the complete logotype.': // pragma: allowlist secret
     'כשנותנים עדיפות לזיהוי, הלוגוטייפ הוא הבחירה המומלצת. השימוש בסמל הלוגו של Appwrite מתאים למצבים שבהם מגבלות מקום מקשות על הצגת הלוגוטייפ המלא.', // pragma: allowlist secret
   'Who is eligible to apply?': 'מי זכאי להגיש מועמדות?',
   'Who is the Enterprise plan for?': 'למי מיועדת תוכנית ה-Enterprise?',
   'Who qualifies': 'מי זכאי',
   'Why Appwrite?': 'למה Appwrite?', // pragma: allowlist secret
-  'Why does Appwrite ask for payment verification for up to $150?': 'למה Appwrite מבקשת אימות תשלום של עד 150 דולר?', // pragma: allowlist secret
-  'Width (px)': 'רוחב (px)',
   'With every contribution, Appwrite gets better for all of us. Start contributing today.': 'עם כל תרומה, Appwrite משתפרת עבור כולנו. התחילו לתרום עוד היום.', // pragma: allowlist secret
   'With its comprehensive suite of services, Appwrite emerged as an ideal choice for my needs.':
     'עם חבילת השירותים המקיפה שלה, Appwrite הפכה לבחירה האידיאלית לצרכים שלי.',
@@ -1301,13 +1077,11 @@ export const heMarketingDictionary: Record<string, string> = {
   'Works with': 'עובד עם',
   "Write 'Appwrite,' with a lowercase 'w' and no space between the two words. Please refrain from using variations like 'AppWrite' or 'App Write'.": // pragma: allowlist secret
     "כתבו 'Appwrite' עם w קטנה וללא רווח בין שתי המילים. הימנעו משימוש בווריאציות כמו 'AppWrite' או 'App Write'.", // pragma: allowlist secret
-  'Writes': 'כתיבות',
   'Yes. Accepted startups can host websites and web apps with Appwrite Sites as part of the program.': // pragma: allowlist secret
     'כן. סטארטאפים שמתקבלים יכולים לארח אתרים ואפליקציות ווב עם Appwrite Sites כחלק מהתוכנית.', // pragma: allowlist secret
   'Yes. The Enterprise self-hosted edition is a premium, cloud-equal release with advanced management tools. It is the same platform Appwrite uses to run Cloud at 500K projects scale, deployed in your environment with dedicated support, SLAs, and compliance features.': // pragma: allowlist secret
     'כן. מהדורת האירוח העצמי של Enterprise היא גרסת פרימיום, זהה לענן, עם כלי ניהול מתקדמים. זו אותה פלטפורמה שבה Appwrite מפעילה את הענן בקנה מידה של 500 אלף פרויקטים, פרוסה בסביבה שלכם עם תמיכה ייעודית, הסכמי SLA ויכולות תאימות.', // pragma: allowlist secret
   'Yes. We can provide a Business Associate Agreement for organizations that require it.': 'כן. אנחנו יכולים לספק הסכם Business Associate לארגונים שזקוקים לו.',
-  'You': 'אתם',
   'You are building a software product or platform. The program is not open to agencies, consultancies, or resellers.':
     'אתם בונים מוצר תוכנה או פלטפורמה. התוכנית אינה פתוחה לסוכנויות, לחברות ייעוץ או למשווקים.',
   'You are starting a new project on Appwrite or migrating from another backend provider.': 'אתם מתחילים פרויקט חדש על Appwrite או עוברים מספק backend אחר.', // pragma: allowlist secret
@@ -1333,12 +1107,9 @@ export const heMarketingDictionary: Record<string, string> = {
   'Your startups developer toolkit': 'ערכת הכלים למפתחים בסטארטאפ שלכם',
   "Your users' data is safe from day one with Appwrite's built in security.": 'נתוני המשתמשים שלכם מוגנים מהיום הראשון עם האבטחה המובנית של Appwrite.', // pragma: allowlist secret
   'Zero configuration development': 'פיתוח ללא קונפיגורציה',
-  'Auth': 'אימות',
   'CPU': 'מעבד',
   'Q4 launch plan': 'תוכנית השקה לרבעון 4',
-  'S3-compatible access': 'גישה תואמת S3',
   'Semantic search over race briefings and telemetry notes': 'חיפוש סמנטי בתדריכי מרוץ וברשומות טלמטריה',
-  'Skills': 'Skills',
   'Welcome to Acme': 'ברוכים הבאים ל-Acme',
   "What's new in Acme this week": 'מה חדש ב-Acme השבוע',
   'Access key': 'מפתח גישה',
@@ -1397,7 +1168,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Operational and pricing features for teams that need more than standard Pro limits.': 'יכולות תפעול ותמחור לצוותים שצריכים יותר ממגבלות Pro הסטנדרטיות.',
   'Optional fallback': 'גיבוי אופציונלי',
   'Personal data check': 'בדיקת מידע אישי',
-  'Pull request': 'Pull request',
   'Ready to explore a custom plan? Share your requirements and one of our experts will follow up with a tailored proposal.':
     'מוכנים לבחון תוכנית מותאמת? שתפו את הדרישות שלכם ואחד המומחים שלנו יחזור אליכם עם הצעה מותאמת.',
   'Rendering modes': 'מצבי רינדור',
@@ -1542,7 +1312,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Skills docs': 'מסמכי Skills',
   'Skills ready': 'Skills מוכנים',
   'Spotlight': 'Spotlight',
-  'Steps': 'שלבים',
   'Using skill': 'שימוש ב-Skill',
   'Usage chart from Appwrite MCP': 'תרשים שימוש מ-Appwrite MCP',
   'Weekly activity': 'פעילות שבועית',
@@ -1577,7 +1346,6 @@ export const heMarketingDictionary: Record<string, string> = {
   '187 unverified accounts': '187 חשבונות לא מאומתים',
   'Audience': 'קהל',
   'Unverified users': 'משתמשים לא מאומתים',
-  'Schedule': 'תזמון',
   'Tomorrow, 9:00 AM': 'מחר, 9:00',
   'Finish creating your account to keep your data and start building.':
     'סיימו ליצור את החשבון כדי לשמור על הנתונים ולהתחיל לבנות.',
@@ -1588,7 +1356,6 @@ export const heMarketingDictionary: Record<string, string> = {
     'יצרנו את הבאקט campaign-assets והעלינו את kittens.jpg.',
   '1 file': 'קובץ אחד',
   'Remote MCP': 'MCP מרוחק',
-  'Authorize Appwrite MCP': 'אישור Appwrite MCP',
   'No API key needed. Sign in with OAuth.':
     'אין צורך ב-API key. התחברו עם OAuth.',
   'Allow access': 'אישור גישה',
@@ -1749,7 +1516,6 @@ export const heMarketingDictionary: Record<string, string> = {
   'Project rules to deny, rate limit, and redirect traffic.':
     'כללי פרויקט לחסימה, להגבלת קצב ולהפניה של תעבורה.',
   'Projects shipped': 'פרויקטים שהושקו',
-  Prompt: 'פרומפט',
   // Home factory: the display each machine unfolds.
   'Sign users in with email, OAuth, or passkeys, plus MFA, teams, and roles':
     'התחברות עם אימייל, OAuth או מפתחות גישה, לצד MFA, צוותים ותפקידים',

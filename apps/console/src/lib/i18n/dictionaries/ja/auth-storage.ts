@@ -58,17 +58,14 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Browser and native sign-in disabled':
     'ブラウザサインインとネイティブサインインが無効',
   '(365 days)': '(365 日)',
-  '(optional)': '(任意)',
   '(required)': '(必須)',
   '0 for unlimited': '0 で無制限',
   '0 for the maximum limit': '0 で最大上限',
-  '1 hour': '1 時間',
   '10 characters with letters and numbers': '英数字 10 文字',
   '10k most commonly used passwords': '最もよく使われる 1 万のパスワード',
   '12 characters with all character types': 'すべての文字種を含む 12 文字',
   '24 hours': '24 時間',
   '2FA Verification': '2FA 確認',
-  '30 days': '30 日',
   '7 days': '7 日',
   '8 characters with all character types': 'すべての文字種を含む 8 文字',
   '8 characters, 3 of 4 character types': '8 文字、4 種類中 3 種類の文字',
@@ -83,15 +80,11 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   AVIF: 'AVIF',
   'Access token TTL': 'アクセストークンの TTL',
   Accessed: '最終アクセス',
-  Active: 'アクティブ',
   'Active tokens for this client will stop working.':
     'このクライアントのアクティブなトークンは動作しなくなります。',
   'All active tokens for this client will stop working immediately. This cannot be undone.':
     'このクライアントのすべてのアクティブなトークンは直ちに無効になります。この操作は元に戻せません。',
-  'App disabled': 'アプリを無効にしました',
-  'App enabled': 'アプリを有効にしました',
   'App updated': 'アプリを更新しました',
-  Activity: 'アクティビティ',
   'Auto crops around the main subject when both width and height are set.':
     '幅と高さの両方を指定すると、Auto は主要な被写体を中心にクロップします。',
   'Back to apps': 'アプリ一覧に戻る',
@@ -116,16 +109,10 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Client settings': 'クライアント設定',
   'Core OAuth2 client configuration used by your integration.':
     '連携で使う OAuth2 クライアントの基本設定。',
-  Branding: 'ブランディング',
   'May appear on the OAuth2 consent screen.':
     'OAuth2 の同意画面に表示される場合があります。',
   'Additional listing details for the marketplace.':
     'マーケットプレイス掲載用の追加詳細。',
-  'Optional labels for marketplace discovery.':
-    'マーケットプレイスでの発見用の任意ラベル。',
-  'Optional screenshots shown on the marketplace listing.':
-    'マーケットプレイス掲載に表示される任意のスクリーンショット。',
-  'Marketplace image': 'Marketplace 画像',
   'Privacy and support': 'プライバシーとサポート',
   'Links and contacts for marketplace, compliance, and support.':
     'マーケットプレイス、コンプライアンス、サポート用のリンクと連絡先。',
@@ -135,7 +122,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'OAuth2 client settings, consent screen, and marketplace details.':
     'OAuth2 クライアント設定、同意画面、Marketplace の詳細。',
   'Update app': 'アプリを更新',
-  Add: '追加',
   'Add Label': 'ラベルを追加',
   'Add a new messaging target for this user.':
     'このユーザーに新しいメッセージングターゲットを追加します。',
@@ -156,7 +142,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'All parameters reset to defaults':
     'すべてのパラメーターをデフォルトにリセットしました',
   'All providers': 'すべてのプロバイダー',
-  'All sessions have been deleted': 'すべてのセッションを削除しました',
   'All users': 'すべてのユーザー',
   'All users have been signed out.': 'すべてのユーザーをサインアウトしました。',
   'Allow RFC 8628 device authorization for TVs and CLIs.':
@@ -173,19 +158,15 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   Amazon: 'Amazon',
   Anonymous: '匿名',
   Any: 'すべて',
-  'App ID': 'アプリ ID',
   Apple: 'Apple',
   'Applied preset:': '適用したプリセット:',
-  Apply: '適用',
   'Apply preset': 'プリセットを適用',
   'Apply preset?': 'プリセットを適用しますか?',
   'Apply saved preset?': '保存済みプリセットを適用しますか?',
   'Apply transformations or filters. Good for thumbnails or previews.':
     '変換やフィルターを適用します。サムネイルやプレビューに適しています。',
   Applying: '適用中',
-  Apps: 'アプリ',
   'Appwrite default': 'Appwrite デフォルト', // pragma: allowlist secret
-  'Are you sure you want to delete': '本当に削除しますか',
   'Are you sure you want to delete this authentication method? This action cannot be undone.':
     'この認証方法を削除してもよろしいですか? この操作は元に戻せません。',
   'Are you sure you want to delete this bucket? This action cannot be undone.':
@@ -200,19 +181,16 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'このトークンを削除してもよろしいですか? この操作は元に戻せません。',
   'Are you sure you want to delete this user? This action cannot be undone.':
     'このユーザーを削除してもよろしいですか? この操作は元に戻せません。',
-  'Are you sure you want to remove': '本当に削除しますか',
   'Are you sure you want to remove this membership? This action cannot be undone.':
     'このメンバーシップを削除してもよろしいですか? この操作は元に戻せません。',
   'Are you sure you want to reset the email template?':
     'メールテンプレートをリセットしてもよろしいですか?',
   'Article / card · 640 px wide': '記事 / カード · 幅 640 px',
   'At least 8 characters': '8 文字以上',
-  Auth: '認証',
   'Auth methods': '認証方法',
   Auth0: 'Auth0',
   'Authentication method has been deleted': '認証方法を削除しました',
   'Authentication method updated:': '認証方法を更新しました:',
-  'Authenticator app': '認証アプリ',
   Authentik: 'Authentik',
   'Authorization URL': '認可 URL',
   'Authorization URL is required when the server is enabled.':
@@ -229,7 +207,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Between 1 and': '1 から',
   Bitbucket: 'Bitbucket',
   'Block Account': 'アカウントをブロック',
-  Blocked: 'ブロック済み',
   'Border color': '枠線の色',
   'Border radius (px)': '角丸 (px)',
   'Border width (px)': '枠線の幅 (px)',
@@ -237,7 +214,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'ブラウザおよびモバイルクライアント。PKCE は常に必須で、クライアントシークレットは発行されません。',
   'Browser completes the flow with PKCE because JavaScript cannot store a client secret.':
     'JavaScript ではクライアントシークレットを保存できないため、ブラウザは PKCE でフローを完了します。',
-  Bucket: 'バケット',
   'Bucket ID': 'バケット ID',
   'Bucket ID:': 'バケット ID:',
   'Bucket deleted': 'バケットを削除しました',
@@ -253,8 +229,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Buckets isolate files, permissions, and delivery rules. Create one from the sidebar to start uploading.':
     'バケットはファイル、権限、配信ルールを分離します。サイドバーから作成してアップロードを開始してください。',
   'Built-in': '組み込み',
-  Bytes: 'バイト',
-  Cancel: 'キャンセル',
   'Categorize and manage your users based on specific criteria by assigning them customizable labels. New label-based roles will be assigned.':
     'カスタマイズ可能なラベルを割り当て、特定の基準に基づいてユーザーを分類・管理します。新しいラベルベースのロールが割り当てられます。',
   'Checked fields are private and hidden from other team members unless your app explicitly needs them.':
@@ -274,33 +248,22 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'このファイルにアクセスできるユーザーを選択してください。',
   'Choose who can access your bucket and files.':
     'バケットとファイルにアクセスできるユーザーを選択してください。',
-  Clear: 'クリア',
   'Clear key': 'キーをクリア',
-  'Clear search': '検索をクリア',
   'Clear when unused (e.g. transparent PNG).':
     '未使用時はクリア (例: 透過 PNG)。',
-  'Click to upload or drag and drop':
-    'クリックしてアップロード、またはドラッグ&ドロップ',
-  'Client ID': 'クライアント ID',
   'Client ID and secret filled from your Appwrite app':
     'Appwrite アプリからクライアント ID とシークレットを入力しました',
   'Client name': 'クライアント名',
-  'Client type': 'クライアントタイプ',
   'Backend or SSR apps that can keep a client secret (Node, Next.js, Nuxt).':
     'クライアントシークレットを保持できるバックエンドまたは SSR アプリ (Node、Next.js、Nuxt)。',
   'Native or static web apps that cannot store a client secret (iOS, Android, SPA).':
     'クライアントシークレットを保存できないネイティブまたは静的 Web アプリ (iOS、Android、SPA)。',
   'For TVs, CLIs on a remote server, and other devices where typing a password is difficult.':
     'テレビ、リモートサーバー上の CLI、パスワード入力が難しいその他のデバイス向けです。',
-  Close: '閉じる',
   'Close file preview': 'ファイルプレビューを閉じる',
-  Code: 'コード',
-  Compare: '比較',
-  Compliance: 'コンプライアンス',
   Compliant: '準拠',
   Compression: '圧縮',
   'Compression setting has been updated': '圧縮設定を更新しました',
-  Confidential: '機密',
   'Confidential clients': '機密クライアント',
   'Confidential clients use a client secret on a backend. Public clients (SPAs, mobile) use PKCE only.':
     '機密クライアントはバックエンドでクライアントシークレットを使用します。パブリッククライアント (SPA、モバイル) は PKCE のみを使用します。',
@@ -309,19 +272,11 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Consumer account minimum of 8 characters at sign-up.':
     'サインアップ時のコンシューマーアカウント最低 8 文字。',
   Contact: '連絡先',
-  Copied: 'コピーしました',
-  'Copied to clipboard': 'クリップボードにコピーしました',
-  Copy: 'コピー',
   'Copy File URL': 'ファイル URL をコピー',
-  'Copy ID': 'ID をコピー',
   'Copy URL': 'URL をコピー',
-  'Copy as JSON': 'JSON としてコピー',
   'Copy code example': 'コード例をコピー',
   'Copy file view URL': 'ファイル表示 URL をコピー',
-  'Copy link': 'リンクをコピー',
-  'Copy name': '名前をコピー',
   'Copy phone number': '電話番号をコピー',
-  'Copy secret': 'シークレットをコピー',
   'Copy team name': 'チーム名をコピー',
   'Copy the full token below. Keep it secure and never share it publicly.':
     '以下のトークン全体をコピーしてください。安全に保管し、公開しないでください。',
@@ -334,7 +289,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Could not download preview': 'プレビューをダウンロードできませんでした',
   'Could not load file': 'ファイルを読み込めませんでした',
   'Country name': '国名',
-  Create: '作成',
   'Create OAuth2 app': 'OAuth2 アプリを作成',
   'Create Team': 'チームを作成',
   'Create Template': 'テンプレートを作成',
@@ -343,10 +297,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '新しいストレージバケットを作成してファイルを整理します。',
   'Create a token to share this file publicly. Choose when the token should expire.':
     'このファイルを公開共有するトークンを作成します。トークンの有効期限を選択してください。',
-  'Create an account': 'アカウントを作成',
   'Create an app to register redirect URIs and issue client credentials for this project.':
     'リダイレクト URI を登録し、このプロジェクトのクライアント認証情報を発行するアプリを作成します。',
-  'Create app': 'アプリを作成',
   'Create bucket': 'バケットを作成',
   'Create file': 'ファイルを作成',
   'Create file token': 'ファイルトークンを作成',
@@ -364,19 +316,15 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '最初のチームを作成してユーザーをグループ化',
   'Create your first user to get started with authentication':
     '最初のユーザーを作成して認証を開始',
-  Created: '作成日時',
   'Created (newest first)': '作成日時 (新しい順)',
   'Created (oldest first)': '作成日時 (古い順)',
   'Created:': '作成:',
   'Crop gravity': 'クロップ位置',
-  Current: '現在',
   'Current:': '現在:',
-  Custom: 'カスタム',
   'Custom SMTP server is required to edit email templates.':
     'メールテンプレートを編集するにはカスタム SMTP サーバーが必要です。',
   'Custom settings': 'カスタム設定',
   'Date and time': '日時',
-  Days: '日',
   'Days with activity in': 'アクティビティのある日数:',
   'Decrease minimum length': '最小長を減らす',
   'Default cloud identity policy: 8+ characters and at least 3 of 4 character types.':
@@ -387,12 +335,10 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Default: 30 days when empty.': 'デフォルト: 空欄の場合 30 日。',
   'Default: 365 days when empty.': 'デフォルト: 空欄の場合 365 日。',
   'Default: 8 hours when empty.': 'デフォルト: 空欄の場合 8 時間。',
-  Delete: '削除',
   'Delete Files': 'ファイルを削除',
   'Delete OAuth2 app': 'OAuth2 アプリを削除',
   'Delete Teams': 'チームを削除',
   'Delete Users': 'ユーザーを削除',
-  'Delete all sessions': 'すべてのセッションを削除',
   'Delete authentication method': '認証方法を削除',
   'Delete bucket': 'バケットを削除',
   'Delete file': 'ファイルを削除',
@@ -411,19 +357,14 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Deny personal data in passwords': 'パスワード内の個人データを拒否',
   Design: 'デザイン',
   'Design canvas mode': 'デザインキャンバスモード',
-  'Device & Auth': 'デバイスと認証',
-  'Device flow': 'Device flow',
   'Device name': 'デバイス名',
   Dictionary: '辞書',
-  Disabled: '無効',
   Discord: 'Discord',
   'Display the file in the browser. Good for images and documents.':
     'ブラウザでファイルを表示します。画像やドキュメントに適しています。',
   'Disposable emails': '使い捨てメール',
   "Do not allow passwords that contain any part of the user's personal data. This includes the user's":
     'ユーザーの個人データの一部を含むパスワードは許可しないでください。これにはユーザーの',
-  Documentation: 'ドキュメント',
-  Download: 'ダウンロード',
   'Download from Apple Developer → Keys → Download':
     'Apple Developer → Keys → Download からダウンロード',
   'Download the file directly. Good for files that need to be saved.':
@@ -437,9 +378,7 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Drop files to upload': 'ファイルをドロップしてアップロード',
   'Drop your AuthKey .p8 file here': 'AuthKey .p8 ファイルをここにドロップ',
   Edit: '編集',
-  Email: 'メール',
   'Email OTP': 'Email OTP',
-  'Email has been updated': 'メールアドレスを更新しました',
   'Email template has been reset': 'メールテンプレートをリセットしました',
   'Email template updated:': 'メールテンプレートを更新しました:',
   'Email templates': 'メールテンプレート',
@@ -454,10 +393,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Enable image transformation features for files in this bucket.':
     'このバケット内のファイルの画像変換機能を有効化します。',
   'Enable in bucket Security': 'バケットのセキュリティで有効化',
-  'Enable it in the Settings tab': '設定タブで有効化してください',
   'Enable the authentication methods you wish to use.':
     '使用する認証方法を有効にしてください。',
-  Enabled: '有効',
   "Enabling this option prevents users from setting insecure passwords by comparing the user's password with the":
     'このオプションを有効にすると、ユーザーのパスワードを次と比較して、安全でないパスワードの設定を防ぎます:',
   'Enabling this option will clear all existing sessions when the user changes their password.':
@@ -478,11 +415,9 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Enter a valid date and time': '有効な日時を入力してください',
   'Enter bucket name': 'バケット名を入力',
   'Enter custom target ID': 'カスタムターゲット ID を入力',
-  'Enter email': 'メールアドレスを入力',
   'Enter email address': 'メールアドレスを入力',
   'Enter extension (e.g., jpg)': '拡張子を入力 (例: jpg)',
   'Enter label (e.g., admin)': 'ラベルを入力 (例: admin)',
-  'Enter name': '名前を入力',
   'Enter new password': '新しいパスワードを入力',
   'Enter phone number': '電話番号を入力',
   'Enter provider ID': 'プロバイダー ID を入力',
@@ -505,9 +440,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Excellent compression ratios with fast decompression.':
     '高速展開で優れた圧縮率。',
   Expiration: '有効期限',
-  Expired: '期限切れ',
-  Expires: '有効期限',
-  'Expires soon': 'まもなく期限切れ',
   'Extra protection if an auth code is intercepted.':
     '認可コードが傍受された場合の追加保護。',
   Facebook: 'Facebook',
@@ -520,22 +452,17 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Failed to create user': 'ユーザーの作成に失敗しました',
   'Failed to delete OAuth2 app': 'OAuth2 アプリの削除に失敗しました',
   'Failed to delete all sessions': 'すべてのセッションの削除に失敗しました',
-  'Failed to delete authenticator': '認証アプリの削除に失敗しました',
   'Failed to delete bucket': 'バケットの削除に失敗しました',
   'Failed to delete file': 'ファイルの削除に失敗しました',
   'Failed to delete files': 'ファイルの削除に失敗しました',
   'Failed to delete members': 'メンバーの削除に失敗しました',
-  'Failed to delete session': 'セッションの削除に失敗しました',
   'Failed to delete team': 'チームの削除に失敗しました',
   'Failed to delete teams': 'チームの削除に失敗しました',
   'Failed to delete user': 'ユーザーの削除に失敗しました',
   'Failed to delete users': 'ユーザーの削除に失敗しました',
-  'Failed to read file. Please try again.':
-    'ファイルの読み込みに失敗しました。もう一度お試しください。',
   'Failed to remove membership': 'メンバーシップの削除に失敗しました',
   'Failed to reset template': 'テンプレートのリセットに失敗しました',
   'Failed to sign out users': 'ユーザーのサインアウトに失敗しました',
-  'Failed to update MFA': 'MFA の更新に失敗しました',
   'Failed to update OAuth2 provider': 'OAuth2 プロバイダーの更新に失敗しました',
   'Failed to update OAuth2 server settings':
     'OAuth2 サーバー設定の更新に失敗しました',
@@ -555,8 +482,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Failed to update labels': 'ラベルの更新に失敗しました',
   'Failed to update membership': 'メンバーシップの更新に失敗しました',
   'Failed to update mock phone numbers': 'モック電話番号の更新に失敗しました',
-  'Failed to update name': '名前の更新に失敗しました',
-  'Failed to update password': 'パスワードの更新に失敗しました',
   'Failed to update password dictionary': 'パスワード辞書の更新に失敗しました',
   'Failed to update password history': 'パスワード履歴の更新に失敗しました',
   'Failed to update password strength': 'パスワード強度の更新に失敗しました',
@@ -564,7 +489,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '個人データチェックの更新に失敗しました',
   'Failed to update phone': '電話番号の更新に失敗しました',
   'Failed to update phone verification': '電話番号確認の更新に失敗しました',
-  'Failed to update preferences': '設定の更新に失敗しました',
   'Failed to update privacy': 'プライバシーの更新に失敗しました',
   'Failed to update session alerts': 'セッションアラートの更新に失敗しました',
   'Failed to update session invalidation':
@@ -574,7 +498,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Failed to update status': 'ステータスの更新に失敗しました',
   'Failed to update template': 'テンプレートの更新に失敗しました',
   'Failed to update users limit': 'ユーザー上限の更新に失敗しました',
-  File: 'ファイル',
   'File ID': 'ファイル ID',
   'File IDs will be auto-generated for bulk uploads.':
     '一括アップロードではファイル ID は自動生成されます。',
@@ -598,13 +521,9 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'ファイルトークンを使うと、バケット権限やファイル権限を設定しなくても、誰とでもファイルを公開共有できます。サードパーティ Cookie に関するブラウザ制限を回避でき、特定日時で期限切れにすることも、無期限で使うこともできます。',
   'File-level permissions only apply when file level security is enabled on the bucket.':
     'ファイルレベル権限は、バケットでファイルレベルのセキュリティが有効な場合にのみ適用されます。',
-  Files: 'ファイル',
   'Find the allowed redirect URIs, callback URLs, or equivalent authorized redirect field.':
     '許可済みリダイレクト URI、コールバック URL、または同等の承認済みリダイレクト項目を見つけてください。',
   'For example: +14155552671': '例: +14155552671',
-  'For me': '自分用',
-  'For team': 'チーム用',
-  Format: '形式',
   "Format with a leading '+' and country code, e.g., +16175551212":
     "先頭に '+' と国番号を付けた形式で入力してください。例: +16175551212",
   'Found a translation issue or want to contribute a new language?':
@@ -615,7 +534,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Full HD · 1920 px wide': 'Full HD · 幅 1920 px',
   GIF: 'GIF',
   'Gallery thumbnail · 256 px wide': 'ギャラリーサムネイル · 幅 256 px',
-  Generate: '生成',
   'Generate number': '番号を生成',
   GitHub: 'GitHub',
   GitLab: 'GitLab',
@@ -627,7 +545,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'ユーザー ID、チーム ID、またはメンバーシップ ID を使ってアクセスを付与します。次を使用:',
   'Grant this only for trusted operator or support-style accounts. Audit logs still attribute actions to the account that started impersonation, not only the impersonated user.':
     'これは信頼できるオペレーターまたはサポート用途のアカウントにのみ付与してください。監査ログでは、なりすまし対象ユーザーだけでなく、なりすましを開始したアカウントにも操作が紐づきます。',
-  Gravity: '重力',
   'HD · 1280 px wide': 'HD · 幅 1280 px',
   HEIC: 'HEIC',
   "HTTP header. Templates are automatically selected based on the user's locale.":
@@ -637,16 +554,12 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'メンバー同士がお互いの連絡先詳細を見られないよう、メールアドレスを非表示にします。',
   'Hide member display names in team and membership views.':
     'チームおよびメンバーシップ画面でメンバー表示名を非表示にします。',
-  'Hide password': 'パスワードを非表示',
   'Hide whether a member has multi-factor authentication enabled.':
     'メンバーの多要素認証が有効かどうかを非表示にします。',
   'Higher assurance applications should use at least 12 characters.':
     'より高い保証レベルが必要なアプリケーションでは、少なくとも 12 文字を使用してください。',
   History: '履歴',
   Hours: '時間',
-  'IP Address': 'IP アドレス',
-  'IP address': 'IP アドレス',
-  Identifier: '識別子',
   Identities: 'ID 連携',
   'Identity ID': 'ID 連携 ID',
   'If file security is disabled, users can access files':
@@ -655,7 +568,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '上限を下げると、現在ログイン中のユーザーはアプリケーションからログアウトされます。',
   'Image metadata': '画像メタデータ',
   'Image metadata setting has been updated': '画像メタデータ設定を更新しました',
-  'Image transformations': '画像変換',
   'Image transformations setting has been updated':
     '画像変換設定を更新しました',
   'Immediately invalidate every active session in the project. Users are signed out of all their clients and can sign in again afterwards. API keys are not affected.':
@@ -671,25 +583,20 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Invite User': 'ユーザーを招待',
   'Invite members to this team to get started.':
     'このチームにメンバーを招待して開始してください。',
-  Invited: '招待済み',
   JPEG: 'JPEG',
   JWT: 'JWT',
   'John Doe': 'John Doe',
   Joined: '参加日時',
   'Joined:': '参加:',
-  Key: 'キー',
   Label: 'ラベル',
   'Label Name': 'ラベル名',
-  Labels: 'ラベル',
   'Larger payload': '大きなペイロード',
   'Last Active': '最終アクティブ',
   'Last activity:': '最終アクティビティ:',
   'Last activity: never': '最終アクティビティ: なし',
   'Last updated:': '最終更新:',
-  'Learn more': '詳細を見る',
   'Learn more about message templates': 'メッセージテンプレートの詳細を見る',
   'Learn more about permissions': '権限の詳細を見る',
-  'Leave blank to auto-generate': '空欄で自動生成',
   Length: '長さ',
   Less: '少ない',
   'Let external apps authenticate users through this project. They register as OAuth clients, use your user directory, and receive tokens you issue.':
@@ -699,24 +606,15 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '認証方法に関係なく、新規ユーザーのプロジェクト登録を制限します。Appwrite コンソールからユーザーとチームメンバーシップは引き続き作成できます。', // pragma: allowlist secret
   LinkedIn: 'LinkedIn',
   'Loading files...': 'ファイルを読み込み中...',
-  'Loading files…': 'ファイルを読み込み中…',
   'Loading file…': 'ファイルを読み込み中…',
-  'Loading members...': 'メンバーを読み込み中...',
   'Loading team...': 'チームを読み込み中...',
   'Loading teams...': 'チームを読み込み中...',
   'Loading users...': 'ユーザーを読み込み中...',
-  'Loading...': '読み込み中...',
-  'Loading…': '読み込み中…',
-  Location: '場所',
   'Lowercase letters (a-z)': '小文字 (a-z)',
   'MD5 signature': 'MD5 署名',
-  MFA: 'MFA',
-  'MFA is currently disabled': 'MFA は現在無効です',
-  'MFA is currently enabled': 'MFA は現在有効です',
   'MFA status': 'MFA ステータス',
   'MIME type': 'MIME タイプ',
   'Magic URL': 'Magic URL',
-  'Max size:': '最大サイズ:',
   'Maximum allowed value is': '許可される最大値は',
   'Maximum file size': '最大ファイルサイズ',
   'Maximum file size cannot exceed': '最大ファイルサイズは次を超えられません:',
@@ -729,14 +627,11 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Measuring preview size…': 'プレビューサイズを計測中…',
   'Member added successfully': 'メンバーを追加しました',
   'Member deleted successfully': 'メンバーを削除しました',
-  Members: 'メンバー',
-  Membership: 'メンバーシップ',
   'Membership ID': 'メンバーシップ ID',
   'Membership created for team': 'チームのメンバーシップを作成しました',
   'Membership removed': 'メンバーシップを削除しました',
   'Membership updated': 'メンバーシップを更新しました',
   Memberships: 'メンバーシップ',
-  Message: 'メッセージ',
   Microsoft: 'Microsoft',
   'Microsoft Entra ID': 'Microsoft Entra ID',
   Mine: '自分',
@@ -755,7 +650,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Mock phone numbers have been updated': 'モック電話番号を更新しました',
   Mon: '月',
   More: 'さらに表示',
-  'Multi-factor authentication': '多要素認証',
   'Multi-factor authentication enabled': '多要素認証が有効',
   'Multi-factor authentication has been disabled': '多要素認証を無効にしました',
   'Multi-factor authentication has been enabled': '多要素認証を有効にしました',
@@ -764,16 +658,10 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'My application': '自分のアプリケーション',
   'N/A': 'N/A',
   'NIST SP 800-63B': 'NIST SP 800-63B',
-  Name: '名前',
   'Name (A → Z)': '名前 (A → Z)',
   'Name (Z → A)': '名前 (Z → A)',
-  'Name has been updated': '名前を更新しました',
-  'Name is required': '名前は必須です',
   'Native mobile app': 'ネイティブモバイルアプリ',
   'Need a new user?': '新しいユーザーが必要ですか?',
-  Never: 'なし',
-  'New password': '新しいパスワード',
-  'Next page': '次のページ',
   'No identities linked to this user.':
     'このユーザーに連携された ID はありません。',
   'No OAuth2 apps': 'OAuth2 アプリはありません',
@@ -795,7 +683,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'No compression applied. Files are stored as-is.':
     '圧縮は適用されません。ファイルはそのまま保存されます。',
   'No expiration date.': '有効期限はありません。',
-  'No file selected': 'ファイルが選択されていません',
   'No files found': 'ファイルが見つかりません',
   'No files match your filters': 'フィルターに一致するファイルはありません',
   'No files yet': 'ファイルはまだありません',
@@ -821,7 +708,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'トークンが見つかりません。このファイルを公開共有するトークンを作成してください。',
   'No users match your filters.': 'フィルターに一致するユーザーはありません。',
   'No users yet': 'ユーザーはまだいません',
-  None: 'なし',
   'Not compliant': '非準拠',
   Note: '注意',
   Null: 'Null',
@@ -861,11 +747,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   Only: 'のみ',
   'Only alphanumeric characters are allowed': '英数字のみ使用できます',
   Opacity: '不透明度',
-  Open: '開く',
   'Open in Connect': 'Connect で開く',
-  'Open in new tab': '新しいタブで開く',
   'Open in Videos': '動画で開く',
-  'Open in new window': '新しいウィンドウで開く',
   'Open preview': 'プレビューを開く',
   'Open your': 'あなたの',
   'Operating system name': 'オペレーティングシステム名',
@@ -874,16 +757,12 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '任意。指定しない場合、ユーザーはリカバリー経由でパスワードを設定する必要があります。',
   Original: 'オリジナル',
   'Original (no conversion)': 'オリジナル (変換なし)',
-  Output: '出力',
   'Output format': '出力形式',
-  Overview: '概要',
   'PCI DSS': 'PCI DSS',
   PNG: 'PNG',
   'Pan and zoom preview. Use the scroll wheel to zoom, drag to pan. Keys: + or = zoom in, - zoom out, 0 reset.':
     'パンとズームのプレビューです。スクロールホイールでズーム、ドラッグでパンします。キー: + または = で拡大、- で縮小、0 でリセット。',
   'Partner "Sign in with your product"': 'パートナー向け「製品でサインイン」',
-  Password: 'パスワード',
-  'Password has been updated': 'パスワードを更新しました',
   'Password must include at least one lowercase letter (a-z)':
     'パスワードには小文字 (a-z) を少なくとも 1 文字含める必要があります',
   'Password must include at least one number (0-9)':
@@ -899,7 +778,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   PayPal: 'PayPal',
   'Payment environments typically require 8+ characters with mixed character types.':
     '決済環境では通常、文字種を混在させた 8 文字以上が必要です。',
-  Pending: '保留中',
   'Pending upload': 'アップロード保留中',
   'Permanently delete this bucket and all its files. This action cannot be undone.':
     'このバケットとすべてのファイルを完全に削除します。この操作は元に戻せません。',
@@ -912,7 +790,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Permission string': '権限文字列',
   Permissions: '権限',
   'Personal data': '個人データ',
-  Phone: '電話番号',
   'Phone has been updated': '電話番号を更新しました',
   'Phone number': '電話番号',
   "Phone number must start with '+' and maximum of 15 digits.":
@@ -930,7 +807,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Policies section': 'ポリシーセクション',
   Popular: '人気',
   'Preferences have been updated': '設定を更新しました',
-  Preset: 'プリセット',
   'Preset name': 'プリセット名',
   'Preset removed': 'プリセットを削除しました',
   'Preset saved': 'プリセットを保存しました',
@@ -938,19 +814,16 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   Presets: 'プリセット',
   'Presets adjust the fields below. Review and click Update to save.':
     'プリセットは以下の項目を調整します。確認して「更新」をクリックして保存してください。',
-  Preview: 'プレビュー',
   'Preview URL copied': 'プレビュー URL をコピーしました',
   'Preview downloaded': 'プレビューをダウンロードしました',
   'Preview only. No account is created.':
     'プレビューのみです。アカウントは作成されません。',
   'Preview size unavailable · original':
     'プレビューサイズ取得不可 · オリジナル',
-  'Previous page': '前のページ',
   Privacy: 'プライバシー',
   'Private key loaded. Upload another file or paste to replace.':
     '秘密鍵を読み込みました。別のファイルをアップロードするか、貼り付けて置き換えてください。',
   'Profile avatar · 128 × 128': 'プロフィールアバター · 128 × 128',
-  Project: 'プロジェクト',
   'Project ID is required': 'プロジェクト ID は必須です',
   'Project endpoint and credentials for external tooling - in progress.':
     '外部ツール向けのプロジェクトエンドポイントと認証情報。準備中です。',
@@ -971,24 +844,17 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'S3 Storage access': 'S3 Storage アクセス',
   'The AWS CLI cannot attach X-Appwrite-Api-Key. Use the same project ID and API key for SigV4 signing.':
     'AWS CLI では X-Appwrite-Api-Key を付与できません。SigV4 署名には同じプロジェクト ID と API キーを使用してください。',
-  'Project name': 'プロジェクト名',
-  Provider: 'プロバイダー',
   'Provider ID': 'プロバイダー ID',
   'Provider ID, identifier, and name are required for push targets':
     'プッシュターゲットにはプロバイダー ID、識別子、名前が必要です',
   'Provider Type': 'プロバイダータイプ',
-  Public: '公開',
   'Public clients': 'パブリッククライアント',
   Push: 'プッシュ',
-  Quality: '品質',
   'Quality & format': '品質と形式',
   'Quality & format reset': '品質と形式をリセット',
   Read: '読み取り',
   'Read permission for': '読み取り権限:',
   'Redirect URI': 'リダイレクト URI',
-  'Redirect URIs': 'リダイレクト URI',
-  'Redirect URL': 'リダイレクト URL',
-  Redo: 'やり直す',
   'Refresh token TTL': 'リフレッシュトークン TTL',
   'Regenerate phone number': '電話番号を再生成',
   'Regenerate verification code': '確認コードを再生成',
@@ -1004,9 +870,7 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '使い捨てまたは一時的な受信箱プロバイダー (例: Mailinator) を使ったサインアップとメール更新を拒否します。Appwrite は、公開ブロックリストや信頼できるオンラインソースから構築され、定期的に更新される Appwrite チーム管理のプロバイダーデータベースを使って各アドレスを検証します。', // pragma: allowlist secret
   'Reject sign-ups and email updates that use subaddresses, tags, or other provider-specific variations of the same inbox (e.g. user+folder@outlook.com, user+tag@yahoo.com).':
     '同じ受信箱のサブアドレス、タグ、またはプロバイダー固有の表記ゆれ (例: user+folder@outlook.com、user+tag@yahoo.com) を使ったサインアップとメール更新を拒否します。',
-  Remove: '削除',
   'Remove authenticator': '認証アプリを削除',
-  'Remove from team': 'チームから削除',
   'Remove metadata from uploaded images':
     'アップロードされた画像からメタデータを削除',
   "Remove metadata such as location, device, and capture time from images uploaded to this bucket. The color profile and orientation are kept. For file size above 20MB metadata is not removed even if it's enabled. This change will only apply to new files uploaded after the update.":
@@ -1016,10 +880,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Remove this membership. The user will lose access to this team. This action cannot be undone.':
     'このメンバーシップを削除します。ユーザーはこのチームへのアクセスを失います。この操作は元に戻せません。',
   'Replace file': 'ファイルを置換',
-  'Reply to': '返信先',
   'Require PKCE': 'PKCE を必須にする',
   'Required character types': '必須文字種',
-  Reset: 'リセット',
   'Reset Password': 'パスワードをリセット',
   'Reset all': 'すべてリセット',
   'Reset email template?': 'メールテンプレートをリセットしますか?',
@@ -1035,8 +897,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'ファイルアップロードを特定の拡張子に制限します。拡張子は最大 100 個まで、各 64 文字まで指定できます。空欄の場合はすべて許可されます。',
   'Review and upload in the dialog that opens next.':
     '次に開くダイアログで確認してアップロードしてください。',
-  'Revoke session': 'セッションを取り消し',
-  Role: 'ロール',
   Roles: 'ロール',
   'Roles are used to manage access permissions.':
     'ロールはアクセス権限の管理に使用されます。',
@@ -1053,22 +913,17 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Save preset': 'プリセットを保存',
   'Saved to your account. Team presets require owner or developer access.':
     'アカウントに保存しました。チームプリセットにはオーナーまたは開発者のアクセス権が必要です。',
-  Scopes: 'スコープ',
   'Search OAuth2 server...': 'OAuth2 サーバーを検索...',
   'Search buckets...': 'バケットを検索…',
-  'Search files...': 'ファイルを検索...',
   'Search languages...': '言語を検索...',
-  'Search members...': 'メンバーを検索...',
   'Search policies...': 'ポリシーを検索...',
   'Search providers...': 'プロバイダーを検索...',
   'Search teams by name or ID...': '名前または ID でチームを検索...',
   'Search teams...': 'チームを検索...',
-  'Search templates...': 'テンプレートを検索...',
   'Search users by name, email, or ID...':
     '名前、メール、ID でユーザーを検索...',
   'Search users...': 'ユーザーを検索...',
   Seconds: '秒',
-  Security: 'セキュリティ',
   'Security has been updated': 'セキュリティを更新しました',
   'See whether your current settings meet widely used password guidance. Stricter policies than a standard still count as compliant.':
     '現在の設定が広く使われるパスワードガイダンスを満たしているか確認できます。標準より厳しいポリシーも準拠として扱われます。',
@@ -1105,18 +960,14 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     '新しいセッションが作成されたときにユーザーへメールを送信します。',
   'Send an invitation email to become a member of your project.':
     'プロジェクトメンバーになるための招待メールを送信します。',
-  'Sender email': '送信者メール',
-  'Sender name': '送信者名',
   'Server status': 'サーバーステータス',
   'Server status has been updated.': 'サーバーステータスを更新しました。',
   'Server-side apps that store a': '次を保存するサーバーサイドアプリ:',
   'Session Alert': 'セッションアラート',
   'Session alerts': 'セッションアラート',
-  'Session has been deleted': 'セッションを削除しました',
   'Session length': 'セッション長',
   'Session length cannot exceed 365 days (1 year)':
     'セッション長は 365 日 (1 年) を超えられません',
-  Sessions: 'セッション',
   'Sessions limit': 'セッション上限',
   'Sessions limit has been updated': 'セッション上限を更新しました',
   'Set an authorization URL below, then click Update.':
@@ -1137,13 +988,10 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'メールテンプレートをリセットするため SMTP を設定',
   'Set up an SMTP server to edit the message body':
     'メッセージ本文を編集するには SMTP サーバーを設定してください',
-  Settings: '設定',
   'Share the discovery URL with integrators. Point your consent screen at the authorization URL.':
     'discovery URL を連携先に共有してください。同意画面は認可 URL を向くように設定します。',
-  'Show password': 'パスワードを表示',
   'Sign out all users': 'すべてのユーザーをサインアウト',
   'Single-page app': 'シングルページアプリ',
-  Size: 'サイズ',
   'Size & crop': 'サイズとクロップ',
   'Size & crop reset': 'サイズとクロップをリセット',
   'Skipped file:': 'スキップしたファイル:',
@@ -1153,32 +1001,23 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Social providers': 'OAuth プロバイダー',
   "Sorry, we couldn't find": '見つかりませんでした:',
   'Sort buckets': 'バケットを並び替え',
-  'Sort by attribute and direction': '属性と方向で並び替え',
   Spotify: 'Spotify',
   'Standard requires lowercase letters': '標準では小文字が必要です',
   'Standard requires numbers': '標準では数字が必要です',
   'Standard requires symbols': '標準では記号が必要です',
   'Standard requires uppercase letters': '標準では大文字が必要です',
-  Status: 'ステータス',
-  Storage: 'ストレージ',
   Strength: '強度',
   Strong: '強い',
   'Style & effects': 'スタイルと効果',
   'Style & effects reset': 'スタイルと効果をリセット',
-  Subject: '件名',
   'Submit a PR': 'PR を送信',
-  'Successfully deleted': '削除しました',
   'Suggested:': '推奨:',
   Sun: '日',
   'Symbols (non-alphanumeric)': '記号 (英数字以外)',
-  Target: 'ターゲット',
   'Target ID': 'ターゲット ID',
   'Target has been created': 'ターゲットを作成しました',
   Targets: 'ターゲット',
-  Team: 'チーム',
-  'Team ID': 'チーム ID',
   'Team ID:': 'チーム ID:',
-  'Team ID is required': 'チーム ID は必須です',
   'Team Invites': 'チーム招待',
   'Team created successfully': 'チームを作成しました',
   'Team deleted': 'チームを削除しました',
@@ -1190,7 +1029,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Target not found': 'ターゲットが見つかりません',
   'Team presets are available when the project belongs to an organization.':
     'プロジェクトが組織に属している場合、チームプリセットを利用できます。',
-  Teams: 'チーム',
   Templates: 'テンプレート',
   'Test a password against the settings on the left before you save. This preview uses the same rules as Appwrite auth validation.':
     '保存前に左側の設定でパスワードをテストしてください。このプレビューは Appwrite 認証検証と同じルールを使用します。', // pragma: allowlist secret
@@ -1198,7 +1036,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'アプリバイナリ自体がクライアントです。シークレットを保護できないため PKCE が必須です。',
   'The preview reflects opacity when the output format supports transparency.':
     '出力形式が透明度をサポートしている場合、プレビューに不透明度が反映されます。',
-  'This action cannot be undone.': 'この操作は元に戻せません。',
   'This bucket is disabled and not accessible to end users through the API. Console actions remain available.':
     'このバケットは無効で、API 経由でエンドユーザーはアクセスできません。コンソール操作は引き続き利用できます。',
   'This password does not meet your policy.':
@@ -1227,16 +1064,13 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'これによりバケットとすべてのファイルが完全に削除されます。この操作は元に戻せません。',
   Thu: '木',
   'Time period': '期間',
-  Today: '今日',
   'Toggled personal data checks for passwords':
     'パスワードの個人データチェックを切り替えました',
-  Token: 'トークン',
   'Token actions': 'トークン操作',
   'Token has been created': 'トークンを作成しました',
   'Token has been deleted': 'トークンを削除しました',
   'Token lifetimes': 'トークン有効期間',
   'Token lifetimes have been updated.': 'トークン有効期間を更新しました。',
-  Tokens: 'トークン',
   'Total active days:': '合計アクティブ日数:',
   'Total sessions:': '合計セッション数:',
   Transform: '変換',
@@ -1248,7 +1082,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Try adjusting your search': '検索条件を調整してください',
   Tue: '火',
   Twitter: 'Twitter',
-  Type: 'タイプ',
   'Type and press Enter or comma to add extensions':
     '入力して Enter またはカンマで拡張子を追加',
   'Type and press Enter or comma to add labels':
@@ -1259,20 +1092,11 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'OpenID Provider メタデータドキュメント (/.well-known/openid-configuration) の URL。Appwrite は JSON レスポンスから認可、トークン、userinfo の各エンドポイントを読み込みます。', // pragma: allowlist secret
   'Unblock Account': 'アカウントのブロックを解除',
   Undo: '元に戻す',
-  Unit: '単位',
-  Unknown: '不明',
-  'Unknown device': '不明なデバイス',
-  'Unknown error': '不明なエラー',
-  Unlimited: '無制限',
   Unverified: '未確認',
   'Unverify Email': 'メール確認を解除',
   'Unverify Phone': '電話確認を解除',
-  Update: '更新',
-  'Update email': 'メールを更新',
   'Update labels': 'ラベルを更新',
   'Update membership': 'メンバーシップを更新',
-  'Update name': '名前を更新',
-  'Update password': 'パスワードを更新',
   'Update permission for': '権限を更新:',
   'Update phone': '電話番号を更新',
   'Update preferences': '設定を更新',
@@ -1288,7 +1112,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'ユーザー設定をキーと値のペアで更新します。',
   "Update your bucket's display name. This will be visible to all organization members.":
     'バケットの表示名を更新します。これは組織内のすべてのメンバーに表示されます。',
-  Updated: '更新日時',
   'Updated (newest first)': '更新日時 (新しい順)',
   'Updated (oldest first)': '更新日時 (古い順)',
   'Updated deny aliased emails policy':
@@ -1309,10 +1132,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Updated session invalidation check.':
     'セッション無効化チェックを更新しました。',
   'Updated session length successfully': 'セッション長を更新しました',
-  Upgrade: 'アップグレード',
   'Upload a new .p8 file to replace the current key':
     '現在のキーを置き換える新しい .p8 ファイルをアップロード',
-  'Upload file': 'ファイルをアップロード',
   'Upload files to this bucket.':
     'このバケットにファイルをアップロードします。',
   'Upload operations': 'アップロード操作',
@@ -1330,8 +1151,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'このファイルへ安全にアクセスするには、以下のトークン付き URL を使用してください。',
   'Use these variables in your message to insert dynamic content. Click a variable to copy it.':
     'メッセージ内でこれらの変数を使うと動的コンテンツを挿入できます。変数をクリックするとコピーされます。',
-  User: 'ユーザー',
-  'User ID': 'ユーザー ID',
   'User ID:': 'ユーザー ID:',
   'User ID is required': 'ユーザー ID は必須です',
   'User created successfully': 'ユーザーを作成しました',
@@ -1352,18 +1171,12 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'User targets': 'ユーザーターゲット',
   'User targets include emails, phone numbers, and devices with your app installed. These targets can subscribe to a topic and receive messages published to it.':
     'ユーザーターゲットには、メール、電話番号、アプリがインストールされたデバイスが含まれます。これらのターゲットはトピックを購読し、公開されたメッセージを受信できます。', // pragma: allowlist secret
-  Users: 'ユーザー',
   'Users limit': 'ユーザー上限',
   'Using templates in your app': 'アプリでテンプレートを使う',
   'Validate password': 'パスワードを検証',
-  Value: '値',
-  Verification: '確認',
-  'Verification code': '確認コード',
-  Verified: '確認済み',
   'Verify Email': 'メールを確認',
   'Verify Phone': '電話番号を確認',
   'Video preview:': '動画プレビュー:',
-  View: '表示',
   'View and manage the selected storage file':
     '選択したストレージファイルを表示・管理',
   'View token': 'トークンを表示',
@@ -1378,7 +1191,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Width (px)': '幅 (px)',
   Write: '書き込み',
   'Write permission for': '書き込み権限:',
-  Yesterday: '昨日',
   "You don't have permission to create buckets.":
     'バケットを作成する権限がありません。',
   "You don't have permission to create teams.":
@@ -1399,8 +1211,6 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'あなたの API が OAuth クライアントです。モバイルや SPA アプリはシークレットを保持せずにセッションを取得します。',
   'Your consent screen URL. Users are redirected here during authorization.':
     '同意画面の URL です。認可中にユーザーはここへリダイレクトされます。',
-  'Zoom in': '拡大',
-  'Zoom out': '縮小',
   'all sessions of': '次のすべてのセッション:',
   'always require bucket-level permissions, regardless of file security settings.':
     'ファイルセキュリティ設定に関係なく、常にバケットレベルの権限が必要です。',
@@ -1410,18 +1220,13 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'below to store your current transform parameters.':
     '以下を使って現在の変換パラメーターを保存します。',
   'below.': '以下。',
-  blocked: 'ブロック済み',
   'either file permissions or bucket permissions':
     'ファイル権限またはバケット権限のいずれかがあれば十分です',
-  buckets: 'バケット',
-  characters: '文字',
   'characters.': '文字。',
   'chunks uploaded': 'チャンクをアップロード済み',
   'color picker': 'カラーピッカー',
   'column width': '列幅',
   compliant: '準拠',
-  connected: '接続済み',
-  days: '日',
   'developer console so OAuth sign-in can return to this project.':
     'OAuth サインインがこのプロジェクトに戻れるよう、開発者コンソールに設定してください。',
   disabled: '無効',
@@ -1430,9 +1235,7 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'email has been verified': 'メールを確認しました',
   enabled: '有効',
   fictional: '架空',
-  file: 'ファイル',
   'file selected': 'ファイルを選択済み',
-  files: 'ファイル',
   'files allowed': '許可ファイル数',
   'files selected': 'ファイルを選択済み',
   'for your plan': 'あなたのプランの',
@@ -1441,30 +1244,21 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   gap: '間隔',
   gaps: '不足',
   'has been blocked': 'をブロックしました',
-  'has been created': 'を作成しました',
-  'has been deleted': 'を削除しました',
   'has been unblocked': 'のブロックを解除しました',
   'has been updated': 'を更新しました',
-  hours: '時間',
   'in SDKs or the': 'SDK または次の',
   'is not available on this server.': 'はこのサーバーでは利用できません。',
-  member: 'メンバー',
   'member selected': 'メンバーを選択済み',
-  members: 'メンバー',
   'members deleted successfully': 'メンバーを削除しました',
   'members selected': 'メンバーを選択済み',
   'merges saved parameters into your current transform. You can use Undo afterward. Continue?':
     '保存済みパラメーターを現在の変換にマージします。後で「元に戻す」を使えます。続行しますか?',
-  minutes: '分',
-  months: 'か月',
   'numbers to simulate phone verification when testing demo accounts for submitting your application to the App Store or Google Play.':
     'App Store または Google Play に提出するデモアカウントのテスト時に、電話番号確認をシミュレートする番号です。',
-  of: 'の',
   'of original': 'オリジナルの',
   'only if they have bucket permissions': 'バケット権限がある場合のみ',
   'openid, profile, email, and phone are always included. Add up to':
     'openid、profile、email、phone は常に含まれます。追加できるのは最大',
-  or: 'または',
   passwords: 'パスワード',
   permissions: '権限',
   'phone has been unverified': '電話番号確認を解除しました',
@@ -1476,13 +1270,11 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'session on': '次のセッション:',
   sessions: 'セッション',
   'sessions on': '次のセッション:',
-  team: 'チーム',
   'team selected': 'チームを選択済み',
   teams: 'チーム',
   'teams deleted successfully': 'チームを削除しました',
   'teams selected': 'チームを選択済み',
   templates: 'テンプレート',
-  'this member': 'このメンバー',
   'this preset': 'このプリセット',
   'this project': 'このプロジェクト',
   'this team': 'このチーム',
@@ -1493,22 +1285,15 @@ export const jaAuthStorageDictionary: Record<string, string> = {
     'メールテンプレートをカスタマイズするには。',
   "to increase the limit. Set to 0 to use your plan's maximum limit":
     'して上限を引き上げてください。プランの最大上限を使うには 0 を設定します',
-  'to make it available to end users.':
-    'エンドユーザーが利用できるようにするには。',
-  tokens: 'トークン',
   unverified: '未確認',
   'updates your transform parameters. You can use Undo afterward. Continue?':
     '変換パラメーターを更新します。後で「元に戻す」を使えます。続行しますか?',
-  user: 'ユーザー',
   'user selected': 'ユーザーを選択済み',
-  users: 'ユーザー',
   'users deleted successfully': 'ユーザーを削除しました',
   'users selected': 'ユーザーを選択済み',
   verified: '確認済み',
   'verified email': '確認済みメール',
   'verified phone': '確認済み電話番号',
-  weeks: '週',
-  years: '年',
   'A new client secret is created for this app so the value can be filled in securely.':
     'このアプリ用に新しいクライアントシークレットを作成し、値を安全に入力できるようにします。',
   'Create an Appwrite app or choose an existing one from your organization. We register the redirect URI and fill client ID and secret for you.':
@@ -1544,11 +1329,8 @@ export const jaAuthStorageDictionary: Record<string, string> = {
   'Download SVG': 'SVG をダウンロード',
   'Download PNG': 'PNG をダウンロード',
   'Client SDK': 'クライアント SDK',
-  Web: 'Web',
-  Flutter: 'Flutter',
   'React Native': 'React Native',
   Android: 'Android',
-  Hide: '非表示',
   'Copy a ready-made prompt for your coding agent to add this provider sign-in button to your app.':
     'このプロバイダーのサインインボタンをアプリに追加するための、コーディングエージェント向けの完成プロンプトをコピーします。',
   'Failed to copy provider icon': 'プロバイダーアイコンのコピーに失敗しました',

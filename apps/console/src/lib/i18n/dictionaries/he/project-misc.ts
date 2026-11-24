@@ -5,18 +5,9 @@
  */
 export const heProjectMiscDictionary: Record<string, string> = {
   // Common actions and labels
-  Cancel: 'ביטול',
-  Delete: 'מחיקה',
-  Update: 'עדכון',
-  Copy: 'העתקה',
-  'Copy ID': 'העתקת מזהה',
   'Copy name': 'העתקת שם',
-  'Copy as JSON': 'העתקה כ-JSON',
-  Done: 'סיום',
   Name: 'שם',
   Never: 'אף פעם',
-  'Copied to clipboard': 'הועתק ללוח',
-  'Name is required': 'נדרש שם',
   'This action cannot be undone.': 'פעולה זו אינה ניתנת לביטול.',
   'Are you sure you want to delete': 'האם אתם בטוחים שברצונכם למחוק את',
   'Try a different search term.': 'נסו מונח חיפוש אחר.',
@@ -52,7 +43,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'API key': 'מפתח API',
   'Hide key': 'הסתרת מפתח',
   'Show key': 'הצגת מפתח',
-  'Copy key': 'העתקת מפתח',
   "The full key value isn't shown here. Find this key in the API keys list to view and copy it.":
     'ערך המפתח המלא אינו מוצג כאן. מצאו את המפתח ברשימת מפתחות ה-API כדי לצפות בו ולהעתיק אותו.',
   'Expiration date': 'תאריך תפוגה',
@@ -63,7 +53,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   '6 months': 'שישה חודשים',
   '1 year': 'שנה',
   'Custom date': 'תאריך מותאם אישית',
-  Scopes: 'הרשאות גישה',
   'Select the scopes this API key will have access to.':
     'בחרו את היקפי הגישה שאליהם יוכל מפתח ה-API הזה לגשת.',
   'Learn more about API key scopes': 'למידע נוסף על היקפי גישה של מפתחות API',
@@ -91,7 +80,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Collapse all': 'כיווץ הכול',
   'Expand all': 'הרחבת הכול',
   Soon: 'בקרוב',
-  Connect: 'חיבור',
   // pragma: allowlist secret
   'Register where your app runs and add API credentials so your code can call Appwrite.':
     'רשמו היכן האפליקציה שלכם פועלת והוסיפו פרטי גישה ל-API כדי שהקוד שלכם יוכל לקרוא ל-Appwrite.', // pragma: allowlist secret
@@ -114,7 +102,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'רשמו, ייבאו או הזמינו מישהו כדי להתחיל להשתמש ב-Auth.',
   'Add user': 'הוספת משתמש',
   'Manage users': 'ניהול משתמשים',
-  'Create a team': 'יצירת צוות',
   'Group users and assign roles for access control.':
     'קבצו משתמשים והקצו תפקידים לבקרת גישה.',
   'Create team': 'יצירת צוות',
@@ -144,7 +131,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'הכניסו אובייקט לבאקט; השתמשו בכתובות URL חתומות או בתצוגות מקדימות לפי הצורך.',
   'Upload files': 'העלאת קבצים',
   'Open storage': 'פתיחת האחסון',
-  Functions: 'פונקציות',
   'Run backend code on HTTP requests, schedules, or events from other services.':
     'הריצו קוד צד שרת בתגובה לבקשות HTTP, תזמונים או אירועים משירותים אחרים.',
   'Create a function': 'יצירת פונקציה',
@@ -185,7 +171,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'שלחו בנייה לייצור וכווננו סביבות.',
   'View site': 'צפייה באתר',
   Build: 'בנייה',
-  Deploy: 'פריסה',
 
   // Onboarding encouragement headlines
   'Great start - every big app begins with step one.':
@@ -271,7 +256,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'You are not signed in.': 'אינכם מחוברים.',
 
   // Firewall
-  Firewall: 'חומת אש',
   'Open Firewall': 'פתיחת Firewall',
   'Turn off sound': 'כיבוי שמע',
   'Turn on sound': 'הפעלת שמע',
@@ -296,10 +280,8 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'See how much recent traffic a rule would match before you enable it.':
     'ראו כמה מהתעבורה האחרונה תואמת לכלל לפני שאתם מפעילים אותו.',
   Rules: 'כללים',
-  Analytics: 'אנליטיקה',
   Logs: 'לוגים',
   'Search rules...': 'חיפוש כללים...',
-  'Search logs...': 'חיפוש בלוגים...',
   'Create rule': 'יצירת כלל',
   'Attack mode': 'מצב התקפה',
   'Turn on attack mode': 'הפעלת מצב התקפה',
@@ -360,7 +342,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Firewall enabled': 'חומת האש הופעלה',
   'Firewall disabled': 'חומת האש הושבתה',
   'Failed to update firewall settings': 'עדכון הגדרות חומת האש נכשל',
-  Status: 'סטטוס',
   Rule: 'כלל',
   Action: 'פעולה',
   Priority: 'עדיפות',
@@ -368,19 +349,16 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Applies to': 'חל על',
   'Project-wide': 'כלל-פרויקט',
   'All requests': 'כל הבקשות',
-  more: 'עוד',
   'IP:': 'IP:',
   'Path:': 'נתיב:',
   'Country:': 'מדינה:',
   'Rate limit:': 'מגבלת קצב:',
   total: 'סה"כ',
-  blocked: 'נחסמו',
   allowed: 'הותרו',
   denied: 'נדחו',
   Disable: 'השבתה',
   Enable: 'הפעלה',
   Copied: 'הועתק',
-  'Failed to copy': 'ההעתקה נכשלה',
   'Rule ID copied': 'מזהה הכלל הועתק',
   'Rule name copied': 'שם הכלל הועתק',
   'Link copied': 'הקישור הועתק',
@@ -397,7 +375,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   Passed: 'עברו',
   'Rate limited': 'הוגבלו בקצב',
   Redirected: 'הופנו',
-  'Rate limiting': 'הגבלת קצב',
   'OTP abuse protection': 'הגנה מפני שימוש לרעה ב-OTP',
   'Regional compliance': 'תאימות אזורית',
   'Scraping prevention': 'מניעת scraping',
@@ -417,7 +394,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Deny API requests from hosting provider networks.':
     'דחיית בקשות API מרשתות ספקי hosting.',
   'Add-on required': 'נדרש תוסף',
-  'Premium Geo DB': 'Premium Geo DB',
   'Set a per-IP request quota for matching API traffic. Review the impact preview before tightening limits.':
     'הגדירו מכסת בקשות לפי IP לתנועת API תואמת. בדקו את תצוגת ההשפעה לפני הידוק מגבלות.',
   'Created from a scraping prevention preset. Review traffic in the impact preview before tightening limits.':
@@ -499,7 +475,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Email OTP send': 'שליחת OTP באימייל',
   'Phone OTP verification': 'אימות OTP בטלפון',
   'Email OTP verification': 'אימות OTP באימייל',
-  Countries: 'מדינות',
   'Add a country': 'הוספת מדינה',
   'Country OTP restriction': 'הגבלה גיאוגרפית של OTP',
   'Creates one deny rule per selected flow. Denies traffic when the country is not in your allow list. Unresolved geo is allowed.':
@@ -538,7 +513,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Lower numbers are evaluated first.': 'מספרים נמוכים יותר מוערכים קודם.',
   'A rule with priority 10 is stronger than one with priority 100.':
     'כלל עם עדיפות 10 חזק יותר מכלל עם עדיפות 100.',
-  'Resource ID': 'מזהה משאב',
   'Function ID': 'מזהה פונקציה',
   'Site ID': 'מזהה אתר',
   'Request limit': 'מגבלת בקשות',
@@ -560,15 +534,10 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Windows align to human behaviour. Allows accumulated short bursts, and refills for sustained pace.':
     'החלונות מיושרים לפי התנהגות אנושית. מאפשר פרצים קצרים שנצברו, ומתמלא מחדש לקצב מתמשך.',
   'Redirect location': 'יעד הפניה',
-  'Status code': 'קוד סטטוס',
   'Match requests when all conditions are true.':
     'התאימו בקשות כאשר כל התנאים מתקיימים.',
   'Add condition': 'הוספת תנאי',
-  Attribute: 'מאפיין',
-  Operator: 'אופרטור',
-  Value: 'ערך',
   'Remove condition': 'הסרת תנאי',
-  'IP address': 'כתובת IP',
   'Select method': 'בחרו מתודה',
   'e.g. curl/8.0': 'למשל curl/8.0',
   'Key, e.g. token': 'מפתח, למשל token',
@@ -576,7 +545,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'e.g. 203.0.113.10': 'למשל 203.0.113.10',
   'e.g. 203.0.113.10 or CIDR range 203.0.113.0/24':
     'למשל 203.0.113.10 או טווח CIDR 203.0.113.0/24',
-  'User agent': 'User agent',
   If: 'אם',
   Then: 'אז',
   And: 'וגם',
@@ -592,7 +560,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   Contains: 'מכיל',
   equals: 'שווה ל-',
   'does not equal': 'שונה מ-',
-  contains: 'מכיל',
   'Firewall rule created': 'כלל חומת האש נוצר',
   'Failed to create firewall rule': 'יצירת כלל חומת האש נכשלה',
   'Firewall rule updated': 'כלל חומת האש עודכן',
@@ -612,7 +579,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Limit requests per time window': 'הגבלת בקשות לכל חלון זמן',
   Requests: 'בקשות',
   'Window (seconds)': 'חלון (שניות)',
-  Enabled: 'מופעל',
   'Rule will be active immediately': 'הכלל יהיה פעיל באופן מיידי',
   'Update firewall rule': 'עדכון כלל חומת אש',
   'Modify the rule configuration and conditions.':
@@ -645,7 +611,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Matching estimate updates as you refine conditions.':
     'הערכת ההתאמה מתעדכנת כשאתם מחדדים תנאים.',
   'Total requests': 'סך הבקשות',
-  Blocked: 'נחסמו',
   Allowed: 'הותרו',
   'Block rate': 'שיעור חסימה',
   'Deny rate': 'שיעור דחייה',
@@ -682,7 +647,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'החלטות חומת אש מדומות לבקשות אחרונות. לוגים חיים יחליפו זאת בקרוב.',
   'All actions': 'כל הפעולות',
   'All rules': 'כל הכללים',
-  Refresh: 'רענון',
   Export: 'ייצוא',
   'No logs found': 'לא נמצאו לוגים',
   'No firewall logs': 'אין לוגי חומת אש',
@@ -692,8 +656,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Unknown rule': 'כלל לא ידוע',
   Timestamp: 'חותמת זמן',
   'IP Address': 'כתובת IP',
-  Path: 'נתיב',
-  Method: 'מתודה',
   Country: 'מדינה',
 
   // Stores (Distribution)
@@ -711,12 +673,9 @@ export const heProjectMiscDictionary: Record<string, string> = {
   apps: 'אפליקציות',
   Building: 'בבנייה',
   Ready: 'מוכן',
-  Failed: 'נכשל',
   Canceled: 'בוטל',
   Queued: 'בתור',
-  Processing: 'בעיבוד',
   'In review': 'בבדיקה',
-  Approved: 'אושר',
   Published: 'פורסם',
   Rejected: 'נדחה',
   'Distribution app created': 'אפליקציית ההפצה נוצרה',
@@ -728,7 +687,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   Framework: 'Framework',
   'Identifier (optional)': 'מזהה (אופציונלי)',
   'Creating...': 'יוצר...',
-  Create: 'יצירה',
   'App not found': 'האפליקציה לא נמצאה',
   'This distribution app does not exist or has been removed.':
     'אפליקציית הפצה זו אינה קיימת או שהוסרה.',
@@ -743,8 +701,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'הפעילו בנייה כדי ליצור קובץ עבור החנויות.',
   Platform: 'פלטפורמה',
   Version: 'גרסה',
-  Duration: 'משך',
-  Created: 'נוצר',
   Submissions: 'הגשות',
   'Loading submissions...': 'טוען הגשות...',
   'No submissions yet': 'אין עדיין הגשות',
@@ -757,16 +713,13 @@ export const heProjectMiscDictionary: Record<string, string> = {
 
   // Activity
   Activity: 'פעילות',
-  Event: 'אירוע',
   Actor: 'מבצע',
-  Type: 'סוג',
   Resource: 'משאב',
   'IP address': 'כתובת IP',
   Time: 'זמן',
   'Loading activities': 'טוען פעילויות',
   'Activity log not found or unavailable.':
     'יומן הפעילות לא נמצא או שאינו זמין.',
-  Retention: 'שמירת נתונים',
   '1 hour': 'שעה אחת',
   '30 days': '30 ימים',
   'Activity retention': 'שמירת נתוני פעילות',
@@ -778,7 +731,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'of activity history. Upgrade for longer retention.':
     'של היסטוריית פעילות. שדרגו לשמירת נתונים ממושכת יותר.',
   '1 day': 'יום אחד',
-  Upgrade: 'שדרוג',
   'Open activity details': 'פתיחת פרטי פעילות',
   'View event': 'הצגת אירוע',
   Reason: 'סיבה',
@@ -788,7 +740,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Logged in': 'התחבר',
   'Logged out': 'התנתק',
   Viewed: 'נצפה',
-  User: 'משתמש',
   Admin: 'מנהל',
   Guest: 'אורח',
   'Project key': 'מפתח פרויקט',
@@ -823,14 +774,11 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Could not copy link': 'לא ניתן היה להעתיק את הקישור',
   Email: 'אימייל',
   'Actor ID': 'מזהה מבצע',
-  'Actor email': 'אימייל מבצע',
   'Actor type': 'סוג מבצע',
   'Via MCP': 'דרך MCP',
   'Via CLI': 'דרך CLI',
   'No matching activities on this page': 'אין פעילויות תואמות בעמוד זה',
   'Resource type (API)': 'סוג משאב (API)',
-  'Resource path': 'נתיב משאב',
-  'Resource parent': 'משאב אב',
   'Request context': 'הקשר הבקשה',
   Hostname: 'Hostname',
   'User agent': 'סוכן משתמש',
@@ -840,34 +788,23 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Operating system': 'מערכת הפעלה',
   Device: 'מכשיר',
   Location: 'מיקום',
-  Scope: 'הרשאת גישה',
   'Project ID': 'מזהה פרויקט',
   'Team ID': 'מזהה צוות',
-  'Event ID': 'מזהה אירוע',
   'Raw payload': 'נתונים גולמיים',
   'Location unknown': 'מיקום לא ידוע',
-  Unknown: 'לא ידוע',
   'Recent Activity': 'פעילות אחרונה',
-  Overview: 'סקירה כללית',
-  'Copy link': 'העתקת קישור',
-  'Open in new tab': 'פתיחה בכרטיסייה חדשה',
-  'Open in new window': 'פתיחה בחלון חדש',
   Total: 'סה"כ',
   'Mock data': 'נתוני דמה',
   'Volume by resource': 'נפח לפי משאב',
   'Hide volume chart': 'הסתרת תרשים הנפח',
   'Show volume chart': 'הצגת תרשים הנפח',
   Hide: 'הסתרה',
-  Show: 'הצגה',
   'No data for this date range': 'אין נתונים לטווח תאריכים זה',
   'Drag on the chart to select a date range':
     'גררו על התרשים כדי לבחור טווח תאריכים',
   'Filter activities by': 'סינון פעילויות לפי',
   Database: 'מסד נתונים',
   Table: 'טבלה',
-  Function: 'פונקציה',
-  File: 'קובץ',
-  Bucket: 'באקט',
   Document: 'מסמך',
   Collection: 'אוסף',
   Team: 'צוות',
@@ -917,7 +854,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   websites: 'אתרים',
   Visit: 'מעבר לאתר',
   Remove: 'הסרה',
-  Disabled: 'מושבת',
   'active visitors': 'מבקרים פעילים',
   'Traffic composition': 'הרכב התנועה',
   'Human visitors vs AI agents and crawlers':
@@ -978,7 +914,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Show more': 'הצגת עוד',
   more: 'נוספים',
   'Select date range': 'בחירת טווח תאריכים',
-  'Start time': 'שעת התחלה',
   'End time': 'שעת סיום',
   'Quick select': 'בחירה מהירה',
   Days: 'ימים',
@@ -995,8 +930,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Last 90 days': '90 הימים האחרונים',
   'Last 12 months': '12 החודשים האחרונים',
   'All time': 'כל הזמן',
-  Clear: 'ניקוי',
-  Apply: 'החלה',
   Compare: 'השוואה',
   vs: 'לעומת',
   'No comparison': 'ללא השוואה',
@@ -1233,7 +1166,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'קובע אילו חלוניות יוצגו בלוח הבקרה. אפשר לשנות זאת בהמשך בהגדרות.',
   'The site you are tracking. Page paths in reports link to it.':
     'האתר שבמעקב. נתיבי הדפים בדוחות מקשרים אליו.',
-  'Install the SDK': 'התקנת ה-SDK',
   'Initialize tracking': 'אתחול המעקב',
   'Turn on automatic tracking': 'הפעלת מעקב אוטומטי',
   'Send your own events': 'שליחת אירועים משלכם',
@@ -1248,7 +1180,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   Connecting: 'מתחבר',
   'Connection failed': 'החיבור נכשל',
   Disconnected: 'מנותק',
-  Offline: 'לא מקוון',
   'WebSocket URL copied': 'כתובת ה-WebSocket הועתקה',
   'Connection status': 'מצב חיבור',
   'Copy WebSocket URL': 'העתקת כתובת WebSocket',
@@ -1305,7 +1236,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'הירשמו לערוץ. הוסיפו מסנני שאילתה לכל הרשמה בנפרד.',
   'Configure a channel now. Add queries per subscription, then connect.':
     'הגדירו ערוץ עכשיו. הוסיפו שאילתות לכל הרשמה, ואז התחברו.',
-  Suggested: 'הצעות',
   'Add a subscription to configure channels and query filters.':
     'הוסיפו הרשמה כדי להגדיר ערוצים ומסנני שאילתה.',
   Live: 'Live',
@@ -1315,15 +1245,11 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Remove subscription': 'הסרת הרשמה',
   'Remove query': 'הסרת שאילתה',
   'Remove filter': 'הסרת מסנן',
-  'Search messages...': 'חיפוש הודעות…', // pragma: allowlist secret
-  'Clear search': 'ניקוי חיפוש',
   'Message direction': 'כיוון הודעה',
-  All: 'הכול',
   In: 'נכנס',
   Out: 'יוצא',
   Filters: 'מסננים',
   'Message filters': 'מסנני הודעות',
-  'Clear all': 'ניקוי הכול',
   'Hide ping/pong': 'הסתרת ping/pong',
   'Hide heartbeat frames from the log': 'הסתרת פריימים של פעימות לב מהיומן',
   'Frame types': 'סוגי פריימים',
@@ -1332,50 +1258,26 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Incoming only': 'נכנסות בלבד',
   'Outgoing only': 'יוצאות בלבד',
   'frame types': 'סוגי פריימים',
-  Value: 'ערך',
-  True: 'True',
-  False: 'False',
   'Select value': 'בחירת ערך',
-  'Search...': 'חיפוש…',
-  'No results': 'אין תוצאות',
-  'Enter value': 'הזנת ערך',
   Attribute: 'מאפיין',
-  'Value type': 'סוג ערך',
-  'Search types...': 'חיפוש סוגים…',
   'No types found': 'לא נמצאו סוגים',
-  Operator: 'אופרטור',
-  'Search operators...': 'חיפוש אופרטורים…',
-  'No operators found': 'לא נמצאו אופרטורים',
   String: 'מחרוזת',
-  Integer: 'מספר שלם',
   Float: 'מספר עשרוני',
-  Boolean: 'בוליאני',
   Datetime: 'תאריך ושעה',
-  equal: 'שווה',
-  'not equal': 'לא שווה',
-  'less than': 'קטן מ-',
-  'less than or equal': 'קטן או שווה',
-  'greater than': 'גדול מ-',
-  'greater than or equal': 'גדול או שווה',
-  'is null': 'ריק (null)',
-  'is not null': 'לא ריק (null)',
   'Copy JSON': 'העתקת JSON',
   Expand: 'הרחבה',
   Collapse: 'כיווץ',
   'Realtime connection code': 'קוד חיבור זמן אמת',
   'One subscribe call per configured subscription':
     'קריאת הרשמה אחת לכל הרשמה מוגדרת',
-  for: 'עבור',
   'Query filters are included per subscription where configured.':
     'מסנני שאילתה כלולים בכל הרשמה שבה הוגדרו.',
   'Authenticated channels require an active session or JWT on the client.':
     'ערוצים מאומתים דורשים סשן פעיל או JWT בצד הלקוח.',
   'Add a subscription in the debugger to generate channel-specific subscribe calls. Add query filters on each subscription as needed.':
     'הוסיפו הרשמה בכלי הניפוי כדי ליצור קריאות הרשמה ייעודיות לערוץ. הוסיפו מסנני שאילתה לכל הרשמה לפי הצורך.',
-  Close: 'סגירה',
   'Reconnecting…': 'מתחבר מחדש…',
   attempt: 'ניסיון',
-  of: 'מתוך',
   'Connection lost. Reconnecting in': 'החיבור אבד. מתחבר מחדש בעוד',
   'Loading channels...': 'טוען ערוצים...',
   Channel: 'ערוץ',
@@ -1489,7 +1391,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'העבירו הנחיה מוכנה מראש עם נקודת הקצה ומזהה הפרויקט שלכם לכלי ה-AI המועדף עליכם, או העתיקו אותה לכל מקום.',
   'Copy prompt': 'העתקת הנחיה',
   'Open in tool': 'פתיחה בכלי',
-  Prompt: 'הנחיה',
   'Manual setup': 'הגדרה ידנית',
   'Clone the starter, drop in your credentials, then run the app and send a ping to confirm the link.':
     'שכפלו את פרויקט ההתחלה, הזינו את פרטי הגישה שלכם, ואז הריצו את האפליקציה ושלחו ping לאישור החיבור.',
@@ -1505,7 +1406,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   // pragma: allowlist secret
   'Apps tell Appwrite which origins or bundle IDs are allowed to call your project API. Choose the kind of client you are building - you can register more apps later.':
     'אפליקציות מגדירות ל-Appwrite אילו מקורות או מזהי Bundle מורשים לקרוא ל-API של הפרויקט שלכם. בחרו את סוג הלקוח שאתם בונים, תוכלו לרשום אפליקציות נוספות מאוחר יותר.', // pragma: allowlist secret
-  Web: 'ווב',
   'allowed hostnames (origins)': 'שמות מארח מורשים (מקורות)',
   'Mobile & desktop': 'מובייל ודסקטופ',
   'bundle ID or package name': 'מזהה Bundle או שם חבילה',
@@ -1536,25 +1436,20 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Create your first API key to authenticate your applications':
     'צרו את מפתח ה-API הראשון שלכם כדי לאמת את האפליקציות שלכם',
   Expired: 'פג תוקף',
-  'Expires soon': 'התוקף יפוג בקרוב',
   'No scopes': 'ללא היקפי גישה',
   scopes: 'הרשאות גישה',
   scope: 'הרשאת גישה',
   'View key': 'הצגת מפתח',
-  Expires: 'יפוג בתאריך',
   'No expiration': 'ללא תפוגה',
   'API Key': 'מפתח API',
   'Copy the full API key below. Keep it secure and never share it publicly.':
     'העתיקו את מפתח ה-API המלא למטה. שמרו עליו מאובטח ולעולם אל תשתפו אותו בפומבי.',
-  'More info': 'מידע נוסף',
   Triggers: 'טריגרים',
   'Limit which pushes trigger deployments. Use globs; prefix with':
     'הגבילו אילו פעולות push מפעילות פריסות. השתמשו בתבניות glob; הוסיפו את התחילית',
   'to exclude.': 'כדי להחריג.',
-  'Learn more': 'למדו עוד',
   'Connect a repository in': 'חברו repo ב',
   'Git settings': 'הגדרות Git',
-  Preview: 'תצוגה מקדימה',
   'Current behavior': 'התנהגות נוכחית',
   Production: 'פרודקשן',
   'Empty = all branches. ! excludes.': 'ריק = כל הענפים. ! מחריג.',
@@ -1687,7 +1582,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'log in to your account': 'להתחבר לחשבון שלכם',
   'before running the deployment command.': 'לפני הרצת פקודת הפריסה.',
   'Create deployment': 'יצירת פריסה',
-  Manual: 'ידני',
   'Deployment is in progress. It will be automatically activated after build step completes.':
     'הפריסה בתהליך. היא תופעל אוטומטית לאחר השלמת שלב הבנייה.',
   'Deployment is in progress. You can activate it after build step completes.':
@@ -1700,14 +1594,11 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'בחרו repo לפריסה. אפשר לשנות אותו מאוחר יותר בהגדרות.',
   'Choose the production branch and whether to activate the deployment after the build completes.':
     'בחרו את ענף הייצור והאם להפעיל את הפריסה לאחר השלמת הבנייה.',
-  Repository: 'Repo',
   'Last updated': 'עודכן לאחרונה',
   'Change repository': 'החלפת repo',
   'Production branch': 'Branch פרודקשן',
-  'Select branch': 'בחירת Branch',
   'Activate deployment after build': 'הפעלת הפריסה לאחר הבנייה',
   'Deployment docs': 'דוקומנטציית פריסות',
-  Back: 'חזרה',
   'Only .tar.gz files are allowed.': 'מותרים רק קובצי ‎.tar.gz.',
   'Deployment created successfully': 'הפריסה נוצרה בהצלחה',
   'Please select a .tar.gz file.': 'בחרו קובץ ‎.tar.gz.',
@@ -1719,33 +1610,19 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Drop a .tar.gz file here or click to browse':
     'גררו קובץ ‎.tar.gz לכאן או לחצו לעיון',
   'Uploading…': 'מעלה…',
-  Redeploy: 'פריסה מחדש',
   Timeout: 'Timeout',
-  Waiting: 'ממתין',
   'Control how long inactive deployments are kept before they are automatically deleted. Active deployments are always retained.':
     'קבעו כמה זמן פריסות לא פעילות נשמרות לפני מחיקתן האוטומטית. פריסות פעילות נשמרות תמיד.',
   'Keep deployments forever': 'שמירת פריסות לתמיד',
   'Retention period': 'תקופת שמירה',
-  '1 Month': 'חודש',
   'Inactive deployments are deleted after': 'פריסות לא פעילות נמחקות לאחר',
   'Inactive deployments will not be automatically deleted.':
     'פריסות לא פעילות לא יימחקו אוטומטית.',
-  '1 Week': 'שבוע',
-  '3 Months': '3 חודשים',
-  '6 Months': '6 חודשים',
-  '1 Year': 'שנה',
-  '2 Years': 'שנתיים',
-  '5 Years': '5 שנים',
-  '10 Years': '10 שנים',
   Target: 'יעד',
   'Active deployment': 'פריסה פעילה',
   'Serves the active deployment': 'מגיש את הפריסה הפעילה',
-  'Connect repository first': 'חברו repo תחילה',
-  Branch: 'Branch',
   'Serve a specific branch': 'הגשת ענף ספציפי',
-  Redirect: 'הפניה מחדש',
   'Redirect to another URL': 'הפניה מחדש לכתובת אחרת',
-  'Redirect URL': 'כתובת הפניה מחדש',
   'Status code': 'קוד סטטוס',
   '301/308 permanent, 302/307 temporary': '301/308 קבוע, 302/307 זמני',
   'Moved Permanently': 'הועבר לצמיתות',
@@ -1766,7 +1643,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   docs: 'דוקומנטציה',
   'for instructions.': 'להוראות.',
   'MCP server': 'שרת MCP',
-  Install: 'התקנה',
   'MCP servers': 'שרתי MCP',
   '1. Install': '1. התקנה',
   'More tools in the docs': 'כלים נוספים בדוקס',
@@ -1852,25 +1728,20 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'firewall rule': 'כלל חומת אש',
   'firewall rules': 'כללי חומת אש',
   'Firewall rules': 'כללי חומת אש',
-  'Select project': 'בחירת פרויקט',
-  'Loading...': 'טוען...',
   'Find Organization...': 'חיפוש ארגון...',
   Downgraded: 'שנמוך',
   'Create Organization': 'יצירת ארגון',
   'Find Project...': 'חיפוש פרויקט...',
-  'No projects found': 'לא נמצאו פרויקטים',
   'Select an organization': 'בחרו ארגון',
   'Create Project': 'יצירת פרויקט',
   "You've reached the limit for this resource on your plan":
     'הגעתם למגבלה של המשאב הזה בתוכנית שלכם',
-  Import: 'ייבוא',
   'Expand header': 'הרחבת כותרת',
   'Collapse header': 'כיווץ כותרת',
   'List view': 'תצוגת רשימה',
   'Grid view': 'תצוגת רשת',
   Memory: 'זיכרון',
   Availability: 'זמינות',
-  'Select specification': 'בחירת מפרט',
   Available: 'זמין',
   'Plan limit': 'מגבלת תוכנית',
   'Infrastructure as code': 'תשתית כקוד',
@@ -1898,7 +1769,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'Terraform זקוק למפתח API עם הרשאות למשאבים שאתם מנהלים. העבירו אותו באמצעות',
   'Terraform needs an API key with scopes for the resources you manage. Never commit secrets to Git.':
     'Terraform זקוק למפתח API עם הרשאות למשאבים שאתם מנהלים. לעולם אל תבצעו commit לסודות ב-Git.',
-  or: 'או',
   'never commit secrets to Git.': 'לעולם אל תבצעו commit לסודות ב-Git.',
   'Environment variable': 'משתנה סביבה',
   'Terraform maps TF_VAR_<name> to variable "<name>". The name after TF_VAR_ must match exactly (usually lowercase), so for var.appwrite_api_key run:':
@@ -1921,13 +1791,10 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'דוגמת פונקציות: פונקציה בסיסית, פונקציה מונעת אירועים ומשתנה סביבה.',
   'Auth example: a team and a user. Pass passwords through variables (see terraform.tfvars), not hard-coded strings.':
     'דוגמת אימות: צוות ומשתמש. העבירו סיסמאות דרך משתנים (ראו terraform.tfvars), לא כמחרוזות מקודדות.',
-  'Example database, table, columns, and index. Add alongside your provider configuration.':
-    'דוגמה למסד נתונים, טבלה, עמודות ואינדקס. הוסיפו לצד תצורת הספק שלכם.',
   'Provider docs on Terraform Registry':
     'דוקומנטציית הספק ב-Terraform Registry',
   "Provider uses this project's endpoint and project ID. Run":
     'הספק משתמש בנקודת הקצה ובמזהה של הפרויקט הזה. הריצו',
-  then: 'ואז',
   'Shell exports matching APPWRITE_* provider options. When set, you can skip duplicate fields in provider {}. Use secrets in CI, not committed files.':
     'ייצוא משתני מעטפת התואמים לאפשרויות הספק APPWRITE_*. כשהם מוגדרים, אפשר לדלג על שדות כפולים ב-provider {}. השתמשו בסודות ב-CI, לא בקבצים שנשמרים ב-repo.', // pragma: allowlist secret
   'Example database, table, columns, and index. Add alongside your provider configuration.':
@@ -1956,7 +1823,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'About GBH': 'אודות GBH',
   Bandwidth: 'רוחב פס',
   'Bandwidth over time': 'רוחב פס לאורך זמן',
-  Buckets: 'באקטים',
   'Chart interval': 'מרווח תרשים',
   '1m': '1 דק׳',
   '15m': '15 דק׳',
@@ -1999,10 +1865,7 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Top consumers': 'הצרכנים המובילים',
   'Top requested endpoints': 'נקודות הקצה המבוקשות ביותר',
   'Top requests': 'הבקשות המובילות',
-  'Try again': 'נסו שוב',
   'View all usage': 'הצגת כל השימוש',
-  "We couldn't fetch usage data from the server. Check your connection and try again.":
-    'לא הצלחנו לאחזר נתוני שימוש מהשרת. בדקו את החיבור ונסו שוב.',
   'vs last week': 'לעומת שבוע שעבר',
   // Usage section
   Reads: 'קריאות',
@@ -2030,7 +1893,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   "We couldn't retrieve your usage metrics. This might be a temporary issue. Please try again.":
     'לא הצלחנו לאחזר את מדדי השימוש שלכם. ייתכן שזו בעיה זמנית. נסו שוב.',
   inbound: 'נכנס',
-  items: 'פריטים',
   outbound: 'יוצא',
   requests: 'בקשות',
   used: 'בשימוש',
@@ -2059,7 +1921,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Function GB-hours': 'GB-hours של פונקציות',
   'Site GB-hours': 'GB-hours של אתרים',
   'GB-hours': 'GB-hours',
-  users: 'משתמשים',
   attempts: 'ניסיונות',
   screenshots: 'צילומי מסך',
   reads: 'קריאות',
@@ -2071,7 +1932,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   topics: 'נושאים',
   events: 'אירועים',
   webhooks: 'webhooks',
-  executions: 'הרצות',
   GBH: 'GBH',
   GB: 'GB',
   operations: 'פעולות',
@@ -2200,7 +2060,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   Clients: 'לקוחות',
   Resources: 'משאבים',
   'Resource types': 'סוגי משאבים',
-  'Resource ID': 'מזהה משאב',
   'Resource breakdown dimension': 'ממד פילוח משאבים',
   'Bandwidth (MB)': 'רוחב פס (MB)',
   'Messages/min': 'הודעות לדקה', // pragma: allowlist secret
@@ -2437,7 +2296,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Add a custom domain to serve your Appwrite API on your own domain':
     'הוסיפו דומיין מותאם אישית כדי להגיש את ה-API של Appwrite מהדומיין שלכם', // pragma: allowlist secret
   'Add an installation to connect repositories': 'הוסיפו התקנה כדי לחבר repos',
-  'Add installation': 'הוספת התקנה',
   'Add the following nameservers on your DNS provider. Note that DNS changes may take up to 48 hours to propagate fully.':
     'הוסיפו את שרתי השמות הבאים אצל ספק ה-DNS שלכם. שימו לב ששינויי DNS עשויים להימשך עד 48 שעות עד שיופצו במלואם.',
   'Add the following record(s) to your DNS provider. Note that DNS changes may take up to 48 hours to propagate fully.':
@@ -2467,8 +2325,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'הגדירו שרת SMTP מותאם אישית לשליחת אימיילים מהדומיין שלכם. כך תוכלו להתאים אישית תבניות אימייל ולמנוע סימון אימיילים כספאם.',
   'Configure security settings for your webhook':
     'הגדירו את הגדרות האבטחה של ה-webhook שלכם',
-  'Connect to GitHub': 'התחברות ל-GitHub',
-  'Connect to GitLab': 'התחברות ל-GitLab',
   'Connect with GitHub': 'התחברות עם GitHub',
   'Connect with GitLab': 'התחברות עם GitLab',
   'Add GitHub account': 'הוספת חשבון GitHub',
@@ -2477,7 +2333,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Consider the following before transferring your project:':
     'שימו לב לנקודות הבאות לפני העברת הפרויקט:',
   'Copy domain': 'העתקת דומיין',
-  'Copy secret': 'העתקת הסוד',
   'Create webhook': 'יצירת webhook',
   'Custom SMTP is available on Appwrite Cloud Pro and higher plans.':
     'SMTP מותאם אישית זמין בתוכניות Appwrite Cloud Pro ומעלה.', // pragma: allowlist secret
@@ -2510,7 +2365,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Enable custom SMTP server': 'הפעלת שרת SMTP מותאם אישית',
   'Enable custom SMTP to send a test email.':
     'הפעילו SMTP מותאם אישית כדי לשלוח אימייל בדיקה.',
-  Endpoint: 'נקודת קצה',
   'Enter a webhook URL.': 'הזינו כתובת URL של webhook.',
   'Enter a webhook name.': 'הזינו שם ל-webhook.',
   'Enter password': 'הזינו סיסמה',
@@ -2571,7 +2425,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Include rows': 'כולל שורות',
   'Include teams': 'כולל צוותים',
   'Installing Git on a self-hosted instance': 'התקנת Git במופע באירוח עצמי',
-  'Invalid format': 'פורמט לא תקין',
   'It will stop receiving events immediately. This action cannot be undone.':
     'הוא יפסיק לקבל אירועים באופן מיידי. לא ניתן לבטל פעולה זו.',
   'Last deployed:': 'פריסה אחרונה:',
@@ -2619,7 +2472,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Optional. Email address where replies will be sent.':
     'אופציונלי. כתובת האימייל שאליה יישלחו תשובות.',
   Or: 'או',
-  Organization: 'ארגון',
   Overwrite: 'דריסה',
   Owner: 'בעלים',
   'POST URL': 'כתובת POST',
@@ -2678,9 +2530,7 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'בחרו את האירועים שיפעילו את ה-webhook שלכם',
   Send: 'שליחה',
   'Send test email': 'שליחת אימייל בדיקה',
-  'Sender email': 'אימייל השולח',
   'Sender information': 'פרטי השולח',
-  'Sender name': 'שם השולח',
   'Sending test email…': 'שולח אימייל בדיקה…',
   'Server API key with read scopes': 'מפתח API של שרת עם הרשאות קריאה',
   'Server API key with read scopes for users, databases, storage, etc. The source project must be reachable from the internet.':
@@ -2840,7 +2690,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Connect any SMTP server.': 'התחברו לכל שרת SMTP.',
   'Connection details for this provider instance.':
     'פרטי חיבור עבור מופע ספק זה.',
-  Content: 'תוכן',
   'Content available (iOS)': 'תוכן זמין (iOS)',
   'Could not create message': 'לא ניתן ליצור הודעה',
   'Could not create provider': 'לא ניתן ליצור ספק',
@@ -2990,7 +2839,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Save selection': 'שמירת הבחירה',
   'Schedule a time in the future': 'יש לתזמן מועד עתידי',
   'Schedule message': 'תזמון הודעה',
-  Scheduled: 'מתוזמנת',
   'Scheduled at': 'מתוזמנת לתאריך',
   'Scheduled for': 'מתוזמנת לתאריך',
   'Search by name, email, phone or ID...':
@@ -2998,8 +2846,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Search messages...': 'חיפוש הודעות...', // pragma: allowlist secret
   'Search subscribers...': 'חיפוש מנויים...',
   'Search topics...': 'חיפוש נושאים...',
-  'Search users by name, email, or ID...':
-    'חיפוש משתמשים לפי שם, אימייל או מזהה…',
   'Select BCC targets': 'בחירת יעדי BCC',
   'Select CC targets': 'בחירת יעדי CC',
   'Select bucket for image upload': 'בחרו באקט להעלאת התמונה',
@@ -3062,7 +2908,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
     'מפתחות API של Bird מתחילים ב-bk_ ובאזור שלהם, לדוגמה bk_eu1_.',
   'Send transactional email through SendGrid.':
     'שליחת אימייל טרנזקציוני דרך SendGrid.',
-  Sender: 'שולח',
   'Sender ID': 'מזהה שולח',
   'Sender Name': 'שם שולח',
   'Sender phone': 'טלפון שולח',
@@ -3760,7 +3605,6 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Copying from the project': 'ההעתקה מהפרויקט מתבצעת',
   'Copied from the project': 'הועתק מהפרויקט',
   'Could not copy from the project': 'לא ניתן היה להעתיק מהפרויקט',
-  Dismiss: 'סגירה',
   'Backups are not available in environments. Back up the project the environment belongs to.':
     'גיבויים אינם זמינים בסביבות. גבו את הפרויקט שהסביבה שייכת אליו.',
   'Backed up with the project': 'מגובה יחד עם הפרויקט',

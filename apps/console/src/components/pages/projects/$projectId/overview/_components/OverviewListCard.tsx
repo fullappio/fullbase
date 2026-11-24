@@ -199,7 +199,7 @@ export function OverviewListRow({
     OVERVIEW_LIST_ROW_CLASSNAME,
     'group/row flex w-full min-w-0 shrink-0 items-center gap-3 rounded-lg px-2.5 text-start transition-colors',
     (link || onClick) &&
-      'cursor-pointer hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+      'cursor-pointer hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
     'data-[state=open]:bg-muted/60',
     triggerClassName,
   )
@@ -318,7 +318,7 @@ export function OverviewListFiller({
     'group/filler flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-muted-foreground/25 px-4 text-center transition-colors',
     disabled
       ? 'opacity-60'
-      : 'cursor-pointer hover:border-muted-foreground/50 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+      : 'cursor-pointer hover:border-muted-foreground/50 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
   )
   const content = (
     <>

@@ -282,7 +282,7 @@ function DatabaseTypeCard({
       search={{ type: type.search }}
       className={cn(
         cardClassName,
-        'transition-colors hover:border-foreground/20 hover:bg-muted/30 focus-visible:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+        'transition-colors hover:border-foreground/20 hover:bg-muted/30 focus-visible:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       )}
     >
       {content}

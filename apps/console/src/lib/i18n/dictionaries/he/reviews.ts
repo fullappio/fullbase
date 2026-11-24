@@ -58,7 +58,6 @@ export const heReviewsDictionary: Record<string, string> = {
   'Requested in a comment': 'התבקש בתגובה',
 
   // Finding severities
-  Critical: 'קריטי',
   Major: 'משמעותי',
   Minor: 'קל',
 
@@ -209,7 +208,6 @@ export const heReviewsDictionary: Record<string, string> = {
   // Review strength
   Strength: 'עוצמה',
   Basic: 'בסיסית',
-  Normal: 'רגילה',
   Expert: 'מומחה',
   'Cheaper models that read the code without running it':
     'מודלים זולים יותר שקוראים את הקוד בלי להריץ אותו',

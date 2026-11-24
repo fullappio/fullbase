@@ -20,7 +20,6 @@ export const jaEnterpriseDictionary: Record<string, string> = {
   // Section eyebrows
   Customers: 'お客様',
   'Why Appwrite': 'Appwrite を選ぶ理由',
-  'Enterprise plan': 'Enterprise プラン',
 
   // Consolidation
   'Without a platform': 'プラットフォームがない場合',

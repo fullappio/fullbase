@@ -5,7 +5,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const badgeVariants = cva(
-  'inline-flex items-center justify-center rounded-md px-2 py-0.5 text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 gap-1 [&>svg]:pointer-events-none focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 transition-[color,box-shadow] overflow-hidden',
+  'inline-flex items-center justify-center rounded-md px-2 py-0.5 text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 gap-1 [&>svg]:pointer-events-none focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 transition-[color,box-shadow] overflow-hidden',
   {
     variants: {
       variant: {
@@ -19,32 +19,32 @@ const badgeVariants = cva(
           'bg-muted/60 text-foreground/80 dark:text-muted-foreground [a&]:hover:bg-muted [a&]:hover:text-foreground',
         // Status variants with standardized colors
         success:
-          'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         warning:
-          'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-        error: 'bg-red-500/10 text-red-600 dark:text-red-400',
+          'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+        error: 'bg-red-500/10 text-red-700 dark:text-red-400',
         info: 'bg-slate-500/10 text-slate-600 dark:text-slate-400',
         pending:
-          'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+          'bg-amber-500/10 text-amber-700 dark:text-amber-400',
         processing:
           'bg-blue-500/10 text-blue-600 dark:text-blue-400',
         active:
-          'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         inactive:
           'bg-muted text-foreground/80 dark:text-muted-foreground',
         completed:
-          'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         failed:
-          'bg-red-500/10 text-red-600 dark:text-red-400',
+          'bg-red-500/10 text-red-700 dark:text-red-400',
         verified:
-          'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         /** Deployment status rows only (see getDeploymentStatusBadge). Ready = blue; building = grey. */
         deploymentReady:
           'bg-blue-500/10 text-blue-600 dark:text-blue-400',
         deploymentBuilding:
           'bg-slate-500/10 text-slate-600 dark:text-slate-400',
         unverified:
-          'bg-red-500/10 text-red-600 dark:text-red-400',
+          'bg-red-500/10 text-red-700 dark:text-red-400',
       },
     },
     defaultVariants: {

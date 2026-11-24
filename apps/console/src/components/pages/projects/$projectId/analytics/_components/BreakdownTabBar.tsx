@@ -21,7 +21,7 @@ export function breakdownTabLabel(
 
 /** Same look as `TabsTrigger`, for the group tab that opens a menu. */
 const GROUP_TRIGGER_CLASS =
-  'inline-flex h-[calc(100%-1px)] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground transition-[color,box-shadow,background-color] hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 data-[state=active]:border-input data-[state=active]:bg-background data-[state=active]:text-foreground dark:data-[state=active]:border-border'
+  'inline-flex h-[calc(100%-1px)] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground transition-[color,box-shadow,background-color] hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:border-input data-[state=active]:bg-background data-[state=active]:text-foreground dark:data-[state=active]:border-border'
 
 type Item =
   | { kind: 'tab'; tab: BreakdownTab }

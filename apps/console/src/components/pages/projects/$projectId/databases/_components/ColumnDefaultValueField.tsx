@@ -52,7 +52,7 @@ export function ColumnDefaultValueField({
       )}
       <div
         className={cn(
-          'flex min-w-0 overflow-hidden rounded-md border border-input bg-transparent transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30',
+          'flex min-w-0 overflow-hidden rounded-md border border-input bg-transparent transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring dark:bg-input/30',
           compact ? 'h-8' : 'h-9',
         )}
       >

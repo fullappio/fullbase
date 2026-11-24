@@ -163,7 +163,7 @@ function GitImport({
       params={{ projectId }}
       className={cn(
         className,
-        'hover:border-foreground/25 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+        'hover:border-foreground/25 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       )}
       onClick={onTrack}
       {...trackAttrs}
@@ -216,7 +216,7 @@ function QuickStartTileLink({
   return (
     <Link
       {...tile.link}
-      className="group/tile min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      className="group/tile min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onClick={onTrack}
       {...trackAttrs}
     >

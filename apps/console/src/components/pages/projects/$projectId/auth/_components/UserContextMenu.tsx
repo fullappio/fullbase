@@ -12,6 +12,7 @@ import {
   Shield,
   Target,
   Activity,
+  Fingerprint,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -103,6 +104,14 @@ export function UserContextMenu({
     })
   }
 
+  const navigateToSecurity = () => {
+    navigate({
+      to: '/projects/$projectId/auth/users/$userId',
+      params: { projectId, userId: user.$id },
+      search: { view: 'security' },
+    })
+  }
+
   const handleDeleteClick = () => {
     openDialogAfterOverlayCloses(() => setDeleteDialogOpen(true))
   }
@@ -136,6 +145,10 @@ export function UserContextMenu({
           <ContextMenuItem onSelect={() => navigateToTab('sessions')}>
             <ContextMenuIcon icon={Activity} />
             {t('Sessions')}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={navigateToSecurity}>
+            <ContextMenuIcon icon={Fingerprint} />
+            {t('Security')}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuSub>

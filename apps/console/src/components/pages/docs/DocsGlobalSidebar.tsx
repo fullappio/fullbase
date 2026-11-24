@@ -1,4 +1,5 @@
-import { useState, type ComponentType, useEffect } from 'react'
+import { useState, useRef, type ComponentType, useEffect } from 'react'
+import { useFocusTrap } from '@/hooks/use-keyboard-shortcuts'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import {
   ArrowUpDown,
@@ -545,6 +546,32 @@ export function DocsGlobalSidebar({
   const audience = getDocsAudienceFromPathname(pathname)
   const globalNav = getDocsGlobalNav(audience)
   const [hasMounted, setHasMounted] = useState(false)
+  const mobileAsideRef = useRef<HTMLElement>(null)
+  const onMobileCloseRef = useRef(onMobileClose)
+  onMobileCloseRef.current = onMobileClose
+
+  // The mobile docs navigation is a modal dialog: trap Tab, close on Escape
+  // and restore focus to the menu button when it closes.
+  useFocusTrap(mobileAsideRef, mobileOpen)
+  useEffect(() => {
+    if (!mobileOpen) return
+    const previous = document.activeElement as HTMLElement | null
+    const firstFocusable = mobileAsideRef.current?.querySelector<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    )
+    firstFocusable?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onMobileCloseRef.current()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [mobileOpen])
 
   useEffect(() => {
     setHasMounted(true)
@@ -640,6 +667,7 @@ export function DocsGlobalSidebar({
       </div>
 
       <aside
+        ref={mobileAsideRef}
         className={cn(
           'fixed start-0 top-0 z-[130] flex h-[100dvh] max-h-[100dvh] w-[280px] flex-col overflow-hidden border-e border-border bg-background',
           'transition-transform duration-200 ease-out [backface-visibility:hidden]',

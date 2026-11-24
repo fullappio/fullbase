@@ -549,8 +549,9 @@ export function ExecutionDetailsDrawer({
             className="h-8 w-8 p-0 cursor-pointer"
             onClick={handlePrevious}
             disabled={isFirst}
+            aria-label={t('Previous')}
           >
-            <ChevronUp className="h-4 w-4" />
+            <ChevronUp className="h-4 w-4" aria-hidden />
           </Button>
           <Button
             variant="ghost"
@@ -558,8 +559,9 @@ export function ExecutionDetailsDrawer({
             className="h-8 w-8 p-0 cursor-pointer"
             onClick={handleNext}
             disabled={isLast}
+            aria-label={t('Next')}
           >
-            <ChevronDown className="h-4 w-4" />
+            <ChevronDown className="h-4 w-4" aria-hidden />
           </Button>
           <TooltipProvider>
             <Tooltip>
@@ -569,11 +571,12 @@ export function ExecutionDetailsDrawer({
                   size="sm"
                   className="h-8 w-8 p-0 cursor-pointer"
                   onClick={handleCopyLink}
+                  aria-label={copiedLink ? t('Link copied!') : t('Copy link')}
                 >
                   {copiedLink ? (
-                    <Check className="h-4 w-4 text-emerald-500" />
+                    <Check className="h-4 w-4 text-emerald-500" aria-hidden />
                   ) : (
-                    <Link2 className="h-4 w-4" />
+                    <Link2 className="h-4 w-4" aria-hidden />
                   )}
                 </Button>
               </TooltipTrigger>
@@ -592,8 +595,9 @@ export function ExecutionDetailsDrawer({
                     className="h-8 w-8 p-0 cursor-pointer"
                     onClick={() => setDeleteDialogOpen(true)}
                     disabled={deleteMutation.isPending}
+                    aria-label={t('Delete')}
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" aria-hidden />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>

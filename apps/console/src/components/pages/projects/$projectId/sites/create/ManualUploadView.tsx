@@ -398,7 +398,7 @@ export function ManualUploadView() {
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                'flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed py-12 px-6 cursor-pointer transition-colors outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]',
+                'flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed py-12 px-6 cursor-pointer transition-colors outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]',
                 isDragging
                   ? 'border-primary bg-primary/5'
                   : 'border-border hover:border-muted-foreground hover:bg-accent/50',

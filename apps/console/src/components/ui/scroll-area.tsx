@@ -21,7 +21,7 @@ function ScrollArea({
         ref={viewportRef}
         data-slot="scroll-area-viewport"
         className={cn(
-          'focus-visible:ring-ring/50 size-full overflow-x-hidden rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:outline-1',
+          'focus-visible:ring-ring size-full overflow-x-hidden rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:outline-1',
           // Radix wraps children in display:table, which expands to content width and breaks truncation.
           '[&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 [&>div]:!max-w-full',
         )}

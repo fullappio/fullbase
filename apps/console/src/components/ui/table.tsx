@@ -66,12 +66,40 @@ function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
   )
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
+function TableRow({
+  className,
+  onClick,
+  onKeyDown,
+  tabIndex,
+  ...props
+}: React.ComponentProps<'tr'>) {
+  // Rows that navigate on click must also be reachable and activatable from the
+  // keyboard. Keep the implicit `row` role so table navigation still works; a
+  // `link` role on <tr> would remove the row from the table structure.
+  const isInteractive = typeof onClick === 'function'
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTableRowElement>) => {
+    onKeyDown?.(event)
+    if (!isInteractive || event.defaultPrevented) return
+    // Let nested controls (checkboxes, buttons, links) handle their own keys.
+    if (event.target !== event.currentTarget) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      event.currentTarget.click()
+    }
+  }
+
   return (
     <tr
       data-slot="table-row"
+      data-interactive={isInteractive ? '' : undefined}
+      tabIndex={tabIndex ?? (isInteractive ? 0 : undefined)}
+      onClick={onClick}
+      onKeyDown={handleKeyDown}
       className={cn(
         'hover:bg-muted/50 data-[state=selected]:bg-muted border-b transition-colors',
+        isInteractive &&
+          'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
         className,
       )}
       {...props}

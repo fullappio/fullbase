@@ -198,7 +198,7 @@ function SessionRow({
               }}
               className={cn(
                 'h-7 min-h-7 max-h-7 w-full min-w-0 rounded-sm border-0 bg-transparent px-0 py-0 text-[12px] font-medium leading-7 shadow-none outline-none',
-                'focus-visible:border-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:ring-offset-0',
+                'focus-visible:border-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0',
                 isNested && 'text-muted-foreground',
               )}
               aria-label={t('Rename terminal session')}

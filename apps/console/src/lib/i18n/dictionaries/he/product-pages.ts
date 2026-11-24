@@ -8,7 +8,6 @@ export const heProductPagesDictionary: Record<string, string> = {
     'הוסיפו אפליקציות אימות TOTP וקודי שחזור לחשבונות רגישים. חייבו MFA כשמשתמשים מעדכנים פרטי אימות או ניגשים לפעולות מוגנות.',
   'Add secure authentication to your app with email, OAuth, SMS, magic URLs, MFA, teams, presences, and session management.':
     'הוסיפו אימות מאובטח לאפליקציה שלכם עם אימייל, OAuth, SMS, Magic URL, MFA, צוותים, Presences וניהול סשנים.',
-  'Appwrite DNS': 'Appwrite DNS',
   'Appwrite DNS docs': 'תיעוד Appwrite DNS',
   'Appwrite Domains docs': 'תיעוד Appwrite Domains',
   'Appwrite Network': 'Appwrite Network',
@@ -247,7 +246,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Presences': 'Presences',
   'Presences show who is active right now: online, away, typing, or viewing a page or channel. Upsert records with status and metadata, then subscribe over Realtime for live updates. Use them for team rosters, shared doc viewers, chat typing indicators, and support queue availability.':
     'Presences מציגים מי פעיל כרגע: מחובר, לא זמין, מקליד או צופה בדף או בערוץ. עדכנו רשומות עם סטטוס ומטא-דאטה, ואז הירשמו דרך Realtime לעדכונים חיים. השתמשו בהם לרשימות צוות, צופים במסמכים משותפים, אינדיקטורי הקלדה בצ\'אט וזמינות בתור תמיכה.',
-  'Previews': 'תצוגות מקדימות',
   'Providers docs': 'תיעוד ספקים',
   'Purchase domains in Appwrite and manage records with Appwrite DNS from the Console. TLS is issued automatically when you connect a hostname.':
     'רכשו דומיינים ב-Appwrite ונהלו רשומות עם Appwrite DNS מהקונסולה. TLS מונפק אוטומטית כשמחברים שם מארח.',
@@ -435,14 +433,10 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Managed PostgreSQL and MySQL': 'PostgreSQL ו-MySQL מנוהלים',
   'Managed PostgreSQL hosting and app databases':
     'אירוח PostgreSQL מנוהל ומסדי נתוני אפליקציה',
-  'Managed PostgreSQL hosting with full SQL, pgvector, and portable schemas for Prisma, Drizzle, and existing tooling.':
-    'אירוח PostgreSQL מנוהל עם SQL מלא, pgvector וסכמות ניידות ל-Prisma, Drizzle ולכלים קיימים.',
   'Managed PostgreSQL hosting with pgvector, plus TablesDB, DocumentsDB, and VectorsDB. Dedicated compute, backups, replicas, and PITR.':
     'אירוח PostgreSQL מנוהל עם pgvector, לצד TablesDB, DocumentsDB ו-VectorsDB. Compute ייעודי, גיבויים, replicas ו-PITR.',
   'PostgreSQL docs': 'תיעוד PostgreSQL',
   'PostgreSQL quick start': 'Quick start ל-PostgreSQL',
-  'Dedicated managed PostgreSQL and MySQL engines you connect to with standard SQL clients.':
-    'מנועי PostgreSQL ו-MySQL מנוהלים ייעודיים שמתחברים אליהם עם לקוחות SQL סטנדרטיים.',
   'Hosted PostgreSQL and MySQL with standard clients and the in-console SQL editor. Use pgvector, PostGIS, portable schemas, and the ORMs you already run.':
     'PostgreSQL ו-MySQL מתארחים עם לקוחות סטנדרטיים ועורך SQL בקונסולה. השתמשו ב-pgvector, PostGIS, סכמות ניידות וב-ORMs שכבר רצים אצלכם.',
   'Run managed PostgreSQL next to tables, documents, and vectors. Connect with Prisma or psql, install pgvector, and scale dedicated compute with backups, replicas, and PITR.':
@@ -560,7 +554,6 @@ export const heProductPagesDictionary: Record<string, string> = {
     'בחרו איפה הכלל מעריך תעבורה תואמת.',
   'Condition matching': 'התאמת תנאים',
   'Conditions docs': 'תיעוד תנאים',
-  'Continue': 'המשך',
   'Control traffic before it reaches your app': 'שלטו בתעבורה לפני שהיא מגיעה לאפליקציה',
   'Create your first deny, bypass, rate limit, or redirect rule from the Console and preview impact before you enable it.':
     'צרו את כלל הדחייה, העקיפה, מגבלת הקצב או ההפניה הראשון מהקונסולה וצפו בהשפעה לפני ההפעלה.',
@@ -587,7 +580,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Impact before enable': 'השפעה לפני הפעלה',
   'Impact preview docs': 'תיעוד תצוגת השפעה',
   'Is Firewall available on every plan?': 'האם Firewall זמין בכל תוכנית?',
-  'Last 24 hours': '24 השעות האחרונות',
   'Lower numbers evaluate first. The first match stops the chain.':
     'מספרים נמוכים מוערכים קודם. ההתאמה הראשונה עוצרת את השרשרת.',
   'Lower priority numbers evaluate first. Place bypass allowlists ahead of broader deny or rate limit rules so trusted traffic skips the rest of the chain.':
@@ -601,7 +593,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Office IP allowlist': 'רשימת IP משרדי',
   'One action per matching rule. Evaluation stops at the first match.':
     'פעולה אחת לכל כלל תואם. ההערכה נעצרת בהתאמה הראשונה.',
-  'Passed': 'עברו',
   'Path starts with /v1/account': 'הנתיב מתחיל ב-/v1/account',
   'Plan limits': 'מגבלות תוכנית',
   'Preview impact before you enable': 'צפו בהשפעה לפני ההפעלה',
@@ -611,22 +602,17 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Protect project APIs, Functions, and Sites with Appwrite Firewall. Create rules to deny, bypass, rate limit, or redirect matching traffic from the Console.':
     'הגנו על APIs, Functions ו-Sites של הפרויקט עם Appwrite Firewall. צרו כללים לדחייה, עקיפה, מגבלת קצב או הפניה של תעבורה תואמת מהקונסולה.',
   'Rate limit public API': 'מגבלת קצב ל-API ציבורי',
-  'Rate limited': 'הוגבלו בקצב',
   'Recent requests that would match these conditions.':
     'בקשות אחרונות שהיו מתאימות לתנאים האלה.',
-  'Reject matching requests before they reach your project.':
-    'דחו בקשות תואמות לפני שהן מגיעות לפרויקט.',
   'Resource scope': 'היקף משאב',
   'Resource scopes': 'היקפי משאבים',
   'Rule actions': 'פעולות כלל',
   'Rule conditions': 'תנאי כלל',
   'Rule priority': 'עדיפות כלל',
-  'Rules': 'כללים',
   'Scope rules to API, Functions, or Sites': 'הגדירו היקף כללים ל-API, Functions או Sites',
   'Scopes docs': 'תיעוד היקפים',
   'Send matching clients to another location with a 3xx status.':
     'שלחו לקוחות תואמים ליעד אחר עם סטטוס 3xx.',
-  'Skipped': 'דולגו',
   'Start protecting with Firewall': 'התחילו להגן עם Firewall',
   'The Firewall page chart summarizes Passed request volume alongside Denied, Rate limited, Redirected, and Challenged series for the selected date range. Bypass matches and under-quota rate limit matches allow traffic without publishing a Firewall outcome metric. Use the overview with your rules list to verify policies after enablement.':
     'התרשים בעמוד Firewall מסכם נפח בקשות Passed לצד סדרות Denied, Rate limited, Redirected ו-Challenged לטווח התאריכים שנבחר. התאמות Bypass והתאמות מגבלת קצב מתחת למכסה מאפשרות תעבורה בלי לפרסם מדד תוצאה של Firewall. השתמשו בסקירה יחד עם רשימת הכללים כדי לאמת מדיניות אחרי הפעלה.',
@@ -646,7 +632,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   '10+': '10+',
   'Act on automated traffic with score-based conditions.':
     'פעלו על תעבורה אוטומטית עם תנאים מבוססי ציון.',
-  'ASN': 'ASN',
   'Bot score': 'ציון בוט',
   'Combine attributes with AND so a rule only fires when every filter matches.':
     'שלבו מאפיינים עם AND כדי שכלל יופעל רק כשכל המסננים מתאימים.',
@@ -714,20 +699,11 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Incoming': 'נכנסות',
   'Your app': 'האפליקציה שלכם',
   '3 online': '3 מחוברים',
-  'Event': 'אירוע',
   'Your order has shipped': 'ההזמנה שלכם נשלחה',
   'Track your delivery in the app.': 'עקבו אחרי המשלוח באפליקציה.',
-  'Welcome to Acme': 'ברוכים הבאים ל-Acme',
   'Cloning repository': 'שכפול המאגר',
-  'Building': 'בבנייה',
   'Deploying': 'בפריסה',
-  'Deny': 'חסימה',
-  'Bypass': 'עקיפה',
-  'Runtime': 'סביבת ריצה',
   'Endpoint': 'Endpoint',
-  'Denied': 'נחסמו',
-  'Redirected': 'הופנו מחדש',
-  'Draft': 'טיוטה',
   'Edge SSR': 'SSR בקצה',
   'US East': 'מזרח ארה"ב',
   'EU West': 'מערב אירופה',
@@ -954,7 +930,6 @@ export const heProductPagesDictionary: Record<string, string> = {
     'הירשמו לאירועים מכל שירות של Appwrite וקבלו שינויים בתוך אלפיות שנייה במקום לתשאל אותם. חיבור אחד נושא את כל ההרשמות, מסנן אירועים בצד השרת ומוסר רק את מה שהמשתמש המחובר מורשה לקרוא.',
   '1 socket': 'סוקט אחד',
   'Shared by all subscriptions': 'משותף לכל ההרשמות',
-  'Milliseconds': 'אלפיות שנייה',
   'From write to subscriber': 'מהכתיבה ועד הנרשם',
   'Across every service': 'בכל השירותים',
   'Filtered server-side': 'מסונן בצד השרת',
@@ -1162,7 +1137,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   'A sample of the catalog. Your database lists every extension it can install, including hstore, uuid-ossp, and many more.':
     'מדגם מהקטלוג. מסד הנתונים שלכם מציג את כל ההרחבות שאפשר להתקין, כולל hstore, uuid-ossp ועוד רבות.',
   'Compute credits on every Pro plan': 'קרדיטים כלולים בכל תוכנית Pro',
-  Clients: 'לקוחות',
   'Specifications and pricing': 'מפרטים ותמחור',
   'Specifications docs': 'תיעוד מפרטים',
   'Use the same hostname and credentials with Prisma, Drizzle, Sequelize, TypeORM, SQLAlchemy, psql, and the rest of your PostgreSQL toolchain. Copy DSN, .env, and ORM snippets from the Console Credentials tab, or follow integration guides in the docs.':
@@ -1274,8 +1248,6 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Prefer your own player? The same master manifest works with hls.js, Shaka Player, and Video.js on the web, AVPlayer on Apple platforms, ExoPlayer on Android, and the usual Flutter and React Native players.':
     'מעדיפים נגן משלכם? אותו מניפסט ראשי עובד עם hls.js, Shaka Player ו-Video.js ב-Web, AVPlayer בפלטפורמות Apple, ExoPlayer ב-Android, ונגני Flutter ו-React Native הרגילים.',
   Autoplay: 'ניגון אוטומטי',
-  Captions: 'כתוביות',
-  Quality: 'איכות',
   'Embed on any page': 'הטמעה בכל עמוד',
   'Flutter · React Native': 'Flutter · React Native',
   'First frame under 100 ms': 'פריים ראשון מתחת ל-100 ms',
@@ -1298,6 +1270,4 @@ export const heProductPagesDictionary: Record<string, string> = {
   'Picture on screen': 'תמונה על המסך',
   'Climbs the ladder': 'מטפס בסולם',
 }
-
-
 

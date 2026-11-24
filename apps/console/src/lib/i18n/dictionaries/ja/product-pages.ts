@@ -4,7 +4,6 @@
  */
 export const jaProductPagesDictionary: Record<string, string> = {
   '13+ runtimes, your stack': '13以上のランタイム、お好みのスタック',
-  'Appwrite DNS': 'Appwrite DNS',
   'Appwrite DNS docs': 'Appwrite DNS ドキュメント',
   'Appwrite Domains docs': 'Appwrite Domains ドキュメント',
   'Appwrite Network': 'Appwrite Network',
@@ -206,7 +205,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Platform event hooks': 'プラットフォームイベントフック',
   'Presence for team collaboration': 'チームコラボレーション用 Presence',
   Presences: 'Presences',
-  Previews: 'プレビュー',
   'Providers docs': 'プロバイダー ドキュメント',
   'Push to deploy': 'push でデプロイ',
   'Quick start': 'クイックスタート',
@@ -494,14 +492,10 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Managed PostgreSQL and MySQL': 'マネージド PostgreSQL と MySQL',
   'Managed PostgreSQL hosting and app databases':
     'マネージド PostgreSQL ホスティングとアプリ向けデータベース',
-  'Managed PostgreSQL hosting with full SQL, pgvector, and portable schemas for Prisma, Drizzle, and existing tooling.':
-    'フル SQL、pgvector、Prisma や Drizzle などの既存ツール向けの移植可能なスキーマを備えたマネージド PostgreSQL ホスティング。',
   'Managed PostgreSQL hosting with pgvector, plus TablesDB, DocumentsDB, and VectorsDB. Dedicated compute, backups, replicas, and PITR.':
     'pgvector 対応のマネージド PostgreSQL ホスティングに加え、TablesDB、DocumentsDB、VectorsDB。専用コンピュート、バックアップ、レプリカ、PITR。',
   'PostgreSQL docs': 'PostgreSQL のドキュメント',
   'PostgreSQL quick start': 'PostgreSQL のクイックスタート',
-  'Dedicated managed PostgreSQL and MySQL engines you connect to with standard SQL clients.':
-    '標準の SQL クライアントで接続する専用マネージド PostgreSQL および MySQL エンジン。',
   'Hosted PostgreSQL and MySQL with standard clients and the in-console SQL editor. Use pgvector, PostGIS, portable schemas, and the ORMs you already run.':
     '標準クライアントとコンソール内 SQL エディタで使えるホスト型 PostgreSQL と MySQL。pgvector、PostGIS、移植可能なスキーマ、既存の ORM をそのまま使えます。',
   'Run managed PostgreSQL next to tables, documents, and vectors. Connect with Prisma or psql, install pgvector, and scale dedicated compute with backups, replicas, and PITR.':
@@ -636,7 +630,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
     '一致するトラフィックをルールが評価する対象を選びます。',
   'Condition matching': '条件マッチング',
   'Conditions docs': '条件のドキュメント',
-  Continue: '続行',
   'Control traffic before it reaches your app':
     'アプリに届く前にトラフィックを制御',
   'Create your first deny, bypass, rate limit, or redirect rule from the Console and preview impact before you enable it.':
@@ -667,7 +660,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Impact preview docs': '影響プレビューのドキュメント',
   'Is Firewall available on every plan?':
     'Firewall はすべてのプランで利用できますか?',
-  'Last 24 hours': '過去 24 時間',
   'Lower numbers evaluate first. The first match stops the chain.':
     '小さい番号から評価されます。最初の一致でチェーンが止まります。',
   'Lower priority numbers evaluate first. Place bypass allowlists ahead of broader deny or rate limit rules so trusted traffic skips the rest of the chain.':
@@ -683,7 +675,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Office IP allowlist': 'オフィス IP 許可リスト',
   'One action per matching rule. Evaluation stops at the first match.':
     '一致するルールごとに 1 アクション。評価は最初の一致で停止します。',
-  Passed: '通過',
   'Path starts with /v1/account': 'パスが /v1/account で始まる',
   'Plan limits': 'プラン上限',
   'Preview impact before you enable': '有効化する前に影響をプレビュー',
@@ -694,23 +685,18 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Protect project APIs, Functions, and Sites with Appwrite Firewall. Create rules to deny, bypass, rate limit, or redirect matching traffic from the Console.':
     'Appwrite Firewall でプロジェクトの API、Functions、Sites を保護します。Console から一致するトラフィックを拒否、バイパス、レート制限、またはリダイレクトするルールを作成できます。',
   'Rate limit public API': '公開 API をレート制限',
-  'Rate limited': 'レート制限済み',
   'Recent requests that would match these conditions.':
     'これらの条件に一致する直近のリクエスト。',
-  'Reject matching requests before they reach your project.':
-    'プロジェクトに届く前に一致するリクエストを拒否します。',
   'Resource scope': 'リソーススコープ',
   'Resource scopes': 'リソーススコープ',
   'Rule actions': 'ルールアクション',
   'Rule conditions': 'ルール条件',
   'Rule priority': 'ルール優先度',
-  Rules: 'ルール',
   'Scope rules to API, Functions, or Sites':
     'ルールを API、Functions、Sites にスコープ',
   'Scopes docs': 'スコープのドキュメント',
   'Send matching clients to another location with a 3xx status.':
     '一致するクライアントを 3xx ステータスで別の場所へ送ります。',
-  Skipped: 'スキップ済み',
   'Start protecting with Firewall': 'Firewall で保護を始める',
   'The Firewall page chart summarizes Passed request volume alongside Denied, Rate limited, Redirected, and Challenged series for the selected date range. Bypass matches and under-quota rate limit matches allow traffic without publishing a Firewall outcome metric. Use the overview with your rules list to verify policies after enablement.':
     'Firewall ページのチャートは、選択した期間の Passed リクエスト量と、Denied、Rate limited、Redirected、Challenged の系列をまとめます。Bypass の一致とクォータ未満のレート制限一致は、Firewall の結果メトリクスを出さずにトラフィックを許可します。有効化後は概要とルール一覧でポリシーを確認できます。',
@@ -730,7 +716,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   '10+': '10+',
   'Act on automated traffic with score-based conditions.':
     'スコア条件で自動トラフィックに対応します。',
-  ASN: 'ASN',
   'Bot score': 'ボットスコア',
   'Combine attributes with AND so a rule only fires when every filter matches.':
     '属性を AND で組み合わせ、すべてのフィルターが一致したときだけルールが発火します。',
@@ -798,20 +783,11 @@ export const jaProductPagesDictionary: Record<string, string> = {
   Incoming: '受信',
   'Your app': 'アプリ',
   '3 online': '3人がオンライン',
-  Event: 'イベント',
   'Your order has shipped': 'ご注文の商品を発送しました',
   'Track your delivery in the app.': 'アプリで配送状況を確認できます。',
-  'Welcome to Acme': 'Acme へようこそ',
   'Cloning repository': 'リポジトリをクローン中',
-  Building: 'ビルド中',
   Deploying: 'デプロイ中',
-  Deny: '拒否',
-  Bypass: 'バイパス',
-  Runtime: 'ランタイム',
   Endpoint: 'Endpoint',
-  Denied: '拒否',
-  Redirected: 'リダイレクト',
-  Draft: '下書き',
   'Edge SSR': 'エッジ SSR',
   'US East': '米国東部',
   'EU West': '欧州西部',
@@ -976,7 +952,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'TLS by default': '既定で TLS',
   'Same credentials, any client': '同じ認証情報で、どのクライアントからでも',
   'Same credentials and TLS': '同じ認証情報と TLS',
-  Clients: 'クライアント',
   'Writes and locked reads': '書き込みとロックを伴う読み取り',
   'SELECT traffic': 'SELECT のトラフィック',
   'Transaction mode by default. Read/write splitting turns on with high availability, so SELECT traffic reaches replicas.':
@@ -1045,7 +1020,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
     'Appwrite のどのサービスのイベントでも購読でき、ポーリングせずにミリ秒単位で変更を受け取れます。1 本の接続がすべてのサブスクリプションを運び、ユーザーが読み取れるものだけを配信します。',
   '1 socket': 'ソケット 1 本',
   'Shared by all subscriptions': 'すべてのサブスクリプションで共有',
-  Milliseconds: 'ミリ秒',
   'From write to subscriber': '書き込みから購読者まで',
   'Across every service': 'すべてのサービスで',
   'Filtered server-side': 'サーバー側でフィルター',
@@ -1260,7 +1234,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
     'カタログの一部です。データベースには、hstore や uuid-ossp を含む、インストール可能な拡張機能がすべて表示されます。',
   'Compute credits on every Pro plan':
     'すべての Pro プランに含まれるコンピュートクレジット',
-  Clients: 'クライアント',
   'Specifications and pricing': '仕様と料金',
   'Specifications docs': '仕様のドキュメント',
   'Use the same hostname and credentials with Prisma, Drizzle, Sequelize, TypeORM, SQLAlchemy, psql, and the rest of your PostgreSQL toolchain. Copy DSN, .env, and ORM snippets from the Console Credentials tab, or follow integration guides in the docs.':
@@ -1337,7 +1310,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'HLS, DASH, and CMAF': 'HLS、DASH、CMAF',
   Adaptive: 'アダプティブ',
   'Uploaded or extracted': 'アップロードまたは抽出',
-  Timeline: 'タイムライン',
   'Scrubbing thumbnails': 'シークサムネイル',
   'Any player': '任意のプレーヤー',
   'Web, iOS, and Android': 'Web、iOS、Android',
@@ -1372,7 +1344,6 @@ export const jaProductPagesDictionary: Record<string, string> = {
   'Prefer your own player? The same master manifest works with hls.js, Shaka Player, and Video.js on the web, AVPlayer on Apple platforms, ExoPlayer on Android, and the usual Flutter and React Native players.':
     '既存のプレーヤーを使いたい場合も、同じマスターマニフェストが Web の hls.js、Shaka Player、Video.js、Apple の AVPlayer、Android の ExoPlayer、通常の Flutter と React Native プレーヤーで再生できます。',
   Autoplay: '自動再生',
-  Captions: '字幕',
   Quality: '画質',
   'Embed on any page': '任意のページに埋め込み',
   'Flutter · React Native': 'Flutter · React Native',

@@ -80,11 +80,8 @@ export const heSharedUiDictionary: Record<string, string> = {
   'All timezones': 'כל אזורי הזמן',
   'All variable keys are required': 'כל מפתחות המשתנים נדרשים',
   'Always active': 'פעילות תמיד',
-  Amount: 'כמות',
   Analytics: 'אנליטיקה',
   Apply: 'החלה',
-  'Are you sure you want to delete this deployment? This action cannot be undone.':
-    'האם למחוק את הפריסה הזו? פעולה זו אינה ניתנת לביטול.',
   'Are you sure you want to delete this variable? This action cannot be undone.':
     'האם למחוק את המשתנה הזה? פעולה זו אינה ניתנת לביטול.',
   'Article toolbar': 'סרגל הכלים של המאמר',
@@ -114,8 +111,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Cancel build is not available': 'ביטול הבנייה אינו זמין',
   'Cancel upload': 'ביטול העלאה',
   'Cannot delete the active deployment. Activate another deployment first.':
-    'לא ניתן למחוק את הפריסה הפעילה. יש להפעיל קודם פריסה אחרת.',
-  'Cannot delete the active deployment. Please activate another deployment first.':
     'לא ניתן למחוק את הפריסה הפעילה. יש להפעיל קודם פריסה אחרת.',
   'Cell value': 'ערך תא',
   'Choose which optional cookies you allow. Read our':
@@ -148,7 +143,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Add Gitea account': 'הוספת חשבון Gitea',
   'Console user': 'משתמש קונסולה',
   'Contact Support': 'פנייה לתמיכה',
-  'Contact sales': 'פנייה למכירות',
   Content: 'תוכן',
   'Cookie preferences': 'העדפות עוגיות',
   'Cookies Policy': 'מדיניות העוגיות',
@@ -164,7 +158,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Copy key': 'העתקת מפתח',
   'Copy link': 'העתקת קישור',
   'Copy logs': 'העתקת לוגים',
-  'Copy prompt': 'העתקת פרומפט',
   'Copy value': 'העתקת ערך',
   'Could not start impersonation.': 'לא ניתן היה להתחיל התחזות.',
   Create: 'יצירה',
@@ -194,7 +187,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Deployment not found': 'הפריסה לא נמצאה',
   'Site not found': 'האתר לא נמצא',
   'Execution not found': 'ההרצה לא נמצאה',
-  'Deployment rebuild started': 'הבנייה מחדש של הפריסה החלה',
   'Deployment screenshot': 'צילום מסך של הפריסה',
   Deprecated: 'הוצא משימוש',
   Desc: 'יורד',
@@ -207,7 +199,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   Domain: 'דומיין',
   'Domain is available': 'הדומיין זמין',
   Done: 'סיום',
-  Download: 'הורידו',
   'Download build output': 'הורדת פלט הבנייה',
   'Download logs': 'הורדת לוגים',
   'Download source code': 'הורדת קוד המקור',
@@ -264,7 +255,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   File: 'קובץ',
   'File uploaded': 'הקובץ הועלה',
   'Filter name': 'שם הסינון',
-  Filters: 'סינונים',
   'Filtered by': 'מסונן לפי',
   'Change operator': 'שינוי אופרטור',
   'Change value': 'שינוי ערך',
@@ -286,8 +276,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'GitLab repository': 'GitLab repo',
   'Go to first page': 'לעמוד הראשון',
   'Go to last page': 'לעמוד האחרון',
-  'Go to next page': 'לעמוד הבא',
-  'Go to previous page': 'לעמוד הקודם',
   'Go to query tab': 'מעבר ללשונית שאילתה',
   'Help us improve your experience': 'עזרו לנו לשפר את החוויה שלכם',
   "If selected, you and your team won't be able to read the values after creation.":
@@ -396,7 +384,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   Method: 'מתודה',
   Min: 'מינימום',
   'Min. 3 characters': 'לפחות 3 תווים',
-  'Mon–Fri': 'שני עד שישי',
   'More info': 'מידע נוסף',
   'More options': 'אפשרויות נוספות',
   'My filters': 'הסינונים שלי',
@@ -407,7 +394,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Next image': 'התמונה הבאה',
 
   // Empty states
-  No: 'אין',
   'No API key scopes are available from the server.':
     'אין הרשאות מפתח API זמינות מהשרת.',
   'No branches available': 'אין ענפים זמינים',
@@ -418,7 +404,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'No columns found': 'לא נמצאו עמודות',
   'No file selected': 'לא נבחר קובץ',
   'No files in this bucket': 'אין קבצים בבאקט הזה',
-  'No files match your search': 'אין קבצים התואמים את החיפוש',
   'No functions found': 'לא נמצאו פונקציות',
   'No functions found.': 'לא נמצאו פונקציות.',
   'No sites found': 'לא נמצאו אתרים',
@@ -502,7 +487,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   Refresh: 'רענון',
   'Refresh repositories': 'רענון repos',
   'Reject non-essential': 'דחיית עוגיות לא חיוניות',
-  'Remove filter': 'הסרת סינון',
   'Filter by this value': 'סינון לפי ערך זה',
   'Exclude this value': 'החרגת ערך זה',
   'Remove scope': 'הסרת הרשאה',
@@ -536,39 +520,27 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Search account, sessions, security...': 'חיפוש חשבון, סשנים, אבטחה…',
   'Search anything - pages, tabs, settings, resources...':
     'חיפוש בכל מקום - עמודים, לשוניות, הגדרות, משאבים…',
-  'Search columns...': 'חיפוש עמודות…',
   'Search columns by key or ID...': 'חיפוש עמודות לפי מפתח או מזהה…',
   'Search commands and documentation pages...':
     'חיפוש פקודות ועמודי דוקומנטציה…',
-  'Search databases...': 'חיפוש מסדי נתונים…',
   'Search databases by name or ID...': 'חיפוש מסדי נתונים לפי שם או מזהה…',
   'Search documentation...': 'חיפוש בדוקומנטציה...',
-  'Search domains...': 'חיפוש דומיינים…',
   'Search domains by name or ID...': 'חיפוש דומיינים לפי שם או מזהה…',
   'Search files...': 'חיפוש קבצים...',
   'Search files by name or ID...': 'חיפוש קבצים לפי שם או מזהה…',
-  'Search functions...': 'חיפוש פונקציות…',
   'Search functions by name or ID...': 'חיפוש פונקציות לפי שם או מזהה…',
   'Search indexes by key or ID...': 'חיפוש אינדקסים לפי מפתח או מזהה…',
   'Search logs...': 'חיפוש בלוגים...',
   'Search operators...': 'חיפוש אופרטורים…',
   'Search projects, settings, members...': 'חיפוש פרויקטים, הגדרות, חברי צוות…',
-  'Search projects...': 'חיפוש פרויקטים…',
-  'Search providers...': 'חיפוש ספקים…',
   'Search providers by name or ID...': 'חיפוש ספקים לפי שם או מזהה…',
   'Search videos by name or ID...': 'חיפוש סרטונים לפי שם או מזהה…',
   'Search rows by ID...': 'חיפוש שורות לפי מזהה…',
-  'Search sites...': 'חיפוש אתרים…',
   'Search sites by name or ID...': 'חיפוש אתרים לפי שם או מזהה…',
   'Search tables by name or ID...': 'חיפוש טבלאות לפי שם או מזהה…',
-  'Search teams...': 'חיפוש צוותים…',
-  'Search teams by name or ID...': 'חיפוש צוותים לפי שם או מזהה…',
-  'Search topics...': 'חיפוש נושאים…',
   'Search topics by name or ID...': 'חיפוש נושאים לפי שם או מזהה…',
-  'Search users...': 'חיפוש משתמשים…',
   'Search buckets by name or ID...': 'חיפוש באקטים לפי שם או מזהה…',
   'Search query tabs...': 'חיפוש לשוניות שאילתה…',
-  'Search repositories...': 'חיפוש repos...',
   'Search scopes...': 'חיפוש הרשאות…',
   'Search templates...': 'חיפוש תבניות...',
   'Search timezones...': 'חיפוש אזורי זמן…',
@@ -645,8 +617,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   Start: 'התחלה',
   Status: 'סטטוס',
   'Status Code': 'קוד סטטוס',
-  'Stop the current deployment? You can deploy again later.':
-    'לעצור את הפריסה הנוכחית? אפשר לפרוס שוב מאוחר יותר.',
   Submit: 'שליחה',
   Support: 'תמיכה',
   'Support hours': 'שעות תמיכה',
@@ -667,7 +637,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'The deployment type indicates how this deployment was created.':
     'סוג הפריסה מציין כיצד הפריסה הזו נוצרה.',
   'This deployment is already active.': 'הפריסה הזו כבר פעילה.',
-  'This feature is coming soon': "הפיצ'ר הזה יגיע בקרוב",
   'This organization has reached its budget limit and is now blocked. To continue using Appwrite services, update the budget limit.':
     'הארגון הגיע למגבלת התקציב והוא חסום כעת. כדי להמשיך להשתמש בשירותי Appwrite, עדכנו את מגבלת התקציב.',
   'This project is in readonly mode. Please contact the organization admin for details.':
@@ -691,16 +660,8 @@ export const heSharedUiDictionary: Record<string, string> = {
   Screenshots: 'צילומי מסך',
   'Realtime connections': 'חיבורי Realtime',
   'Realtime messages': 'הודעות Realtime',
-  'This section is under construction': 'החלק הזה נמצא בבנייה',
   'This user has no valid ID; pick another user.':
     'למשתמש הזה אין מזהה תקין; בחרו משתמש אחר.',
-  "This will create a new build for this deployment using the current function configuration. The original deployment's code will be preserved and used for the new build.":
-    'פעולה זו תיצור בנייה חדשה לפריסה זו עם תצורת הפונקציה הנוכחית. קוד הפריסה המקורי יישמר וישמש לבנייה החדשה.',
-  "This will create a new build for this deployment using the current site configuration. The original deployment's code will be preserved and used for the new build.":
-    'פעולה זו תיצור בנייה חדשה לפריסה זו עם תצורת האתר הנוכחית. קוד הפריסה המקורי יישמר וישמש לבנייה החדשה.',
-  'This will switch the active deployment to this one. All traffic will be routed to this deployment once activated.':
-    'פעולה זו תחליף את הפריסה הפעילה לפריסה זו. כל התעבורה תנותב לפריסה זו לאחר ההפעלה.',
-  Time: 'שעה',
   Trigger: 'טריגר',
   True: 'True',
   'Try a different prefix for name, email, phone, or user ID.':
@@ -783,8 +744,6 @@ export const heSharedUiDictionary: Record<string, string> = {
 
   // Dynamic pass-through values: defaults used by shared components
   'No executions yet': 'אין הרצות עדיין',
-  'Executions will appear here when your function runs.':
-    'הרצות יופיעו כאן כשהפונקציה שלכם תרוץ.',
   'This scope is on the API key but was not returned in the server scope list.':
     'הרשאה זו נמצאת על מפתח ה-API אך לא הוחזרה ברשימת ההרשאות מהשרת.',
   'Loading rows…': 'טוען שורות…',
@@ -839,7 +798,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'is not null': 'אינו ריק',
   exists: 'קיים',
   'does not exist': 'לא קיים',
-  Bytes: 'בייטים',
 
   // Scoped variable toast templates (known scope labels)
   'Function variable has been created.': 'משתנה הפונקציה נוצר.',
@@ -904,7 +862,6 @@ export const heSharedUiDictionary: Record<string, string> = {
 
   // Keyboard shortcuts reference: SQL editor shortcut descriptions
   Run: 'הרצה',
-  Explain: 'הסבר (EXPLAIN)',
   'Format SQL': 'עיצוב SQL',
   'Next query tab': 'לשונית השאילתה הבאה',
   'Previous query tab': 'לשונית השאילתה הקודמת',
@@ -944,13 +901,9 @@ export const heSharedUiDictionary: Record<string, string> = {
   Point: 'נקודה',
   Polygon: 'מצולע',
   'String (deprecated)': 'מחרוזת (הוצא משימוש)',
-  Fulltext: 'טקסט מלא',
-  Spatial: 'מרחבי',
 
   // Cloud status banner and fullscreen loader
   // pragma: allowlist secret
-  'Some Appwrite Cloud services are temporarily unavailable.':
-    'חלק משירותי Appwrite Cloud אינם זמינים באופן זמני.', // pragma: allowlist secret
   'Scheduled maintenance is in progress.': 'תחזוקה מתוכננת מתבצעת כעת.',
   'We’re experiencing issues with some services.':
     'אנחנו חווים תקלות בחלק מהשירותים.',
@@ -960,7 +913,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'A subset of Appwrite Cloud services is degraded.':
     'חלק משירותי Appwrite Cloud פועלים באופן חלקי.', // pragma: allowlist secret
   'All regions are affected.': 'כל האזורים מושפעים.',
-  'View Status': 'צפייה בסטטוס',
 
   // Deployment retention period options
   '1 Week': 'שבוע',
@@ -1108,7 +1060,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Custom SMTP server for outgoing emails':
     'שרת SMTP מותאם אישית לאימיילים יוצאים',
   Advisor: 'יועץ',
-  Firewall: 'חומת אש',
   'Settings · Firewall': 'הגדרות · חומת אש',
   'Firewall has moved': 'חומת האש עברה למקום אחר',
   'Firewall rules now sit next to what they protect: a Firewall tab on each function and site, and one in project settings for the API.':
@@ -1188,7 +1139,6 @@ export const heSharedUiDictionary: Record<string, string> = {
   'Search users': 'חיפוש משתמשים',
   'Search teams': 'חיפוש צוותים',
   'Search buckets': 'חיפוש באקטים',
-  'Search buckets...': 'חיפוש באקטים...',
   'Search functions': 'חיפוש פונקציות',
   'Search sites': 'חיפוש אתרים',
   'Search messages': 'חיפוש הודעות',

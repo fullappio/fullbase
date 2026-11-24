@@ -348,7 +348,7 @@ export function TimeInput({
       onKeyDown={handleContainerKeyDown}
       className={cn(
         'flex h-10 w-fit max-w-full overflow-hidden rounded-lg border border-input bg-background shadow-xs transition-[color,box-shadow]',
-        'focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px]',
+        'focus-within:border-ring focus-within:ring-ring focus-within:ring-[3px]',
         invalid &&
           'border-destructive focus-within:border-destructive focus-within:ring-destructive/20',
         disabled && 'pointer-events-none opacity-50',

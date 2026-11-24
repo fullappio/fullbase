@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Check, ChevronDown, ExternalLink } from 'lucide-react'
 import { EducationJoinPartnerHeader } from '@/components/pages/education/join/EducationJoinPartnerHeader'
@@ -38,6 +38,7 @@ import {
   writeEducationPlanDismissedUntil,
 } from '@/lib/education/plan-expiry'
 import { useT } from '@/lib/i18n/translate'
+import { useFocusTrap } from '@/hooks/use-keyboard-shortcuts'
 import { useOrganizationById, useOrganizations } from '@/lib/react-query/hooks'
 import {
   getPlanCanonicalFromRecord,
@@ -180,6 +181,29 @@ export function EducationPlanCurtainView({
 }: EducationPlanCurtainViewProps) {
   const t = useT()
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
+  useFocusTrap(dialogRef, true)
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    const firstFocusable = dialogRef.current?.querySelector<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    )
+    firstFocusable?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && onDismissRef.current) {
+        event.preventDefault()
+        onDismissRef.current()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [])
   const {
     billingPlans,
     selectablePlans,
@@ -202,10 +226,12 @@ export function EducationPlanCurtainView({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="education-plan-title"
-      className="fixed inset-0 z-[120] overflow-y-auto bg-background/95 backdrop-blur-sm"
+      tabIndex={-1}
+      className="fixed inset-0 z-[120] overflow-y-auto bg-background/95 backdrop-blur-sm outline-none"
     >
       <div className="flex min-h-full items-center justify-center px-4 py-10 sm:px-6">
         <div className="w-full max-w-3xl">

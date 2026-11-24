@@ -1,3 +1,5 @@
+import { mergeDictionaries } from '../merge'
+import { heFallbacksDictionary } from './fallbacks'
 import { heDatabasesDictionary } from './databases'
 import { heSitesDictionary } from './sites'
 import { heFunctionsDictionary } from './functions'
@@ -18,24 +20,27 @@ import { heCampaignsDictionary } from './campaigns'
 
 /**
  * Merged Hebrew dictionary keyed by English source strings.
- * Later entries override earlier ones on key collisions.
+ * `mergeDictionaries` throws in development when two files define the same key
+ * with different values; run `scripts/i18n-check-dictionaries.ts` before push.
  */
-export const heDictionary: Record<string, string> = {
-  ...heCampaignsDictionary,
-  ...heEnterpriseDictionary,
-  ...heSolutionsDictionary,
-  ...heAlternativesDictionary,
-  ...heMarketingDictionary,
-  ...heProductPagesDictionary,
-  ...hePricingDictionary,
-  ...heSharedUiDictionary,
-  ...heAccountGlobalDictionary,
-  ...heOrganizationsDictionary,
-  ...heProjectMiscDictionary,
-  ...heAuthStorageDictionary,
-  ...heFunctionsDictionary,
-  ...heSitesDictionary,
-  ...heDatabasesDictionary,
-  ...heVideosDictionary,
-  ...heReviewsDictionary,
-}
+export const heDictionary: Record<string, string> = mergeDictionaries('he', [
+  // English fallbacks first: a real translation in any domain file wins.
+  heFallbacksDictionary,
+  heCampaignsDictionary,
+  heEnterpriseDictionary,
+  heSolutionsDictionary,
+  heAlternativesDictionary,
+  heMarketingDictionary,
+  heProductPagesDictionary,
+  hePricingDictionary,
+  heSharedUiDictionary,
+  heAccountGlobalDictionary,
+  heOrganizationsDictionary,
+  heProjectMiscDictionary,
+  heAuthStorageDictionary,
+  heFunctionsDictionary,
+  heSitesDictionary,
+  heDatabasesDictionary,
+  heVideosDictionary,
+  heReviewsDictionary,
+])

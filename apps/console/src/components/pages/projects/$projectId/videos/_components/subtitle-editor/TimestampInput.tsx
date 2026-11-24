@@ -301,7 +301,7 @@ export function TimestampInput({
           }}
           className={cn(
             'flex h-8 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-md border border-input bg-transparent px-1.5 font-mono text-[12px] tabular-nums shadow-xs transition-[color,box-shadow] dark:bg-input/30',
-            focused && 'border-ring ring-[3px] ring-ring/50',
+            focused && 'border-ring ring-[3px] ring-ring',
             scrubbing && 'border-ring',
             showError && 'border-destructive',
             showError && focused && 'ring-destructive/20 dark:ring-destructive/40',

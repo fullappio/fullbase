@@ -72,7 +72,6 @@ export const heVideosDictionary: Record<string, string> = {
 
   // Profiles
   'Create profile': 'יצירת פרופיל',
-  Presets: 'תבניות מוכנות',
   'Custom profile': 'פרופיל מותאם אישית',
   'Create custom profile': 'יצירת פרופיל מותאם אישית',
   'Choose a preset to add a rendition quality. Video codec is chosen by the server when encoding.':
@@ -139,7 +138,6 @@ export const heVideosDictionary: Record<string, string> = {
     'קודדו את המקור לגרסאות HLS, DASH או CMAF כדי להזרים אותו ב-Bitrate אדפטיבי.',
   'Encode the source into one rendition per profile. Progress updates live while the worker encodes.':
     'קודדו את המקור לגרסת קידוד אחת לכל פרופיל. ההתקדמות מתעדכנת בזמן אמת במהלך הקידוד.',
-  Output: 'פלט',
   'Manage profiles': 'ניהול פרופילים',
   'No profiles. Create a profile first.': 'אין פרופילים. צרו פרופיל קודם.',
   Exists: 'קיים',
@@ -175,7 +173,6 @@ export const heVideosDictionary: Record<string, string> = {
   '1 rendition selected': 'גרסת קידוד אחת נבחרה',
   'renditions selected': 'גרסאות קידוד נבחרו',
   rendition: 'גרסת קידוד',
-  'Successfully deleted': 'נמחקו בהצלחה',
 
   // Subtitles
   'Create subtitle': 'יצירת כתובית',
@@ -201,7 +198,6 @@ export const heVideosDictionary: Record<string, string> = {
     'בחרו באקט, ואז בחרו או העלו קובץ .vtt או .srt.',
   Language: 'שפה',
   'Select language': 'בחירת שפה',
-  'Search languages...': 'חיפוש שפות...',
   'No languages found': 'לא נמצאו שפות',
   "Shown in the player's subtitle menu. Letters, numbers, spaces, and - . , ( ) _ ' only.":
     "מוצג בתפריט הכתוביות של הנגן. אותיות לטיניות, ספרות, רווחים ו- . , ( ) _ ' בלבד.",
@@ -227,7 +223,6 @@ export const heVideosDictionary: Record<string, string> = {
 
   // Player
   'Available once a rendition is ready.': 'זמין לאחר שגרסת קידוד מוכנה.',
-  Source: 'מקור',
   'Stream format': 'פורמט סטרים',
   'Original file': 'קובץ מקורי',
   'No ready HLS renditions': 'אין גרסאות HLS מוכנות',
@@ -486,7 +481,6 @@ export const heVideosDictionary: Record<string, string> = {
   'Profile name': 'שם פרופיל',
   'Video bitrate (kbps)': 'Bitrate וידאו (kbps)',
   'Audio bitrate (kbps)': 'Bitrate אודיו (kbps)',
-  Progress: 'התקדמות',
   'Started at': 'התחיל ב-',
   'Ended at': 'הסתיים ב-',
   Started: 'התחיל',
@@ -871,13 +865,11 @@ export const heVideosDictionary: Record<string, string> = {
 
   // Create video wizard
   'Encoding settings': 'הגדרות קידוד',
-  Upload: 'העלאה',
   Demo: 'הדגמה',
   'Advanced settings': 'הגדרות מתקדמות',
   'Serves both HLS and DASH.': 'זמין גם כ-HLS וגם כ-DASH.',
   'Plays natively on Safari and iOS.': 'מתנגן באופן מובנה ב-Safari וב-iOS.',
   'Not supported natively on Safari.': 'לא נתמך באופן מובנה ב-Safari.',
-  Review: 'סקירה',
   'Uploaded from your computer': 'הועלה מהמחשב שלכם',
   'File in Storage': 'קובץ באחסון',
   'Demo video by Blender Studio': 'סרטון הדגמה של Blender Studio',

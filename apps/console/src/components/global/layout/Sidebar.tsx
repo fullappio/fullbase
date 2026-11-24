@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { PUBLIC_ICON_MUTED_CLASSES } from '@/lib/public-icon-classes'
+import { useFocusTrap } from '@/hooks/use-keyboard-shortcuts'
 import { cn } from '@/lib/utils'
 import {
   OFFCANVAS_START_CLOSED,
@@ -337,6 +338,7 @@ export function ConsoleSidebar({
     | undefined
   const { collapsed, setCollapsed } = useSidebarCollapsed(accountWithPrefs)
   const navRef = useRef<HTMLElement>(null)
+  const mobileAsideRef = useRef<HTMLElement>(null)
   const { isDebugModeOpen } = useDebugMode()
   const { features } = useConsoleProfile()
   const { project, projectData } = useProject(projectId)
@@ -462,6 +464,32 @@ export function ConsoleSidebar({
     [onMobileClose],
   )
 
+  // Mobile navigation is a modal dialog: trap Tab, close on Escape and put
+  // focus back on the menu button when it closes.
+  const onMobileCloseRef = useRef(onMobileClose)
+  onMobileCloseRef.current = onMobileClose
+  useFocusTrap(mobileAsideRef, !!mobileOpen)
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const previous = document.activeElement as HTMLElement | null
+    const firstFocusable = mobileAsideRef.current?.querySelector<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    )
+    firstFocusable?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onMobileCloseRef.current?.()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [mobileOpen])
+
   const renderNavItem = (item: NavItem, isMobile = false) => {
     const isActive = activeSection === item.id
     const isImagineIcon = item.icon === 'imagine'
@@ -553,6 +581,7 @@ export function ConsoleSidebar({
         key={item.id}
         to={item.path}
         data-nav-item
+        aria-current={isActive ? 'page' : undefined}
         {...(navAnalytics ? analyticsAttrs(navAnalytics) : {})}
         onClick={() => handleNavClick(item, isMobile)}
         className={cn(
@@ -719,6 +748,7 @@ export function ConsoleSidebar({
 
       {/* Mobile Sidebar - GPU-accelerated transform; inert when closed so it's skipped in tab order */}
       <aside
+        ref={mobileAsideRef}
         className={cn(
           'console-sidebar fixed start-0 top-0 z-[130] flex h-[100dvh] max-h-[100dvh] w-[280px] flex-col overflow-hidden border-e border-border bg-background',
           'transition-transform duration-200 ease-out [backface-visibility:hidden]',

@@ -212,7 +212,7 @@ function CoverFieldInput({
                 onClick={() => onValueChange(option.value)}
                 className={cn(
                   'size-7 rounded-full border border-black/10 shadow-xs transition-[box-shadow,transform] dark:border-white/10',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   isSelected
                     ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background'
                     : 'hover:scale-105',

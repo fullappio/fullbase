@@ -348,7 +348,7 @@ function CaseStudyCard({
         className={cn(
           'group relative isolate z-[1] w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card',
           'motion-reduce:transition-none',
-          'outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          'outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
           !isActive && 'cursor-pointer hover:bg-accent/30',
           !isActive && 'h-16 lg:h-[467px] lg:max-h-[467px] lg:min-h-[467px]',
           isActive && 'lg:h-[467px] lg:max-h-[467px] lg:min-h-[467px]',

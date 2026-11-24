@@ -283,7 +283,7 @@ export function useSequentialShortcuts(
  * Hook for focus management with keyboard
  */
 export function useFocusTrap(
-  containerRef: React.RefObject<HTMLElement>,
+  containerRef: React.RefObject<HTMLElement | null>,
   enabled = true,
 ) {
   useEffect(() => {

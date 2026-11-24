@@ -1,3 +1,5 @@
+import { mergeDictionaries } from '../merge'
+import { jaFallbacksDictionary } from './fallbacks'
 import { jaDatabasesDictionary } from './databases'
 import { jaSitesDictionary } from './sites'
 import { jaFunctionsDictionary } from './functions'
@@ -18,24 +20,27 @@ import { jaCampaignsDictionary } from './campaigns'
 
 /**
  * Merged Japanese dictionary keyed by English source strings.
- * Later entries override earlier ones on key collisions.
+ * `mergeDictionaries` throws in development when two files define the same key
+ * with different values; run `scripts/i18n-check-dictionaries.ts` before push.
  */
-export const jaDictionary: Record<string, string> = {
-  ...jaCampaignsDictionary,
-  ...jaEnterpriseDictionary,
-  ...jaSolutionsDictionary,
-  ...jaAlternativesDictionary,
-  ...jaMarketingDictionary,
-  ...jaProductPagesDictionary,
-  ...jaPricingDictionary,
-  ...jaSharedUiDictionary,
-  ...jaAccountGlobalDictionary,
-  ...jaOrganizationsDictionary,
-  ...jaProjectMiscDictionary,
-  ...jaAuthStorageDictionary,
-  ...jaFunctionsDictionary,
-  ...jaSitesDictionary,
-  ...jaDatabasesDictionary,
-  ...jaVideosDictionary,
-  ...jaReviewsDictionary,
-}
+export const jaDictionary: Record<string, string> = mergeDictionaries('ja', [
+  // English fallbacks first: a real translation in any domain file wins.
+  jaFallbacksDictionary,
+  jaCampaignsDictionary,
+  jaEnterpriseDictionary,
+  jaSolutionsDictionary,
+  jaAlternativesDictionary,
+  jaMarketingDictionary,
+  jaProductPagesDictionary,
+  jaPricingDictionary,
+  jaSharedUiDictionary,
+  jaAccountGlobalDictionary,
+  jaOrganizationsDictionary,
+  jaProjectMiscDictionary,
+  jaAuthStorageDictionary,
+  jaFunctionsDictionary,
+  jaSitesDictionary,
+  jaDatabasesDictionary,
+  jaVideosDictionary,
+  jaReviewsDictionary,
+])

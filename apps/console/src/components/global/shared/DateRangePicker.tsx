@@ -607,7 +607,7 @@ function DateRangeTimeField({
       <div
         className={cn(
           'inline-flex h-7 items-center rounded-md border border-border bg-transparent px-2',
-          'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+          'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring',
           disabled && 'opacity-40',
         )}
       >

@@ -27,8 +27,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'is longer than 8192 allowed characters':
     'は許可される8192文字を超えています',
   'to include more repos.': 'して、さらに多くのリポジトリを含めてください。',
-  'to unlock additional specifications.':
-    'して、追加の仕様を有効にしてください。',
   // Common actions and labels
   'Accept all': 'すべて許可',
   'Activate deployment': 'デプロイを有効化',
@@ -40,7 +38,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Add account': 'アカウントを追加',
   'Add filter': 'フィルターを追加',
   'Add value': '値を追加',
-  'Add installation': 'インストールを追加',
   'Add variable': '変数を追加',
   'All shortcuts': 'すべてのショートカット',
   'All timezones': 'すべてのタイムゾーン',
@@ -119,7 +116,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Execution not found': '実行が見つかりません',
   'Deployment rebuild started': 'デプロイの再ビルドを開始しました',
   'Deployment screenshot': 'デプロイのスクリーンショット',
-  'Deselect all': 'すべての選択を解除',
   'Discord Community': 'Discord コミュニティ',
   'Domain is available': 'ドメインは利用可能です',
   'Download build output': 'ビルド出力をダウンロード',
@@ -186,7 +182,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Import .env': '.env をインポート',
   'Import .env file': '.env ファイルをインポート',
   'Invalid JSON format': '無効な JSON 形式です',
-  'Invalid format': '無効な形式です',
 
   // Custom ID field (IdInput)
   'Invalid ID format': 'ID の形式が正しくありません',
@@ -233,7 +228,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Just now': 'たった今',
   'Ago relative time': '前',
   'In relative time': '後',
-  'Keep building': '開発を続ける',
   'Keep repository private': 'リポジトリを非公開のままにする',
   'Keyboard shortcuts': 'キーボードショートカット',
   'Learn more': '詳細を見る',
@@ -336,40 +330,28 @@ export const jaSharedUiDictionary: Record<string, string> = {
   // Search
   'Search account, sessions, security...':
     'アカウント、セッション、セキュリティを検索…',
-  'Search columns...': '列を検索…',
   'Search columns by key or ID...': 'キーまたは ID で列を検索…',
   'Search commands and documentation pages...':
     'コマンドとドキュメントページを検索…',
-  'Search databases...': 'データベースを検索…',
   'Search databases by name or ID...': '名前または ID でデータベースを検索…',
   'Search documentation...': 'ドキュメントを検索...',
-  'Search domains...': 'ドメインを検索…',
   'Search domains by name or ID...': '名前または ID でドメインを検索…',
   'Search files...': 'ファイルを検索...',
   'Search files by name or ID...': '名前または ID でファイルを検索…',
-  'Search functions...': 'Functions を検索…',
   'Search functions by name or ID...': '名前または ID で Functions を検索…',
   'Search indexes by key or ID...': 'キーまたは ID でインデックスを検索…',
   'Search logs...': 'ログを検索...',
   'Search operators...': '演算子を検索…',
   'Search projects, settings, members...':
     'プロジェクト、設定、メンバーを検索…',
-  'Search projects...': 'プロジェクトを検索…',
-  'Search providers...': 'プロバイダーを検索…',
   'Search providers by name or ID...': '名前または ID でプロバイダーを検索…',
   'Search videos by name or ID...': '名前または ID で動画を検索…',
   'Search rows by ID...': 'ID で行を検索…',
-  'Search sites...': 'サイトを検索…',
   'Search sites by name or ID...': '名前または ID でサイトを検索…',
   'Search tables by name or ID...': '名前または ID でテーブルを検索…',
-  'Search teams...': 'チームを検索…',
-  'Search teams by name or ID...': '名前または ID でチームを検索…',
-  'Search topics...': 'トピックを検索…',
   'Search topics by name or ID...': '名前または ID でトピックを検索…',
-  'Search users...': 'ユーザーを検索…',
   'Search buckets by name or ID...': '名前または ID でバケットを検索…',
   'Search query tabs...': 'クエリタブを検索…',
-  'Search repositories...': 'リポジトリを検索...',
   'Search scopes...': 'スコープを検索…',
   'Search templates...': 'テンプレートを検索...',
   'Search timezones...': 'タイムゾーンを検索...',
@@ -472,7 +454,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   Screenshots: 'スクリーンショット',
   'Realtime connections': 'Realtime 接続',
   'Realtime messages': 'Realtime メッセージ',
-  'This section is under construction': 'このセクションは準備中です',
   'Try a different search or upload a file.':
     '別の検索を試すか、ファイルをアップロードしてください。',
   'Try a different search term or installation':
@@ -480,8 +461,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Type to search all branches': '入力してすべてのブランチを検索',
   'URL copied': 'URL をコピーしました',
   'Unmark secret': 'シークレット設定を解除',
-  'Update GitHub permissions': 'GitHub の権限を更新',
-  'Update GitLab permissions': 'GitLab の権限を更新',
   'Update filter': 'フィルターを更新',
   'Update limit': '上限を更新',
   'Update variable': '変数を更新',
@@ -505,7 +484,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'No matching settings': '一致する設定がありません',
   'Select project': 'プロジェクトを選択',
   'Select date': '日付を選択',
-  'Select date & time': '日付と時刻を選択',
   'Select branch': 'ブランチを選択',
   'Clone template': 'テンプレートをクローン',
   'Upgrade your plan': 'プランをアップグレード',
@@ -517,7 +495,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
     '一部のサービスで問題が発生しています。',
   'Planned maintenance window in progress.': '計画メンテナンスを実施中です。',
   'A subset of services is degraded.': '一部のサービスが低下しています。',
-  'not equal': '次と等しくない',
   'starts with': '次で始まる',
   'not starts with': '次で始まらない',
   'ends with': '次で終わる',
@@ -525,13 +502,7 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'not contains': '次を含まない',
   'does not match search': '検索に一致しない',
   'matches regex': '正規表現に一致',
-  'greater than': '次より大きい',
-  'greater than or equal': '次以上',
-  'less than': '次より小さい',
-  'less than or equal': '次以下',
   'not between': '次の範囲外',
-  'is null': 'NULL である',
-  'is not null': 'NULL 以外',
   'does not exist': '存在しない',
   // Scoped variable toast templates (known scope labels)
   'Function variable has been created.': '関数変数を作成しました。',
@@ -585,7 +556,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
     '入力行をクリアまたはコマンドをキャンセル',
   'Delete character at cursor': 'カーソル位置の文字を削除',
   'Tab completion': 'Tab 補完',
-  'Format SQL': 'SQL をフォーマット',
   'Next query tab': '次のクエリタブ',
   'Previous query tab': '前のクエリタブ',
   'Close query tab': 'クエリタブを閉じる',
@@ -617,7 +587,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   Subscriber: 'サブスクライバー',
   Report: 'レポート',
   'String (deprecated)': '文字列 (非推奨)',
-  'Scheduled maintenance is in progress.': '計画メンテナンスを実施中です。',
   'All regions are affected.': 'すべてのリージョンが影響を受けています。',
   'View Status': 'ステータスを表示',
   // Deployment retention period options
@@ -778,7 +747,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'Search users': 'ユーザーを検索',
   'Search teams': 'チームを検索',
   'Search buckets': 'バケットを検索',
-  'Search buckets...': 'バケットを検索...',
   'Search functions': '関数を検索',
   'Search sites': 'サイトを検索',
   'Search messages': 'メッセージを検索',
@@ -868,7 +836,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'No error details available': 'エラー詳細はありません',
   'Copy error details': 'エラー詳細をコピー',
   'Reload page': 'ページを再読み込み',
-  'Try again': 'もう一度試す',
   'Go back': '戻る',
   'Go home': 'ホームへ',
   'Page not found': 'ページが見つかりません',
@@ -909,8 +876,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
     'リクエストの完了に時間がかかりすぎました。もう一度お試しください。',
   'Add one or more environment variables. You can add multiple variables at once.':
     '1つ以上の環境変数を追加します。複数の変数を一度に追加できます。',
-  'Are you sure you want to delete this deployment? This action cannot be undone.':
-    'このデプロイを削除してもよろしいですか?この操作は元に戻せません。',
   'Are you sure you want to delete this variable? This action cannot be undone.':
     'この変数を削除してもよろしいですか?この操作は元に戻せません。',
   'Build output is only available for ready deployments.':
@@ -918,8 +883,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   'CLI deployments are created using the Appwrite command line tool, useful for developer workflows and scripted automation.':
     'CLI デプロイは Appwrite のコマンドラインツールを使用して作成され、開発者のワークフローやスクリプトによる自動化に役立ちます。',
   'Cannot delete the active deployment. Activate another deployment first.':
-    '有効なデプロイは削除できません。先に別のデプロイを有効化してください。',
-  'Cannot delete the active deployment. Please activate another deployment first.':
     '有効なデプロイは削除できません。先に別のデプロイを有効化してください。',
   'Choose which optional cookies you allow. Read our':
     '許可するオプションの Cookie を選択してください。詳しくは',
@@ -965,24 +928,16 @@ export const jaSharedUiDictionary: Record<string, string> = {
     'サインイン、サイトアクセス、セキュリティ、設定の記憶に必要です。',
   'Search anything - pages, tabs, settings, resources...':
     'ページ、タブ、設定、リソースなど、何でも検索…',
-  'Stop the current deployment? You can deploy again later.':
-    '現在のデプロイを停止しますか?後で再度デプロイできます。',
   'That user is already the active Console session.':
     'そのユーザーは既にアクティブなコンソールセッションです。',
-  'The active deployment cannot be deleted from the list':
-    '有効なデプロイはリストから削除できません',
   "The console needs an internet connection to reach Appwrite's data centers. We'll restore the page automatically when you are back online.":
     'コンソールが Appwrite のデータセンターに接続するには、インターネット接続が必要です。オンラインに戻ると、ページは自動的に復元されます。',
   'The deployment type indicates how this deployment was created.':
     'デプロイタイプは、このデプロイがどのように作成されたかを示します。',
   'This user has no valid ID; pick another user.':
     'このユーザーには有効な ID がありません。別のユーザーを選択してください。',
-  "This will create a new build for this deployment using the current function configuration. The original deployment's code will be preserved and used for the new build.":
-    '現在の関数設定を使用して、このデプロイの新しいビルドを作成します。元のデプロイのコードは保持され、新しいビルドに使用されます。',
   "This will create a new build for this deployment using the current site configuration. The original deployment's code will be preserved and used for the new build.":
     '現在のサイト設定を使用して、このデプロイの新しいビルドを作成します。元のデプロイのコードは保持され、新しいビルドに使用されます。',
-  'This will switch the active deployment to this one. All traffic will be routed to this deployment once activated.':
-    '有効なデプロイをこのデプロイに切り替えます。有効化すると、すべてのトラフィックがこのデプロイにルーティングされます。',
   'Try a different prefix for name, email, phone, or user ID.':
     '名前、メール、電話番号、またはユーザー ID の別の接頭辞をお試しください。',
   'Try adjusting your search or filters to see more results.':
@@ -1021,10 +976,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
     '一部の Appwrite Cloud サービスが一時的に利用できません。',
   'We’re experiencing issues with some services.':
     '一部のサービスで問題が発生しています。',
-  'You may have trouble accessing some services. We’re working to restore full access.':
-    '一部のサービスにアクセスしづらい状態が発生する可能性があります。全面的な復旧に向けて対応中です。',
-  'A subset of Appwrite Cloud services is degraded.':
-    '一部の Appwrite Cloud サービスで機能が低下しています。',
   'Share feedback to help us improve the console':
     'コンソールの改善に役立つフィードバックを共有',
   'Contact support, Discord, GitHub, and system status':
@@ -1128,7 +1079,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
     'リクエストされたページは存在しないか、移動したか、一時的に利用できない可能性があります。',
   Error: 'エラー',
   Forbidden: '権限がありません',
-  copied: 'コピー済み',
   for: '対象',
   navigate: '移動',
   of: '/',
@@ -1261,7 +1211,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   Support: 'サポート',
   Tab: 'タブ',
   Text: 'テキスト',
-  Time: '時刻',
   Trigger: 'トリガー',
   True: '真',
   Type: 'タイプ',
@@ -1310,7 +1259,6 @@ export const jaSharedUiDictionary: Record<string, string> = {
   Point: '点',
   Polygon: 'ポリゴン',
   Fulltext: '全文',
-  Spatial: '空間',
   SDKs: 'SDK',
   Advisor: 'Advisor',
   Firewall: 'Firewall',

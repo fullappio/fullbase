@@ -43,6 +43,17 @@ export function BaseDrawer({
 }: BaseDrawerProps) {
   const t = useT()
   const contentRef = React.useRef<HTMLDivElement>(null)
+  // Element that opened the drawer; Radix restores focus to it on close unless
+  // it is prevented, and the previous code blurred instead (dropping focus on
+  // <body>). Capture it before Radix moves focus into the sheet.
+  const triggerRef = React.useRef<HTMLElement | null>(null)
+
+  const rememberTrigger = React.useCallback(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body) {
+      triggerRef.current = active
+    }
+  }, [])
 
   const blurActiveElement = React.useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -98,10 +109,12 @@ export function BaseDrawer({
         onOpenAutoFocus={
           disableAutoFocus
             ? (e) => {
+                rememberTrigger()
                 // Completely prevent any focus manipulation
                 e.preventDefault()
               }
             : (e) => {
+                rememberTrigger()
                 // Prevent Radix from auto-focusing header buttons (e.g. close,
                 // copy-link), tabs, or in-content copy buttons. Only focus a
                 // real text-entry control if one exists in the body.
@@ -109,9 +122,17 @@ export function BaseDrawer({
               }
         }
         onCloseAutoFocus={(e) => {
-          // Prevent Radix from restoring focus into an element that is about
-          // to be hidden by another modal opening immediately after close.
+          // Restore the trigger when it is still visible. Fall back to a blur
+          // when another modal replaced it or the trigger unmounted.
           e.preventDefault()
+          const trigger = triggerRef.current
+          if (
+            trigger?.isConnected &&
+            trigger.getClientRects().length > 0
+          ) {
+            trigger.focus()
+            return
+          }
           blurActiveElement()
         }}
       >

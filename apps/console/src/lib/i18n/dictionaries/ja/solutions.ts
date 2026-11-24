@@ -21,7 +21,6 @@ export const jaSolutionsDictionary: Record<string, string> = {
   'Auth, databases, storage, functions, messaging, and hosting in one project. Start on the Free plan. Move to Pro when people are using the product. The APIs stay the same.':
     '認証、データベース、ストレージ、Functions、メッセージング、ホスティングが1つのプロジェクトにあります。Freeプランから始め、利用者が増えたらProへ移ります。APIはそのままです。',
   'Project live': 'プロジェクト稼働中',
-  Deployed: 'デプロイ済み',
   'Same APIs on Free and Pro': 'Free でも Pro でも API は同じ',
   'Free plan to start': 'まずは Free プラン',
   'Plan to start building': '構築を始めるプラン',
@@ -51,7 +50,6 @@ export const jaSolutionsDictionary: Record<string, string> = {
     'ID、データベース、ファイル、コードを動かす場所、サイトを置く場所。Appwrite はその一覧を1つのプロジェクトに置き換えます。',
   'One signup': '登録はひとつ',
   'Same APIs later': 'あとから同じ API',
-  'What you get': '含まれるもの',
   'The backend, the site, then the firewall': 'バックエンド、サイト、その次に Firewall',
   'That is the order. The same project moves to Pro when you need higher limits, and the APIs stay the same.':
     'この順です。上限が必要になったら、同じプロジェクトのまま Pro に移ります。API は同じです。',
@@ -66,7 +64,6 @@ export const jaSolutionsDictionary: Record<string, string> = {
   'Host the web app next to the API.': 'Web アプリを API のそばでホスティングします。',
   'Email, SMS, and push from the same project.': 'メール、SMS、プッシュを同じプロジェクトから。',
   'Live updates when data changes.': 'データが変わると、その場で更新されます。',
-  Deploy: 'デプロイ',
   'Search, buy, and connect a domain from the Console.':
     'Console からドメインを検索し、購入し、接続します。',
   'Deny, rate limit, or redirect traffic on the project.':
@@ -141,7 +138,6 @@ export const jaSolutionsDictionary: Record<string, string> = {
   'Project per client': 'クライアントごとのプロジェクト',
   'Users, data, and files stay inside that project.':
     'ユーザー、データ、ファイルはそのプロジェクトの中にあります。',
-  'API keys': 'API キー',
   'Server keys scoped to the project you are shipping.':
     '出荷するプロジェクトにスコープしたサーバーキーです。',
   'Team permissions': 'チームの権限',
@@ -237,7 +233,6 @@ export const jaSolutionsDictionary: Record<string, string> = {
   'Enterprise plan': 'Enterprise プラン',
   'SSO, SLAs, and custom limits when procurement starts.':
     '調達が始まったときの SSO、SLA、カスタム上限です。',
-  'Self-hosted edition': 'セルフホスト版',
   'The same platform, in your environment.': '同じプラットフォームを、自社の環境で。',
   'Same SDKs': '同じ SDK',
   'The pilot code keeps calling the same APIs.': 'パイロットのコードは、同じ API を呼び続けます。',

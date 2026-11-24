@@ -3,11 +3,12 @@
  * Same card style as file uploads; on completed invalidates rows; on failed shows "View details".
  */
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useId } from 'react'
 import { X, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/i18n/translate'
 import { ProgressBarRow } from '@/components/global/shared/ProgressBarRow'
+import { useFocusTrap } from '@/hooks/use-keyboard-shortcuts'
 import {
   useCsvImportMigrations,
   useProjectTable,
@@ -174,34 +175,79 @@ export function CsvImportBox({ projectId }: CsvImportBoxProps) {
         ))}
       </div>
       {detailsMigration && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={() => setDetailsMigration(null)}
-          onKeyDown={(e) => e.key === 'Escape' && setDetailsMigration(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="rounded-lg border border-border bg-card p-4 max-w-md max-h-[80dvh] overflow-auto shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="text-[13px] font-semibold mb-2">
-              {t('Import error details')}
-            </div>
-            <pre className="text-[12px] text-muted-foreground whitespace-pre-wrap break-words">
-              {JSON.stringify(detailsMigration.errors ?? [], null, 2)}
-            </pre>
-            <Button
-              variant="outline"
-              size="sm"
-              className="mt-3"
-              onClick={() => setDetailsMigration(null)}
-            >
-              {t('Close')}
-            </Button>
-          </div>
-        </div>
+        <ImportErrorDialog
+          errors={detailsMigration.errors ?? []}
+          onClose={() => setDetailsMigration(null)}
+        />
       )}
     </>
+  )
+}
+
+/**
+ * Custom modal used instead of Dialog so the import panel keeps its own
+ * stacking context. It is labelled, traps focus, closes on Escape/backdrop and
+ * returns focus to the element that opened it.
+ */
+function ImportErrorDialog({
+  errors,
+  onClose,
+}: {
+  errors: unknown[]
+  onClose: () => void
+}) {
+  const t = useT()
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  useFocusTrap(dialogRef, true)
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    const closeButton = dialogRef.current?.querySelector<HTMLElement>('button')
+    closeButton?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="max-h-[80dvh] max-w-md overflow-auto rounded-lg border border-border bg-card p-4 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div id={titleId} className="mb-2 text-[13px] font-semibold">
+          {t('Import error details')}
+        </div>
+        <pre className="whitespace-pre-wrap break-words text-[12px] text-muted-foreground">
+          {JSON.stringify(errors, null, 2)}
+        </pre>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={onClose}
+        >
+          {t('Close')}
+        </Button>
+      </div>
+    </div>
   )
 }

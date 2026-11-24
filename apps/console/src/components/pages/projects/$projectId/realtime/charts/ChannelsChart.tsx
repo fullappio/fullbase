@@ -189,8 +189,12 @@ export function RealtimeChannelsChart({
             <TooltipProvider delayDuration={0}>
               <UITooltip>
                 <TooltipTrigger asChild>
-                  <button className="text-muted-foreground hover:text-foreground transition-colors">
-                    <Info className="h-3.5 w-3.5" />
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label={t('More information')}
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent

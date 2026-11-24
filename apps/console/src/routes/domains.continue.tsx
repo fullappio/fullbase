@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import type { Models } from '@appwrite.io/console'
 import { Loader2 } from 'lucide-react'
@@ -9,6 +9,7 @@ import {
   type BuyDomainContinueSearch,
 } from '@/lib/domains/buy-wizard'
 import { ensurePersonalOrg } from '@/lib/ensure-personal-org'
+import { isCloudProfile } from '@/lib/console-profiles'
 import { pageTitle } from '@/lib/utils/page-title'
 
 export const domainsContinueSearchSchema = z.object({
@@ -23,6 +24,13 @@ export const Route = createFileRoute('/domains/continue')({
   head: () => ({
     meta: [{ title: pageTitle('Continue domain purchase', 'Domains') }],
   }),
+  // Domain purchase continues into the Cloud checkout/control-plane flow.
+  // Self-hosted has no domains product, so never start that flow there.
+  beforeLoad: () => {
+    if (!isCloudProfile()) {
+      throw redirect({ to: '/account', replace: true })
+    }
+  },
   component: DomainsContinuePage,
 })
 

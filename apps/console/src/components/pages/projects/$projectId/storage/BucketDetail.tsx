@@ -293,8 +293,10 @@ export function BucketDetailView() {
           viewMode === 'list' ? 'bg-background' : 'hover:bg-transparent',
         )}
         onClick={() => setViewMode('list')}
+        aria-label={t('List view')}
+        aria-pressed={viewMode === 'list'}
       >
-        <List className="h-4 w-4" />
+        <List className="h-4 w-4" aria-hidden />
       </Button>
       <Button
         variant="ghost"
@@ -304,8 +306,10 @@ export function BucketDetailView() {
           viewMode === 'grid' ? 'bg-background' : 'hover:bg-transparent',
         )}
         onClick={() => setViewMode('grid')}
+        aria-label={t('Grid view')}
+        aria-pressed={viewMode === 'grid'}
       >
-        <LayoutGrid className="h-4 w-4" />
+        <LayoutGrid className="h-4 w-4" aria-hidden />
       </Button>
     </div>
   )
@@ -320,8 +324,9 @@ export function BucketDetailView() {
               size="sm"
               className="h-7 w-7 p-0"
               onClick={handleBack}
+              aria-label={t('Back')}
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" aria-hidden />
             </Button>
             <span className="truncate">{bucket?.name || t('Bucket')}</span>
             {bucket?.$id ? (

@@ -1,4 +1,10 @@
-import React, { forwardRef, useRef, useImperativeHandle, useState } from 'react'
+import React, {
+  forwardRef,
+  useId,
+  useRef,
+  useImperativeHandle,
+  useState,
+} from 'react'
 import { cn } from '@/lib/utils'
 import {
   Search,
@@ -120,6 +126,12 @@ interface ServiceHeaderProps {
   showToolbarBottomBorder?: boolean
   /** Hide the toolbar row (e.g. while the page shows an empty state with its own actions) */
   hideToolbar?: boolean
+  /**
+   * Panel content for in-page (button) tabs. When set, ServiceHeader renders
+   * the ARIA `tabpanel` that the tabs' `aria-controls` points at. Route tabs
+   * navigate between pages and do not use a panel.
+   */
+  tabPanel?: React.ReactNode
 }
 
 const createButtonClassName = cn(
@@ -274,6 +286,7 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
       contentAfterBorder,
       showToolbarBottomBorder = false,
       hideToolbar = false,
+      tabPanel,
     },
     ref,
   ) {
@@ -304,6 +317,50 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
       tabs && tabs.length > 0 && activeTab && tabs.some((tab) => !!tab.to)
     const hasButtonTabs = tabs && tabs.length > 0 && activeTab && !!onTabChange
     const hasTabs = hasLinkTabs || hasButtonTabs
+    // Route tabs navigate between pages, so they are navigation links, not an
+    // ARIA tab widget. Only in-page tabs use the tablist/tab/tabpanel pattern.
+    const isNavigation =
+      !!tabs && tabs.length > 0 && tabs.every((tab) => !!tab.to)
+    const tabListId = useId()
+    const tabPanelId = `${tabListId}-panel`
+    const tabDomId = (tab: Tab) => `${tabListId}-tab-${tab.id}`
+    const tabsLabel =
+      typeof title === 'string' && title ? title : 'Sections'
+
+    // Move focus between tabs/links with the arrow keys, Home and End. For the
+    // tablist (in-page tabs) this pairs with a roving tabindex.
+    const handleTabKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+      const items = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>('[data-service-tab]'),
+      )
+      if (items.length === 0) return
+      const current = items.findIndex(
+        (item) => item === document.activeElement,
+      )
+      if (current === -1) return
+      const rtl =
+        document.documentElement.getAttribute('dir') === 'rtl' ||
+        document.documentElement.dir === 'rtl'
+      let next = current
+      switch (event.key) {
+        case 'ArrowRight':
+          next = current + (rtl ? -1 : 1)
+          break
+        case 'ArrowLeft':
+          next = current + (rtl ? 1 : -1)
+          break
+        case 'Home':
+          next = 0
+          break
+        case 'End':
+          next = items.length - 1
+          break
+        default:
+          return
+      }
+      event.preventDefault()
+      items[(next + items.length) % items.length]?.focus()
+    }
 
     // Expose focus method to parent
     useImperativeHandle(ref, () => ({
@@ -313,81 +370,93 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
     }))
 
     const tabsContent = hasTabs ? (
-      <div
-        className={cn(
-          'flex gap-0 overflow-x-auto px-4 sm:px-6',
-          fullWidthBorder && !fullWidth && 'mx-auto w-full max-w-7xl',
-          fullWidthBorder && fullWidth && 'w-full',
-        )}
-        role="tablist"
-      >
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id
-          const tabContent = (
-            <>
-              {t(tab.label)}
-              {tab.count !== undefined && (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 py-0.5 text-[10px]',
-                    isActive
-                      ? 'bg-accent text-foreground'
-                      : 'bg-muted text-muted-foreground',
-                  )}
-                >
-                  {tab.count}
-                </span>
-              )}
-              {isActive && (
-                <div className="absolute bottom-0 start-0 end-0 h-[2px] bg-foreground" />
-              )}
-            </>
-          )
-
-          // Use Link if route is provided, otherwise use button (backward compatible)
-          if (tab.to) {
-            return (
-              <Link
-                key={tab.id}
-                to={tab.to as unknown}
-                params={tab.params}
-                replace
-                onMouseDown={(e) => e.preventDefault()}
-                role="tab"
-                aria-selected={isActive}
-                className={cn(
-                  'relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors rounded-sm',
-                  'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                  isActive
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground/80',
+      <div className="w-full border-b border-border">
+        <div
+          className={cn(
+            'flex gap-0 overflow-x-auto px-4 sm:px-6',
+            fullWidthBorder && !fullWidth && 'mx-auto w-full max-w-7xl',
+            fullWidthBorder && fullWidth && 'w-full',
+          )}
+          {...(isNavigation
+            ? { role: 'navigation' as const }
+            : { role: 'tablist' as const })}
+          aria-label={tabsLabel}
+          onKeyDown={handleTabKeyDown}
+        >
+          {tabs?.map((tab, index) => {
+            const isActive = activeTab === tab.id
+            const tabContent = (
+              <>
+                {t(tab.label)}
+                {tab.count !== undefined && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px]',
+                      isActive
+                        ? 'bg-accent text-foreground'
+                        : 'bg-muted text-muted-foreground',
+                    )}
+                  >
+                    {tab.count}
+                  </span>
                 )}
+                {isActive && (
+                  <div className="absolute bottom-0 start-0 end-0 h-[2px] bg-foreground" />
+                )}
+              </>
+            )
+            const tabClassName = cn(
+              'relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors rounded-sm',
+              'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+              isActive
+                ? 'text-foreground'
+                : 'text-muted-foreground hover:text-foreground/80',
+            )
+            const tabA11y = isNavigation
+              ? { 'aria-current': isActive ? ('page' as const) : undefined }
+              : {
+                  role: 'tab' as const,
+                  id: tabDomId(tab),
+                  'aria-selected': isActive,
+                  // Only point at a panel that this component actually renders.
+                  'aria-controls': tabPanel ? tabPanelId : undefined,
+                  // Roving tabindex: one stop for the whole tab strip.
+                  tabIndex: isActive || index === 0 ? 0 : -1,
+                }
+
+            // Use Link if route is provided, otherwise use button (backward compatible)
+            if (tab.to) {
+              return (
+                <Link
+                  key={tab.id}
+                  to={tab.to as unknown}
+                  params={tab.params}
+                  replace
+                  onMouseDown={(e) => e.preventDefault()}
+                  data-service-tab
+                  className={tabClassName}
+                  {...tabA11y}
+                >
+                  {tabContent}
+                </Link>
+              )
+            }
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onTabChange?.(tab.id)}
+                data-service-tab
+                className={tabClassName}
+                {...tabA11y}
               >
                 {tabContent}
-              </Link>
+              </button>
             )
-          }
-
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onTabChange?.(tab.id)}
-              className={cn(
-                'relative flex shrink-0 cursor-pointer focus:cursor-pointer focus-visible:cursor-pointer items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors rounded-sm',
-                'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                isActive
-                  ? 'text-foreground'
-                  : 'text-muted-foreground hover:text-foreground/80',
-              )}
-            >
-              {tabContent}
-            </button>
-          )
-        })}
+          })}
+        </div>
       </div>
     ) : null
 
@@ -465,72 +534,7 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
             )}
 
             {/* Tabs Row - border extends full width, content is constrained */}
-            {fullWidthBorder ? (
-              <div className="w-full border-b border-border">{tabsContent}</div>
-            ) : hasTabs ? (
-              <div
-                className="flex gap-0 overflow-x-auto border-b border-border px-4 sm:px-6"
-                role="tablist"
-              >
-                {tabs.map((tab) => {
-                  const isActive = activeTab === tab.id
-                  const tabContent = (
-                    <>
-                      {t(tab.label)}
-                      {isActive && (
-                        <div className="absolute bottom-0 start-0 end-0 h-[2px] bg-foreground" />
-                      )}
-                    </>
-                  )
-
-                  // Use Link if route is provided, otherwise use button (backward compatible)
-                  if (tab.to) {
-                    return (
-                      <Link
-                        key={tab.id}
-                        to={tab.to as unknown}
-                        params={tab.params}
-                        replace
-                        onMouseDown={(e) => e.preventDefault()}
-                        role="tab"
-                        aria-selected={isActive}
-                        className={cn(
-                          'relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors rounded-sm',
-                          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                          isActive
-                            ? 'text-foreground'
-                            : 'text-muted-foreground hover:text-foreground/80',
-                        )}
-                      >
-                        {tabContent}
-                      </Link>
-                    )
-                  }
-
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => onTabChange?.(tab.id)}
-                      className={cn(
-                        'relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors rounded-sm',
-                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                        isActive
-                          ? 'text-foreground'
-                          : 'text-muted-foreground hover:text-foreground/80',
-                      )}
-                    >
-                      {tabContent}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="border-b border-border" />
-            )}
+            {tabsContent ?? <div className="border-b border-border" />}
           </div>
         )}
 
@@ -562,14 +566,18 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
               {/* Search */}
               {onSearchChange && (
                 <div className="relative min-w-0 w-full max-w-xs flex-1 shrink @[520px]:w-64 @[520px]:max-w-none @[520px]:flex-none @[520px]:shrink-0">
-                  <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Search
+                    className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden
+                  />
                   <input
                     ref={searchInputRef}
                     type="text"
+                    aria-label={t(searchPlaceholder)}
                     placeholder={t(searchPlaceholder)}
                     value={searchValue}
                     onChange={(e) => onSearchChange(e.target.value)}
-                    className="h-9 w-full min-w-0 rounded-md border border-border bg-accent/50 ps-10 pe-4 text-[13px] text-foreground placeholder:text-muted-foreground outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="h-9 w-full min-w-0 rounded-md border border-border bg-accent/50 ps-10 pe-4 text-[13px] text-foreground placeholder:text-muted-foreground outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring"
                   />
                 </div>
               )}
@@ -629,9 +637,10 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
                         size="sm"
                         onClick={onImport}
                         disabled={importDisabled}
+                        aria-label={t(importTooltip ?? 'Import')}
                         className="h-9 w-9 shrink-0 p-0 border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                       >
-                        <Upload className="h-4 w-4" />
+                        <Upload className="h-4 w-4" aria-hidden />
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">
@@ -649,9 +658,10 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
                         size="sm"
                         onClick={onExport}
                         disabled={exportDisabled}
+                        aria-label={t(exportTooltip ?? 'Export')}
                         className="h-9 w-9 shrink-0 p-0 border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                       >
-                        <Download className="h-4 w-4" />
+                        <Download className="h-4 w-4" aria-hidden />
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">
@@ -690,6 +700,10 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
                         variant="outline"
                         size="sm"
                         onClick={() => setIsCollapsed(!isCollapsed)}
+                        aria-label={
+                          isCollapsed ? t('Expand header') : t('Collapse header')
+                        }
+                        aria-expanded={!isCollapsed}
                         className="h-9 w-9 p-0 border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
                         <ChevronUp
@@ -697,6 +711,7 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
                             'h-4 w-4 transition-transform duration-200',
                             isCollapsed && 'rotate-180',
                           )}
+                          aria-hidden
                         />
                       </Button>
                     </TooltipTrigger>
@@ -711,6 +726,18 @@ export const ServiceHeader = forwardRef<ServiceHeaderRef, ServiceHeaderProps>(
             </div>
           </div>
         )}
+
+        {hasButtonTabs && tabPanel ? (
+          <div
+            role="tabpanel"
+            id={tabPanelId}
+            aria-labelledby={activeTab ? tabDomId(activeTab) : undefined}
+            tabIndex={0}
+            className="focus-visible:outline-none"
+          >
+            {tabPanel}
+          </div>
+        ) : null}
       </div>
     )
   },

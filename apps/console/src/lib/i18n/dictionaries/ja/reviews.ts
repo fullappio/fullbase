@@ -209,7 +209,6 @@ export const jaReviewsDictionary: Record<string, string> = {
   'Review pull requests in {name}': '{name} のプルリクエストをレビュー',
 
   // Review strength
-  Strength: '強度',
   Basic: 'ベーシック',
   Normal: 'ノーマル',
   Expert: 'エキスパート',

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Copy, CheckCircle2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -66,9 +66,13 @@ export function CopyableId({
   copyLabel,
 }: CopyableIdProps) {
   const t = useT()
+  const valueId = useId()
   const [copied, setCopied] = useState(false)
   const shown = copyLabel ? t(copyLabel) : (displayText ?? id)
   const copyOnHover = showCopyOnHover ?? variant === 'inline'
+  // Accessible name states the action ("Copy ID"), never only the raw value.
+  // The value stays available to assistive tech through aria-describedby.
+  const copyActionLabel = copyLabel ? `${t('Copy')} ${shown}` : t('Copy ID')
   const nativeTitle = copyLabel
     ? id
     : displayText && displayText !== id
@@ -94,6 +98,8 @@ export function CopyableId({
       type="button"
       onClick={handleCopy}
       title={nativeTitle}
+      aria-label={copyActionLabel}
+      aria-describedby={valueId}
       className={cn(
         'group/copyable inline-flex max-w-full items-center cursor-pointer transition-colors',
         copyLabel ? 'font-medium' : 'font-mono',
@@ -107,6 +113,7 @@ export function CopyableId({
       )}
     >
       <span
+        id={valueId}
         className={cn(
           'min-w-0',
           shouldTruncate
@@ -124,6 +131,7 @@ export function CopyableId({
       {copied ? (
         <CheckCircle2
           className={cn('shrink-0 text-emerald-500', styles.icon)}
+          aria-hidden
         />
       ) : (
         <Copy
@@ -133,8 +141,12 @@ export function CopyableId({
             copyOnHover &&
               'opacity-0 transition-opacity group-hover/copyable:opacity-100',
           )}
+          aria-hidden
         />
       )}
+      <span className="sr-only" aria-live="polite">
+        {copied ? t('Copied') : ''}
+      </span>
     </button>
   )
 }

@@ -18,8 +18,6 @@ export const hePricingDictionary: Record<string, string> = {
   '$0.10 per 1M tokens': '$0.10 לכל 1M טוקנים',
   '$10/mo': '$10/חודש',
   '$10': '$10',
-  '$10 of compute credits for database usage included every month.':
-    'כל חודש כלולים $10 קרדיטים למחשוב לשימוש במסדי נתונים.',
   '$5': '$5',
   '$110/mo': '$110/חודש',
   '$15': '$15',
@@ -141,10 +139,8 @@ export const hePricingDictionary: Record<string, string> = {
   'Add-ons': 'תוספות',
   'Additional messages': 'הודעות נוספות',
   'Additional embedding tokens': 'טוקנים נוספים ל-embedding',
-  'Advanced': 'מתקדם',
   'Available across all Appwrite services, with 200+ global PoP locations for low-latency delivery across Backend API, Serverless Functions, Storage files, and hosted websites.': // pragma: allowlist secret
     'זמין בכל שירותי Appwrite, עם יותר מ-200 מיקומי PoP גלובליים להגשה בזמן תגובה נמוך דרך Backend API, פונקציות Serverless, קבצי אחסון ואתרים מאוחסנים.',
-  'Basic': 'בסיסי',
   'Best value': 'הכי משתלם',
   'Billed for disk storage and database operations.':
     'חיוב לפי אחסון דיסק ופעולות מסד נתונים.',
@@ -158,7 +154,6 @@ export const hePricingDictionary: Record<string, string> = {
   'Dedicated resources per project:': 'משאבים ייעודיים לפרויקט:',
   'Domain pricing': 'תמחור דומיינים',
   'Domain registration': 'רישום דומיין',
-  'Domains': 'דומיינים',
   'Domains per organization': 'דומיינים לכל ארגון',
   'Register or transfer domains through Appwrite at registry pricing. Quotes appear before checkout.':
     'רישום והעברת דומיינים דרך Appwrite לפי תמחור הרישום. הצעות מחיר מוצגות לפני התשלום.',
@@ -166,11 +161,9 @@ export const hePricingDictionary: Record<string, string> = {
     'רישום, העברה וחידוש דומיינים דרך Appwrite לפי תעריפי הרישום. המחיר תלוי ב-TLD, בתקופת הרישום ובכך אם השם פרימיום. תוכניות הארגון קובעות כמה דומיינים ניתן לנהל.',
   'Registration and transfer': 'רישום והעברה',
   'Quoted before checkout': 'מחיר מוצג לפני התשלום',
-  'Renewal': 'חידוש',
   'Charged at the domain renewal price': 'חיוב לפי מחיר החידוש של הדומיין',
   'Premium domains': 'דומיינים פרימיום',
   'Registry premium pricing': 'תמחור פרימיום של הרישום',
-  'Billing': 'חיוב',
   'See': 'ראו',
   'domain pricing in the docs': 'תמחור דומיינים בתיעוד',
   'for quotes, premium names, and registration periods.':
@@ -187,7 +180,6 @@ export const hePricingDictionary: Record<string, string> = {
   'Fewer systems to integrate, secure, and maintain':
     'פחות מערכות לשלב, לאבטח ולתחזק',
   'Firewall': 'Firewall',
-  'Firewall rules': 'כללי חומת אש',
   'Text embedding tokens are metered per model. Free plans are capped and stop generating embeddings once the cap is reached.':
     'טוקנים ל-embedding נמדדים לכל מודל בנפרד. בתוכניות החינמיות יש תקרה, וכשמגיעים אליה יצירת embeddings נעצרת.',
   'nomic-embed-text is $0.10 per 1M tokens and all-minilm is $0.05 per 1M tokens, billed per started million above the plan allowance.':
@@ -215,11 +207,8 @@ export const hePricingDictionary: Record<string, string> = {
   'I work with sensitive data and need to sign a BAA. Does Appwrite provide this?':
     'אני עובד/ת עם נתונים רגישים וצריך/ה לחתום על BAA. האם Appwrite מספקת את זה?',
   'Included in compute tier': 'כלול ברמת המחשוב',
-  'Large': 'Large',
   'Maximum time available for each Sites or Functions build':
     'זמן מקסימלי זמין לכל build של אתרים או פונקציות',
-  'Medium': 'Medium',
-  'Micro': 'Micro',
   'Monthly base tier + add-ons': 'רמת בסיס חודשית + תוספות',
   'More integration, maintenance, and ownership overhead':
     'יותר אינטגרציה, תחזוקה ועומס בעלות',
@@ -254,7 +243,6 @@ export const hePricingDictionary: Record<string, string> = {
   'Serverless CPU, memory, and connections': 'CPU, זיכרון וחיבורים ב-Serverless',
   'SLA': 'SLA',
   'SSO': 'SSO',
-  'Small': 'Small',
   'Start for free': 'התחילו בחינם',
   'Start on Pro': 'התחילו ב-Pro',
   '24/7 support on Slack': 'תמיכה 24/7 ב-Slack',
