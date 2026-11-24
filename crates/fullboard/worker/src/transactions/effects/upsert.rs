@@ -88,7 +88,7 @@ pub(crate) async fn stage_bulk_upsert(db: &D1Database, stage: BulkUpsert<'_>) ->
 
 // Gives each input row the state immediately before the logical bulk operation.
 fn state_source(preview: bool) -> String {
-    let resolution = if preview { "o.resolution<>2" } else { "o.resolution<>1" };
+    let resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { "o.resolution<>1" };
     format!(
         r#"
         earlier AS MATERIALIZED (

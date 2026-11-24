@@ -5,7 +5,10 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query, wire};
+use super::{
+    MAX_OPERATIONS, MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query,
+    wire,
+};
 use crate::records::numbers;
 
 mod bulk;
@@ -18,10 +21,10 @@ use crate::{
     records::{RELATIONSHIPS, create_target, records, same_schema, same_unique_values},
 };
 pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
+pub(crate) use query::stage_empty_operation;
 pub(crate) use query::{QUERY_PARAMETERS, QueryMutation, stage_query};
 pub(crate) use upsert::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
 
-const MAX_OPERATIONS: u32 = 100;
 const JOURNAL_END: &str = "SELECT coalesce(max(position),0) FROM platform_transaction_operations
     WHERE (project_id,transaction_id)=(?1,?6)";
 
@@ -46,7 +49,8 @@ pub(crate) enum SnapshotAccess {
 
 const LAST_OPERATION: &str =
     "SELECT position,action,payload,preview_patch,numeric_error FROM platform_transaction_operations
-    WHERE (project_id,database_id,collection_id,transaction_id,record_id)=(?1,?2,?3,?6,?7) AND resolution<>2
+    WHERE (project_id,database_id,collection_id,transaction_id,record_id)=(?1,?2,?3,?6,?7)
+      AND resolution<>2 AND preview_hidden=0
     ORDER BY position DESC LIMIT 1";
 
 pub(crate) async fn snapshot(
@@ -384,7 +388,7 @@ async fn commit_batch(
             SELECT CASE
               WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
                 OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7
-                    OR action NOT IN ('create','update','delete','query_update','query_delete','bulk_upsert'))
+                    OR action NOT IN ('create','update','delete','query_update','query_delete','bulk_upsert','noop'))
                 OR EXISTS(SELECT 1 FROM journal GROUP BY logical_index HAVING count(*)>1
                      AND min(bulk_create)=0 AND sum(action IN ('query_update','query_delete','bulk_upsert'))=0)
                 THEN 'unsupported'

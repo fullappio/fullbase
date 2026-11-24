@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate};
+use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate, url::Url};
 
 use super::{
     ColumnResponse, Target, UNIQUE_INDEXES, bulk, create_target, invalid_data, object_data, record_event_namespace,
@@ -32,9 +32,6 @@ impl Target<'_> {
         env: &Env,
         action: &str,
     ) -> Result<Response> {
-        let updating = action == "update";
-        let item = self.item();
-        let [project, database, collection, _, _] = self.args;
         let url = request.url()?;
         let raw = request.text().await?;
         let body = if raw.trim().is_empty() {
@@ -45,11 +42,25 @@ impl Target<'_> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
+        self.mutate_batch(&body, Some(&url), env, action, false).await
+    }
+
+    pub(super) async fn mutate_batch(
+        &self,
+        body: &Map<String, Value>,
+        url: Option<&Url>,
+        env: &Env,
+        action: &str,
+        allow_empty: bool,
+    ) -> Result<Response> {
+        let updating = action == "update";
+        let item = self.item();
+        let [project, database, collection, _, _] = self.args;
         let transaction = if let Some(transaction) = body.get("transactionId").filter(|value| !value.is_null()) {
             let Some(transaction) = transaction.as_str() else { return invalid_id("transactionId") };
             Some(std::borrow::Cow::Borrowed(transaction))
         } else {
-            url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value)
+            url.and_then(|url| url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value))
         };
         if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
             return invalid_id("transactionId");
@@ -66,7 +77,8 @@ impl Target<'_> {
                 }
             }
         } else {
-            url.query_pairs()
+            url.into_iter()
+                .flat_map(Url::query_pairs)
                 .filter(|(key, _)| key == "queries" || key.starts_with("queries[") && key.ends_with(']'))
                 .map(|(_, value)| value.into_owned())
                 .collect()
@@ -89,7 +101,7 @@ impl Target<'_> {
         let mut validation_error = None;
         if updating {
             let Some(mut data) = object_data(body.get("data")) else { return invalid_data() };
-            if data.is_empty() {
+            if data.is_empty() && !allow_empty {
                 return http::error(
                     400,
                     &format!("{item}_missing_payload"),

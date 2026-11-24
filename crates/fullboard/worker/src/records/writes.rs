@@ -12,8 +12,10 @@ use worker::{
 mod bulk;
 mod mutations;
 mod numeric;
+mod operations;
 mod staged;
 mod upsert;
+pub(crate) use operations::stage_operation;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{

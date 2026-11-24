@@ -17,6 +17,8 @@ use crate::{
 };
 
 mod effects;
+pub(crate) mod operations;
+pub(crate) use effects::stage_empty_operation;
 pub(crate) use effects::{
     BulkCreateRow, SnapshotAccess, StagedAction, StagedView, StagedWrite, snapshot, stage_bulk_create, stage_write,
 };
@@ -24,6 +26,7 @@ pub(crate) use effects::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
 pub(crate) use effects::{QUERY_PARAMETERS, QueryMutation, stage_query};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
+const MAX_OPERATIONS: u32 = 100;
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const MODEL: &str = r#"json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
     'status',status,'operations',operations,'expiresAt',strftime('%Y-%m-%dT%H:%M:%fZ',expires_at_ms/1000.0,'unixepoch'))"#;
@@ -31,6 +34,7 @@ const MODEL: &str = r#"json_object('$id',id,'$createdAt',created_at,'$updatedAt'
 pub struct Route<'a> {
     family: Family,
     id: Option<&'a str>,
+    operations: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,7 +76,10 @@ fn active_client(proof: &str) -> String {
 fn owned(proof: &str, row: &str) -> String {
     let privileged = privileged(proof);
     let active = active_client(proof);
-    format!("({privileged} OR ({row}.owner_id=json_extract({proof},'$.client.user') AND {active}))")
+    format!(
+        "(coalesce({row}.operation_batch_token,'')=coalesce(json_extract({proof},'$.operationBatch'),'')
+        AND ({privileged} OR ({row}.owner_id=json_extract({proof},'$.client.user') AND {active}))"
+    )
 }
 
 fn scope(family: Family, method: Method) -> Scope {
@@ -91,13 +98,19 @@ impl<'a> Route<'a> {
             return None;
         }
         let id = parts.next();
-        if id == Some("") || parts.next().is_some() {
+        if id == Some("") {
             return None;
         }
+        let operations = match parts.next() {
+            None => false,
+            Some("operations") if id.is_some() && method == Method::Post && parts.next().is_none() => true,
+            _ => return None,
+        };
         match (method, id) {
             (Method::Post, None) | (Method::Get, _) | (Method::Patch | Method::Delete, Some(_)) => {
-                Some(Self { family, id })
+                Some(Self { family, id, operations })
             }
+            (Method::Post, Some(_)) if operations => Some(Self { family, id, operations }),
             _ => None,
         }
     }
@@ -135,7 +148,7 @@ impl<'a> Route<'a> {
         let families = self.family.allowed_types();
         let selection =
             format!("t.project_id=?1 AND coalesce(nullif(t.database_type,''),'legacy') IN {families} AND {gate}");
-        if request.method() == Method::Post {
+        if request.method() == Method::Post && !self.operations {
             return self.create(request, &db, base, &actor).await;
         }
         let Some(raw_id) = self.id else {
@@ -152,6 +165,9 @@ impl<'a> Route<'a> {
         };
         let Some(id) = decode_id(raw_id) else { return invalid_id("transactionId") };
         let args = [base[0], base[1], id.as_ref()];
+        if self.operations {
+            return operations::append(request, env, &db, args, &selection, &roles, &actor, self.family).await;
+        }
         let bindings = args.map(D1Type::Text);
         match request.method() {
             Method::Get => {
@@ -356,12 +372,12 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
                 AND t.status='pending' AND {owner}
                 AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
                 AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
-                AND o.action IN ('create','update','delete') AND o.resolution<>2
+                AND o.action IN ('create','update','delete') AND o.resolution<>2 AND o.preview_hidden=0
                 AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
                 AND NOT EXISTS (SELECT 1 FROM platform_transaction_operations successor
                     WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
                       (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position
-                      AND successor.resolution<>2
+                      AND successor.resolution<>2 AND successor.preview_hidden=0
                       AND json_type(successor.numeric_error,'$.MissingRecord') IS NULL)
                 AND (o.action='delete' OR stored.cursor_key IS NOT NULL OR v.patch IS NOT NULL
                   OR EXISTS(SELECT 1 FROM platform_transaction_operations origin

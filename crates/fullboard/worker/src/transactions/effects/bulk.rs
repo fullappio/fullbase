@@ -17,6 +17,7 @@ pub(crate) struct BulkCreateRow {
     pub payload: Map<String, Value>,
     pub view: Option<Map<String, Value>>,
     pub validation_error: Option<String>,
+    pub preview_hidden: bool,
 }
 
 #[derive(Serialize)]
@@ -24,6 +25,7 @@ struct CreateEntry<'a> {
     id: &'a str,
     payload: &'a Map<String, Value>,
     validation_error: Option<&'a str>,
+    preview_hidden: bool,
 }
 
 #[derive(Serialize)]
@@ -44,6 +46,7 @@ pub(crate) async fn stage_bulk_create(
         id: &entry.id,
         payload: &entry.payload,
         validation_error: entry.validation_error.as_deref(),
+        preview_hidden: entry.preview_hidden,
     });
     let views = records
         .iter()
@@ -74,9 +77,10 @@ pub(crate) async fn stage_bulk_create(
         WITH tail AS MATERIALIZED (SELECT ({JOURNAL_END}) AS position)
         INSERT INTO platform_transaction_operations
           (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,
-           database_type,schema_revision,action,payload,validation_error,bulk_create)
+           database_type,schema_revision,action,payload,validation_error,bulk_create,preview_hidden)
         SELECT ?1,?6,tail.position+item.key+1,t.operations+1,?9,?2,?3,json_extract(item.value,'$.id'),
-            ?8,?7,'create',item.value -> '$.payload',json_extract(item.value,'$.validation_error'),1
+            ?8,?7,'create',item.value -> '$.payload',json_extract(item.value,'$.validation_error'),1,
+            json_extract(item.value,'$.preview_hidden')
         FROM platform_transactions t CROSS JOIN tail CROSS JOIN json_each(?11) item
         WHERE {gate} AND t.status='pending' AND t.expires_at_ms>=?10 AND t.operations<{MAX_OPERATIONS}
           AND EXISTS({eligible}) AND EXISTS({revision})

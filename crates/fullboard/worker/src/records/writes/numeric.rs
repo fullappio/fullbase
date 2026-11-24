@@ -112,7 +112,7 @@ impl Target<'_> {
         self.update_conflict()
     }
 
-    async fn stage_number(
+    pub(super) async fn stage_number(
         &self,
         id: &str,
         transaction: &str,
@@ -227,7 +227,7 @@ impl Target<'_> {
     }
 }
 
-fn number(value: &Value) -> Option<Number> {
+pub(super) fn number(value: &Value) -> Option<Number> {
     match value {
         Value::Number(number) => Some(number.clone()),
         Value::String(value) => value.trim().parse().ok(),

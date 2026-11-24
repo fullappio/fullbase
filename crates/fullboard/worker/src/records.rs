@@ -20,6 +20,7 @@ use crate::{
 pub(crate) mod numbers;
 pub(crate) mod schema;
 mod writes;
+pub(crate) use writes::stage_operation;
 pub(crate) use writes::{create_target, same_schema, same_unique_values};
 
 pub struct Route<'a> {

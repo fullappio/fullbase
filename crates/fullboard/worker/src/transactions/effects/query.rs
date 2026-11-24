@@ -95,6 +95,21 @@ pub(super) struct DeferredStage<'a> {
     pub validation_error: Option<&'a str>,
 }
 
+pub(crate) async fn stage_empty_operation(
+    db: &D1Database,
+    args: [&str; 5],
+    family: Family,
+    transaction: &str,
+    revision: &str,
+) -> Result<Option<Response>> {
+    stage_deferred(
+        db,
+        DeferredStage { args, family, transaction, revision, action: "noop", spec: "{}", validation_error: None },
+        |_| Ok(Vec::new()),
+    )
+    .await
+}
+
 pub(super) async fn stage_deferred(
     db: &D1Database,
     request: DeferredStage<'_>,
@@ -301,7 +316,7 @@ fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_
           AND NOT EXISTS(SELECT 1 FROM previous p WHERE p.record_id=r.id AND p.latest=1)"#
             .to_owned()
     };
-    let previous_resolution = if preview { "o.resolution<>2" } else { "o.resolution<>1" };
+    let previous_resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { "o.resolution<>1" };
     let wire = overlay("r.response", "v.patch");
     let response = if preview {
         format!(

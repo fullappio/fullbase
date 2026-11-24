@@ -32,6 +32,7 @@ struct RecordInput {
     id: String,
     data: Map<String, Value>,
     permissions: Option<Vec<String>>,
+    preview_hidden: bool,
 }
 
 impl Target<'_> {
@@ -49,7 +50,7 @@ impl Target<'_> {
                 &format!("Invalid `{group}` param: Value must be an array"),
             );
         };
-        self.write_batch(env, body, items, "upsert", transaction).await
+        self.write_batch(body, items, "upsert", transaction, Some(batch_size(env))).await
     }
 
     pub(super) async fn bulk_create(
@@ -59,24 +60,23 @@ impl Target<'_> {
         items: &[Value],
         transaction: Option<&str>,
     ) -> Result<Response> {
-        self.write_batch(env, body, items, "create", transaction).await
+        self.write_batch(body, items, "create", transaction, Some(batch_size(env))).await
     }
 
-    async fn write_batch(
+    pub(super) async fn write_batch(
         &self,
-        env: &Env,
         body: &Map<String, Value>,
         items: &[Value],
         action: &str,
         transaction: Option<&str>,
+        maximum: Option<usize>,
     ) -> Result<Response> {
         let upsert = action == "upsert";
         let group = if self.tables() { "rows" } else { "documents" };
         let id_parameter = if self.tables() { "rowId" } else { "documentId" };
         let item = self.item();
         let [_, _, collection, _, _] = self.args;
-        let max_items = batch_size(env);
-        if items.len() > max_items {
+        if let Some(max_items) = maximum.filter(|&max_items| items.len() > max_items) {
             return http::error(
                 400,
                 "general_argument_invalid",
@@ -141,9 +141,14 @@ impl Target<'_> {
                     &format!("Invalid `{group}` param: Expected JSON objects"),
                 );
             };
-            let id = match document.remove("$id") {
+            let supplied_id = document.remove("$id");
+            let preview_hidden = maximum.is_none()
+                && !upsert
+                && supplied_id.as_ref().is_none_or(|id| id.is_null() || id.as_str() == Some(""));
+            let id = match supplied_id {
                 None | Some(Value::Null) if upsert && transaction.is_some() => String::new(),
                 Some(Value::String(id)) if upsert && transaction.is_some() && id.is_empty() => id,
+                Some(Value::String(id)) if preview_hidden && id.is_empty() => identifiers::unique()?,
                 None | Some(Value::Null) => identifiers::unique()?,
                 Some(Value::String(id)) if (!upsert && id == "unique()") || (upsert && id.is_empty()) => {
                     identifiers::unique()?
@@ -158,7 +163,7 @@ impl Target<'_> {
                 }
             };
             if id.is_empty() {
-                input.push(RecordInput { id, data: Map::new(), permissions: None });
+                input.push(RecordInput { id, data: Map::new(), permissions: None, preview_hidden });
                 continue;
             }
             let provided = document.remove("$permissions").filter(|value| !value.is_null());
@@ -170,7 +175,7 @@ impl Target<'_> {
                 return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
                     .response(item);
             }
-            input.push(RecordInput { id, data: document, permissions });
+            input.push(RecordInput { id, data: document, permissions, preview_hidden });
         }
         if let Some(transaction) = transaction {
             if upsert {
@@ -190,7 +195,7 @@ impl Target<'_> {
     async fn stage_bulk_upsert(&self, input: Vec<RecordInput>, transaction: &str, schema: &Schema) -> Result<Response> {
         let total = input.len();
         let mut rows = Vec::with_capacity(total);
-        for RecordInput { id, mut data, permissions } in input {
+        for RecordInput { id, mut data, permissions, .. } in input {
             // The historical transaction replay skips entries with no record ID.
             if id.is_empty() {
                 continue;
@@ -237,7 +242,7 @@ impl Target<'_> {
         schema: &Schema,
     ) -> Result<Response> {
         let mut rows = Vec::with_capacity(inputs.len());
-        for RecordInput { id, data, permissions } in inputs {
+        for RecordInput { id, data, permissions, preview_hidden } in inputs {
             let permissions = permissions.unwrap_or_default();
             let mut payload = data.clone();
             let validation_error = match self.prepare_staged_create(&mut payload, &id, permissions.clone(), schema) {
@@ -248,7 +253,7 @@ impl Target<'_> {
             schema::strip_generated_fields(&mut view);
             self.stamp_create(&mut view, &id, permissions);
             let view = (view != payload).then_some(view);
-            rows.push(BulkCreateRow { id, payload, view, validation_error });
+            rows.push(BulkCreateRow { id, payload, view, validation_error, preview_hidden });
         }
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
@@ -310,7 +315,7 @@ impl Target<'_> {
         );
         let mut statements = Vec::with_capacity(input.len() + 5);
         let mut changed = 0;
-        for (position, RecordInput { id, data, permissions }) in input.iter().enumerate() {
+        for (position, RecordInput { id, data, permissions, .. }) in input.iter().enumerate() {
             let previous = snapshots.get(id);
             let mut document = data.clone();
             let mut write = true;
