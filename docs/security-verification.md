@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-24
 - **Review under verification:** [`docs/security-review.md`](security-review.md)
-- **Snapshot:** working tree at `6b13f2fa13` (2026-11-24T22:41Z), 251 dirty entries (160 untracked, 89 modified). The branch was still moving while this document was written; line numbers are from that snapshot.
+- **Snapshot:** working tree at `fd8095617e` (2026-11-24T23:08Z), 170 dirty entries observed. The branch was still moving while this document was written; line numbers are from that snapshot.
 - **Scope:** `crates/fullboard/worker/src/{vcs.rs,vcs/**,access.rs,project.rs,s3/**,s3.rs,storage/files/encryption.rs,storage/files/{upload,delivery,multipart}.rs,avatars/generated.rs,webhooks.rs,webhooks/**,migrations.rs,migrations/**}` plus the proof fixtures under `crates/fullboard/migration/fixtures/`.
 - **Method:** read-only static review of the current tree, plus inspection of the proof fixtures and the release notes. No Worker was built or started, no `cargo test` or proof script was run, and no HTTP/S3/OAuth/provider request was made. No code, configuration, migration, RFC or existing document was changed; this file is the only artifact.
 - **Runtime status:** **not re-verified in this pass.** The proof fixtures listed below assert the fixed behaviour, but no run log for the new scenarios is committed. `docs/release-notes.md:48` still says the S3 SigV4 fix needs runtime re-verification, and `docs/release-notes.md:195` and `:203` say the VCS/S3/storage fixes need a disposable runtime test. The only recorded pass that covers a reviewed fix is the storage-encryption proof (`docs/release-notes.md:46`: 12 scenarios, including rejection of the placeholder key).
@@ -27,7 +27,7 @@ Status legend:
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:99-110`, `139-157`, `408-412` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
-| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:970-991`, `migrations/providers.rs:336-356` |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:975-993`, `migrations/providers.rs:336-356` |
 | 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
 | 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
