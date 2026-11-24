@@ -1024,9 +1024,6 @@ impl Target<'_> {
             WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?3 AND p.id=?6 AND p.mutation_token=?7)";
         let mut statements = Vec::new();
         for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
-            if !attribute.two_way {
-                continue;
-            }
             let (Some(related), Some(two_way_key)) = (&attribute.related_collection, &attribute.two_way_key) else {
                 continue;
             };
@@ -1135,6 +1132,11 @@ impl Target<'_> {
                             )?,
                     );
                 }
+                continue;
+            }
+            // Only a two-way scalar has an inverse attribute to update. A one-way
+            // scalar already lives in this row, written by the record statement.
+            if !attribute.two_way {
                 continue;
             }
             let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };

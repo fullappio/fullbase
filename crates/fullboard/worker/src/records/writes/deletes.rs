@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use worker::{
     Date, Response, Result,
-    d1::{D1PreparedStatement, D1Type},
+    d1::{D1Database, D1PreparedStatement, D1Type},
     js_sys::Date as JsDate,
 };
 
@@ -118,6 +118,74 @@ fn effects(collection: &str, schema: &Schema) -> Vec<Effect> {
     schema.attributes.iter().filter_map(|attribute| effect(collection, attribute)).collect()
 }
 
+/// An attribute declared on another collection and pointing at the deleted
+/// collection. A one-way scalar stores the key under its own key, and no inverse
+/// attribute exists there: `twoWayKey` names nothing, so it is never a JSON path.
+/// A one-way `manyToMany` is the mirror case: the peer owns the attribute and the
+/// deleted row is its child, so the junction is removed from that side.
+fn peer_effect(peer: &str, deleted: &str, attribute: &schema::Attribute) -> Option<Effect> {
+    if attribute.kind != "relationship" || attribute.two_way {
+        return None;
+    }
+    if attribute.related_collection.as_deref() != Some(deleted) {
+        return None;
+    }
+    if attribute.relation_type.as_deref() == Some("manyToMany") {
+        let two_way_key = attribute.two_way_key.as_ref()?;
+        let (parent, parent_key, child, child_key, self_is_parent) = if attribute.side.as_deref() == Some("parent") {
+            (peer.to_owned(), attribute.key.clone(), deleted.to_owned(), two_way_key.clone(), false)
+        } else {
+            (deleted.to_owned(), two_way_key.clone(), peer.to_owned(), attribute.key.clone(), true)
+        };
+        return Some(Effect::DetachJunction { parent, parent_key, child, child_key, self_is_parent });
+    }
+    if !schema::relationship_stores_key(attribute.relation_type.as_deref().unwrap_or("oneToOne"), "parent", false) {
+        return None;
+    }
+    let path = format!("$.{}", serde_json::json!(attribute.key));
+    Some(match attribute.on_delete() {
+        "setNull" => Effect::DetachScalar { related: peer.to_owned(), key: attribute.key.clone() },
+        // The cascade closure itself is planned by `cascade.rs`; this effect keeps the
+        // target deletable instead of turning the peer into a `restrict`.
+        "cascade" => Effect::Cascade,
+        _ => Effect::Restrict(Pair::Scalar { related: peer.to_owned(), path }),
+    })
+}
+
+#[derive(Deserialize)]
+struct PeerRow {
+    collection_id: String,
+    definition: String,
+}
+
+/// Peers of a collection this row is about to disappear from. Two-way relations are
+/// already reflected on the deleted collection's own schema; only the one-way
+/// declarations elsewhere have no inverse attribute to read.
+async fn peer_effects(db: &D1Database, project: &str, database: &str, collection: &str) -> Result<Vec<Effect>> {
+    let rows = db
+        .prepare(
+            "SELECT s.collection_id, coalesce(s.validation, s.definition) AS definition
+             FROM platform_collection_schema s
+             WHERE s.project_id=?1 AND s.database_id=?2 AND s.kind='attribute'
+               AND json_extract(s.definition,'$.type')='relationship'
+               AND json_extract(s.definition,'$.relatedCollection')=?3
+               AND s.collection_id<>?3
+               AND coalesce(json_extract(s.definition,'$.twoWay'),0)=0
+               AND coalesce(json_extract(s.definition,'$.status'),'available')='available'
+             ORDER BY s.collection_id, s.position",
+        )
+        .bind_refs([project, database, collection].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<PeerRow>()?;
+    let mut effects = Vec::new();
+    for row in rows {
+        let attribute: schema::Attribute = serde_json::from_str(&row.definition)?;
+        effects.extend(peer_effect(&row.collection_id, collection, &attribute));
+    }
+    Ok(effects)
+}
+
 fn guard(database: &str, collection: &str, effect: &Effect, index: Option<u32>) -> Option<Guard> {
     let pair = match effect {
         Effect::Restrict(pair) => pair,
@@ -183,7 +251,8 @@ impl Target<'_> {
         let Some(schema) = self.schema().await? else {
             return collection_missing(self.tables(), collection).map(Some);
         };
-        let effects = effects(collection, &schema);
+        let mut effects = effects(collection, &schema);
+        effects.extend(peer_effects(self.db, project, database, collection).await?);
         let guards = guards(database, collection, &effects)?;
         let source = records(self.family);
         let record_key = "project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND id = ?6";
@@ -428,6 +497,158 @@ pub(crate) struct Published {
     pub cleanup: D1PreparedStatement,
 }
 
+struct Detachment<'a> {
+    project: &'a str,
+    proof: &'a str,
+    transaction: &'a str,
+    token: &'a str,
+    index: u32,
+    database: &'a str,
+    related: &'a str,
+    key: &'a str,
+    record: &'a str,
+    actor: &'a str,
+    now: &'a str,
+    family: Family,
+    gate: &'a str,
+}
+
+/// A `setNull` detach on a peer that stores a scalar key: the peer event precedes
+/// the peer's own UPDATE, and both are gated by the delete's effective operation.
+fn detach_scalar(db: &D1Database, detach: Detachment<'_>) -> Result<Vec<D1PreparedStatement>> {
+    let Detachment {
+        project,
+        proof,
+        transaction,
+        token,
+        index,
+        database,
+        related,
+        key,
+        record,
+        actor,
+        now,
+        family,
+        gate,
+    } = detach;
+    let path = format!("$.{}", serde_json::json!(key));
+    let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
+    let bindings = [
+        D1Type::Text(project),
+        D1Type::Text(proof),
+        D1Type::Text(transaction),
+        D1Type::Text(token),
+        D1Type::Integer(index_binding),
+        D1Type::Text(database),
+        D1Type::Text(&path),
+        D1Type::Text(related),
+        D1Type::Text(record),
+    ];
+    // The peer event precedes its UPDATE, and the target's own delete is
+    // published later by `event_publication`: peers come first.
+    let event = peer_update(
+        db,
+        PeerUpdate {
+            cte: "",
+            gate,
+            bindings: &bindings,
+            project,
+            database,
+            related,
+            target: record,
+            path: &path,
+            actor,
+            now,
+            family,
+            token: Some(token),
+            position: Some(index),
+        },
+    )?;
+    let update = db
+        .prepare(format!(
+            "UPDATE platform_data_records
+             SET response=json_set(response,?7,json('null'),'$.\"$updatedAt\"',?10)
+             WHERE project_id=?1 AND database_id=?6 AND collection_id=?8
+               AND json_extract(response,?7)=?9 AND {gate}"
+        ))
+        .bind_refs(bindings.iter().chain([&D1Type::Text(now)]))?;
+    Ok(vec![event, update])
+}
+
+struct JunctionDetachment<'a> {
+    project: &'a str,
+    proof: &'a str,
+    transaction: &'a str,
+    token: &'a str,
+    index: u32,
+    database: &'a str,
+    parent: &'a str,
+    parent_key: &'a str,
+    child: &'a str,
+    child_key: &'a str,
+    self_is_parent: bool,
+    record: &'a str,
+    gate: &'a str,
+}
+
+/// A `manyToMany` unlink: the deleted row is the parent when `self_is_parent`,
+/// otherwise the child (`one-way` attributes declared on the other collection).
+fn detach_junction(db: &D1Database, detach: JunctionDetachment<'_>) -> Result<D1PreparedStatement> {
+    let JunctionDetachment {
+        project,
+        proof,
+        transaction,
+        token,
+        index,
+        database,
+        parent,
+        parent_key,
+        child,
+        child_key,
+        self_is_parent,
+        record,
+        gate,
+    } = detach;
+    let (side, first, first_key, second, second_key) = if self_is_parent {
+        (
+            "parent_collection_id=?7 AND parent_key=?8 AND parent_id=?11
+             AND child_collection_id=?9 AND child_key=?10",
+            parent,
+            parent_key,
+            child,
+            child_key,
+        )
+    } else {
+        (
+            "child_collection_id=?7 AND child_key=?8 AND child_id=?11
+             AND parent_collection_id=?9 AND parent_key=?10",
+            child,
+            child_key,
+            parent,
+            parent_key,
+        )
+    };
+    let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
+    let bindings = [
+        D1Type::Text(project),
+        D1Type::Text(proof),
+        D1Type::Text(transaction),
+        D1Type::Text(token),
+        D1Type::Integer(index_binding),
+        D1Type::Text(database),
+        D1Type::Text(first),
+        D1Type::Text(first_key),
+        D1Type::Text(second),
+        D1Type::Text(second_key),
+        D1Type::Text(record),
+    ];
+    db.prepare(format!(
+        "DELETE FROM platform_record_relations
+         WHERE project_id=?1 AND database_id=?6 AND {side} AND {gate}"
+    ))
+    .bind_refs(bindings.iter())
+}
+
 /// Effective row deletes in a transaction. The staging step records nothing but the
 /// operation; the commit derives the link cleanup from the current schema, exactly
 /// like the immediate path does. Every statement is gated by the transaction's
@@ -462,15 +683,76 @@ pub(crate) async fn publish(
         .all()
         .await?
         .results::<Operation>()?;
+    // One-way peers are declared on other collections, so they cannot come from a join
+    // on the deleted operation's own schema rows above.
+    let peers = db
+        .prepare(
+            "SELECT coalesce(o.operation_index,o.position) AS operation_index,
+                    o.database_id,o.collection_id,o.record_id,
+                    s.collection_id AS peer_collection_id,
+                    coalesce(s.validation,s.definition) AS definition
+             FROM platform_transaction_operations o
+             JOIN platform_collection_schema s
+               ON s.project_id=o.project_id AND s.database_id=o.database_id AND s.kind='attribute'
+             WHERE o.project_id=?1 AND o.transaction_id=?3
+               AND o.action='delete' AND o.skip_write=0 AND o.resolution<>1
+               AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+                 WHERE replacement.project_id=o.project_id AND replacement.transaction_id=o.transaction_id
+                   AND replacement.replaces_position=o.position)
+               AND json_extract(s.definition,'$.type')='relationship'
+               AND coalesce(json_extract(s.definition,'$.twoWay'),0)=0
+               AND json_extract(s.definition,'$.relatedCollection')=o.collection_id
+               AND s.collection_id<>o.collection_id
+               AND coalesce(json_extract(s.definition,'$.status'),'available')='available'
+             ORDER BY o.position,s.position",
+        )
+        .bind_refs([project, proof, transaction].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<PeerOperation>()?;
+    // Every effective delete cleans the junction rows of its row, even when the
+    // collection declares no relationship attribute of its own (one-way child side).
+    let deletions = db
+        .prepare(
+            "SELECT coalesce(o.operation_index,o.position) AS operation_index
+             FROM platform_transaction_operations o
+             WHERE o.project_id=?1 AND o.transaction_id=?3
+               AND o.action='delete' AND o.skip_write=0 AND o.resolution<>1
+               AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+                 WHERE replacement.project_id=o.project_id AND replacement.transaction_id=o.transaction_id
+                   AND replacement.replaces_position=o.position)
+             ORDER BY o.position",
+        )
+        .bind_refs([project, proof, transaction].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<DeletionIndex>()?;
     let mut statements: BTreeMap<u32, Vec<D1PreparedStatement>> = BTreeMap::new();
     let mut guards = Vec::new();
-    let mut planned = BTreeSet::new();
     let scope = [project, proof, transaction].map(D1Type::Text);
     let mut plan = vec![db.prepare(cascade::commit_roots()).bind_refs(scope.iter())?];
     for depth in 0..cascade::CLOSURE_STEPS {
         plan.push(db.prepare(cascade::expand(&cascade::commit_scope_at(depth))).bind_refs(scope.iter())?);
     }
     let cleanup = db.prepare(cascade::cleanup_commit()).bind_refs(scope.iter())?;
+    for row in deletions {
+        let Ok(index) = u32::try_from(row.operation_index) else { continue };
+        let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
+        let gate = format!("{COMMITTED} AND {}", effective_delete(5));
+        let closure = [
+            D1Type::Text(project),
+            D1Type::Text(proof),
+            D1Type::Text(transaction),
+            D1Type::Text(token),
+            D1Type::Integer(index_binding),
+        ];
+        let entry = statements.entry(index).or_default();
+        entry.push(
+            db.prepare(cascade::delete_descendants("", cascade::commit_match(), &gate)).bind_refs(closure.iter())?,
+        );
+        entry
+            .push(db.prepare(cascade::delete_junctions("", cascade::commit_match(), &gate)).bind_refs(closure.iter())?);
+    }
     // A peer's event carries the timestamp its detach UPDATE writes, like the immediate path.
     let now = String::from(JsDate::from(Date::now()).to_iso_string());
     for row in rows {
@@ -480,114 +762,107 @@ pub(crate) async fn publish(
         if let Some(guard) = guard(&row.database_id, &row.collection_id, &effect, Some(index)) {
             guards.push(guard);
         }
-        let index_binding = i32::try_from(index).unwrap_or(i32::MAX);
         let gate = format!("{COMMITTED} AND {}", effective_delete(5));
-        if planned.insert(index) {
-            let closure = [
-                D1Type::Text(project),
-                D1Type::Text(proof),
-                D1Type::Text(transaction),
-                D1Type::Text(token),
-                D1Type::Integer(index_binding),
-            ];
-            let entry = statements.entry(index).or_default();
-            entry.push(
-                db.prepare(cascade::delete_descendants("", cascade::commit_match(), &gate))
-                    .bind_refs(closure.iter())?,
-            );
-            entry.push(
-                db.prepare(cascade::delete_junctions("", cascade::commit_match(), &gate)).bind_refs(closure.iter())?,
-            );
-        }
         let mut list = Vec::new();
         match effect {
             Effect::DetachScalar { related, key } => {
-                let path = format!("$.{}", serde_json::json!(key));
-                let bindings = [
-                    D1Type::Text(project),
-                    D1Type::Text(proof),
-                    D1Type::Text(transaction),
-                    D1Type::Text(token),
-                    D1Type::Integer(index_binding),
-                    D1Type::Text(&row.database_id),
-                    D1Type::Text(&path),
-                    D1Type::Text(&related),
-                    D1Type::Text(&row.record_id),
-                ];
-                // The peer event precedes its UPDATE, and the target's own delete is
-                // published later by `event_publication`: peers come first.
-                list.push(peer_update(
+                list.extend(detach_scalar(
                     db,
-                    PeerUpdate {
-                        cte: "",
-                        gate: &gate,
-                        bindings: &bindings,
+                    Detachment {
                         project,
+                        proof,
+                        transaction,
+                        token,
+                        index,
                         database: &row.database_id,
                         related: &related,
-                        target: &row.record_id,
-                        path: &path,
+                        key: &key,
+                        record: &row.record_id,
                         actor,
                         now: &now,
                         family,
-                        token: Some(token),
-                        position: Some(index),
+                        gate: &gate,
                     },
                 )?);
-                list.push(
-                    db.prepare(format!(
-                        "UPDATE platform_data_records
-                         SET response=json_set(response,?7,json('null'),'$.\"$updatedAt\"',?10)
-                         WHERE project_id=?1 AND database_id=?6 AND collection_id=?8
-                           AND json_extract(response,?7)=?9 AND {gate}"
-                    ))
-                    .bind_refs(bindings.iter().chain([&D1Type::Text(&now)]))?,
-                );
             }
             Effect::DetachJunction { parent, parent_key, child, child_key, self_is_parent } => {
-                let (side, first, first_key, second, second_key) = if self_is_parent {
-                    (
-                        "parent_collection_id=?7 AND parent_key=?8 AND parent_id=?11
-                         AND child_collection_id=?9 AND child_key=?10",
-                        parent,
-                        parent_key,
-                        child,
-                        child_key,
-                    )
-                } else {
-                    (
-                        "child_collection_id=?7 AND child_key=?8 AND child_id=?11
-                         AND parent_collection_id=?9 AND parent_key=?10",
-                        child,
-                        child_key,
-                        parent,
-                        parent_key,
-                    )
-                };
-                let bindings = [
-                    D1Type::Text(project),
-                    D1Type::Text(proof),
-                    D1Type::Text(transaction),
-                    D1Type::Text(token),
-                    D1Type::Integer(index_binding),
-                    D1Type::Text(&row.database_id),
-                    D1Type::Text(&first),
-                    D1Type::Text(&first_key),
-                    D1Type::Text(&second),
-                    D1Type::Text(&second_key),
-                    D1Type::Text(&row.record_id),
-                ];
-                list.push(
-                    db.prepare(format!(
-                        "DELETE FROM platform_record_relations
-                         WHERE project_id=?1 AND database_id=?6 AND {side} AND {gate}"
-                    ))
-                    .bind_refs(bindings.iter())?,
-                );
+                list.push(detach_junction(
+                    db,
+                    JunctionDetachment {
+                        project,
+                        proof,
+                        transaction,
+                        token,
+                        index,
+                        database: &row.database_id,
+                        parent: &parent,
+                        parent_key: &parent_key,
+                        child: &child,
+                        child_key: &child_key,
+                        self_is_parent,
+                        record: &row.record_id,
+                        gate: &gate,
+                    },
+                )?);
             }
             Effect::Restrict(_) | Effect::Cascade => continue,
         }
         statements.entry(index).or_default().extend(list);
+    }
+    for row in peers {
+        let attribute: schema::Attribute = serde_json::from_str(&row.definition)?;
+        let Some(effect) = peer_effect(&row.peer_collection_id, &row.collection_id, &attribute) else { continue };
+        let Ok(index) = u32::try_from(row.operation_index) else { continue };
+        // The guard stays attached to the deleted row: the commit's `del_guard`
+        // joins guards on the operation's own collection and index.
+        if let Some(guard) = guard(&row.database_id, &row.collection_id, &effect, Some(index)) {
+            guards.push(guard);
+        }
+        let gate = format!("{COMMITTED} AND {}", effective_delete(5));
+        match effect {
+            Effect::DetachScalar { related, key } => {
+                let list = detach_scalar(
+                    db,
+                    Detachment {
+                        project,
+                        proof,
+                        transaction,
+                        token,
+                        index,
+                        database: &row.database_id,
+                        related: &related,
+                        key: &key,
+                        record: &row.record_id,
+                        actor,
+                        now: &now,
+                        family,
+                        gate: &gate,
+                    },
+                )?;
+                statements.entry(index).or_default().extend(list);
+            }
+            Effect::DetachJunction { parent, parent_key, child, child_key, self_is_parent } => {
+                statements.entry(index).or_default().push(detach_junction(
+                    db,
+                    JunctionDetachment {
+                        project,
+                        proof,
+                        transaction,
+                        token,
+                        index,
+                        database: &row.database_id,
+                        parent: &parent,
+                        parent_key: &parent_key,
+                        child: &child,
+                        child_key: &child_key,
+                        self_is_parent,
+                        record: &row.record_id,
+                        gate: &gate,
+                    },
+                )?);
+            }
+            Effect::Restrict(_) | Effect::Cascade => {}
+        }
     }
     Ok(Published { statements, guards: serde_json::to_string(&guards)?, plan, cleanup })
 }
@@ -611,4 +886,19 @@ struct Operation {
     collection_id: String,
     record_id: String,
     definition: String,
+}
+
+#[derive(Deserialize)]
+struct PeerOperation {
+    operation_index: i64,
+    database_id: String,
+    collection_id: String,
+    record_id: String,
+    peer_collection_id: String,
+    definition: String,
+}
+
+#[derive(Deserialize)]
+struct DeletionIndex {
+    operation_index: i64,
 }

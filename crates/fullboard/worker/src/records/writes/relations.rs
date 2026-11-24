@@ -44,15 +44,16 @@ pub(super) fn plan(
     let [_, database, collection, _, _] = target.args;
     let mut actions = Vec::new();
     for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
-        if !attribute.two_way || !supplied.contains_key(&attribute.key) {
+        if !supplied.contains_key(&attribute.key) {
             continue;
         }
-        let (Some(related), Some(two_way_key)) = (&attribute.related_collection, &attribute.two_way_key) else {
-            continue;
-        };
+        let Some(related) = &attribute.related_collection else { continue };
         let Some(value) = data.get(&attribute.key) else { continue };
         let ids = relationship_ids(Some(value)).into_iter().collect::<Vec<_>>();
         if attribute.relation_type.as_deref() == Some("manyToMany") {
+            // A junction row is the whole storage of a `manyToMany`, and it needs no
+            // inverse attribute: a one-way relation stores it exactly like a two-way one.
+            let Some(two_way_key) = &attribute.two_way_key else { continue };
             actions.push(Action::Junction {
                 database: database.to_owned(),
                 collection: collection.to_owned(),
@@ -65,6 +66,13 @@ pub(super) fn plan(
             });
             continue;
         }
+        // A scalar action updates the inverse attribute, which only exists when the
+        // relation is two-way. A one-way scalar is stored on the primary row by the
+        // ordinary write path, before this plan runs.
+        if !attribute.two_way {
+            continue;
+        }
+        let Some(two_way_key) = &attribute.two_way_key else { continue };
         let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };
         if !schema::relationship_stores_key(
             attribute.relation_type.as_deref().unwrap_or("oneToOne"),

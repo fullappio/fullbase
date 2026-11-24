@@ -1,0 +1,1214 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "oneway_owner_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-owners",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "owner",
+        "twoWayKey": "ownersByPet",
+        "onDelete": "restrict"
+      },
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "oneway-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByPet",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_owner_restrict_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/columns/owner",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "oneway-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByPet",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_keeper_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-owners",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "keeper",
+        "twoWayKey": "petsByKeeper",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "keeper",
+        "/type": "relationship",
+        "/relatedTable": "oneway-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "petsByKeeper",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_keeper_set_null_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/columns/keeper",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "keeper",
+        "/type": "relationship",
+        "/relatedTable": "oneway-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "petsByKeeper",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_links_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-pets",
+        "type": "manyToMany",
+        "twoWay": false,
+        "key": "links",
+        "twoWayKey": "ownersByLink",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "oneway-pets",
+        "/relationType": "manyToMany",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByLink",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_links_many_to_many_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/columns/links",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "oneway-pets",
+        "/relationType": "manyToMany",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByLink",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_favorite_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-pets",
+        "type": "oneToOne",
+        "twoWay": false,
+        "key": "favorite",
+        "twoWayKey": "favoritedBy",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "favorite",
+        "/type": "relationship",
+        "/relatedTable": "oneway-pets",
+        "/relationType": "oneToOne",
+        "/twoWay": false,
+        "/twoWayKey": "favoritedBy",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_favorite_one_to_one_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/columns/favorite",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "favorite",
+        "/type": "relationship",
+        "/relatedTable": "oneway-pets",
+        "/relationType": "oneToOne",
+        "/twoWay": false,
+        "/twoWayKey": "favoritedBy",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_owner_restrict_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-restrict",
+        "data": {
+          "name": "Owner Restrict"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-restrict",
+        "/name": "Owner Restrict"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_now_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-now",
+        "data": {
+          "name": "Owner Now"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-now",
+        "/name": "Owner Now"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_later_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-later",
+        "data": {
+          "name": "Owner Later"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-later",
+        "/name": "Owner Later"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_links_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-links",
+        "data": {
+          "name": "Owner Links"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-links",
+        "/name": "Owner Links"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_keep_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-keep",
+        "data": {
+          "name": "Owner Keep"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-keep",
+        "/name": "Owner Keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_pet_a_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-a",
+        "data": {
+          "animal": "Cat",
+          "owner": "owner-restrict"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-a",
+        "/animal": "Cat",
+        "/owner": "owner-restrict"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_pet_b_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-b",
+        "data": {
+          "animal": "Dog",
+          "keeper": "owner-later"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-b",
+        "/animal": "Dog",
+        "/keeper": "owner-later"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_pet_c_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-c",
+        "data": {
+          "animal": "Bird"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-c",
+        "/animal": "Bird"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_favorite_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "owner-favorite",
+        "data": {
+          "name": "Owner Favorite",
+          "favorite": "pet-a"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "owner-favorite",
+        "/name": "Owner Favorite",
+        "/favorite": "pet-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_pet_a_keeper_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "keeper": "owner-now"
+        }
+      },
+      "expect_json": {
+        "/$id": "pet-a",
+        "/owner": "owner-restrict",
+        "/keeper": "owner-now"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_favorite_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-favorite",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "favorite": "pet-b"
+        }
+      },
+      "expect_json": {
+        "/$id": "owner-favorite",
+        "/favorite": "pet-b"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_owner_favorite_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-favorite",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/favorite": "pet-b"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_links_immediate_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-links",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "pet-a"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "owner-links",
+        "/name": "Owner Links"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_links_deferred_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_oneway_link": "/$id"
+      }
+    },
+    {
+      "id": "oneway_links_deferred_write",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-keep",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": null,
+        "data": {
+          "links": [
+            "pet-a",
+            "pet-b",
+            "pet-c"
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_oneway_link"
+      },
+      "expect_json": {
+        "/$id": "owner-keep",
+        "/name": "Owner Keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_links_deferred_pending",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_link}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_links_deferred_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_link}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_restrict_delete_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 403,
+      "expect_json": {
+        "/type": "row_delete_restricted"
+      }
+    },
+    {
+      "id": "oneway_restrict_owner_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Owner Restrict"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_restrict_transaction_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_oneway_restrict": "/$id"
+      }
+    },
+    {
+      "id": "oneway_restrict_transaction_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict?transactionId={{tx_oneway_restrict}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_restrict_transaction_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_restrict}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 403,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "row_delete_restricted"
+      }
+    },
+    {
+      "id": "oneway_restrict_transaction_failed",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_restrict}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "failed"
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_restrict_transaction_owner_intact",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Owner Restrict"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_pet_a_detach_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "owner": null
+        }
+      },
+      "expect_json": {
+        "/$id": "pet-a",
+        "/owner": null,
+        "/keeper": "owner-now"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_restrict_owner_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_restrict_owner_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-restrict",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_set_null_immediate_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-now",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_set_null_immediate_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/owner": null,
+        "/keeper": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_set_null_deferred_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_oneway_delete": "/$id"
+      }
+    },
+    {
+      "id": "oneway_set_null_deferred_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-later?transactionId={{tx_oneway_delete}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_set_null_deferred_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_delete}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_set_null_deferred_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-b",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/keeper": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_set_null_deferred_owner_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-later",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_links_immediate_owner_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-links",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_links_immediate_owner_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-links",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_links_deferred_owner_read",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-keep",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Owner Keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_favorite_owner_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-owners/rows/owner-favorite",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_links_child_pet_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-b",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_links_child_pet_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-b",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_links_child_pet_deferred_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_oneway_pet": "/$id"
+      }
+    },
+    {
+      "id": "oneway_links_child_pet_deferred_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-c?transactionId={{tx_oneway_pet}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_links_child_pet_deferred_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_oneway_pet}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_links_child_pet_deferred_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-c",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_pet_a_survives",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-tables/tables/oneway-pets/rows/pet-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway",
+        "x-appwrite-key": "standard_synthetic_parity-oneway"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/animal": "Cat"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    }
+  ]
+}

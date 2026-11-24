@@ -1,0 +1,1 @@
+{"$id":"parity-oneway","$sequence":5600,"name":"parity-oneway","keys":[{"secret":"standard_synthetic_parity-oneway","scopes":["tables.read","tables.write","columns.read","columns.write","indexes.read","indexes.write","rows.read","rows.write","collections.read","collections.write","attributes.read","attributes.write","documents.read","documents.write"]}]}
