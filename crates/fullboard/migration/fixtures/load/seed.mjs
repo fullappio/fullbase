@@ -455,7 +455,14 @@ async function uploadFile(origin, tenant, entry, bytes) {
   });
   const text = await response.text();
   if (response.status === 201 || response.status === 200) return "created";
-  if (response.status === 409) return "existing";
+  if (response.status === 409) {
+    try {
+      const body = JSON.parse(text);
+      if (body?.type === "storage_file_already_exists") return "existing";
+    } catch {
+      // fall through to the error below
+    }
+  }
   let detail = text.slice(0, 500);
   try {
     const body = JSON.parse(text);

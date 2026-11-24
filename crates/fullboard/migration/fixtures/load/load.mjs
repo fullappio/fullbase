@@ -69,7 +69,7 @@ Resources:
   --database ID            Database ID (default load-db)
   --collection ID          Collection ID (default items)
   --bucket ID              Bucket ID (default load-files)
-  --file-id ID             Repeatable storage file ID; otherwise discovered by API
+  --file-id ID             Repeatable storage file ID for every tenant; otherwise discovered by API
 
 Output and safety:
   --out DIR                Result directory (default load-results/<timestamp>-<profile>)
