@@ -80,7 +80,7 @@ fn owned(proof: &str, row: &str) -> String {
     let active = active_client(proof);
     format!(
         "(coalesce({row}.operation_batch_token,'')=coalesce(json_extract({proof},'$.operationBatch'),'')
-        AND ({privileged} OR ({row}.owner_id=json_extract({proof},'$.client.user') AND {active}))"
+        AND ({privileged} OR ({row}.owner_id=json_extract({proof},'$.client.user') AND {active})))"
     )
 }
 

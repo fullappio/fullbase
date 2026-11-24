@@ -221,7 +221,7 @@ impl OperatorQuery {
     }
 }
 
-fn operator_error(problem: schema::Problem) -> String {
+pub(super) fn operator_error(problem: schema::Problem) -> String {
     match problem {
         schema::Problem::Invalid(message) => message,
         schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),

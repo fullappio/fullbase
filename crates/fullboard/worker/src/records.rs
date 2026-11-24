@@ -21,7 +21,7 @@ pub(crate) mod numbers;
 pub(crate) mod schema;
 mod writes;
 pub(crate) use writes::stage_operation;
-pub(crate) use writes::{OperatorQuery, resolve_operator_patch};
+pub(crate) use writes::{OperatorQuery, OperatorUpsert, resolve_operator_patch};
 pub(crate) use writes::{create_target, same_schema, same_unique_values};
 
 pub(crate) async fn prune_filtered_operators(db: &worker::d1::D1Database) -> Result<()> {

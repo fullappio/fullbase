@@ -140,7 +140,7 @@ pub(crate) enum StagedAction<'a> {
     Write,
     OperatorPatch,
     Numeric { error: Option<&'a numbers::Failure>, unchanged: bool, spec: &'a numbers::Replay<'a> },
-    Upsert { unchanged: bool, spec: UnitUpsertSpec<'a> },
+    Upsert { unchanged: bool, operators: bool, spec: UnitUpsertSpec<'a> },
 }
 
 pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Result<Option<Response>> {
@@ -213,7 +213,10 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
             D1Type::Integer(i32::from(numeric)),
             D1Type::Integer(i32::from(unchanged)),
             D1Type::Integer(i32::from(upsert)),
-            D1Type::Integer(i32::from(matches!(stage.special, StagedAction::OperatorPatch))),
+            D1Type::Integer(i32::from(matches!(
+                stage.special,
+                StagedAction::OperatorPatch | StagedAction::Upsert { operators: true, .. }
+            ))),
         ])
         .collect();
     let state = db
@@ -470,6 +473,8 @@ async fn commit_batch(
                      (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
                    WHERE (operation.action='create' AND (coalesce(operation.previous_action,'delete')<>'delete'
                             OR (operation.previous_action IS NULL AND stored.id IS NOT NULL)))
+                      OR (operation.action='create' AND operation.replaces_position IS NOT NULL
+                            AND operation.previous_action IS NULL AND baseline.position IS NOT NULL)
                       OR (operation.action<>'create' AND json_type(operation.numeric_error,'$.MissingRecord') IS NULL
                             AND (operation.previous_action='delete'
                             OR (operation.previous_action IS NULL AND (stored.id IS NULL

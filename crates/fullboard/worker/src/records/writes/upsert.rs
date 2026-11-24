@@ -1,9 +1,13 @@
 use serde_json::{Map, Value};
-use worker::{Date, Response, Result, js_sys::Date as JsDate};
+use worker::{Date, Response, Result, d1::D1Database, js_sys::Date as JsDate};
 
-use super::{Change, Schema, Target, schema};
+use super::{
+    Change, Schema, Target, schema,
+    staged::{OperatorPatchResult, operator_error},
+};
 use crate::{
     access::Denial,
+    databases::Family,
     http,
     permissions::format as permission,
     transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite, UnitUpsertSpec},
@@ -90,10 +94,7 @@ impl Target<'_> {
         inherit_permissions_at_commit: bool,
         schema: &Schema,
     ) -> Result<Response> {
-        if data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value)) {
-            return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
-                .response(self.item());
-        }
+        let operators = data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
@@ -124,9 +125,14 @@ impl Target<'_> {
 
             let mut next = view.clone();
             let mut stage_args = args;
-            let action;
-            let result = if let Some(previous) = &previous {
-                action = "update";
+            let action = if previous.is_some() { "update" } else { "create" };
+            if previous.is_none() {
+                stage_args[3] = &create_grants;
+            }
+            let result = if operators {
+                // The pending response contains the descriptor. Commit evaluates it against the effective prior row.
+                Ok(false)
+            } else if let Some(previous) = &previous {
                 let current: Map<String, Value> = serde_json::from_str(&previous.response)?;
                 if previous.position.is_some() {
                     // Appwrite overlays a dependent upsert on the document written earlier in the commit.
@@ -146,8 +152,6 @@ impl Target<'_> {
                     },
                 )
             } else {
-                action = "create";
-                stage_args[3] = &create_grants;
                 schema::validate(self.family, &schema.attributes, &mut next, None, self.privileged).map(|()| {
                     self.stamp_create(&mut next, id, grants);
                     false
@@ -163,15 +167,20 @@ impl Target<'_> {
             };
             // A dependent upsert is rebuilt from the earlier commit effect, not the pending document.
             let mut input = view.clone();
-            let field_error =
+            let field_error = if operators {
+                None
+            } else {
                 match schema::validate_fields(self.family, &schema.attributes, &mut input, None, self.privileged) {
                     Ok(()) => None,
                     Err(schema::Problem::Invalid(message)) => Some(message),
                     Err(problem) => return problem.response(self.item()),
-                };
+                }
+            };
             for key in ["$id", "$databaseId", "$collectionId", "$permissions"] {
                 if key != "$permissions" || !inherit_permissions_at_commit {
                     input.insert(key.to_owned(), view[key].clone());
+                } else {
+                    input.remove(key);
                 }
             }
             if let Some(rejected) = transactions::stage_write(
@@ -191,6 +200,7 @@ impl Target<'_> {
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
                     special: StagedAction::Upsert {
                         unchanged,
+                        operators,
                         spec: UnitUpsertSpec {
                             required: &required,
                             defaults: &defaults,
@@ -284,4 +294,60 @@ fn user_attribute(key: &str) -> bool {
             | "$tenant"
             | "$collection"
     )
+}
+
+pub(crate) struct OperatorUpsert {
+    schema: Schema,
+    family: Family,
+}
+
+impl OperatorUpsert {
+    pub(crate) async fn load(db: &D1Database, scope: [&str; 3], family: Family) -> Result<Option<Self>> {
+        Ok(Schema::load(db, scope).await?.map(|schema| Self { schema, family }))
+    }
+
+    pub(crate) fn evaluate(
+        &self,
+        supplied: &str,
+        stored: Option<&str>,
+        now: &str,
+    ) -> Result<Option<OperatorPatchResult>> {
+        let mut changes: Map<String, Value> = serde_json::from_str(supplied)?;
+        if !changes.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value)) {
+            return Ok(None);
+        }
+        let prior: Option<Map<String, Value>> = stored.map(serde_json::from_str).transpose()?;
+        let metadata = ["$id", "$databaseId", "$collectionId", "$permissions"]
+            .into_iter()
+            .filter_map(|key| changes.remove(key).map(|value| (key.to_owned(), value)))
+            .collect::<Map<_, _>>();
+        let evaluated =
+            schema::apply_operators(self.family, &self.schema.attributes, &mut changes, prior.as_ref(), now).and_then(
+                |write| {
+                    schema::validate_fields(self.family, &self.schema.attributes, &mut changes, prior.as_ref(), true)?;
+                    Ok(write || stored.is_none())
+                },
+            );
+        match evaluated {
+            Ok(force_write) => {
+                changes.extend(metadata);
+                let payload = serde_json::to_string(&changes)?;
+                if payload.len() + 512 <= 2_000_000 {
+                    return Ok(Some(OperatorPatchResult { payload, unchanged: !force_write, validation_error: None }));
+                }
+                Ok(Some(OperatorPatchResult {
+                    payload: serde_json::to_string(&Map::from_iter(
+                        changes.into_iter().filter(|(key, _)| !user_attribute(key)),
+                    ))?,
+                    unchanged: false,
+                    validation_error: Some("operator_size:".to_owned()),
+                }))
+            }
+            Err(problem) => Ok(Some(OperatorPatchResult {
+                payload: serde_json::to_string(&metadata)?,
+                unchanged: false,
+                validation_error: Some(operator_error(problem)),
+            })),
+        }
+    }
 }

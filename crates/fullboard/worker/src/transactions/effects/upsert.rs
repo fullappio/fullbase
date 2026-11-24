@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use worker::{
     Response, Result,
@@ -11,7 +11,7 @@ use super::{
     overlay,
     query::{DeferredStage, Expansion, stage_deferred},
 };
-use crate::{databases::Family, http};
+use crate::{databases::Family, http, records::OperatorUpsert};
 
 pub(crate) struct BulkUpsert<'a> {
     pub args: [&'a str; 5],
@@ -22,6 +22,7 @@ pub(crate) struct BulkUpsert<'a> {
     pub required: &'a [String],
     pub defaults: &'a Map<String, Value>,
     pub hidden: &'a [String],
+    pub operators: bool,
 }
 
 #[derive(Serialize)]
@@ -68,7 +69,7 @@ pub(crate) async fn stage_bulk_upsert(db: &D1Database, stage: BulkUpsert<'_>) ->
             action: "bulk_upsert",
             spec: &spec,
             validation_error: None,
-            operators: false,
+            operators: stage.operators,
         },
         |token| {
             let scope = [stage.args[0], stage.transaction, token].map(D1Type::Text);
@@ -96,8 +97,15 @@ pub(crate) async fn stage_bulk_upsert(db: &D1Database, stage: BulkUpsert<'_>) ->
     .await
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Source {
+    Unit,
+    Bulk,
+}
+
 // Gives each input row the state immediately before its logical operation.
-fn state_source(preview: bool, unit: bool) -> String {
+fn state_source(preview: bool, source: Source, operators: bool) -> String {
+    let unit = source == Source::Unit;
     let resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { EFFECTIVE_ENTRY };
     let supplied = if unit {
         r#"SELECT m.*,spec.definition,1 AS ordinal,coalesce(raw.patch,v.patch) AS supplied,
@@ -106,13 +114,13 @@ fn state_source(preview: bool, unit: bool) -> String {
             JOIN platform_transaction_views v USING(project_id,transaction_id,position)
             LEFT JOIN platform_transaction_patches raw USING(project_id,transaction_id,position)"#
     } else {
-        r#"SELECT m.project_id,m.transaction_id,m.operation_index,m.database_id,m.collection_id,
+        r#"SELECT m.project_id,m.transaction_id,m.position,m.operation_index,m.database_id,m.collection_id,
                   m.database_type,m.schema_revision,m.queued_at_ms,m.payload AS definition,
                   i.ordinal,i.record_id,i.payload AS supplied,i.validation_error AS input_error,NULL AS replaces
             FROM marker m JOIN platform_transaction_upsert_inputs i
               ON (i.project_id,i.transaction_id,i.operation_position)=(m.project_id,m.transaction_id,m.position)"#
     };
-    let affected = if unit { "WHERE p.resolution=2" } else { "" };
+    let affected = if unit && !operators { "WHERE p.resolution=2" } else { "" };
     format!(
         r#"
         earlier AS MATERIALIZED (
@@ -126,7 +134,7 @@ fn state_source(preview: bool, unit: bool) -> String {
         ), supplied AS MATERIALIZED ({supplied}), inputs AS MATERIALIZED (
             SELECT i.project_id,i.transaction_id,i.operation_index,i.database_id,i.collection_id,
                 i.database_type,i.schema_revision,i.queued_at_ms,i.definition,i.ordinal,i.record_id,
-                i.supplied,i.input_error,i.replaces,
+                i.supplied,i.input_error,i.replaces,i.position AS input_position,
                 CASE WHEN p.action='delete' THEN NULL WHEN p.position IS NULL THEN r.response ELSE p.payload END AS original,
                 p.position AS predecessor,p.action AS predecessor_action,
                 EXISTS(SELECT 1 FROM earlier born WHERE born.record_id=i.record_id AND born.action='create'
@@ -143,7 +151,7 @@ fn state_source(preview: bool, unit: bool) -> String {
 }
 
 fn preview_records(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStatement> {
-    let state = state_source(true, false);
+    let state = state_source(true, Source::Bulk, false);
     let payload = overlay("i.original", "i.supplied");
     db.prepare(format!(
         r#"
@@ -165,7 +173,7 @@ fn preview_records(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedSt
 }
 
 fn preview_views(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStatement> {
-    let state = state_source(true, false);
+    let state = state_source(true, Source::Bulk, false);
     let base = r#"CASE WHEN i.created_here THEN coalesce(v.patch,p.payload)
         WHEN i.predecessor_action='update' THEN coalesce(v.patch,change.patch,'{}') ELSE '{}' END"#;
     let view = overlay(base, "i.supplied");
@@ -185,12 +193,128 @@ fn preview_views(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStat
     "#)).bind_refs(scope.iter())
 }
 
-pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32, unit: bool) -> Result<D1PreparedStatement> {
+fn commit_marker(request: &Expansion<'_>, source: Source, operators: bool) -> String {
     let gate = request.selection;
-    let state = state_source(false, unit);
-    let marker = if unit { "o.upsert=1 AND o.resolution=0" } else { "o.action='bulk_upsert'" };
-    let bulk = u8::from(!unit);
-    let unit = u8::from(unit);
+    let action = if source == Source::Unit { "o.upsert=1 AND o.resolution=0" } else { "o.action='bulk_upsert'" };
+    let operators = u8::from(operators);
+    format!(
+        "SELECT o.* FROM platform_transaction_operations o JOIN platform_transactions t
+           ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+         JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
+         WHERE {gate} AND t.id=?3 AND t.status='pending' AND t.operations=?6 AND t.expires_at_ms>={NOW}
+           AND coalesce(o.operation_index,o.position)=?5 AND {action} AND o.operator_patch={operators}
+           AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision",
+    )
+}
+
+fn operator_inputs(db: &D1Database, request: &Expansion<'_>, source: Source) -> D1PreparedStatement {
+    let marker = commit_marker(request, source, true);
+    let state = state_source(false, source, true);
+    db.prepare(format!(
+        "WITH marker AS MATERIALIZED ({marker}),{state},
+         page AS MATERIALIZED (
+            SELECT input_position,ordinal,supplied,original FROM inputs
+            WHERE ?4 IS NOT NULL AND ordinal>=?7 ORDER BY ordinal LIMIT 64
+         ), sizes AS (
+            SELECT *,sum(length(CAST(supplied AS BLOB))+coalesce(length(CAST(original AS BLOB)),0))
+                         OVER(ORDER BY ordinal) AS bytes FROM page
+         )
+         SELECT input_position,ordinal,supplied,original FROM sizes WHERE bytes<=4000000 ORDER BY ordinal",
+    ))
+}
+
+#[derive(Deserialize)]
+struct OperatorInput {
+    input_position: u64,
+    ordinal: u64,
+    supplied: String,
+    original: Option<String>,
+}
+
+pub(super) async fn resolve_operators(
+    db: &D1Database,
+    request: &Expansion<'_>,
+    index: u32,
+    source: Source,
+    family: Family,
+    target: [&str; 3],
+) -> Result<()> {
+    let Some(operator) = OperatorUpsert::load(db, target, family).await? else { return Ok(()) };
+    let page = operator_inputs(db, request, source);
+    let stage = db.prepare(
+        "INSERT INTO platform_transaction_upsert_resolved_inputs
+           (project_id,transaction_id,operation_position,ordinal,payload,force_write,validation_error)
+         SELECT ?1,?2,?3,?4,?5,?6,?7 FROM platform_transactions t
+         WHERE t.project_id=?1 AND t.id=?2 AND t.operation_batch_token IS NOT NULL",
+    );
+    let scope = request.args.into_iter().chain([request.token]).map(D1Type::Text).collect::<Vec<_>>();
+    let [project, _, transaction] = request.args;
+    let target = [project, transaction].map(D1Type::Text);
+    let now = super::operators::timestamp();
+    let mut next = 1;
+    loop {
+        let rows = page
+            .bind_refs(scope.iter().chain([
+                &D1Type::Integer(index as i32),
+                &D1Type::Integer(request.count as i32),
+                &D1Type::Real(next as f64),
+            ]))?
+            .all()
+            .await?
+            .results::<OperatorInput>()?;
+        if rows.is_empty() {
+            break;
+        }
+        let mut statements = Vec::new();
+        let mut bytes = 0;
+        for row in rows {
+            next = row.ordinal + 1;
+            let Some(result) = operator.evaluate(&row.supplied, row.original.as_deref(), &now)? else { continue };
+            if bytes + result.payload.len() > 4_000_000 && !statements.is_empty() {
+                db.batch(std::mem::take(&mut statements)).await?;
+                bytes = 0;
+            }
+            bytes += result.payload.len();
+            statements.push(stage.bind_refs(target.iter().chain([
+                &D1Type::Real(row.input_position as f64),
+                &D1Type::Real(row.ordinal as f64),
+                &D1Type::Text(&result.payload),
+                &D1Type::Integer(i32::from(!result.unchanged)),
+                &result.validation_error.as_deref().map_or(D1Type::Null, D1Type::Text),
+            ]))?);
+        }
+        if !statements.is_empty() {
+            db.batch(statements).await?;
+        }
+    }
+    resolve(db, request, index, source, true)?.run().await?;
+    Ok(())
+}
+
+pub(super) fn resolve(
+    db: &D1Database,
+    request: &Expansion<'_>,
+    index: u32,
+    source: Source,
+    operators: bool,
+) -> Result<D1PreparedStatement> {
+    let is_unit = source == Source::Unit;
+    let state = state_source(false, source, operators);
+    let marker = commit_marker(request, source, operators);
+    let drafts = if operators {
+        r#"SELECT i.project_id,i.transaction_id,i.operation_index,i.database_id,i.collection_id,i.database_type,
+                i.schema_revision,i.queued_at_ms,i.definition,i.ordinal,i.record_id,
+                coalesce(draft.payload,i.supplied) AS supplied,
+                CASE WHEN draft.ordinal IS NOT NULL THEN draft.validation_error ELSE i.input_error END AS input_error,
+                i.replaces,i.original,i.predecessor,coalesce(draft.force_write,0) AS force_write
+           FROM inputs i LEFT JOIN platform_transaction_upsert_resolved_inputs draft
+             ON (draft.project_id,draft.transaction_id,draft.operation_position,draft.ordinal)=
+                (i.project_id,i.transaction_id,i.input_position,i.ordinal)"#
+    } else {
+        "SELECT i.*,0 AS force_write FROM inputs i"
+    };
+    let bulk = u8::from(!is_unit);
+    let unit = u8::from(is_unit);
     let dependent = overlay("i.original", "i.supplied");
     let filled = overlay("m.defaults", "m.requested");
     // Optional and hidden fields are retained from the current record if omitted.
@@ -207,23 +331,17 @@ pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32, unit
         .replace("{payload}", &filled);
     let fields = "'$id','$databaseId','$collectionId','$tableId','$sequence','$createdAt','$updatedAt','$permissions','$tenant','$collection'";
     db.prepare(format!(r#"
-        WITH marker AS MATERIALIZED (
-            SELECT o.* FROM platform_transaction_operations o JOIN platform_transactions t
-              ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
-            JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
-            WHERE {gate} AND t.id=?3 AND t.status='pending' AND t.operations=?6 AND t.expires_at_ms>={NOW}
-              AND coalesce(o.operation_index,o.position)=?5 AND {marker}
-              AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
-        ),{state}, requested AS MATERIALIZED (
+        WITH marker AS MATERIALIZED ({marker}),{state}, evaluated AS MATERIALIZED ({drafts}), requested AS MATERIALIZED (
             SELECT i.*,CASE WHEN i.predecessor IS NOT NULL AND i.original IS NOT NULL THEN {dependent} ELSE i.supplied END AS requested
-            FROM inputs i
+            FROM evaluated i
         ), prepared AS MATERIALIZED (
             SELECT r.*,{defaults} AS defaults,
                 coalesce(json_extract(r.requested,'$."$permissions"'),json_extract(r.original,'$."$permissions"'),'[]') AS grants
             FROM requested r
         ), assessed AS MATERIALIZED (
             SELECT p.*,
-                CASE WHEN p.original IS NULL THEN json_array_length(p.grants)>0 OR EXISTS(
+                CASE WHEN p.force_write=1 THEN 1
+                WHEN p.original IS NULL THEN json_array_length(p.grants)>0 OR EXISTS(
                      SELECT 1 FROM json_each(p.requested) f WHERE f.key NOT IN ({fields}) AND f.type<>'null')
                 ELSE EXISTS(
                         SELECT 1 FROM json_each(p.requested) f WHERE f.key NOT IN ({fields})

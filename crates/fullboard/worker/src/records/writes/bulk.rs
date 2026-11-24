@@ -74,7 +74,6 @@ impl Target<'_> {
         let upsert = action == "upsert";
         let group = if self.tables() { "rows" } else { "documents" };
         let id_parameter = if self.tables() { "rowId" } else { "documentId" };
-        let item = self.item();
         let [_, _, collection, _, _] = self.args;
         if let Some(max_items) = maximum.filter(|&max_items| items.len() > max_items) {
             return http::error(
@@ -171,13 +170,6 @@ impl Target<'_> {
                 Ok(grants) => grants,
                 Err(message) => return http::error(400, "general_bad_request", message),
             };
-            if upsert
-                && transaction.is_some()
-                && document.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value))
-            {
-                return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
-                    .response(item);
-            }
             input.push(RecordInput { id, data: document, permissions, preview_hidden });
         }
         if let Some(transaction) = transaction {
@@ -198,17 +190,24 @@ impl Target<'_> {
     async fn stage_bulk_upsert(&self, input: Vec<RecordInput>, transaction: &str, schema: &Schema) -> Result<Response> {
         let total = input.len();
         let mut rows = Vec::with_capacity(total);
+        let mut operators = false;
         for RecordInput { id, mut data, permissions, .. } in input {
             // The historical transaction replay skips entries with no record ID.
             if id.is_empty() {
                 continue;
             }
-            let validation_error = match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true)
-            {
-                Ok(()) => None,
-                Err(schema::Problem::Invalid(error)) => Some(error),
-                Err(problem) => return problem.response(self.item()),
-            };
+            let validation_error =
+                if data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
+                    operators = true;
+                    schema::strip_generated_fields(&mut data);
+                    None
+                } else {
+                    match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
+                        Ok(()) => None,
+                        Err(schema::Problem::Invalid(error)) => Some(error),
+                        Err(problem) => return problem.response(self.item()),
+                    }
+                };
             data.insert("$id".to_owned(), Value::from(id.as_str()));
             data.insert("$databaseId".to_owned(), Value::from(self.args[1]));
             data.insert("$collectionId".to_owned(), Value::from(self.args[2]));
@@ -230,6 +229,7 @@ impl Target<'_> {
             required: &required,
             defaults: &defaults,
             hidden: &schema.hidden,
+            operators,
         };
         if let Some(rejected) = transactions::stage_bulk_upsert(self.db, stage).await? {
             return Ok(rejected);

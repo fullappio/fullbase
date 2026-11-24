@@ -221,6 +221,8 @@ pub(super) async fn prepare(
         .prepare(format!(
             "SELECT o.database_id,o.collection_id,o.database_type,coalesce(o.operation_index,o.position) AS logical_index,
                 CASE WHEN o.operator_patch=1 AND o.action='query_update' THEN 'operator_query'
+                     WHEN o.operator_patch=1 AND o.action='bulk_upsert' THEN 'operator_bulk_upsert'
+                     WHEN o.operator_patch=1 AND o.upsert=1 THEN 'operator_unit_upsert'
                      WHEN o.operator_patch=1 THEN 'operator_patch'
                      WHEN o.upsert=1 THEN 'unit_upsert' WHEN n.position IS NOT NULL THEN 'numeric'
                      ELSE o.action END AS action,
@@ -265,7 +267,7 @@ pub(super) async fn prepare(
                     let resolution = if job.action == "numeric" {
                         super::numeric::resolve(db, &request, index)?
                     } else {
-                        super::upsert::resolve(db, &request, index, true)?
+                        super::upsert::resolve(db, &request, index, super::upsert::Source::Unit, false)?
                     };
                     batch.push(resolution);
                 }
@@ -273,7 +275,7 @@ pub(super) async fn prepare(
             }
             after_query = true;
             if job.action == "bulk_upsert" {
-                batch.push(super::upsert::resolve(db, &request, index, false)?);
+                batch.push(super::upsert::resolve(db, &request, index, super::upsert::Source::Bulk, false)?);
                 continue;
             }
             let family = if job.database_type == "legacy" {
@@ -282,8 +284,23 @@ pub(super) async fn prepare(
                 Family::from_namespace(&job.database_type)
             };
             let family = family.ok_or_else(|| Error::RustError("invalid deferred query database family".into()))?;
-            let mut spec: QuerySpec = serde_json::from_str(&job.payload)?;
             let scope = [project, &job.database_id, &job.collection_id];
+            if matches!(job.action.as_str(), "operator_bulk_upsert" | "operator_unit_upsert") {
+                if !operator_draft {
+                    return Err(Error::RustError("transaction operators require a private draft".into()));
+                }
+                if !batch.is_empty() {
+                    db.batch(std::mem::take(batch)).await?;
+                }
+                let source = if job.action == "operator_bulk_upsert" {
+                    super::upsert::Source::Bulk
+                } else {
+                    super::upsert::Source::Unit
+                };
+                super::upsert::resolve_operators(db, &request, index, source, family, scope).await?;
+                continue;
+            }
+            let mut spec: QuerySpec = serde_json::from_str(&job.payload)?;
             let fields = columns(db, &[project, &job.database_id, &job.collection_id]).await?;
             let plan = match QueryPlan::mutation(&spec.filters, Catalog::Records(&fields, family), QUERY_PARAMETERS) {
                 Ok(plan) if plan.cursor.is_none() => plan,

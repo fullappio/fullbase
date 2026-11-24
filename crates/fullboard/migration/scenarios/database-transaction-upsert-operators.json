@@ -1,0 +1,440 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "tx_upsert_ops_ordered_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expiresAt"
+      ],
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "json_body": {
+        "ttl": 120
+      },
+      "capture_json": {
+        "tx_upsert_ops_ordered": "/$id"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_set_count",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [],
+      "expect_json": {
+        "/total": 0,
+        "/rows": []
+      },
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "count": 10
+        },
+        "queries": [
+          "{\"method\":\"equal\",\"attribute\":\"$id\",\"values\":[\"operator-main\"]}"
+        ]
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_ordered"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_unit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/$id": "operator-main",
+        "/count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+      },
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_ordered"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_unit_insert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/tx-unit-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/$id": "tx-unit-new",
+        "/count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+      },
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "tx-unit-new",
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[2]}"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_ordered"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [],
+      "expect_json": {
+        "/total": 3,
+        "/rows": []
+      },
+      "json_body": {
+        "transactionId": "",
+        "rows": [
+          {
+            "$id": "operator-main",
+            "count": "{\"method\":\"multiply\",\"attribute\":\"\",\"values\":[2]}"
+          },
+          {
+            "$id": "tx-bulk-new",
+            "tag": "tx-bulk-new",
+            "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[4]}"
+          },
+          {
+            "$id": "tx-plain-new",
+            "tag": "tx-plain-new",
+            "count": 9,
+            "tokens": ["literal", "{\"method\":\"toggle\"}"]
+          }
+        ]
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_ordered"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_outside_before_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "seed",
+        "/count": 4
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_upsert_ops_ordered}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expiresAt"
+      ],
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "json_body": {
+        "commit": true
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "seed",
+        "/count": 24
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_unit_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/tx-unit-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "tx-unit-new",
+        "/count": 5
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_bulk_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/tx-bulk-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "tx-bulk-new",
+        "/count": 7
+      }
+    },
+    {
+      "id": "tx_upsert_ops_ordered_plain_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/tx-plain-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "tx-plain-new",
+        "/count": 9,
+        "/tokens": ["literal", "{\"method\":\"toggle\"}"]
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$id",
+        "/expiresAt"
+      ],
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "json_body": {
+        "ttl": 120
+      },
+      "capture_json": {
+        "tx_upsert_ops_invalid": "/$id"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_unit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/$id": "operator-main",
+        "/count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[1]}"
+      },
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "seed",
+          "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[1]}"
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_invalid"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Bulk/Upsert.php:35:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [],
+      "expect_json": {
+        "/total": 2,
+        "/rows": []
+      },
+      "json_body": {
+        "transactionId": "",
+        "rows": [
+          {
+            "$id": "operator-main",
+            "tag": "seed",
+            "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[1]}"
+          },
+          {
+            "$id": "tx-bulk-new",
+            "tag": "tx-bulk-new",
+            "count": "{\"method\":\"divide\",\"attribute\":\"\",\"values\":[0]}"
+          }
+        ]
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_upsert_ops_invalid"
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_upsert_ops_invalid}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "normalize_json_pointers": [],
+      "expect_json": {},
+      "json_body": {
+        "commit": true
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_existing_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/operator-main",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "seed",
+        "/count": 24
+      }
+    },
+    {
+      "id": "tx_upsert_ops_invalid_second_row_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/operator-items/rows/tx-bulk-new",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/eventAt"
+      ],
+      "expect_json": {
+        "/tag": "tx-bulk-new",
+        "/count": 7
+      }
+    }
+  ]
+}

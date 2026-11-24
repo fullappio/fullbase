@@ -44,12 +44,16 @@ fn encoded(value: &Value) -> Option<(Method, Cow<'_, Value>)> {
 }
 
 pub(in crate::records) fn has_mutation(value: &Value) -> bool {
-    encoded(value).is_some()
-        || match value {
-            Value::Object(fields) => fields.iter().any(|(key, value)| !key.starts_with('$') && has_mutation(value)),
-            Value::Array(items) => items.iter().any(has_mutation),
-            _ => false,
-        }
+    encoded(value).is_some() || nested_mutation(value)
+}
+
+fn nested_mutation(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| !key.starts_with('$') && has_mutation(value)),
+        // Appwrite only parses an operator at a named key. Array elements can themselves contain named fields.
+        Value::Array(items) => items.iter().any(nested_mutation),
+        _ => false,
+    }
 }
 
 pub(in crate::records) fn apply_operators(
@@ -59,7 +63,8 @@ pub(in crate::records) fn apply_operators(
     previous: Option<&Map<String, Value>>,
     now: &str,
 ) -> Result<bool, Problem> {
-    evaluate_patch(family, attributes, changes, previous, now, Use::Unit)
+    let usage = if previous.is_some() { Use::Unit } else { Use::Bulk };
+    evaluate_patch(family, attributes, changes, previous, now, usage)
 }
 
 pub(in crate::records) fn prepare_bulk_operators(
@@ -106,7 +111,7 @@ fn evaluate_patch(
             continue;
         }
         let Some((method, raw)) = encoded(value) else {
-            if has_mutation(value) {
+            if nested_mutation(value) {
                 return Err(Problem::Unsupported("Nested attribute mutation operators have not been ported."));
             }
             continue;
