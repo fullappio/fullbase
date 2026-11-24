@@ -719,7 +719,7 @@ try {
   const liveStorage = 300 + uploaded.body.sizeActual;
   const recent =
     "startAt=" +
-    encodeURIComponent(new Date(Date.now() - 120_000).toISOString()) +
+    encodeURIComponent(new Date(Date.now() - 900_000).toISOString()) +
     "&endAt=" +
     encodeURIComponent(new Date(Date.now() + 120_000).toISOString());
   const users = await request(`/v1/usage/gauges?metrics[]=users&${recent}`);

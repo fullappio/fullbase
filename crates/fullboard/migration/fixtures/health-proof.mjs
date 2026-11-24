@@ -18,12 +18,17 @@
 //   node crates/fullboard/migration/fixtures/health-proof.mjs \
 //     crates/fullboard/worker/build /tmp/fullboard-health-state/v3
 //
-// The proof seeds one project with a key that holds no explicit scope (health
-// reads any project key), users, a record, a stored file and one failed
-// messaging delivery plan. It then boots the Worker twice on the same state:
-// once as the real deployment (antivirus disabled, no certificate, no geo
-// endpoint) and once with a configured certificate, a loopback geo service and
-// a queue threshold of one.
+// The proof seeds one project with a key holding `health.read`, users, a record,
+// a stored file, one failed messaging delivery plan, and two console users: one
+// owner and one plain member. It then boots the Worker three times on the same
+// state: once as the real deployment (antivirus disabled, no certificate, no
+// geo endpoint), once with a configured certificate, a loopback geo service and
+// a queue threshold of one, and once with an expired certificate and antivirus
+// enabled.
+//
+// The instance-wide `usage` and `stats` aggregates are readable only by the
+// console owner; the project key, an anonymous caller and the plain console
+// member are denied with `general_unauthorized_scope` (`root`).
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -73,16 +78,28 @@ async function boot(bindings, outboundService) {
 }
 
 function client(runtime) {
-  return async function request(path, { keyed = true } = {}) {
-    const headers = { "x-appwrite-project": project };
+  return async function request(path, { keyed = true, project: requested = project, cookie, headers = {} } = {}) {
+    const merged = { "x-appwrite-project": requested, ...headers };
     if (keyed) {
-      headers["x-appwrite-key"] = key;
+      merged["x-appwrite-key"] = key;
     }
-    const response = await runtime.dispatchFetch("http://127.0.0.1" + path, { method: "GET", headers });
+    if (cookie) {
+      merged.cookie = cookie;
+    }
+    const response = await runtime.dispatchFetch("http://127.0.0.1" + path, { method: "GET", headers: merged });
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
 }
+
+// A console session credential is the base64 `{id,secret}` pair the SDKs send
+// in the `a_session_console` cookie; the row stores the SHA-256 of the secret.
+function consoleCookie(user, secret) {
+  return "a_session_console=" + Buffer.from(JSON.stringify({ id: user, secret })).toString("base64");
+}
+
+const consoleAdmin = { user: "health-console-admin", secret: "synthetic-health-console-admin", roles: '["owner"]' };
+const consoleMember = { user: "health-console-member", secret: "synthetic-health-console-member", roles: '["member"]' };
 
 // Mirrors Appwrite\Storage\Bytes::human.
 function human(bytes) {
@@ -93,13 +110,51 @@ function human(bytes) {
 
 async function seed(db) {
   const digest = createHash("sha256").update(key).digest("hex");
+  const now = Date.now();
+  const consoleSeed = [consoleAdmin, consoleMember].flatMap((entry) => [
+    db
+      .prepare(
+        "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) " +
+          "VALUES('console',?,1,0,1,'{}',?)",
+      )
+      .bind(entry.user, JSON.stringify({ name: entry.user })),
+    db
+      .prepare(
+        "INSERT INTO platform_memberships(project_id,id,team_id,user_id,roles,confirmed,created_at,updated_at," +
+          "invited_at,joined_at) VALUES('console',?,'health-console-team',?,?,1,?,?,?,?)",
+      )
+      .bind("membership-" + entry.user, entry.user, entry.roles, stamp, stamp, stamp, stamp),
+    db
+      .prepare(
+        "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) " +
+          "VALUES('console',?,?,?,?,?,1)",
+      )
+      .bind(
+        entry.user,
+        "session-" + entry.user,
+        createHash("sha256").update(entry.secret).digest("hex"),
+        now,
+        now + 86_400_000,
+      ),
+  ]);
   await db.batch([
     // Re-runnable: the seed project cascades to every row below.
     db.prepare("DELETE FROM platform_projects WHERE id = ?").bind(project),
+    db
+      .prepare("DELETE FROM platform_users WHERE project_id='console' AND id IN (?1,?2)")
+      .bind(consoleAdmin.user, consoleMember.user),
+    db.prepare("DELETE FROM platform_teams WHERE project_id='console' AND id='health-console-team'"),
     db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(project),
     db
       .prepare("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
-      .bind(project, digest, "[]"),
+      .bind(project, digest, '["health.read"]'),
+    db
+      .prepare(
+        "INSERT INTO platform_teams(project_id,id,name,created_at,updated_at) " +
+          "VALUES('console','health-console-team','Health Console Team',?,?)",
+      )
+      .bind(stamp, stamp),
+    ...consoleSeed,
     db
       .prepare(
         "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) " +
@@ -206,8 +261,29 @@ try {
   assert.deepEqual(antivirus.body, { status: "disabled", version: "" });
   passed("antivirus_disabled");
 
+  // The instance-wide aggregates are operator data: a project key holding
+  // health.read, an anonymous caller and a plain console member are all denied,
+  // while a console owner/admin/developer passes.
+  const adminCookie = consoleCookie(consoleAdmin.user, consoleAdmin.secret);
+  const memberCookie = consoleCookie(consoleMember.user, consoleMember.secret);
+  for (const path of ["/v1/health/usage", "/v1/health/stats"]) {
+    const projectKey = await request(path);
+    assert.equal(projectKey.status, 401, path + " project key: " + JSON.stringify(projectKey.body));
+    assert.equal(projectKey.body.type, "general_unauthorized_scope");
+    assert.match(projectKey.body.message, /root/);
+
+    const anonymous = await request(path, { keyed: false });
+    assert.equal(anonymous.status, 401, path + " anonymous: " + JSON.stringify(anonymous.body));
+    assert.equal(anonymous.body.type, "general_unauthorized_scope");
+
+    const member = await request(path, { keyed: false, project: "console", cookie: memberCookie });
+    assert.equal(member.status, 401, path + " console member: " + JSON.stringify(member.body));
+    assert.equal(member.body.type, "general_unauthorized_scope");
+  }
+  passed("aggregate_auth_matrix");
+
   // Usage: one aggregate read over projects, users, records and stored files.
-  const usage = await request("/v1/health/usage");
+  const usage = await request("/v1/health/usage", { keyed: false, project: "console", cookie: adminCookie });
   assert.equal(usage.status, 200);
   assert.equal(usage.body.total, 1);
   assert.equal(usage.body.statuses[0].name, "Usage.D1");
@@ -216,7 +292,7 @@ try {
   passed("usage_d1_aggregate");
 
   // Stats: real stored-file payload and D1 payload, no invented capacity.
-  const stats = await request("/v1/health/stats");
+  const stats = await request("/v1/health/stats", { keyed: false, project: "console", cookie: adminCookie });
   assert.equal(stats.status, 200);
   assert.equal(stats.body.storage.used, human(4096));
   assert.match(stats.body.storage.partitionTotal, /^\d+\.\d{2}(B|kB|MB|GB)$/);

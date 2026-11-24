@@ -747,7 +747,8 @@ try {
   });
   assert.equal(
     xmlValue(emptyContentHash.xml, "Message"),
-    "A header-authenticated request must sign a SHA-256 x-amz-content-sha256 payload hash.",
+    "A header in SignedHeaders is missing from the request.",
+    "an empty content hash cannot force the body to be read before authentication",
   );
   const streaming = await signed({
     method: "PUT",

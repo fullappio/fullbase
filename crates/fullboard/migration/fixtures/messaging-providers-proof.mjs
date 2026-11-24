@@ -831,6 +831,12 @@ try {
   );
   assert.equal(oneSubscriber.userId, userA);
   assert.equal(oneSubscriber.userName, userA);
+  await api(project, key, "DELETE", "/v1/messaging/topics/proof-topic/subscribers/subscriber-member-a-sms", {
+    status: 204,
+  });
+  const afterDelete = await api(project, key, "GET", "/v1/messaging/topics/proof-topic");
+  assert.equal(afterDelete.smsTotal, 0);
+  assert.equal(afterDelete.emailTotal, 1);
   pass("subscriber lifecycle, counts and pagination");
 
   await api(project, key, "DELETE", "/v1/messaging/topics/proof-topic", { status: 204 });

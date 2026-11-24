@@ -51,7 +51,7 @@ documented limits. A1/A2 now fail explicitly at the test route but the underlyin
 is absent; A3 returns 201 without doing the work; A4 is a missing control. They survive a
 route-level audit because the route exists and, for A2/A3, the request succeeds.
 
-### A1 — LDAP authentication is a stub; the LDAP test reports success without connecting
+### A1 — LDAP authentication is a stub; the LDAP test now refuses with 501
 
 - **Reference:** `src/Appwrite/Platform/Modules/Account/Http/Account/Sessions/LDAP/Create.php:145-158`
   reads `project.ldap` and calls `(new Client(...))->authenticate($username, $password)`.
@@ -72,7 +72,7 @@ route-level audit because the route exists and, for A2/A3, the request succeeds.
   implemented; no report states that the transport is absent. `e2e-coverage.md` only
   notes that the LDAP suites have no scenario.
 
-### A2 — Project SMTP settings are stored but never used; the SMTP test always succeeds
+### A2 — Project SMTP settings are stored but never used; the test now refuses with 501
 
 - **Reference:** `Project/Http/Project/SMTP/Tests/Create.php:140-215` enqueues a mail
   with the supplied/configured SMTP host, port, credentials and sender; the mail worker
@@ -293,7 +293,7 @@ checklist.
 | `e2e-coverage.md` | `/projects/:id/schedules` CRUD absent; templates/users MFA absent | `project/directory/schedules.rs`, `project/compute/templates.rs`, `account/users/{mfa,passkeys}.rs` exist and are wired |
 | `config-coverage.md` | Two open mismatches: `rows.read`, `documents.read`, `war` | Fixed: `project/keys/scopes.rs:39,46`; `s3.rs:67` (11 formats) |
 | `security-review.md` | Findings 1,2,3,5,6,17 open | Fixed in source (see §6.2); residual is outbound DNS pinning/browser egress (R9) |
-| `data-import.md` | 29 missing importers | 11 service importers + `record-relations-sql` now registered (`main.rs:1378-1388`); residual is avatar/video objects, review chats, `alertsUnsubscribed` |
+| `data-import.md` | 29 missing importers | 11 service importers + `record-relations-sql` now registered (`main.rs:1378-1388`); `alertsUnsubscribed` is now imported by `users-sql`; residual is avatar/video objects and review chats |
 | `architecture.md` §3.4 | Webhook delivery not called by Cron | `events.rs:54` calls `webhooks::drain` |
 | `api-mapping.md` | 15 missing routes | All 15 are now implemented: webhooks (`webhooks.rs:99-121`), team photos (`avatars.rs:31-45`), DB indexes and relationship aliases (`catalog_writes/indexes.rs:69-115`) |
 | `migration-status.md` | Registry snapshot 1,510 contracts / 112 discovered | The binary at `target/debug` predates the current tree; `contracts` still reports implemented routes such as `/v1/jobs/event`, `/v1/functions/templates` and `/v1/users/:id/passkeys` as `discovered` |
