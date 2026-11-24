@@ -37,7 +37,6 @@ const NOT_SUPPORTED: &str = "This S3 feature is not supported by Appwrite Storag
 /// Memory ceiling for one buffered request: the reference reads the payload
 /// into memory too, but Workers cannot hold an arbitrary object.
 const MAX_PUT_BYTES: usize = 32 * 1024 * 1024;
-const BODY_SLACK: u64 = 1024 * 1024;
 const LIST_LIMIT: usize = 10_000;
 const DEFAULT_BUCKET_LIMIT: u64 = 30_000_000;
 const FOLDER_MAX_LEN: usize = 2048;
@@ -270,7 +269,7 @@ async fn dispatch(request: &mut Request, env: &Env, path: &str, query: &str, met
         return Ok(http::route_not_found()?);
     };
     let session = Session::open(env, request, query).await?;
-    let session = session.authorize(plan.scopes).await?;
+    let session = session.authorize(request, plan.scopes).await?;
     let body = match plan.body {
         BodyMode::None => Vec::new(),
         BodyMode::Read { soft } => {
@@ -285,11 +284,13 @@ async fn dispatch(request: &mut Request, env: &Env, path: &str, query: &str, met
             read_body(request, maximum).await?
         }
     };
-    session.verify_payload(&body)?;
+    if !session.presigned {
+        auth::verify_payload(request, &body).map_err(|message| access_denied(message))?;
+    }
     match method {
         Method::Get | Method::Head => get(&session, request, path, query, matches!(method, Method::Head)).await,
         Method::Put | Method::Post => put(&session, request, path, query, method, &body).await,
-        Method::Delete => delete(&session, request, path, query).await,
+        Method::Delete => delete(&session, path, query).await,
         _ => Ok(http::route_not_found()?),
     }
 }
@@ -327,34 +328,26 @@ fn body_too_large(soft: Option<u64>, limit: u64) -> Failure {
 struct Session<'a> {
     env: &'a Env,
     db: D1Database,
-    request: &'a Request,
     project: String,
     query: &'a str,
     presigned: bool,
 }
 
 impl<'a> Session<'a> {
-    async fn open(env: &'a Env, request: &'a Request, query: &'a str) -> Outcome<Session<'a>> {
+    async fn open(env: &'a Env, request: &Request, query: &'a str) -> Outcome<Session<'a>> {
         let db = env.d1("PLATFORM")?;
         let project = selected_project(request, query, &db).await?;
-        Ok(Self { env, db, request, project, query, presigned: false })
+        Ok(Self { env, db, project, query, presigned: false })
     }
 
-    async fn authorize(mut self, required: &[&str]) -> Outcome<Self> {
-        match auth::verify(self.env, &self.db, self.request, self.query, &self.project, required).await? {
+    async fn authorize(mut self, request: &Request, required: &[&str]) -> Outcome<Self> {
+        match auth::verify(self.env, &self.db, request, self.query, &self.project, required).await? {
             Ok(verified) => {
                 self.presigned = verified.presigned;
                 Ok(self)
             }
             Err(failure) => Err(failure.into()),
         }
-    }
-
-    fn verify_payload(&self, body: &[u8]) -> Outcome<()> {
-        if self.presigned {
-            return Ok(());
-        }
-        auth::verify_payload(self.request, body).map_err(|message| access_denied(message).into())
     }
 
     async fn bucket(&self, id: &str) -> Outcome<Bucket> {
@@ -887,8 +880,6 @@ async fn get(session: &Session<'_>, request: &Request, path: &str, query: &str, 
     }
 
     if key.is_empty() {
-        let bucket_operation =
-            is_head || has_query(query, "acl") || has_query(query, "location") || unsupported_subresource(query);
         let bucket = session.bucket(&bucket_id).await?;
         if is_head {
             return empty(200);
@@ -1267,7 +1258,7 @@ async fn put(
 
     if matches!(method, Method::Post) && key.is_empty() && has_query(query, "delete") {
         let bucket = session.bucket(&bucket_id).await?;
-        return delete_objects(&session, &bucket_id, &bucket).await;
+        return delete_objects(&session, request, &bucket_id, &bucket, body).await;
     }
 
     if matches!(method, Method::Post) && !key.is_empty() && has_query(query, "uploads") {
@@ -1395,8 +1386,14 @@ async fn copy_object(
     xml_response(xml::copy_object(file.signature(), file.updated_at()), 200)
 }
 
-async fn delete_objects(session: &Session<'_>, bucket_id: &str, bucket: &Bucket) -> Outcome<Response> {
-    let payload = request_body(session.request, session.body)?;
+async fn delete_objects(
+    session: &Session<'_>,
+    request: &Request,
+    bucket_id: &str,
+    bucket: &Bucket,
+    body: &[u8],
+) -> Outcome<Response> {
+    let payload = request_body(request, body)?;
     let payload = String::from_utf8_lossy(&payload);
     let keys = delete_object_keys(&payload);
     let quiet = delete_quiet(&payload);
@@ -1451,7 +1448,7 @@ fn decryption_failed() -> Failure {
 // DELETE
 // ---------------------------------------------------------------------------
 
-async fn delete(session: &Session<'_>, request: &Request, path: &str, query: &str) -> Outcome<Response> {
+async fn delete(session: &Session<'_>, path: &str, query: &str) -> Outcome<Response> {
     let (bucket_id, key) = parts(path);
     if bucket_id.is_empty() {
         return Err(invalid_request("Bucket is required.").into());
@@ -1751,10 +1748,6 @@ fn decode_entities(raw: &str) -> String {
     }
     decoded.push_str(rest);
     decoded
-}
-
-fn gc(db: &D1Database, object_key: &str) -> Result<D1PreparedStatement> {
-    gc_at(db, object_key, "0")
 }
 
 /// Register an object version in the cleanup ledger. A non-zero deadline gives

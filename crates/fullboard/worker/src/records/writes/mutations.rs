@@ -228,15 +228,15 @@ impl Target<'_> {
 
         let token = identifiers::mutation_token()?;
         let patch = if updating && !operators { serde_json::to_string(updates)? } else { String::new() };
-        let mut args: Vec<_> =
-            self.args.into_iter().chain([token.as_str(), &schema.revision, &patch]).map(D1Type::Text).collect();
+        let check_args: Vec<_> =
+            self.args.into_iter().chain([token.as_str(), &schema.revision]).map(D1Type::Text).collect();
         let check = self
             .db
             .prepare(format!(
                 "SELECT EXISTS({gate}) AS authorized, EXISTS({check_schema}) AS schema_current,
                     {relationships} AS has_relationships"
             ))
-            .bind_refs(args[..7].iter())?;
+            .bind_refs(check_args.iter())?;
 
         let conditions = std::iter::once("eligible")
             .chain(plan.predicates.iter().map(String::as_str))
@@ -258,7 +258,7 @@ impl Target<'_> {
         let selection = Selection {
             sql: format!(
                 "SELECT row_number() OVER (ORDER BY {order})-{offset}-1 AS position,
-                    cursor_key AS id,records.response
+                    cursor_key AS id,records.response,records.mutation_token AS mutation_token
              FROM ({source}) records
              WHERE {writes}=1 AND ?8 IS NOT NULL AND {conditions} AND EXISTS({gate})
                 AND EXISTS({check_schema}) AND NOT ({relationships})
@@ -267,6 +267,9 @@ impl Target<'_> {
             args,
         };
         let mut statements = vec![check];
+        // Non-operator patches are staged from a snapshot taken before the write
+        // batch. The guard below refuses the batch if a row changed in between,
+        // like the single-record update's previous-response predicate.
         let verification_index = if operators {
             let index = statements.len();
             statements.push(filtered_operators::verify(self.db, &selection)?);
@@ -274,19 +277,40 @@ impl Target<'_> {
             Some(index)
         } else {
             let patch_record = transactions::overlay("chosen.response", "?8");
-            statements.push(
-                self.db
-                    .prepare(format!(
-                        "WITH chosen AS MATERIALIZED ({})
-                 INSERT INTO platform_record_batch (token,position,id,response)
-                 SELECT ?6,position,id,CASE WHEN ?8='' THEN response ELSE {patch_record} END FROM chosen",
-                        selection.sql
-                    ))
-                    .bind_refs(selection.args.iter())?,
-            );
+            let capture = self
+                .db
+                .prepare(format!(
+                    "WITH chosen AS MATERIALIZED ({})
+                 INSERT INTO platform_record_batch (token,position,id,response,previous,previous_token)
+                 SELECT ?6,position,id,CASE WHEN ?8='' THEN response ELSE {patch_record} END,response,mutation_token
+                 FROM chosen",
+                    selection.sql
+                ))
+                .bind_refs(selection.args.iter())?;
+            self.db.batch(vec![capture]).await?;
             None
         };
         let scope = [project, database, collection, &token].map(D1Type::Text);
+        let snapshot_index = if operators {
+            None
+        } else {
+            let index = statements.len();
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "UPDATE platform_record_batch SET rejection='retry'
+                 WHERE token=?4 AND position=0 AND EXISTS(
+                    SELECT 1 FROM platform_record_batch item
+                    JOIN platform_data_records stored
+                      ON (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,?2,?3,item.id)
+                    WHERE item.token=?4
+                      AND (stored.response IS NOT item.previous OR stored.mutation_token IS NOT item.previous_token)
+                 ) RETURNING rejection"
+                    ))
+                    .bind_refs(scope.iter())?,
+            );
+            Some(index)
+        };
         let unique_check_index = if updating {
             let index = statements.len();
             let match_current = same_unique_values("candidate.response", "stored.response");
@@ -307,7 +331,9 @@ impl Target<'_> {
             statements.push(self.db.prepare(format!(
                 "UPDATE platform_data_records AS stored SET mutation_token=?4,
                     response=(SELECT item.response FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id)
-                 WHERE {RECORD_SCOPE} AND {READY} AND EXISTS(SELECT 1 FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id)"
+                 WHERE {RECORD_SCOPE} AND {READY} AND EXISTS(SELECT 1 FROM platform_record_batch item
+                    WHERE item.token=?4 AND item.id=stored.id
+                      AND stored.response IS item.previous AND stored.mutation_token IS item.previous_token)"
             )).bind_refs(scope.iter())?);
             Some(index)
         } else {
@@ -358,7 +384,8 @@ impl Target<'_> {
                 self.db
                     .prepare(format!(
                         "DELETE FROM platform_data_records AS stored WHERE {RECORD_SCOPE} AND {READY}
-                 AND EXISTS(SELECT 1 FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id)"
+                 AND EXISTS(SELECT 1 FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id
+                            AND stored.response IS item.previous AND stored.mutation_token IS item.previous_token)"
                     ))
                     .bind_refs(scope.iter())?,
             );
@@ -412,6 +439,11 @@ impl Target<'_> {
         }
         if let Some(index) = verification_index
             && results[index].results::<Value>()?.is_empty()
+        {
+            return Ok(None);
+        }
+        if let Some(index) = snapshot_index
+            && !results[index].results::<Value>()?.is_empty()
         {
             return Ok(None);
         }

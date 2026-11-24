@@ -12,6 +12,14 @@ use crate::{
     http, identifiers, records,
 };
 
+/// Remove the interim copies of a transaction journal that the operations route owns.
+///
+/// `POST /transactions/{id}/operations` stages into a private copy of the transaction so a
+/// rejected batch leaves the real journal untouched; the copy is deleted when the batch lands, and
+/// this sweep is the safety net for a request that never finished. The transactions themselves,
+/// of every status, are removed by the bounded `workers::database::transactions` scheduled job;
+/// deleting a transaction cascades its journal, pending view, baselines, numeric and upsert specs,
+/// patches, relations and nested specs with it, so no staged object is left behind.
 pub(crate) async fn prune_expired(env: &Env) -> Result<()> {
     env.d1("PLATFORM")?
         .prepare(format!(
@@ -286,9 +294,16 @@ impl Draft {
     pub(super) async fn begin(db: &D1Database, args: [&str; 3], selection: &str, initial: u32) -> Result<Option<Self>> {
         let id = identifiers::unique()?;
         let token = identifiers::mutation_token()?;
-        let prune = db.prepare(format!(
-            "DELETE FROM platform_transactions WHERE project_id=?1 AND operation_batch_token IS NOT NULL AND expires_at_ms<{NOW}"
-        )).bind_refs([D1Type::Text(args[0])].iter())?;
+        // A lapsed copy of a project's journal is invisible to callers; keep it from piling up
+        // between two runs of the scheduled sweep.
+        let prune = db
+            .prepare(format!(
+                "DELETE FROM platform_transactions WHERE rowid IN (
+               SELECT rowid FROM platform_transactions WHERE project_id=?1
+                 AND operation_batch_token IS NOT NULL AND expires_at_ms<{NOW}
+               ORDER BY expires_at_ms LIMIT 64)"
+            ))
+            .bind_refs([D1Type::Text(args[0])].iter())?;
         let start=db.prepare(format!(r#"
             INSERT INTO platform_transactions(project_id,id,database_type,owner_id,status,operations,created_at,updated_at,expires_at_ms,operation_batch_token)
             SELECT t.project_id,?4,t.database_type,t.owner_id,'pending',t.operations,t.created_at,t.updated_at,

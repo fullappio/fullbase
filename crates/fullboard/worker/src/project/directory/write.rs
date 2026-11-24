@@ -218,7 +218,6 @@ pub(super) async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw:
     }
 }
 
-
 fn target_authorization() -> String {
     format!(
         "EXISTS ({ACTIVE_ACCOUNT}) AND EXISTS (

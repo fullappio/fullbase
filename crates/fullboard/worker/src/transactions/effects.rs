@@ -478,6 +478,91 @@ const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
 const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
     WHERE (replacement.project_id,replacement.transaction_id,replacement.replaces_position)=(o.project_id,o.transaction_id,o.position))";
 
+/// The commit replays the whole journal as one `db.batch`, so a transaction's operations, delete
+/// cascades, relations and nested documents share a single statement list. D1 budgets 1,000
+/// queries per Worker invocation and 30 s per query; a journal that would need more statements than
+/// that budget can never be replayed as one batch, so it is refused before anything is applied
+/// instead of failing the batch wholesale and leaving the transaction pending and uncommittable.
+/// Per-statement payloads stay bounded by the 2 MB staging cap, so the statement count is the
+/// dimension that grows with the journal. The estimate below counts five statements per replayed
+/// logical operation (write, capture, delete, a deferred selection and a rebased patch), two per
+/// delete (descendant and junction closure), three per relation definition and one per nested
+/// document, plus the fixed header, transition, cleanup, event and audit statements.
+const MAX_COMMIT_STATEMENTS: i64 = 1000;
+
+const COMMIT_VOLUME: &str = r#"
+SELECT
+  5 * coalesce((SELECT count(DISTINCT coalesce(o.operation_index,o.position))
+                FROM platform_transaction_operations o
+                WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.resolution<>1
+                  AND o.action IN ('create','update','delete')),0)
+  + 2 * coalesce((SELECT count(*) FROM platform_transaction_operations o
+                  WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.resolution<>1
+                    AND o.action='delete' AND o.skip_write=0),0)
+  + 3 * coalesce((SELECT count(*) FROM platform_transaction_relations
+                  WHERE project_id=?1 AND transaction_id=?2),0)
+  + coalesce((SELECT count(*) FROM platform_transaction_nested_specs
+              WHERE project_id=?1 AND transaction_id=?2),0)
+  + 40 AS statements
+"#;
+
+#[derive(Deserialize)]
+struct Volume {
+    statements: i64,
+}
+
+/// The statements the commit of this transaction would need.
+pub(super) async fn commit_statements(db: &D1Database, project: &str, transaction: &str) -> Result<i64> {
+    Ok(db
+        .prepare(COMMIT_VOLUME)
+        .bind_refs([project, transaction].map(D1Type::Text).iter())?
+        .first::<Volume>(None)
+        .await?
+        .map_or(0, |volume| volume.statements))
+}
+
+fn oversize(statements: i64) -> Result<Response> {
+    http::error(
+        400,
+        "transaction_limit_exceeded",
+        &format!(
+            "The transaction needs {statements} commit statements, over the maximum of {MAX_COMMIT_STATEMENTS} a single D1 batch can replay."
+        ),
+    )
+}
+
+/// Claim the transaction as `failed` and answer with the reference limit error, without replaying
+/// any operation. The claim keeps a concurrent commit from claiming the same transaction, and the
+/// staged journal is kept like the journal of any other failed commit.
+async fn refuse_oversize(
+    db: &D1Database,
+    args: [&str; 3],
+    selection: &str,
+    count: u32,
+    token: &str,
+    statements: i64,
+) -> Result<Option<Response>> {
+    let failure = format!("limit:{statements}");
+    let claimed = db
+        .prepare(format!(
+            "UPDATE platform_transactions AS t SET finalization_token=?4,updated_at={TIMESTAMP},failure=?6,status='failed'
+             WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?5
+             RETURNING finalization_token"
+        ))
+        .bind_refs(
+            [args[0], args[1], args[2], token]
+                .map(D1Type::Text)
+                .iter()
+                .chain([&D1Type::Integer(count as i32), &D1Type::Text(&failure)]),
+        )?
+        .first::<String>(Some("finalization_token"))
+        .await?;
+    if claimed.is_none() {
+        return Ok(None);
+    }
+    oversize(statements).map(Some)
+}
+
 async fn commit_batch(
     db: &D1Database,
     env: &Env,

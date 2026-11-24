@@ -51,6 +51,9 @@ pub async fn schedule(_event: ScheduledEvent, env: Env, _context: ScheduleContex
     if let Err(error) = publish_pending(&env).await {
         worker::console_error!("Failed to schedule pending platform events: {error}");
     }
+    if let Err(error) = crate::webhooks::drain(&env, None).await {
+        worker::console_error!("Failed to deliver pending webhooks: {error}");
+    }
     if let Err(error) = dispatch::announce(&env, None).await {
         worker::console_error!("Failed to enqueue due messaging deliveries: {error}");
     }

@@ -903,7 +903,7 @@ const SVG_ELEMENTS: &[&str] = &[
 /// is parsed strictly: no DTD or entity declarations, balanced tags, quoted
 /// attributes, and only the five predefined entities or numeric references.
 /// A document that does not fit is rejected instead of passed through.
-fn sanitize_svg(bytes: &[u8]) -> std::result::Result<Vec<u8>, ()> {
+pub(crate) fn sanitize_svg(bytes: &[u8]) -> std::result::Result<Vec<u8>, ()> {
     let text = std::str::from_utf8(bytes).map_err(|_| ())?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let source = text.as_bytes();

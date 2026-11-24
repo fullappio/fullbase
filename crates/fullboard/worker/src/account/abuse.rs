@@ -33,11 +33,11 @@ impl RateLimit {
     }
 }
 
-fn limited(expiry: f64, now: i64, limit: u32) -> Result<Response> {
+fn limited(expiry: i64, now: i64, limit: u32) -> Result<Response> {
     RateLimit {
         limit,
-        reset: expiry as i64 / 1000,
-        retry_after: u32::try_from((expiry as i64 - now + 999).max(1000) / 1000).unwrap_or(ROUTE_WINDOW_MAX),
+        reset: expiry / 1000,
+        retry_after: u32::try_from((expiry - now + 999).max(1000) / 1000).unwrap_or(ROUTE_WINDOW_MAX),
     }
     .response()
 }

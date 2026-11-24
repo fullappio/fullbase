@@ -22,7 +22,7 @@ mod delivery;
 pub(crate) mod encryption;
 mod multipart;
 mod preview;
-mod upload;
+pub(crate) mod upload;
 
 #[derive(Deserialize)]
 struct FileRow {

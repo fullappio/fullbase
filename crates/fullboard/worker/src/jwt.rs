@@ -24,9 +24,8 @@ impl Keys {
         let mut values = key(env, current).into_iter().collect::<Vec<_>>();
         for version in oldest..=u32::MAX {
             if version == current {
-                if values.is_empty() {
-                    break;
-                }
+                // The current key is already first; a deployment that has not
+                // configured it yet can still verify with the older versions.
                 continue;
             }
             let Some(secret) = key(env, version) else {

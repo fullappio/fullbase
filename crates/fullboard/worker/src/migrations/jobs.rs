@@ -123,8 +123,8 @@ pub(super) async fn create(db: &D1Database, project: &str, draft: Draft) -> Resu
     db.prepare(
         "INSERT INTO platform_migrations
            (project_id, id, sequence, status, stage, source, destination, resource_id, parent_resource_id,
-            created_at, updated_at, response)
-         SELECT ?1, ?2, coalesce(max(sequence), 0) + 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10
+            created_at, updated_at, idempotency_key, response)
+         SELECT ?1, ?2, coalesce(max(sequence), 0) + 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?2, ?10
            FROM platform_migrations WHERE project_id = ?1
          RETURNING response",
     )
@@ -252,14 +252,7 @@ pub(super) async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<R
     Ok(Response::empty()?.with_status(204))
 }
 
-pub(super) async fn retry(
-    request: &mut Request,
-    env: &Env,
-    db: &D1Database,
-    grant: &Grant,
-    id: &str,
-) -> Result<Response> {
-    let _ = request;
+pub(super) async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
     let Some(mut model) = load(db, &grant.project, id).await? else {
         return migration_missing();
     };
@@ -287,45 +280,146 @@ pub(super) async fn retry(
                 .response();
         }
     }
-    transition(db, &grant.project, &mut model, "pending", "init").await?;
-    if super::providers::is_provider(&source) && destination == "Appwrite" && !is_file_transfer(&model) {
-        super::providers::fail_job(db, &grant.project, &mut model).await?;
-        return Ok(Response::empty()?.with_status(204));
-    }
-    match super::transfer::run(env, db, grant, &mut model).await {
-        Ok(()) => (),
-        Err(error) => {
-            let message = error.to_string();
-            super::jobs::finish(
-                db,
-                &grant.project,
-                &mut model,
-                "failed",
-                json!({}),
-                json!({}),
-                vec![
-                    json!({
-                        "code": 500,
-                        "message": message,
-                        "resourceName": "",
-                        "resourceGroup": "",
-                        "resourceId": null
-                    })
-                    .to_string(),
-                ],
-            )
-            .await?;
-        }
-    }
+    set(&mut model, "status", json!("pending"));
+    set(&mut model, "stage", json!("init"));
+    set(&mut model, "$updatedAt", json!(now()?));
+    let payload = serde_json::to_string(&model)?;
+    db.prepare(
+        "UPDATE platform_migrations
+            SET status = 'pending', stage = 'init', updated_at = ?3, response = ?4,
+                processed = 0, total = 0, claim_token = NULL, claim_until_ms = 0
+          WHERE project_id = ?1 AND id = ?2",
+    )
+    .bind_refs(
+        [
+            D1Type::Text(&grant.project),
+            D1Type::Text(id),
+            D1Type::Text(model.get("$updatedAt").and_then(Value::as_str).unwrap_or_default()),
+            D1Type::Text(&payload),
+        ]
+        .iter(),
+    )?
+    .run()
+    .await?;
     Ok(Response::empty()?.with_status(204))
 }
 
-fn is_file_transfer(model: &Value) -> bool {
-    model
-        .get("options")
-        .and_then(|options| options.get("path"))
-        .and_then(Value::as_str)
-        .is_some_and(|path| !path.is_empty())
+pub(super) struct Claim {
+    pub project: String,
+    pub id: String,
+    pub token: String,
+    pub model: Value,
+    pub processed: u32,
+    pub total: u32,
+    pub attempts: u32,
+}
+
+impl Claim {
+    pub(super) fn grant(&self) -> Grant {
+        let options = self.model.get("options").cloned().unwrap_or_else(|| json!({}));
+        let scopes = options
+            .get("scopes")
+            .and_then(Value::as_array)
+            .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>());
+        Grant {
+            project: self.project.clone(),
+            actor: options.get("actor").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            key: scopes.as_ref().map(|_| "worker".to_owned()),
+            scopes: scopes.unwrap_or_default(),
+        }
+    }
+}
+
+pub(super) async fn claim_next(db: &D1Database) -> Result<Option<Claim>> {
+    #[derive(Deserialize)]
+    struct Row {
+        project_id: String,
+        id: String,
+        claim_token: String,
+        response: String,
+        processed: u32,
+        total: u32,
+        attempts: u32,
+    }
+    let now = Date::now().as_millis() as i64;
+    let token = identifiers::mutation_token()?;
+    let timestamp = now()?;
+    let row = db
+        .prepare(
+            "UPDATE platform_migrations
+                SET claim_token = ?1, claim_until_ms = ?2, attempts = attempts + 1,
+                    status = 'processing',
+                    stage = CASE WHEN stage = 'init' THEN 'processing' ELSE stage END,
+                    updated_at = ?3
+              WHERE rowid = (
+                SELECT rowid FROM platform_migrations
+                 WHERE status = 'pending' OR (status = 'processing' AND claim_until_ms <= ?4)
+                 ORDER BY sequence LIMIT 1
+              )
+                AND (status = 'pending' OR (status = 'processing' AND claim_until_ms <= ?4))
+              RETURNING project_id, id, claim_token, response, processed, total, attempts",
+        )
+        .bind_refs(
+            [
+                D1Type::Text(&token),
+                D1Type::Real((now + 120_000) as f64),
+                D1Type::Text(&timestamp),
+                D1Type::Real(now as f64),
+            ]
+            .iter(),
+        )?
+        .first::<Row>(None)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    Ok(Some(Claim {
+        project: row.project_id,
+        id: row.id,
+        token: row.claim_token,
+        model: serde_json::from_str(&row.response)?,
+        processed: row.processed,
+        total: row.total,
+        attempts: row.attempts,
+    }))
+}
+pub(super) async fn save(
+    db: &D1Database,
+    project: &str,
+    claim: &Claim,
+    model: &mut Value,
+    processed: u32,
+    total: u32,
+    status: &str,
+    stage: &str,
+) -> Result<bool> {
+    set(model, "status", json!(status));
+    set(model, "stage", json!(stage));
+    set(model, "$updatedAt", json!(now()?));
+    let payload = serde_json::to_string(model)?;
+    let updated = db
+        .prepare(
+            "UPDATE platform_migrations
+                SET status = ?4, stage = ?5, updated_at = ?6, response = ?7,
+                    processed = ?8, total = ?9, claim_token = NULL, claim_until_ms = 0
+              WHERE project_id = ?1 AND id = ?2 AND claim_token = ?3
+              RETURNING id",
+        )
+        .bind_refs(
+            [
+                D1Type::Text(project),
+                D1Type::Text(&claim.id),
+                D1Type::Text(&claim.token),
+                D1Type::Text(status),
+                D1Type::Text(stage),
+                D1Type::Text(model.get("$updatedAt").and_then(Value::as_str).unwrap_or_default()),
+                D1Type::Text(&payload),
+                D1Type::Real(processed as f64),
+                D1Type::Real(total as f64),
+            ]
+            .iter(),
+        )?
+        .first::<String>(Some("id"))
+        .await?;
+    Ok(updated.is_some())
 }
 
 fn updated_seconds(value: &str) -> Option<i64> {

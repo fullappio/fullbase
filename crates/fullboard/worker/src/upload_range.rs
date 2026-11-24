@@ -3,6 +3,7 @@ const MAX_CHUNKS: u64 = 10_000;
 
 pub(crate) struct ChunkRange {
     pub total: u64,
+    pub start: u64,
     pub length: u64,
     pub number: u16,
     pub count: u16,
@@ -40,7 +41,7 @@ impl ChunkRange {
         if end != start + length - 1 && end != total {
             return None;
         }
-        Some(Self { total, length, number: (start / CHUNK + 1) as u16, count: count as u16 })
+        Some(Self { total, start, length, number: (start / CHUNK + 1) as u16, count: count as u16 })
     }
 }
 

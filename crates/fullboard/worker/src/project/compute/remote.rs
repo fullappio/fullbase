@@ -272,34 +272,35 @@ pub(super) async fn vcs(
     let Some(installation) = installation(db, grant.project, installation_id).await? else {
         return installation_not_found();
     };
-    if installation.provider_installation_id.is_empty() || installation.access_token.is_empty() {
+    if installation.provider_installation_id.is_empty() {
         return installation_not_found();
     }
-    if installation.provider != "github" {
-        return http::error(
-            501,
-            "general_service_unavailable",
-            &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
-        );
+    let provider = match Provider::parse(&installation.provider) {
+        Some(provider) => provider,
+        None => {
+            return http::error(
+                501,
+                "general_service_unavailable",
+                &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
+            );
+        }
+    };
+    if let Some(response) = provider.unsupported_archive() {
+        return Ok(response);
     }
-    let token =
-        match auth_secrets::open(env, grant.project, "", TOKEN_PURPOSE, installation_id, &installation.access_token) {
-            Ok(token) => token,
-            Err(_) => return installation_not_found(),
-        };
+    let token = match installation_token(env, grant.project, installation_id, &installation, provider) {
+        Ok(token) => token,
+        Err(response) => return Ok(response),
+    };
     let Some(repository_id) = repository_id(db, grant.project, kind, &model, resource).await? else {
         return provider_repository_not_found();
     };
-    let (owner, repository) = match repository(env, &repository_id, &token).await? {
+    let repository = match repository(env, provider, &repository_id, &token).await? {
         Ok(repository) => repository,
         Err(response) => return Ok(response),
     };
-    let url = format!(
-        "{}/repos/{owner}/{repository}/tarball/{}",
-        vcs_origin(env),
-        utf8_percent_encode(&reference, NON_ALPHANUMERIC)
-    );
-    let bytes = match fetch(env, &url, Some(&token)).await? {
+    let archive = archive(provider, env, &repository, &reference, &token);
+    let bytes = match fetch(env, &archive.url, archive.authorization.as_deref()).await? {
         Ok(bytes) => bytes,
         Err(response) => return Ok(response),
     };
@@ -308,19 +309,15 @@ pub(super) async fn vcs(
         Ok(source) => source,
         Err(error) => return invalid_parameter("reference", &error),
     };
-    let provider_url = format!("https://github.com/{owner}/{repository}");
-    let branch_url = match reference_type.as_str() {
-        "commit" => format!("{provider_url}/commit/{reference}"),
-        "tag" => format!("{provider_url}/releases/tag/{reference}"),
-        _ => format!("{provider_url}/tree/{reference}"),
-    };
+    let provider_url = format!("{}/{}", provider.web(env), repository.path);
+    let branch_url = branch_url(provider, &provider_url, &reference_type, &reference);
     let mut deployment = compute_models::defaults("deployment").clone();
     deployment.insert("type".to_owned(), "vcs".into());
     deployment.insert("resourceId".to_owned(), resource.into());
     deployment.insert("resourceType".to_owned(), format!("{}s", kind.name()).into());
     deployment.insert("entrypoint".to_owned(), text_value(&model, "entrypoint").into());
-    deployment.insert("providerRepositoryName".to_owned(), repository.as_str().into());
-    deployment.insert("providerRepositoryOwner".to_owned(), owner.as_str().into());
+    deployment.insert("providerRepositoryName".to_owned(), repository.name.as_str().into());
+    deployment.insert("providerRepositoryOwner".to_owned(), repository.owner.as_str().into());
     deployment.insert("providerRepositoryUrl".to_owned(), provider_url.as_str().into());
     deployment.insert("providerBranchUrl".to_owned(), branch_url.as_str().into());
     deployment.insert("providerRootDirectory".to_owned(), root.into());

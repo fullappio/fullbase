@@ -2,12 +2,13 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 use serde_json::Value;
-use worker::Request;
+use worker::{Request, Response};
 
 use crate::{
     compute_catalog::Kind,
     compute_models,
     databases::{Family, valid_id},
+    http,
 };
 
 #[derive(Clone, Copy)]
@@ -42,6 +43,28 @@ pub enum Catalog<'a> {
     Targets,
     Transactions,
     Records(&'a [RecordColumn], Family),
+    /// A record read carries the collection's index definitions so `search`
+    /// can be scoped to a declared fulltext index. Writes keep `Records`: a
+    /// search filter on a bulk mutation is refused rather than answered
+    /// against the wrong fulltext state.
+    RecordList(&'a [RecordColumn], &'a [RecordIndex], Family),
+}
+
+impl<'a> Catalog<'a> {
+    fn record_fields(self) -> Option<(&'a [RecordColumn], Family)> {
+        match self {
+            Self::Records(columns, family) => Some((columns, family)),
+            Self::RecordList(columns, _, family) => Some((columns, family)),
+            _ => None,
+        }
+    }
+
+    fn record_indexes(self) -> &'a [RecordIndex] {
+        match self {
+            Self::RecordList(_, indexes, _) => indexes,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +75,26 @@ enum ValueKind {
     Boolean,
     Real,
     Dynamic,
+    /// A spatial attribute of the given declared type.
+    Spatial(&'static str),
+    /// A vector attribute of the declared dimension.
+    Vector(usize),
+}
+
+impl ValueKind {
+    fn spatial(self) -> Option<&'static str> {
+        match self {
+            Self::Spatial(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    fn vector(self) -> Option<usize> {
+        match self {
+            Self::Vector(size) => Some(size),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -220,7 +263,10 @@ impl Field {
             (Attributes, "required") => ("json_extract(response, '$.required')", Boolean),
             (Attributes, "array") => ("json_extract(response, '$.array')", Boolean),
             (Indexes, "attributes") => return Err(QueryError::Unsupported),
-            (Records(columns, family), name) => return record_field(name, columns, family),
+            (Records(..) | RecordList(..), name) => {
+                let (columns, family) = catalog.record_fields().ok_or(QueryError::Invalid)?;
+                return record_field(name, columns, family);
+            }
             _ => return Err(QueryError::Invalid),
         };
         Ok(Self::new(sql, kind))
@@ -233,6 +279,10 @@ impl Field {
             ValueKind::Boolean => value.is_boolean(),
             ValueKind::Real => value.is_number(),
             ValueKind::Dynamic => true,
+            ValueKind::Spatial(_) => value.is_array(),
+            ValueKind::Vector(size) => {
+                value.as_array().is_some_and(|values| values.len() == size && values.iter().all(Value::is_number))
+            }
         }
     }
 
@@ -248,6 +298,9 @@ pub struct RecordColumn {
     pub kind: String,
     #[serde(default)]
     pub array: bool,
+    /// The declared dimension of a `vector` attribute.
+    #[serde(default)]
+    pub size: Option<u64>,
     status: Option<String>,
     #[serde(default, rename = "relationType")]
     pub relation_type: Option<String>,
@@ -259,6 +312,32 @@ pub struct RecordColumn {
     pub two_way_key: Option<String>,
     #[serde(default, rename = "relatedCollection")]
     pub related_collection: Option<String>,
+}
+
+/// The definition of an index declared on a record collection, as stored in
+/// `platform_collection_schema`. A read only needs the fulltext ones.
+#[derive(Deserialize)]
+pub struct RecordIndex {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub attributes: Vec<String>,
+    status: Option<String>,
+}
+
+impl RecordIndex {
+    pub fn available(&self) -> bool {
+        self.status.as_deref().is_none_or(|status| status == "available")
+    }
+
+    pub fn fulltext(&self) -> bool {
+        self.kind == "fulltext"
+    }
+
+    /// Whether this index makes `attribute` searchable.
+    pub fn covers(&self, attribute: &str) -> bool {
+        self.available() && self.fulltext() && self.attributes.iter().any(|key| key == attribute)
+    }
 }
 
 impl RecordColumn {
@@ -309,6 +388,13 @@ fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<
         "double" | "float" => ValueKind::Real,
         "bool" | "boolean" => ValueKind::Boolean,
         "string" | "varchar" | "text" | "mediumtext" | "longtext" | "datetime" => ValueKind::Text,
+        "point" => ValueKind::Spatial("point"),
+        "linestring" => ValueKind::Spatial("linestring"),
+        "polygon" => ValueKind::Spatial("polygon"),
+        "vector" => {
+            let size = usize::try_from(column.size.unwrap_or(0)).map_err(|_| QueryError::Invalid)?;
+            ValueKind::Vector(size)
+        }
         _ => return Err(QueryError::Unsupported),
     };
     Ok(Field { sql: Cow::Owned(format!("json_extract(response, '$.\"{name}\"')")), kind })
@@ -330,11 +416,38 @@ fn document_path(name: &str) -> Result<String, QueryError> {
 pub struct Order {
     pub field: Field,
     pub descending: bool,
+    /// The attribute the caller ordered by, empty for the implicit sequence
+    /// order and the cursor tie-breaker. Aggregate reads resolve it to an
+    /// output alias.
+    pub name: String,
 }
 
 pub struct Cursor {
     pub id: String,
     pub before: bool,
+}
+
+/// One aggregate expression of an `aggregate()` read.
+#[derive(Clone)]
+pub struct Aggregate {
+    pub function: &'static str,
+    pub attribute: String,
+    pub alias: String,
+}
+
+/// A HAVING comparison on an aggregate alias or a group-by column.
+pub struct Having {
+    pub method: String,
+    pub attribute: String,
+    pub values: Vec<Value>,
+}
+
+/// A vector similarity query. It orders rows by distance and adds `$distance`
+/// to each row; the reference never turns it into a WHERE predicate.
+pub struct VectorQuery {
+    pub field: Field,
+    pub metric: &'static str,
+    pub values: Vec<f64>,
 }
 
 pub struct QueryPlan<'a> {
@@ -343,6 +456,9 @@ pub struct QueryPlan<'a> {
     pub predicates: Vec<String>,
     pub values: Vec<String>,
     pub order: Vec<Order>,
+    /// Whether the caller supplied an order method, as opposed to the implicit
+    /// sequence order a record read uses.
+    pub order_explicit: bool,
     pub cursor: Option<Cursor>,
     pub limit: i32,
     pub offset: i32,
@@ -350,6 +466,16 @@ pub struct QueryPlan<'a> {
     pub selections: Vec<String>,
     /// Relationship keys selected as `<key>.*`, expanded by the record read path.
     pub relations: Vec<String>,
+    /// Whether the plan filters on the collection fulltext index. A pending
+    /// transaction view does not carry fulltext rows, so the read path refuses
+    /// that combination instead of dropping staged records.
+    pub fulltext: bool,
+    pub aggregates: Vec<Aggregate>,
+    /// Group expressions paired with the response key they are read under.
+    pub group_by: Vec<(Field, String)>,
+    pub having: Vec<Having>,
+    pub distinct: bool,
+    pub vector: Option<VectorQuery>,
     expire_compute_logs: bool,
 }
 
@@ -364,6 +490,8 @@ struct Wire {
     method: String,
     #[serde(default)]
     attribute: String,
+    #[serde(default)]
+    alias: String,
     #[serde(default)]
     values: Vec<Value>,
 }
@@ -426,12 +554,19 @@ impl<'a> QueryPlan<'a> {
             predicates: Vec::new(),
             values: Vec::new(),
             order: Vec::new(),
+            order_explicit: false,
             cursor: None,
             limit,
             offset: 0,
             include_total: true,
             selections: Vec::new(),
             relations: Vec::new(),
+            fulltext: false,
+            aggregates: Vec::new(),
+            group_by: Vec::new(),
+            having: Vec::new(),
+            distinct: false,
+            vector: None,
             expire_compute_logs: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
         };
         let mut count = 0;
@@ -503,7 +638,15 @@ impl<'a> QueryPlan<'a> {
                             if matches!(field.kind, ValueKind::TextArray) {
                                 return Err(QueryError::Invalid);
                             }
-                            query.order.push(Order { field, descending: wire.method == "orderDesc" });
+                            if field.kind.spatial().is_some() {
+                                return Err(QueryError::Unsupported);
+                            }
+                            query.order.push(Order {
+                                field,
+                                descending: wire.method == "orderDesc",
+                                name: wire.attribute.clone(),
+                            });
+                            query.order_explicit = true;
                         }
                         "cursorAfter" | "cursorBefore" => {
                             let [Value::String(id)] = wire.values.as_slice() else {
@@ -515,6 +658,67 @@ impl<'a> QueryPlan<'a> {
                             if query.cursor.is_none() {
                                 query.cursor = Some(Cursor { id: id.clone(), before: wire.method == "cursorBefore" });
                             }
+                        }
+                        "count" | "countDistinct" | "sum" | "avg" | "min" | "max" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            query.aggregates.push(query.aggregate_of(&wire)?);
+                        }
+                        "groupBy" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            if wire.values.is_empty() || wire.values.len() > 16 {
+                                return Err(QueryError::Invalid);
+                            }
+                            for value in &wire.values {
+                                let name = value.as_str().ok_or(QueryError::Invalid)?;
+                                let field = Field::parse(name, catalog)?;
+                                if matches!(field.kind, ValueKind::TextArray)
+                                    || field.kind.spatial().is_some()
+                                    || field.kind.vector().is_some()
+                                {
+                                    return Err(QueryError::Invalid);
+                                }
+                                if !query.group_by.iter().any(|(_, key)| key == name) {
+                                    query.group_by.push((field, name.to_owned()));
+                                }
+                            }
+                        }
+                        "having" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            if wire.values.is_empty() || wire.values.len() > 32 {
+                                return Err(QueryError::Invalid);
+                            }
+                            for value in &wire.values {
+                                let nested = match value {
+                                    Value::String(encoded) => serde_json::from_str(encoded),
+                                    value => serde_json::from_value(value.clone()),
+                                }
+                                .map_err(|_| QueryError::Invalid)?;
+                                query.having.push(having_of(nested)?);
+                            }
+                        }
+                        "distinct" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            if !wire.values.is_empty() || !wire.attribute.is_empty() {
+                                return Err(QueryError::Invalid);
+                            }
+                            query.distinct = true;
+                        }
+                        "vectorDot" | "vectorCosine" | "vectorEuclidean" => {
+                            if !matches!(catalog, Catalog::RecordList(..)) {
+                                return Err(QueryError::Unsupported);
+                            }
+                            if query.vector.is_some() {
+                                return Err(QueryError::Invalid);
+                            }
+                            query.vector = Some(vector_of(&wire, catalog)?);
                         }
                         "select" => match catalog {
                             Catalog::Projects => {
@@ -542,7 +746,8 @@ impl<'a> QueryPlan<'a> {
                                     query.selections.push(name.to_owned());
                                 }
                             }
-                            Catalog::Records(columns, family) => {
+                            Catalog::Records(..) | Catalog::RecordList(..) => {
+                                let (columns, family) = catalog.record_fields().ok_or(QueryError::Invalid)?;
                                 if wire.values.is_empty() {
                                     return Err(QueryError::Invalid);
                                 }
@@ -625,6 +830,7 @@ impl<'a> QueryPlan<'a> {
             query.order.push(Order {
                 field: Field::DEFAULT_SEQUENCE,
                 descending: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
+                name: String::new(),
             });
         }
         if matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
@@ -636,7 +842,7 @@ impl<'a> QueryPlan<'a> {
                     first.field.sql(),
                     "json_extract(response, '$.\"$createdAt\"')" | "json_extract(response, '$.\"$updatedAt\"')"
                 );
-            query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending });
+            query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending, name: String::new() });
         }
         if !matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions)
             || !query.order.iter().any(|order| order.field.sql() == "cursor_key")
@@ -646,9 +852,212 @@ impl<'a> QueryPlan<'a> {
             } else {
                 query.order[0].descending
             };
-            query.order.push(Order { field: Field::TIE_BREAKER, descending });
+            query.order.push(Order { field: Field::TIE_BREAKER, descending, name: String::new() });
         }
+        query.validate_shape()?;
         Ok(query)
+    }
+
+    /// Whether the read returns shaped rows (aggregates, groups or distinct
+    /// values) instead of record documents.
+    pub fn shaped(&self) -> bool {
+        !self.aggregates.is_empty() || !self.group_by.is_empty() || !self.having.is_empty() || self.distinct
+    }
+
+    pub fn aggregate_mode(&self) -> bool {
+        !self.aggregates.is_empty() || !self.group_by.is_empty() || !self.having.is_empty()
+    }
+
+    /// The ORDER BY of an aggregate/group/distinct read. Only output names can
+    /// be ordered by, because the input columns no longer exist after the
+    /// grouping.
+    pub fn shaped_order_sql(&self) -> Result<Option<String>, QueryError> {
+        if !self.order_explicit {
+            return Ok(None);
+        }
+        let mut parts = Vec::new();
+        for order in &self.order {
+            if order.name.is_empty() {
+                continue;
+            }
+            let known = self.aggregates.iter().any(|aggregate| aggregate.alias == order.name)
+                || self.group_by.iter().any(|(_, name)| name == &order.name)
+                || self.selections.contains(&order.name);
+            if !known {
+                return Err(QueryError::Unsupported);
+            }
+            parts.push(format!("{} {}", quote_alias(&order.name), if order.descending { "DESC" } else { "ASC" }));
+        }
+        Ok((!parts.is_empty()).then(|| parts.join(", ")))
+    }
+
+    fn validate_shape(&self) -> Result<(), QueryError> {
+        let shaped = self.aggregate_mode();
+        if self.vector.is_some() && (shaped || self.distinct) {
+            return Err(QueryError::Invalid);
+        }
+        if shaped && !self.selections.is_empty() {
+            return Err(QueryError::Invalid);
+        }
+        if shaped && !self.relations.is_empty() {
+            return Err(QueryError::Unsupported);
+        }
+        for having in &self.having {
+            let aggregate = self.aggregates.iter().any(|aggregate| aggregate.alias == having.attribute);
+            let grouped = self.group_by.iter().any(|(_, name)| name == &having.attribute);
+            if !aggregate && !grouped {
+                return Err(QueryError::Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    fn aggregate_of(&self, wire: &Wire) -> Result<Aggregate, QueryError> {
+        let function = match wire.method.as_str() {
+            "count" => "COUNT",
+            "countDistinct" => "COUNT_DISTINCT",
+            "sum" => "SUM",
+            "avg" => "AVG",
+            "min" => "MIN",
+            "max" => "MAX",
+            _ => return Err(QueryError::Invalid),
+        };
+        let attribute = wire.attribute.trim();
+        let attribute = if attribute.is_empty() {
+            if function == "COUNT" || function == "COUNT_DISTINCT" {
+                "*"
+            } else {
+                return Err(QueryError::Invalid);
+            }
+        } else {
+            attribute
+        };
+        if attribute == "*" && function == "COUNT_DISTINCT" {
+            return Err(QueryError::Invalid);
+        }
+        if attribute != "*" {
+            let field = Field::parse(attribute, self.catalog)?;
+            if field.kind.spatial().is_some()
+                || field.kind.vector().is_some()
+                || matches!(field.kind, ValueKind::TextArray | ValueKind::Boolean)
+            {
+                return Err(QueryError::Invalid);
+            }
+            if matches!(function, "SUM" | "AVG")
+                && !matches!(field.kind, ValueKind::Integer | ValueKind::Real | ValueKind::Dynamic)
+            {
+                return Err(QueryError::Invalid);
+            }
+        }
+        let alias = if wire.alias.is_empty() {
+            function.to_ascii_lowercase().replace('_', "")
+        } else {
+            if !valid_alias(&wire.alias) {
+                return Err(QueryError::Invalid);
+            }
+            wire.alias.clone()
+        };
+        Ok(Aggregate { function, attribute: attribute.to_owned(), alias })
+    }
+
+    /// The SQL select expressions and group clause of an aggregate or distinct
+    /// read. The caller appends the page and runs it over the same source.
+    pub fn shape_sql(&mut self) -> Result<String, QueryError> {
+        if !self.aggregate_mode() && !self.distinct {
+            return Err(QueryError::Invalid);
+        }
+        let mut selects = Vec::new();
+        for aggregate in &self.aggregates {
+            let column = aggregate_column(&aggregate.attribute, self.catalog)?;
+            let expression = match aggregate.function {
+                "COUNT_DISTINCT" => format!("COUNT(DISTINCT {column})"),
+                function => format!("{function}({column})"),
+            };
+            selects.push(format!("{expression} AS {}", quote_alias(&aggregate.alias)));
+        }
+        for (field, name) in &self.group_by {
+            selects.push(format!("{} AS {}", field.sql(), quote_alias(name)));
+        }
+        if self.distinct && self.aggregates.is_empty() && self.group_by.is_empty() {
+            if self.selections.iter().any(|name| name == "*") {
+                selects.push("response".to_owned());
+            } else if self.selections.is_empty() {
+                selects.push("response".to_owned());
+            } else {
+                for name in &self.selections {
+                    if name.contains('.') {
+                        return Err(QueryError::Unsupported);
+                    }
+                    let field = Field::parse(name, self.catalog)?;
+                    selects.push(format!("{} AS {}", field.sql(), quote_alias(name)));
+                }
+            }
+        }
+        if selects.is_empty() {
+            return Err(QueryError::Invalid);
+        }
+        let mut sql = selects.join(", ");
+        if !self.group_by.is_empty() {
+            let groups = self.group_by.iter().map(|(field, _)| field.sql().to_owned()).collect::<Vec<_>>().join(", ");
+            sql.push_str(&format!(" GROUP BY {groups}"));
+        }
+        if !self.having.is_empty() {
+            let having = std::mem::take(&mut self.having);
+            let mut conditions = Vec::with_capacity(having.len());
+            for condition in &having {
+                conditions.push(self.having_sql(condition)?);
+            }
+            sql.push_str(&format!(" HAVING {}", conditions.join(" AND ")));
+        }
+        Ok(sql)
+    }
+
+    fn having_sql(&mut self, having: &Having) -> Result<String, QueryError> {
+        let column = quote_alias(&having.attribute);
+        let method = having.method.as_str();
+        let values = &having.values;
+        let valid = match method {
+            "equal" | "notEqual" => !values.is_empty(),
+            "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual" => values.len() == 1,
+            "between" | "notBetween" => values.len() == 2,
+            "isNull" | "isNotNull" => values.is_empty(),
+            _ => return Err(QueryError::Invalid),
+        };
+        if !valid
+            || !values
+                .iter()
+                .all(|value| matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null))
+        {
+            return Err(QueryError::Invalid);
+        }
+        Ok(match method {
+            "equal" | "notEqual" => {
+                let parameter = self.bind_values(values)?;
+                format!(
+                    "{column} {} (SELECT value FROM json_each(?{parameter}))",
+                    if method == "equal" { "IN" } else { "NOT IN" }
+                )
+            }
+            "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual" => {
+                let parameter = self.bind_values(&values[..1])?;
+                let operator = match method {
+                    "lessThan" => "<",
+                    "lessThanEqual" => "<=",
+                    "greaterThan" => ">",
+                    _ => ">=",
+                };
+                format!("{column} {operator} json_extract(?{parameter}, '$[0]')")
+            }
+            "between" | "notBetween" => {
+                let parameter = self.bind_values(values)?;
+                format!(
+                    "{column} {} json_extract(?{parameter}, '$[0]') AND json_extract(?{parameter}, '$[1]')",
+                    if method == "between" { "BETWEEN" } else { "NOT BETWEEN" }
+                )
+            }
+            "isNull" => format!("{column} IS NULL"),
+            _ => format!("{column} IS NOT NULL"),
+        })
     }
 
     pub fn project(&self, record: &mut serde_json::Map<String, Value>) {
@@ -689,24 +1098,10 @@ impl<'a> QueryPlan<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(format!("({})", children.join(connector)));
         }
-        if matches!(
-            query.method.as_str(),
-            "search"
-                | "notSearch"
-                | "regex"
-                | "orderRandom"
-                | "select"
-                | "join"
-                | "innerJoin"
-                | "leftJoin"
-                | "distinct"
-                | "groupBy"
-                | "count"
-                | "sum"
-                | "min"
-                | "max"
-                | "avg"
-        ) {
+        if matches!(query.method.as_str(), "search" | "notSearch") {
+            if matches!(self.catalog, Catalog::Records(..) | Catalog::RecordList(..)) {
+                return self.compile_search(&query);
+            }
             if matches!(self.catalog, Catalog::Identities) {
                 return Err(QueryError::Invalid);
             }
@@ -720,8 +1115,7 @@ impl<'a> QueryPlan<'a> {
                     | Catalog::Providers
                     | Catalog::Topics
                     | Catalog::Subscribers
-            ) && matches!(query.method.as_str(), "search" | "notSearch")
-            {
+            ) {
                 let [Value::String(terms)] = query.values.as_slice() else {
                     return Err(QueryError::Invalid);
                 };
@@ -733,8 +1127,49 @@ impl<'a> QueryPlan<'a> {
             }
             return Err(QueryError::Unsupported);
         }
+        if matches!(
+            query.method.as_str(),
+            "regex"
+                | "orderRandom"
+                | "select"
+                | "join"
+                | "innerJoin"
+                | "leftJoin"
+                | "rightJoin"
+                | "fullOuterJoin"
+                | "crossJoin"
+                | "naturalJoin"
+                | "distinct"
+                | "groupBy"
+                | "groupByTimeBucket"
+                | "having"
+                | "count"
+                | "countDistinct"
+                | "sum"
+                | "min"
+                | "max"
+                | "avg"
+                | "vectorDot"
+                | "vectorCosine"
+                | "vectorEuclidean"
+                | "orderVectorDistance"
+        ) {
+            if matches!(self.catalog, Catalog::Identities) {
+                return Err(QueryError::Invalid);
+            }
+            return Err(QueryError::Unsupported);
+        }
 
         let field = Field::parse(&query.attribute, self.catalog)?;
+        if field.kind.spatial().is_some() || field.kind.vector().is_some() {
+            if query.values.is_empty() && matches!(query.method.as_str(), "isNull" | "isNotNull") {
+                return Ok(format!("{} IS {}NULL", field.sql(), if query.method == "isNull" { "" } else { "NOT " }));
+            }
+            let Some(kind) = field.kind.spatial() else {
+                return Err(QueryError::Invalid);
+            };
+            return self.compile_spatial(&query, field.sql(), kind);
+        }
         let column = field.sql();
         let quantity = query.values.len();
         if quantity > 100 || !query.values.iter().all(|value| field.validate_value(value)) {
@@ -896,6 +1331,229 @@ impl<'a> QueryPlan<'a> {
         let index = self.bind_values(&[Value::String(expression)])?;
         Ok(format!("{record} IN (SELECT rowid FROM {table} WHERE {table} MATCH json_extract(?{index}, '$[0]'))"))
     }
+
+    /// Fulltext search over the attributes a `fulltext` index declares.
+    ///
+    /// `platform_record_search` holds one row per (record, indexed attribute)
+    /// with that attribute's value. `?1` is the project for every record
+    /// source in this runtime (`records()`, the bulk-write selection and the
+    /// transaction view all bind project, database, collection first).
+    fn compile_search(&mut self, query: &Wire) -> Result<String, QueryError> {
+        let [Value::String(terms)] = query.values.as_slice() else {
+            return Err(QueryError::Invalid);
+        };
+        let attribute = query.attribute.as_str();
+        if !self.catalog.record_indexes().iter().any(|index| index.covers(attribute)) {
+            return Err(QueryError::Invalid);
+        }
+        let expression = fulltext_expression(terms);
+        if expression.is_empty() {
+            return Ok(if query.method == "notSearch" { "1".to_owned() } else { "0".to_owned() });
+        }
+        let parameter = self.bind_values(&[Value::String(expression), Value::String(attribute.to_owned())])?;
+        self.fulltext = true;
+        let matched = format!(
+            "EXISTS (SELECT 1 FROM platform_record_search
+               WHERE platform_record_search MATCH json_extract(?{parameter}, '$[0]')
+                 AND platform_record_search.project_id = ?1
+                 AND platform_record_search.database_id = json_extract(response, '$.$databaseId')
+                 AND platform_record_search.collection_id = json_extract(response, '$.$collectionId')
+                 AND platform_record_search.record_id = cursor_key
+                 AND platform_record_search.attribute = json_extract(?{parameter}, '$[1]'))"
+        );
+        Ok(if query.method == "notSearch" { format!("NOT ({matched})") } else { matched })
+    }
+
+    /// Spatial filters compile against the coordinates stored in the record
+    /// response. `equal`/`contains` follow the reference spatial mapping
+    /// (`spatialEquals` and `covers`); every predicate is exact and runs before
+    /// the page is cut.
+    fn compile_spatial(&mut self, query: &Wire, column: &str, kind: &'static str) -> Result<String, QueryError> {
+        let method = query.method.as_str();
+        if matches!(method, "distanceEqual" | "distanceNotEqual" | "distanceGreaterThan" | "distanceLessThan") {
+            return self.compile_distance(query, column, kind);
+        }
+        let (predicate, negate) = match method {
+            "equal" | "spatialEquals" => ("equals", false),
+            "notEqual" | "notSpatialEquals" => ("equals", true),
+            "contains" | "covers" => ("covers", false),
+            "notContains" | "notCovers" => ("covers", true),
+            "intersects" => ("intersects", false),
+            "notIntersects" => ("intersects", true),
+            "crosses" => ("crosses", false),
+            "notCrosses" => ("crosses", true),
+            "overlaps" => ("overlaps", false),
+            "notOverlaps" => ("overlaps", true),
+            "touches" => ("touches", false),
+            "notTouches" => ("touches", true),
+            _ => return Err(QueryError::Invalid),
+        };
+        let [value] = query.values.as_slice() else {
+            return Err(QueryError::Invalid);
+        };
+        let geometry = Geometry::parse(value).ok_or(QueryError::Invalid)?;
+        let parameter = self.bind_values(std::slice::from_ref(value))?;
+        let query_expr = format!("json_extract(?{parameter}, '$[0]')");
+        let predicate = geometry_predicate(kind, column, &geometry, &query_expr, predicate);
+        Ok(if negate {
+            // The reference computes `NOT ST_*(NULL, ...)`, which is NULL and
+            // drops a record without the attribute; keep that behaviour.
+            format!("({column} IS NOT NULL AND NOT ({predicate}))")
+        } else {
+            predicate
+        })
+    }
+
+    /// Point distance in coordinate units (planar, degrees) or metres
+    /// (great-circle, WGS84 mean radius). The reference computes metres with
+    /// PostGIS geography; the difference from the ellipsoid is below 0.5 %.
+    fn compile_distance(&mut self, query: &Wire, column: &str, kind: &'static str) -> Result<String, QueryError> {
+        let (geometry, distance, meters) = distance_tuple(&query.values)?;
+        let Geometry::Point((x, y)) = geometry else {
+            return Err(QueryError::Unsupported);
+        };
+        if kind != "point" {
+            return Err(QueryError::Unsupported);
+        }
+        let operator = match query.method.as_str() {
+            "distanceLessThan" => "<",
+            "distanceGreaterThan" => ">",
+            "distanceEqual" => "=",
+            "distanceNotEqual" => "!=",
+            _ => return Err(QueryError::Invalid),
+        };
+        if distance < 0.0 {
+            return Ok(match operator {
+                "<" | "=" => "0".to_owned(),
+                _ => "1".to_owned(),
+            });
+        }
+        let parameter = self.bind_values(&[Value::from(x), Value::from(y)])?;
+        let gx = format!("json_extract({column}, '$[0]')");
+        let gy = format!("json_extract({column}, '$[1]')");
+        let qx = format!("json_extract(?{parameter}, '$[0]')");
+        let qy = format!("json_extract(?{parameter}, '$[1]')");
+        if meters {
+            // Compare the haversine term against sin(distance / 2R)^2 so the
+            // predicate avoids asin and stays indexable by SQLite.
+            let threshold = (distance / (2.0 * 6_371_008.8)).sin().powi(2);
+            let delta_y = format!("radians(({gy}) - ({qy}))");
+            let delta_x = format!("radians(({gx}) - ({qx}))");
+            let haversine = format!(
+                "(sin(({delta_y}) / 2.0) * sin(({delta_y}) / 2.0)
+                  + cos(radians({qy})) * cos(radians({gy}))
+                    * sin(({delta_x}) / 2.0) * sin(({delta_x}) / 2.0))"
+            );
+            Ok(format!("(({haversine}) {operator} {threshold})"))
+        } else {
+            let squared = format!("((({gx}) - ({qx})) * (({gx}) - ({qx})) + (({gy}) - ({qy})) * (({gy}) - ({qy})))");
+            let threshold = distance * distance;
+            Ok(format!("({squared} {operator} {threshold})"))
+        }
+    }
+
+    /// The pgvector distance expression for the plan's vector query. The read
+    /// path orders by it ascending, adds it as `$distance`, and never uses it
+    /// as a filter, matching the reference.
+    pub fn vector_distance(&mut self) -> Result<String, QueryError> {
+        let Some((column, metric, values)) =
+            self.vector.as_ref().map(|vector| (vector.field.sql().to_owned(), vector.metric, vector.values.clone()))
+        else {
+            return Err(QueryError::Invalid);
+        };
+        let values = values.into_iter().map(Value::from).collect::<Vec<_>>();
+        let parameter = self.bind_values(&[Value::Array(values)])?;
+        let query = format!("json_extract(?{parameter}, '$[0]')");
+        let dot = format!(
+            "(SELECT sum(CAST(first.value AS REAL) * CAST(second.value AS REAL))
+               FROM json_each({column}) AS first, json_each({query}) AS second
+              WHERE first.key = second.key)"
+        );
+        let left_norm = format!(
+            "(SELECT sum(CAST(first.value AS REAL) * CAST(first.value AS REAL))
+               FROM json_each({column}) AS first)"
+        );
+        let right_norm = format!(
+            "(SELECT sum(CAST(second.value AS REAL) * CAST(second.value AS REAL))
+               FROM json_each({query}) AS second)"
+        );
+        Ok(match metric {
+            // pgvector `<#>` is the negative inner product.
+            "dot" => format!("(- {dot})"),
+            // pgvector `<=>` is the cosine distance.
+            "cosine" => format!("(1.0 - ({dot}) / (sqrt({left_norm}) * sqrt({right_norm})))"),
+            // pgvector `<->` is the Euclidean distance.
+            _ => format!(
+                "sqrt((SELECT sum((CAST(first.value AS REAL) - CAST(second.value AS REAL))
+                    * (CAST(first.value AS REAL) - CAST(second.value AS REAL)))
+                   FROM json_each({column}) AS first, json_each({query}) AS second
+                  WHERE first.key = second.key))"
+            ),
+        })
+    }
+}
+
+fn valid_alias(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias.len() <= 128
+        && alias.as_bytes()[0].is_ascii_alphanumeric()
+        && alias.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+fn quote_alias(alias: &str) -> String {
+    format!("\"{}\"", alias.replace('"', "\"\""))
+}
+
+fn aggregate_column(attribute: &str, catalog: Catalog<'_>) -> Result<String, QueryError> {
+    if attribute == "*" {
+        return Ok("*".to_owned());
+    }
+    Ok(Field::parse(attribute, catalog)?.sql().to_owned())
+}
+
+fn having_of(wire: Wire) -> Result<Having, QueryError> {
+    if !valid_alias(&wire.attribute) {
+        return Err(QueryError::Invalid);
+    }
+    if !matches!(
+        wire.method.as_str(),
+        "equal"
+            | "notEqual"
+            | "lessThan"
+            | "lessThanEqual"
+            | "greaterThan"
+            | "greaterThanEqual"
+            | "between"
+            | "notBetween"
+            | "isNull"
+            | "isNotNull"
+    ) {
+        return Err(QueryError::Unsupported);
+    }
+    Ok(Having { method: wire.method, attribute: wire.attribute, values: wire.values })
+}
+
+fn vector_of(wire: &Wire, catalog: Catalog<'_>) -> Result<VectorQuery, QueryError> {
+    let field = Field::parse(&wire.attribute, catalog)?;
+    let size = field.kind.vector().ok_or(QueryError::Invalid)?;
+    let [Value::Array(values)] = wire.values.as_slice() else {
+        return Err(QueryError::Invalid);
+    };
+    if size == 0 || values.len() != size {
+        return Err(QueryError::Invalid);
+    }
+    let mut vector = Vec::with_capacity(values.len());
+    for value in values {
+        let number = value.as_f64().filter(|number| number.is_finite()).ok_or(QueryError::Invalid)?;
+        vector.push(number);
+    }
+    let metric = match wire.method.as_str() {
+        "vectorDot" => "dot",
+        "vectorCosine" => "cosine",
+        "vectorEuclidean" => "euclidean",
+        _ => return Err(QueryError::Invalid),
+    };
+    Ok(VectorQuery { field, metric, values: vector })
 }
 
 fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {
@@ -904,4 +1562,885 @@ fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {
     };
     let value = value.as_i64().filter(|value| *value >= minimum).ok_or(QueryError::Invalid)?;
     i32::try_from(value).map_err(|_| QueryError::Invalid)
+}
+
+/// The FTS5 expression the SQLite reference builds from a search term: an
+/// exact phrase when the term is wrapped in a second pair of quotes, otherwise
+/// the OR of its tokens with a prefix match on the last one. Tokens are split
+/// on everything but letters, numbers, `_` and whitespace; FTS5 folds case.
+fn fulltext_expression(terms: &str) -> String {
+    let exact = terms.len() >= 2 && terms.starts_with('"') && terms.ends_with('"') && terms.matches('"').count() == 2;
+    let mut sanitized = String::with_capacity(terms.len());
+    let mut separator = false;
+    for character in terms.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            sanitized.push(character);
+            separator = false;
+        } else if !separator && !sanitized.is_empty() {
+            sanitized.push(' ');
+            separator = true;
+        }
+    }
+    let sanitized = sanitized.trim();
+    if sanitized.is_empty() {
+        return String::new();
+    }
+    if exact {
+        return format!("\"{sanitized}\"");
+    }
+    let tokens = sanitized.split(' ').collect::<Vec<_>>();
+    let mut expression = Vec::with_capacity(tokens.len());
+    for (index, token) in tokens.iter().enumerate() {
+        let last = index + 1 == tokens.len();
+        let quoted = token.eq_ignore_ascii_case("AND")
+            || token.eq_ignore_ascii_case("OR")
+            || token.eq_ignore_ascii_case("NOT")
+            || token.eq_ignore_ascii_case("NEAR");
+        let mut rendered = if quoted { format!("\"{token}\"") } else { (*token).to_owned() };
+        if last && !rendered.starts_with('"') {
+            rendered.push('*');
+        }
+        expression.push(rendered);
+    }
+    expression.join(" OR ")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GeomKind {
+    Point,
+    Line,
+    Polygon,
+}
+
+impl GeomKind {
+    fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "point" => Some(Self::Point),
+            "linestring" => Some(Self::Line),
+            "polygon" => Some(Self::Polygon),
+            _ => None,
+        }
+    }
+}
+
+/// A query geometry, in the shape the reference infers from its coordinates:
+/// `[x, y]` and `[[x, y]]` are a point, a deeper list of points a linestring,
+/// a list of rings a polygon.
+enum Geometry {
+    Point((f64, f64)),
+    Line,
+    Polygon,
+}
+
+impl Geometry {
+    fn kind(&self) -> GeomKind {
+        match self {
+            Self::Point(_) => GeomKind::Point,
+            Self::Line => GeomKind::Line,
+            Self::Polygon => GeomKind::Polygon,
+        }
+    }
+
+    fn parse(value: &Value) -> Option<Self> {
+        let items = value.as_array().filter(|items| !items.is_empty())?;
+        let Some(first) = items[0].as_array() else {
+            return coordinate_pair(value).map(Self::Point);
+        };
+        if first.first().is_some_and(Value::is_array) {
+            return polygon_rings(items).map(|_| Self::Polygon);
+        }
+        if items.len() == 1 {
+            return coordinate_pair(&items[0]).map(Self::Point);
+        }
+        linestring_points(items).map(|_| Self::Line)
+    }
+}
+
+fn coordinate_pair(value: &Value) -> Option<(f64, f64)> {
+    let pair = value.as_array().filter(|pair| pair.len() == 2)?;
+    Some((longitude(&pair[0])?, latitude(&pair[1])?))
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|number| number.is_finite())
+}
+
+fn longitude(value: &Value) -> Option<f64> {
+    number(value).filter(|number| (-180.0..=180.0).contains(number))
+}
+
+fn latitude(value: &Value) -> Option<f64> {
+    number(value).filter(|number| (-90.0..=90.0).contains(number))
+}
+
+fn linestring_points(items: &[Value]) -> Option<Vec<(f64, f64)>> {
+    if items.len() < 2 {
+        return None;
+    }
+    items
+        .iter()
+        .map(|point| {
+            let pair = point.as_array().filter(|pair| pair.len() == 2)?;
+            Some((longitude(&pair[0])?, latitude(&pair[1])?))
+        })
+        .collect()
+}
+
+fn polygon_rings(items: &[Value]) -> Option<Vec<Vec<(f64, f64)>>> {
+    items
+        .iter()
+        .map(|ring| {
+            let points = ring.as_array().filter(|points| points.len() >= 4)?;
+            let points = points
+                .iter()
+                .map(|point| {
+                    let pair = point.as_array().filter(|pair| pair.len() == 2)?;
+                    Some((longitude(&pair[0])?, latitude(&pair[1])?))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if points.first() != points.last() {
+                return None;
+            }
+            Some(points)
+        })
+        .collect()
+}
+
+fn distance_tuple(values: &[Value]) -> Result<(Geometry, f64, bool), QueryError> {
+    let [tuple] = values else {
+        return Err(QueryError::Invalid);
+    };
+    let tuple = tuple.as_array().filter(|tuple| tuple.len() == 3).ok_or(QueryError::Invalid)?;
+    let geometry = match &tuple[0] {
+        Value::String(text) => {
+            let kind = wkt_kind(text).ok_or(QueryError::Invalid)?;
+            if kind != "point" {
+                return Err(QueryError::Unsupported);
+            }
+            Geometry::Point(wkt_point(text).ok_or(QueryError::Invalid)?)
+        }
+        value => Geometry::parse(value).ok_or(QueryError::Invalid)?,
+    };
+    let distance = match &tuple[1] {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|distance| distance.is_finite())
+    .ok_or(QueryError::Invalid)?;
+    let meters = match &tuple[2] {
+        Value::Bool(meters) => *meters,
+        _ => return Err(QueryError::Invalid),
+    };
+    Ok((geometry, distance, meters))
+}
+
+fn wkt_kind(text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    let open = text.find('(')?;
+    if !text.ends_with(')') {
+        return None;
+    }
+    match text[..open].trim().to_ascii_uppercase().as_str() {
+        "POINT" => Some("point"),
+        "LINESTRING" => Some("linestring"),
+        "POLYGON" => Some("polygon"),
+        _ => None,
+    }
+}
+
+fn wkt_point(text: &str) -> Option<(f64, f64)> {
+    let text = text.trim();
+    let open = text.find('(')?;
+    if !text.ends_with(')') || !text[..open].trim().eq_ignore_ascii_case("POINT") {
+        return None;
+    }
+    let body = &text[open + 1..text.len() - 1];
+    let mut tokens = body.split_whitespace();
+    let x = tokens.next()?.parse::<f64>().ok()?;
+    let y = tokens.next()?.parse::<f64>().ok()?;
+    if tokens.next().is_some() {
+        return None;
+    }
+    if !x.is_finite() || !(-180.0..=180.0).contains(&x) || !y.is_finite() || !(-90.0..=90.0).contains(&y) {
+        return None;
+    }
+    Some((x, y))
+}
+
+#[derive(Clone)]
+struct GeomSql {
+    kind: GeomKind,
+    expr: String,
+}
+
+#[derive(Clone)]
+struct SqlPoint {
+    x: String,
+    y: String,
+}
+
+fn sql_point(expr: &str) -> SqlPoint {
+    SqlPoint { x: format!("json_extract({expr}, '$[0]')"), y: format!("json_extract({expr}, '$[1]')") }
+}
+
+fn node_point(alias: &str) -> SqlPoint {
+    SqlPoint { x: format!("json_extract({alias}.value, '$[0]')"), y: format!("json_extract({alias}.value, '$[1]')") }
+}
+
+fn next_point(collection: &str, alias: &str) -> SqlPoint {
+    SqlPoint {
+        x: format!("json_extract({collection}, '$[' || ({alias}.key + 1) || '][0]')"),
+        y: format!("json_extract({collection}, '$[' || ({alias}.key + 1) || '][1]')"),
+    }
+}
+
+fn mid_point(collection: &str, alias: &str) -> SqlPoint {
+    let first = node_point(alias);
+    let second = next_point(collection, alias);
+    SqlPoint {
+        x: format!("(({}) + ({})) / 2.0", first.x, second.x),
+        y: format!("(({}) + ({})) / 2.0", first.y, second.y),
+    }
+}
+
+fn edge_where(collection: &str, alias: &str) -> String {
+    format!("{alias}.key + 1 < json_array_length({collection})")
+}
+
+fn point_on_segment(point: &SqlPoint, start: &SqlPoint, end: &SqlPoint) -> String {
+    format!(
+        "(abs((({}) - ({})) * (({}) - ({})) - (({}) - ({})) * (({}) - ({})))
+            <= 1e-9 * (1 + abs(({}) - ({})) + abs(({}) - ({})))
+          AND ({}) BETWEEN min(({}), ({})) AND max(({}), ({}))
+          AND ({}) BETWEEN min(({}), ({})) AND max(({}), ({})))",
+        end.x,
+        start.x,
+        point.y,
+        start.y,
+        end.y,
+        start.y,
+        point.x,
+        start.x,
+        end.x,
+        start.x,
+        end.y,
+        start.y,
+        point.x,
+        start.x,
+        end.x,
+        start.x,
+        end.x,
+        point.y,
+        start.y,
+        end.y,
+        start.y,
+        end.y,
+    )
+}
+
+fn orient(start: &SqlPoint, end: &SqlPoint, point: &SqlPoint) -> String {
+    format!(
+        "((({}) - ({})) * (({}) - ({})) - (({}) - ({})) * (({}) - ({})))",
+        end.x, start.x, point.y, start.y, end.y, start.y, point.x, start.x
+    )
+}
+
+fn segments_intersect(a: &SqlPoint, b: &SqlPoint, c: &SqlPoint, d: &SqlPoint) -> String {
+    let first = orient(a, b, c);
+    let second = orient(a, b, d);
+    let third = orient(c, d, a);
+    let fourth = orient(c, d, b);
+    format!(
+        "(max(({}), ({})) >= min(({}), ({})) AND max(({}), ({})) >= min(({}), ({}))
+          AND max(({}), ({})) >= min(({}), ({})) AND max(({}), ({})) >= min(({}), ({}))
+          AND (((({}) > 0 AND ({}) < 0) OR (({}) < 0 AND ({}) > 0))
+               AND ((({}) > 0 AND ({}) < 0) OR (({}) < 0 AND ({}) > 0))
+               OR {}
+               OR {}
+               OR {}
+               OR {}))",
+        a.x,
+        b.x,
+        c.x,
+        d.x,
+        c.x,
+        d.x,
+        a.x,
+        b.x,
+        a.y,
+        b.y,
+        c.y,
+        d.y,
+        c.y,
+        d.y,
+        a.y,
+        b.y,
+        first,
+        second,
+        first,
+        second,
+        third,
+        fourth,
+        third,
+        fourth,
+        point_on_segment(c, a, b),
+        point_on_segment(d, a, b),
+        point_on_segment(a, c, d),
+        point_on_segment(b, c, d),
+    )
+}
+
+fn proper_crossing(a: &SqlPoint, b: &SqlPoint, c: &SqlPoint, d: &SqlPoint) -> String {
+    let first = orient(a, b, c);
+    let second = orient(a, b, d);
+    let third = orient(c, d, a);
+    let fourth = orient(c, d, b);
+    format!(
+        "(((({} > 0 AND {} < 0) OR ({} < 0 AND {} > 0))
+           AND (({} > 0 AND {} < 0) OR ({} < 0 AND {} > 0))))",
+        first, second, first, second, third, fourth, third, fourth
+    )
+}
+
+fn collinear_overlap(a: &SqlPoint, b: &SqlPoint, c: &SqlPoint, d: &SqlPoint) -> String {
+    let first = orient(a, b, c);
+    let second = orient(a, b, d);
+    let third = orient(c, d, a);
+    let fourth = orient(c, d, b);
+    format!(
+        "(abs({first}) <= 1e-9 AND abs({second}) <= 1e-9
+          AND abs({third}) <= 1e-9 AND abs({fourth}) <= 1e-9
+          AND (CASE WHEN abs(({bx}) - ({ax})) >= abs(({by}) - ({ay}))
+               THEN min(max(({ax}), ({bx})), max(({cx}), ({dx})))
+                    - max(min(({ax}), ({bx})), min(({cx}), ({dx})))
+               ELSE min(max(({ay}), ({by})), max(({cy}), ({dy})))
+                    - max(min(({ay}), ({by})), min(({cy}), ({dy})))
+               END) > 1e-12)",
+        ax = a.x,
+        ay = a.y,
+        bx = b.x,
+        by = b.y,
+        cx = c.x,
+        cy = c.y,
+        dx = d.x,
+        dy = d.y,
+    )
+}
+
+fn polygon_boundary_contains(polygon: &str, point: &SqlPoint) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({polygon}) AS _geo_ring, json_each(_geo_ring.value) AS _geo_node
+           WHERE {} AND {})",
+        edge_where("_geo_ring.value", "_geo_node"),
+        point_on_segment(point, &node_point("_geo_node"), &next_point("_geo_ring.value", "_geo_node"))
+    )
+}
+
+fn polygon_crossings(polygon: &str, point: &SqlPoint) -> String {
+    let start = node_point("_geo_node");
+    let end = next_point("_geo_ring.value", "_geo_node");
+    format!(
+        "(SELECT count(*) FROM json_each({polygon}) AS _geo_ring, json_each(_geo_ring.value) AS _geo_node
+           WHERE {}
+             AND ((({}) > ({})) <> (({}) > ({})))
+             AND ({}) < (({}) - ({})) * (({}) - ({})) / (({}) - ({})) + ({}))",
+        edge_where("_geo_ring.value", "_geo_node"),
+        end.y,
+        point.y,
+        start.y,
+        point.y,
+        point.x,
+        end.x,
+        start.x,
+        point.y,
+        start.y,
+        end.y,
+        start.y,
+        start.x,
+    )
+}
+
+fn point_in_polygon_region(polygon: &str, point: &SqlPoint) -> String {
+    format!("({} OR (({}) % 2 = 1))", polygon_boundary_contains(polygon, point), polygon_crossings(polygon, point))
+}
+
+fn point_strictly_inside_polygon(polygon: &str, point: &SqlPoint) -> String {
+    format!(
+        "(NOT ({}) AND (({}) % 2 = 1))",
+        polygon_boundary_contains(polygon, point),
+        polygon_crossings(polygon, point)
+    )
+}
+
+fn point_on_line(line: &str, point: &SqlPoint) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({line}) AS _geo_node WHERE {} AND {})",
+        edge_where(line, "_geo_node"),
+        point_on_segment(point, &node_point("_geo_node"), &next_point(line, "_geo_node"))
+    )
+}
+
+fn point_is_line_endpoint(line: &str, point: &SqlPoint) -> String {
+    let last = format!("(json_array_length({line}) - 1)");
+    format!(
+        "((({}) = json_extract({line}, '$[0][0]') AND ({}) = json_extract({line}, '$[0][1]'))
+          OR (({}) = json_extract({line}, '$[' || {last} || '][0]')
+              AND ({}) = json_extract({line}, '$[' || {last} || '][1]')))",
+        point.x, point.y, point.x, point.y
+    )
+}
+
+fn point_interior_to_line(line: &str, point: &SqlPoint) -> String {
+    format!("({} AND NOT {})", point_on_line(line, point), point_is_line_endpoint(line, point))
+}
+
+fn lines_intersect(a: &str, b: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({a}) AS _geo_a, json_each({b}) AS _geo_b
+           WHERE {} AND {} AND {})",
+        edge_where(a, "_geo_a"),
+        edge_where(b, "_geo_b"),
+        segments_intersect(
+            &node_point("_geo_a"),
+            &next_point(a, "_geo_a"),
+            &node_point("_geo_b"),
+            &next_point(b, "_geo_b")
+        )
+    )
+}
+
+fn proper_crossings_between_lines(a: &str, b: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({a}) AS _geo_a, json_each({b}) AS _geo_b
+           WHERE {} AND {} AND {})",
+        edge_where(a, "_geo_a"),
+        edge_where(b, "_geo_b"),
+        proper_crossing(
+            &node_point("_geo_a"),
+            &next_point(a, "_geo_a"),
+            &node_point("_geo_b"),
+            &next_point(b, "_geo_b")
+        )
+    )
+}
+
+fn collinear_overlaps_between_lines(a: &str, b: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({a}) AS _geo_a, json_each({b}) AS _geo_b
+           WHERE {} AND {} AND {})",
+        edge_where(a, "_geo_a"),
+        edge_where(b, "_geo_b"),
+        collinear_overlap(
+            &node_point("_geo_a"),
+            &next_point(a, "_geo_a"),
+            &node_point("_geo_b"),
+            &next_point(b, "_geo_b")
+        )
+    )
+}
+
+fn line_intersects_polygon_boundary(line: &str, polygon: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({line}) AS _geo_line, json_each({polygon}) AS _geo_ring,
+             json_each(_geo_ring.value) AS _geo_edge
+           WHERE {} AND {} AND {})",
+        edge_where(line, "_geo_line"),
+        edge_where("_geo_ring.value", "_geo_edge"),
+        segments_intersect(
+            &node_point("_geo_line"),
+            &next_point(line, "_geo_line"),
+            &node_point("_geo_edge"),
+            &next_point("_geo_ring.value", "_geo_edge")
+        )
+    )
+}
+
+fn proper_crossings_line_polygon(line: &str, polygon: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({line}) AS _geo_line, json_each({polygon}) AS _geo_ring,
+             json_each(_geo_ring.value) AS _geo_edge
+           WHERE {} AND {} AND {})",
+        edge_where(line, "_geo_line"),
+        edge_where("_geo_ring.value", "_geo_edge"),
+        proper_crossing(
+            &node_point("_geo_line"),
+            &next_point(line, "_geo_line"),
+            &node_point("_geo_edge"),
+            &next_point("_geo_ring.value", "_geo_edge")
+        )
+    )
+}
+
+fn polygons_intersect_boundary(a: &str, b: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({a}) AS _geo_ra, json_each(_geo_ra.value) AS _geo_a,
+             json_each({b}) AS _geo_rb, json_each(_geo_rb.value) AS _geo_b
+           WHERE {} AND {} AND {})",
+        edge_where("_geo_ra.value", "_geo_a"),
+        edge_where("_geo_rb.value", "_geo_b"),
+        segments_intersect(
+            &node_point("_geo_a"),
+            &next_point("_geo_ra.value", "_geo_a"),
+            &node_point("_geo_b"),
+            &next_point("_geo_rb.value", "_geo_b")
+        )
+    )
+}
+
+fn proper_crossings_polygons(a: &str, b: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({a}) AS _geo_ra, json_each(_geo_ra.value) AS _geo_a,
+             json_each({b}) AS _geo_rb, json_each(_geo_rb.value) AS _geo_b
+           WHERE {} AND {} AND {})",
+        edge_where("_geo_ra.value", "_geo_a"),
+        edge_where("_geo_rb.value", "_geo_b"),
+        proper_crossing(
+            &node_point("_geo_a"),
+            &next_point("_geo_ra.value", "_geo_a"),
+            &node_point("_geo_b"),
+            &next_point("_geo_rb.value", "_geo_b")
+        )
+    )
+}
+
+fn polygon_vertex_in_region(vertices: &str, region: &str, strict: bool) -> String {
+    let point_in_region = if strict {
+        point_strictly_inside_polygon(region, &node_point("node"))
+    } else {
+        point_in_polygon_region(region, &node_point("node"))
+    };
+    format!(
+        "EXISTS (SELECT 1 FROM json_each({vertices}) AS ring, json_each(ring.value) AS node
+           WHERE {point_in_region})"
+    )
+}
+
+fn line_vertex_in_region(line: &str, region: &str, strict: bool) -> String {
+    let point_in_region = if strict {
+        point_strictly_inside_polygon(region, &node_point("node"))
+    } else {
+        point_in_polygon_region(region, &node_point("node"))
+    };
+    format!("EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE {point_in_region})")
+}
+
+fn line_sample_strictly_inside(line: &str, polygon: &str) -> String {
+    format!(
+        "({} OR {})",
+        format!(
+            "EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE {})",
+            point_strictly_inside_polygon(polygon, &node_point("node"))
+        ),
+        format!(
+            "EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE {} AND {})",
+            edge_where(line, "node"),
+            point_strictly_inside_polygon(polygon, &mid_point(line, "node"))
+        )
+    )
+}
+
+fn line_sample_outside(line: &str, polygon: &str) -> String {
+    format!(
+        "({} OR {})",
+        format!(
+            "EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE NOT {})",
+            point_in_polygon_region(polygon, &node_point("node"))
+        ),
+        format!(
+            "EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE {} AND NOT {})",
+            edge_where(line, "node"),
+            point_in_polygon_region(polygon, &mid_point(line, "node"))
+        )
+    )
+}
+
+fn polygon_probe(polygon: &str) -> String {
+    format!(
+        "(SELECT json_array(avg(json_extract(node.value, '$[0]')), avg(json_extract(node.value, '$[1]')))
+           FROM json_each({polygon}) AS ring, json_each(ring.value) AS node
+          WHERE ring.key = 0)"
+    )
+}
+
+fn point_covers_point(a: &GeomSql, b: &GeomSql) -> String {
+    let first = sql_point(&a.expr);
+    let second = sql_point(&b.expr);
+    format!("(({}) = ({}) AND ({}) = ({}))", first.x, second.x, first.y, second.y)
+}
+
+fn line_covers_point(line: &GeomSql, point: &GeomSql) -> String {
+    point_on_line(&line.expr, &sql_point(&point.expr))
+}
+
+fn line_covers_line(line: &GeomSql, query: &GeomSql) -> String {
+    let on_vertex = point_on_line(&line.expr, &node_point("node"));
+    let on_midpoint = point_on_line(&line.expr, &mid_point(&query.expr, "node"));
+    format!(
+        "(NOT EXISTS (SELECT 1 FROM json_each({q}) AS node WHERE NOT {on_vertex})
+          AND NOT EXISTS (SELECT 1 FROM json_each({q}) AS node WHERE {edge} AND NOT {on_midpoint}))",
+        q = query.expr,
+        edge = edge_where(&query.expr, "node")
+    )
+}
+
+fn polygon_covers_point(polygon: &GeomSql, point: &GeomSql) -> String {
+    point_in_polygon_region(&polygon.expr, &sql_point(&point.expr))
+}
+
+fn polygon_covers_line(polygon: &GeomSql, line: &GeomSql) -> String {
+    let inside = point_in_polygon_region(&polygon.expr, &node_point("node"));
+    let crossing = proper_crossings_line_polygon(&line.expr, &polygon.expr);
+    format!(
+        "(NOT EXISTS (SELECT 1 FROM json_each({line}) AS node WHERE NOT {inside}) AND NOT {crossing})",
+        line = line.expr
+    )
+}
+
+fn polygon_covers_polygon(polygon: &GeomSql, query: &GeomSql) -> String {
+    let inside = point_in_polygon_region(&polygon.expr, &node_point("node"));
+    let crossing = proper_crossings_polygons(&polygon.expr, &query.expr);
+    let hole = point_strictly_inside_polygon(&query.expr, &node_point("node"));
+    format!(
+        "(NOT EXISTS (SELECT 1 FROM json_each({query}) AS ring, json_each(ring.value) AS node
+            WHERE NOT {inside})
+          AND NOT {crossing}
+          AND NOT EXISTS (SELECT 1 FROM json_each({polygon}) AS hole
+            WHERE hole.key > 0
+              AND EXISTS (SELECT 1 FROM json_each(hole.value) AS node WHERE {hole})))",
+        query = query.expr,
+        polygon = polygon.expr
+    )
+}
+
+fn covers(container: &GeomSql, contained: &GeomSql) -> String {
+    match (container.kind, contained.kind) {
+        (GeomKind::Point, GeomKind::Point) => point_covers_point(container, contained),
+        (GeomKind::Point, _) => "0".to_owned(),
+        (GeomKind::Line, GeomKind::Point) => line_covers_point(container, contained),
+        (GeomKind::Line, GeomKind::Line) => line_covers_line(container, contained),
+        (GeomKind::Line, GeomKind::Polygon) => "0".to_owned(),
+        (GeomKind::Polygon, GeomKind::Point) => polygon_covers_point(container, contained),
+        (GeomKind::Polygon, GeomKind::Line) => polygon_covers_line(container, contained),
+        (GeomKind::Polygon, GeomKind::Polygon) => polygon_covers_polygon(container, contained),
+    }
+}
+
+fn intersects(a: &GeomSql, b: &GeomSql) -> String {
+    match (a.kind, b.kind) {
+        (GeomKind::Point, GeomKind::Point) => point_covers_point(a, b),
+        (GeomKind::Point, GeomKind::Line) => point_on_line(&b.expr, &sql_point(&a.expr)),
+        (GeomKind::Point, GeomKind::Polygon) => point_in_polygon_region(&b.expr, &sql_point(&a.expr)),
+        (GeomKind::Line, GeomKind::Point) => point_on_line(&a.expr, &sql_point(&b.expr)),
+        (GeomKind::Line, GeomKind::Line) => lines_intersect(&a.expr, &b.expr),
+        (GeomKind::Line, GeomKind::Polygon) => format!(
+            "({} OR {})",
+            line_intersects_polygon_boundary(&a.expr, &b.expr),
+            line_vertex_in_region(&a.expr, &b.expr, false)
+        ),
+        (GeomKind::Polygon, GeomKind::Point) => point_in_polygon_region(&a.expr, &sql_point(&b.expr)),
+        (GeomKind::Polygon, GeomKind::Line) => format!(
+            "({} OR {})",
+            line_intersects_polygon_boundary(&b.expr, &a.expr),
+            line_vertex_in_region(&b.expr, &a.expr, false)
+        ),
+        (GeomKind::Polygon, GeomKind::Polygon) => format!(
+            "({} OR {} OR {})",
+            polygons_intersect_boundary(&a.expr, &b.expr),
+            polygon_vertex_in_region(&a.expr, &b.expr, false),
+            polygon_vertex_in_region(&b.expr, &a.expr, false)
+        ),
+    }
+}
+
+fn touches(a: &GeomSql, b: &GeomSql) -> String {
+    match (a.kind, b.kind) {
+        (GeomKind::Point, GeomKind::Point) => "0".to_owned(),
+        (GeomKind::Point, GeomKind::Line) => point_is_line_endpoint(&b.expr, &sql_point(&a.expr)),
+        (GeomKind::Line, GeomKind::Point) => point_is_line_endpoint(&a.expr, &sql_point(&b.expr)),
+        (GeomKind::Point, GeomKind::Polygon) => polygon_boundary_contains(&b.expr, &sql_point(&a.expr)),
+        (GeomKind::Polygon, GeomKind::Point) => polygon_boundary_contains(&a.expr, &sql_point(&b.expr)),
+        (GeomKind::Line, GeomKind::Line) => format!(
+            "({} AND NOT {} AND NOT {}
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {})
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {}))",
+            lines_intersect(&a.expr, &b.expr),
+            proper_crossings_between_lines(&a.expr, &b.expr),
+            collinear_overlaps_between_lines(&a.expr, &b.expr),
+            a.expr,
+            point_interior_to_line(&b.expr, &node_point("node")),
+            b.expr,
+            point_interior_to_line(&a.expr, &node_point("node")),
+        ),
+        (GeomKind::Line, GeomKind::Polygon) => format!(
+            "({} AND NOT {}
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {})
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {} AND {}))",
+            line_intersects_polygon_boundary(&a.expr, &b.expr),
+            proper_crossings_line_polygon(&a.expr, &b.expr),
+            a.expr,
+            point_strictly_inside_polygon(&b.expr, &node_point("node")),
+            a.expr,
+            edge_where(&a.expr, "node"),
+            point_strictly_inside_polygon(&b.expr, &mid_point(&a.expr, "node")),
+        ),
+        (GeomKind::Polygon, GeomKind::Line) => format!(
+            "({} AND NOT {}
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {})
+              AND NOT EXISTS (SELECT 1 FROM json_each({}) AS node WHERE {} AND {}))",
+            line_intersects_polygon_boundary(&b.expr, &a.expr),
+            proper_crossings_line_polygon(&b.expr, &a.expr),
+            b.expr,
+            point_strictly_inside_polygon(&a.expr, &node_point("node")),
+            b.expr,
+            edge_where(&b.expr, "node"),
+            point_strictly_inside_polygon(&a.expr, &mid_point(&b.expr, "node")),
+        ),
+        (GeomKind::Polygon, GeomKind::Polygon) => format!(
+            "({} AND NOT {}
+              AND NOT {}
+              AND NOT {}
+              AND NOT {}
+              AND NOT {})",
+            intersects(a, b),
+            proper_crossings_polygons(&a.expr, &b.expr),
+            polygon_vertex_in_region(&a.expr, &b.expr, true),
+            polygon_vertex_in_region(&b.expr, &a.expr, true),
+            point_strictly_inside_polygon(&b.expr, &sql_point(&polygon_probe(&a.expr))),
+            point_strictly_inside_polygon(&a.expr, &sql_point(&polygon_probe(&b.expr))),
+        ),
+    }
+}
+
+fn crosses(a: &GeomSql, b: &GeomSql) -> String {
+    match (a.kind, b.kind) {
+        (GeomKind::Point, GeomKind::Line) => {
+            let point = sql_point(&a.expr);
+            format!("({} AND NOT {})", point_on_line(&b.expr, &point), point_is_line_endpoint(&b.expr, &point))
+        }
+        (GeomKind::Line, GeomKind::Point) => {
+            let point = sql_point(&b.expr);
+            format!("({} AND NOT {})", point_on_line(&a.expr, &point), point_is_line_endpoint(&a.expr, &point))
+        }
+        (GeomKind::Point, GeomKind::Polygon) => point_strictly_inside_polygon(&b.expr, &sql_point(&a.expr)),
+        (GeomKind::Polygon, GeomKind::Point) => point_strictly_inside_polygon(&a.expr, &sql_point(&b.expr)),
+        (GeomKind::Line, GeomKind::Line) => proper_crossings_between_lines(&a.expr, &b.expr),
+        (GeomKind::Line, GeomKind::Polygon) => {
+            format!("({} AND {})", line_sample_strictly_inside(&a.expr, &b.expr), line_sample_outside(&a.expr, &b.expr))
+        }
+        (GeomKind::Polygon, GeomKind::Line) => {
+            format!("({} AND {})", line_sample_strictly_inside(&b.expr, &a.expr), line_sample_outside(&b.expr, &a.expr))
+        }
+        (GeomKind::Polygon, GeomKind::Polygon) | (GeomKind::Point, GeomKind::Point) => "0".to_owned(),
+    }
+}
+
+fn overlaps(a: &GeomSql, b: &GeomSql) -> String {
+    match (a.kind, b.kind) {
+        (GeomKind::Line, GeomKind::Line) => format!(
+            "({} AND NOT {} AND NOT {})",
+            collinear_overlaps_between_lines(&a.expr, &b.expr),
+            covers(a, b),
+            covers(b, a)
+        ),
+        (GeomKind::Polygon, GeomKind::Polygon) => format!(
+            "(({} OR {} OR {}) AND NOT {} AND NOT {})",
+            proper_crossings_polygons(&a.expr, &b.expr),
+            polygon_vertex_in_region(&a.expr, &b.expr, true),
+            polygon_vertex_in_region(&b.expr, &a.expr, true),
+            covers(a, b),
+            covers(b, a)
+        ),
+        _ => "0".to_owned(),
+    }
+}
+
+fn equals(a: &GeomSql, b: &GeomSql) -> String {
+    format!("({} AND {})", covers(a, b), covers(b, a))
+}
+
+fn geometry_predicate(stored_kind: &str, stored: &str, query: &Geometry, query_expr: &str, predicate: &str) -> String {
+    let a = GeomSql { kind: GeomKind::parse(stored_kind).unwrap_or(GeomKind::Point), expr: stored.to_owned() };
+    let b = GeomSql { kind: query.kind(), expr: query_expr.to_owned() };
+    match predicate {
+        "intersects" => intersects(&a, &b),
+        "touches" => touches(&a, &b),
+        "crosses" => crosses(&a, &b),
+        "overlaps" => overlaps(&a, &b),
+        "covers" => covers(&a, &b),
+        "equals" => equals(&a, &b),
+        _ => "0".to_owned(),
+    }
+}
+
+/// A record read is refused with the reference error when its `search` filter
+/// names an attribute no declared fulltext index covers.
+fn missing_fulltext(request: &Request, catalog: Catalog<'_>) -> Option<String> {
+    let indexes = catalog.record_indexes();
+    for (_, value) in request.url().ok()?.query_pairs() {
+        let Ok(wire) = serde_json::from_str::<Wire>(&value) else { continue };
+        if !matches!(wire.method.as_str(), "search" | "notSearch") {
+            continue;
+        }
+        if !indexes.iter().any(|index| index.covers(&wire.attribute)) {
+            return Some("Searching requires a fulltext index on the searched attributes".to_owned());
+        }
+    }
+    None
+}
+
+/// Maps a record query failure the way the reference read path does, keeping
+/// the fulltext index error a 400 instead of the generic 501.
+pub fn reject(error: QueryError, request: &Request, catalog: Catalog<'_>) -> worker::Result<Response> {
+    match error {
+        QueryError::Invalid => {
+            let message = missing_fulltext(request, catalog).unwrap_or_else(|| "Invalid query".to_owned());
+            http::error(400, "general_query_invalid", &message)
+        }
+        QueryError::Unsupported => http::error(
+            501,
+            "general_query_unsupported",
+            &unsupported_reason(request)
+                .unwrap_or_else(|| "This catalog query method has not been ported to D1.".to_owned()),
+        ),
+    }
+}
+
+/// The reason a record query method has no D1 implementation, when the request
+/// names one. D1 exposes no `regexp()` function, and the join/random-order
+/// shapes do not fit the single-table read plan.
+fn unsupported_reason(request: &Request) -> Option<String> {
+    for (_, value) in request.url().ok()?.query_pairs() {
+        let Ok(wire) = serde_json::from_str::<Wire>(&value) else { continue };
+        match wire.method.as_str() {
+            "regex" => {
+                return Some(
+                    "REGEXP is not available in D1: SQLite does not provide a regular expression function and D1 does not allow registering one."
+                        .to_owned(),
+                );
+            }
+            "join" | "innerJoin" | "leftJoin" | "rightJoin" | "fullOuterJoin" | "crossJoin" | "naturalJoin" => {
+                return Some(
+                    "Join queries are not supported by the D1 record read plan yet; select relationships with `select=<key>.*` instead."
+                        .to_owned(),
+                );
+            }
+            "orderRandom" => {
+                return Some(
+                    "Random ordering cannot be combined with the stable sequence/cursor pagination this runtime uses."
+                        .to_owned(),
+                );
+            }
+            method if method.starts_with("groupByTimeBucket") => {
+                return Some("groupByTimeBucket is not supported by the D1 query compiler.".to_owned());
+            }
+            _ => {}
+        }
+    }
+    None
 }

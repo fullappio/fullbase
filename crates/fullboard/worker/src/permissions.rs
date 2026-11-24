@@ -34,9 +34,16 @@ pub(crate) fn valid_role(role: &str) -> bool {
                         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
                 })
         }
-        Some(("member" | "label", id)) => valid_id(id) && dimension.is_none(),
+        Some(("member", id)) => valid_id(id) && dimension.is_none(),
+        // The reference validates a label with `Label`, not `Key`: labels are
+        // alphanumeric only, so `label:my-label` names nobody and is refused.
+        Some(("label", label)) => valid_label(label) && dimension.is_none(),
         _ => false,
     }
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.is_empty() && label.len() <= 36 && label.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 pub fn caller_roles(session: Option<&SessionUser>) -> Result<Vec<String>> {

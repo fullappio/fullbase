@@ -92,7 +92,7 @@ impl Refresh {
         let sql = format!(
             r#"INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms)
                SELECT ?1,?2,?7,?8,?9 FROM platform_sessions
-               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND response=?10 AND provider_credentials IS ?11
+               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND response=?8 AND provider_credentials IS ?9
                  AND EXISTS (SELECT 1 FROM platform_projects p WHERE p.id=?1 AND p.auth_policy=?12
                              AND {config})
                ON CONFLICT(project_id,user_id,session_id) DO UPDATE
@@ -132,19 +132,19 @@ impl Refresh {
         old: &RenewalSnapshot,
     ) -> Result<bool> {
         let now = Date::now().as_millis();
-        let provider = same_provider_config(15, 16);
+        let provider = same_provider_config(12, 13);
         Ok(db
             .prepare(format!(
                 r#"SELECT 1 AS current FROM platform_sessions
                    WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
-                     AND response=?10 AND provider_credentials IS ?11
+                     AND response=?8 AND provider_credentials IS ?9
                      AND EXISTS (
                        SELECT 1 FROM platform_session_refresh r
                        WHERE (r.project_id,r.user_id,r.session_id)=(?1,?2,?7)
-                         AND r.nonce=?12 AND r.expires_at_ms>{CLOCK_MS}
+                         AND r.nonce=?10 AND r.expires_at_ms>{CLOCK_MS}
                      )
                      AND EXISTS (SELECT 1 FROM platform_projects p
-                       WHERE p.id=?1 AND p.auth_policy=?13 AND {provider})"#,
+                       WHERE p.id=?1 AND p.auth_policy=?11 AND {provider})"#,
             ))
             .bind_refs(user.active_bindings(now).iter().chain([
                 &D1Type::Text(id),

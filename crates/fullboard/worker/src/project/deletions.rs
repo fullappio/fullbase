@@ -33,13 +33,7 @@ const TABLES: &str = r#"
 
 /// Marks the project deleting and records a durable deletion job. The audit is
 /// written exactly once, with the same event and resource as the reference.
-pub(crate) async fn enqueue(
-    db: &D1Database,
-    project: &str,
-    actor: &str,
-    proof: &str,
-    names: &str,
-) -> Result<Enqueued> {
+pub(crate) async fn enqueue(db: &D1Database, project: &str, actor: &str, proof: &str, names: &str) -> Result<Enqueued> {
     let stamp = iso(Date::now().as_millis() as i64)?;
     let event = format!("projects.{project}.delete");
     let payload = json!({"$id": project}).to_string();
@@ -87,23 +81,19 @@ pub(crate) async fn enqueue(
 
 /// Same durable job for callers already authorized by the console ACL (the
 /// organization and legacy project directories).
-pub(crate) async fn enqueue_authorized(
-    db: &D1Database,
-    project: &str,
-    actor: &str,
-) -> Result<Enqueued> {
+pub(crate) async fn enqueue_authorized(db: &D1Database, project: &str, actor: &str) -> Result<Enqueued> {
     let stamp = iso(Date::now().as_millis() as i64)?;
     let event = format!("projects.{project}.delete");
     let payload = json!({"$id": project}).to_string();
     let resource = format!("project/{project}");
     let update = db
         .prepare(
-            "UPDATE platform_projects SET
+            r#"UPDATE platform_projects SET
                project_metadata=json_set(project_metadata,'$.status','deleting','$.deletedAt',?3,
                  '$."$updatedAt"',?3)
              WHERE id=?1 AND id<>'console'
                AND coalesce(json_extract(project_metadata,'$.status'),'active')<>'deleting'
-             RETURNING id",
+             RETURNING id"#,
         )
         .bind_refs([project, actor, &stamp].map(D1Type::Text).iter())?;
     let job = db
@@ -229,26 +219,14 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
     Ok(deleted)
 }
 
-async fn finish(
-    db: &D1Database,
-    project: &str,
-    stamp: &str,
-    deleted_rows: i32,
-    attempts: i32,
-) -> Result<()> {
+async fn finish(db: &D1Database, project: &str, stamp: &str, deleted_rows: i32, attempts: i32) -> Result<()> {
     db.prepare(
         "UPDATE platform_project_deletions
          SET stage='done',deleted_rows=?2,attempts=?3,updated_at=?4,completed_at=?4
          WHERE project_id=?1",
     )
     .bind_refs(
-        [
-            D1Type::Text(project),
-            D1Type::Integer(deleted_rows),
-            D1Type::Integer(attempts),
-            D1Type::Text(stamp),
-        ]
-        .iter(),
+        [D1Type::Text(project), D1Type::Integer(deleted_rows), D1Type::Integer(attempts), D1Type::Text(stamp)].iter(),
     )?
     .run()
     .await?;

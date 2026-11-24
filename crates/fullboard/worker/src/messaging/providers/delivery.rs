@@ -213,7 +213,7 @@ async fn post(url: &Url, headers: &[(String, String)], body: &str) -> std::resul
     let mut init = RequestInit::new();
     init.with_method(Method::Post)
         .with_headers(values)
-        .with_redirect(RequestRedirect::Error)
+        .with_redirect(RequestRedirect::Manual)
         .with_body(Some(body.to_owned().into()));
     let request = Request::new_with_init(url.as_str(), &init)
         .map_err(|error| Failure::Transient(format!("Could not build the provider request: {error}")))?;

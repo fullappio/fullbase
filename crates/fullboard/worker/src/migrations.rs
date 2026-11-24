@@ -44,6 +44,62 @@ pub fn matches(path: &str) -> bool {
     path == "/v1/migrations" || path.starts_with("/v1/migrations/")
 }
 
+/// The Cron scheduler runs a bounded number of migration batches. Every batch is claimed under a
+/// lease and an idempotency key, so a replayed Cron, a lost acknowledgement or a Worker restart
+/// resumes the same job without duplicating rows or export objects.
+pub async fn scheduled(env: &Env) -> Result<()> {
+    let db = env.d1("PLATFORM")?;
+    for _ in 0..4 {
+        let Some(mut claim) = jobs::claim_next(&db).await? else { break };
+        let grant = claim.grant();
+        if claim.attempts > 20 {
+            jobs::finish(
+                &db,
+                &grant.project,
+                &mut claim.model,
+                "failed",
+                serde_json::json!({}),
+                serde_json::json!({}),
+                vec![
+                    serde_json::json!({
+                        "code": 500,
+                        "message": "Migration could not be completed after repeated scheduler attempts.",
+                        "resourceName": "",
+                        "resourceGroup": "",
+                        "resourceId": null
+                    })
+                    .to_string(),
+                ],
+            )
+            .await?;
+            continue;
+        }
+        if let Err(error) = transfer::run_batch(env, &db, &grant, &mut claim).await {
+            worker::console_error!("Migration job {} failed: {error}", claim.id);
+            jobs::finish(
+                &db,
+                &grant.project,
+                &mut claim.model,
+                "failed",
+                serde_json::json!({}),
+                serde_json::json!({}),
+                vec![
+                    serde_json::json!({
+                        "code": 500,
+                        "message": error.to_string(),
+                        "resourceName": "",
+                        "resourceGroup": "",
+                        "resourceId": null
+                    })
+                    .to_string(),
+                ],
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 enum Route {
     List,
     Get(String),
@@ -119,7 +175,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
             let Some(id) = migration_id(&id) else {
                 return invalid_id("migrationId");
             };
-            jobs::retry(request, env, &db, &grant, &id).await
+            jobs::retry(&db, &grant, &id).await
         }
         Route::Delete(id) => {
             let Some(id) = migration_id(&id) else {

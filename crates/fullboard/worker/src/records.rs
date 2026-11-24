@@ -14,7 +14,7 @@ use crate::{
     auth_secrets,
     catalog_page::{self, Page},
     collections::{collection_missing, database_missing, decode_id, invalid_id},
-    database_queries::{Catalog, QueryPlan, RecordColumn},
+    database_queries::{Catalog, QueryPlan, RecordColumn, RecordIndex},
     databases::{Family, Grant, valid_id},
     http,
     permissions::{caller_roles, format as permission},
@@ -83,7 +83,7 @@ pub(crate) fn records(family: Family) -> String {
     let authorized = privileged_gate();
     format!(
         r#"
-    SELECT r.id AS cursor_key, r.response, coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
+    SELECT r.id AS cursor_key, r.response, r.mutation_token, coalesce(r.source_sequence, r.rowid) AS sequence, 1 AS eligible
     FROM platform_data_records r
     JOIN platform_collection_catalog c
       ON c.project_id = r.project_id AND c.database_id = r.database_id AND c.id = r.collection_id
@@ -338,7 +338,8 @@ impl<'a> Route<'a> {
             }
         }
         let (columns, encrypted) = columns_and_encrypted(&db, &fixed[..3]).await?;
-        let catalog = Catalog::Records(&columns, self.family);
+        let indexes = fulltext_indexes(&db, &fixed[..3]).await?;
+        let catalog = Catalog::RecordList(&columns, &indexes, self.family);
         let mut source = records(self.family);
         let mut bindings = fixed.to_vec();
         let transaction_proof;
@@ -354,7 +355,22 @@ impl<'a> Route<'a> {
             bindings.push(transaction);
         }
         let staged = transaction.is_some();
-        let relations = QueryPlan::parse(request, catalog, 0).map_or_else(|_| Vec::new(), |plan| plan.relations);
+        // Parsing here keeps the reference error for a `search` filter without a
+        // fulltext index (400, not the generic 501) and refuses a search over a
+        // transaction view: staged rows are not in `platform_record_search`, so
+        // answering from committed rows would silently drop them.
+        let mut plan = match QueryPlan::parse(request, catalog, bindings.len()) {
+            Ok(plan) => plan,
+            Err(error) => return crate::database_queries::reject(error, request, catalog),
+        };
+        if staged && plan.fulltext {
+            return http::error(
+                501,
+                "general_query_unsupported",
+                "Search over a pending transaction view has not been ported to D1.",
+            );
+        }
+        let relations = plan.relations.clone();
         // An expanded page depends on rows outside the cached collection, so it is
         // never served from the list cache in this slice. A collection with an
         // encrypted attribute is never cached, so neither plaintext nor envelopes
@@ -378,6 +394,56 @@ impl<'a> Route<'a> {
             staged,
             columns: &columns,
         };
+        if plan.shaped() || plan.vector.is_some() {
+            if id.is_some() {
+                return http::error(
+                    400,
+                    "general_query_invalid",
+                    "Aggregate, distinct and vector queries apply to a list, not a single record.",
+                );
+            }
+            if plan.cursor.is_some() {
+                return http::error(
+                    501,
+                    "general_query_unsupported",
+                    "Cursor pagination with aggregate, distinct or vector queries has not been ported to D1.",
+                );
+            }
+            if !plan.relations.is_empty() {
+                return http::error(
+                    501,
+                    "general_query_unsupported",
+                    "Relationship expansion with aggregate, distinct or vector queries has not been ported to D1.",
+                );
+            }
+            let touches_encrypted = plan.aggregates.iter().any(|aggregate| encrypted.contains(&aggregate.attribute))
+                || plan.group_by.iter().any(|(_, name)| encrypted.contains(name))
+                || plan.selections.iter().any(|name| encrypted.contains(name));
+            if touches_encrypted {
+                return http::error(
+                    501,
+                    "general_query_unsupported",
+                    "Aggregate and distinct reads over an encrypted attribute have not been ported to D1.",
+                );
+            }
+            return shaped_read(
+                &db,
+                &mut plan,
+                &source,
+                &bindings,
+                include_total,
+                &columns,
+                &encrypted,
+                &project,
+                &database,
+                &collection,
+                group,
+                self.tables(),
+                staged,
+                env,
+            )
+            .await;
+        }
         if let Some(id) = id {
             return match catalog_page::first(request, &db, catalog, &source, &bindings, &id).await? {
                 Page::Rejected(response) => Ok(response),
@@ -472,6 +538,132 @@ impl<'a> Route<'a> {
     }
 }
 
+#[derive(Deserialize)]
+struct ShapedTotal {
+    total: u32,
+}
+
+fn shaped_error(error: crate::database_queries::QueryError) -> Response {
+    let response = match error {
+        crate::database_queries::QueryError::Invalid => http::error(400, "general_query_invalid", "Invalid query"),
+        crate::database_queries::QueryError::Unsupported => {
+            http::error(501, "general_query_unsupported", "This catalog query method has not been ported to D1.")
+        }
+    };
+    response.unwrap_or_else(|_| Response::error("An internal server error occurred.", 500).unwrap())
+}
+
+/// Aggregate, distinct and vector reads return shaped rows instead of record
+/// documents. They run over the same `records()` source and predicates as a
+/// normal list, so filters and the page cut happen before the rows are shaped.
+#[allow(clippy::too_many_arguments)]
+async fn shaped_read(
+    db: &D1Database,
+    plan: &mut QueryPlan<'_>,
+    source: &str,
+    bindings: &[&str],
+    include_total: bool,
+    columns: &[RecordColumn],
+    encrypted: &BTreeSet<String>,
+    project: &str,
+    database: &str,
+    collection: &str,
+    group: &'static str,
+    tables: bool,
+    staged: bool,
+    env: &Env,
+) -> Result<Response> {
+    let shaped = plan.shaped();
+    // Only the filter values belong to the count query; HAVING and vector
+    // distance values are bound after them.
+    let predicate_values = plan.values.len();
+    let conditions =
+        std::iter::once("eligible").chain(plan.predicates.iter().map(String::as_str)).collect::<Vec<_>>().join(" AND ");
+    let (select, order) = if shaped {
+        let shape = match plan.shape_sql() {
+            Ok(shape) => shape,
+            Err(error) => return Ok(shaped_error(error)),
+        };
+        let select = if plan.distinct { format!("SELECT DISTINCT {shape}") } else { format!("SELECT {shape}") };
+        let order = match plan.shaped_order_sql() {
+            Ok(Some(order)) => format!(" ORDER BY {order}"),
+            Ok(None) => String::new(),
+            Err(error) => return Ok(shaped_error(error)),
+        };
+        (select, order)
+    } else {
+        let distance = match plan.vector_distance() {
+            Ok(distance) => distance,
+            Err(error) => return Ok(shaped_error(error)),
+        };
+        let ordering = match plan.vector_distance() {
+            Ok(ordering) => ordering,
+            Err(error) => return Ok(shaped_error(error)),
+        };
+        let mut order = format!(" ORDER BY ({ordering}) ASC NULLS LAST");
+        for item in &plan.order {
+            order.push_str(&format!(", {} {}", item.field.sql(), if item.descending { "DESC" } else { "ASC" }));
+        }
+        (format!("SELECT response, ({distance}) AS \"$distance\""), order)
+    };
+    let mut page_args = bindings.iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>();
+    page_args.extend(plan.values.iter().map(|value| D1Type::Text(value)));
+    let limit_parameter = page_args.len() + 1;
+    let offset_parameter = limit_parameter + 1;
+    page_args.push(D1Type::Integer(plan.limit));
+    page_args.push(D1Type::Integer(plan.offset));
+    let page = db
+        .prepare(format!(
+            "{select} FROM ({source}) WHERE {conditions}{order} LIMIT ?{limit_parameter} OFFSET ?{offset_parameter}"
+        ))
+        .bind_refs(page_args.iter())?;
+    let count = include_total.then(|| {
+        let mut count_args = bindings.iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>();
+        count_args.extend(plan.values[..predicate_values].iter().map(|value| D1Type::Text(value)));
+        db.prepare(format!("SELECT count(*) AS total FROM (SELECT 1 FROM ({source}) WHERE {conditions} LIMIT 5000)"))
+            .bind_refs(count_args.iter())
+    });
+    let count = count.transpose()?;
+    let (rows, total) = if let Some(count) = count {
+        let mut result = db.batch(vec![page, count]).await?;
+        let count = result.pop().map_or(Ok(Vec::new()), |rows| rows.results::<ShapedTotal>())?;
+        let rows = result.pop().map_or(Ok(Vec::new()), |rows| rows.results::<serde_json::Map<String, Value>>())?;
+        (rows, count.first().map_or(0, |row| row.total))
+    } else {
+        (page.all().await?.results::<serde_json::Map<String, Value>>()?, 0)
+    };
+    let mut documents = Vec::with_capacity(rows.len());
+    if shaped {
+        for row in rows {
+            if row.len() == 1
+                && let Some(Value::String(response)) = row.get("response")
+            {
+                documents.push(serde_json::from_str(response)?);
+                continue;
+            }
+            documents.push(row);
+        }
+    } else {
+        for mut row in rows {
+            let distance = row.remove("$distance");
+            let Some(Value::String(response)) = row.remove("response") else {
+                continue;
+            };
+            let mut record: Map<String, Value> = serde_json::from_str(&response)?;
+            plan.project(&mut record);
+            record_model(&mut record, columns, tables, staged);
+            populate_relations(db, project, database, collection, columns, &mut record, staged).await?;
+            default_relations(&mut record, columns);
+            decrypt_record(env, &mut record, encrypted)?;
+            if let Some(distance) = distance {
+                record.insert("$distance".to_owned(), distance);
+            }
+            documents.push(record);
+        }
+    }
+    http::json_response(&json!({ "total": total, group: documents }))
+}
+
 async fn delete_transaction(request: &mut Request) -> Result<std::result::Result<Option<String>, Response>> {
     let mut transaction =
         request.url()?.query_pairs().find(|(name, _)| name == "transactionId").map(|(_, value)| value.into_owned());
@@ -549,6 +741,28 @@ async fn columns_and_encrypted(db: &D1Database, args: &[&str]) -> Result<(Vec<Re
         columns.push(serde_json::from_str(&row.definition)?);
     }
     Ok((columns, encrypted))
+}
+
+/// The declared indexes of a record collection. Only a read needs them, to
+/// scope `search` to the attributes a fulltext index covers.
+async fn fulltext_indexes(db: &D1Database, args: &[&str]) -> Result<Vec<RecordIndex>> {
+    let rows = db
+        .prepare(
+            "SELECT definition FROM platform_collection_schema
+             WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = 'index'",
+        )
+        .bind_refs(args.iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
+        .all()
+        .await?
+        .results::<Column>()?;
+    let mut indexes = Vec::with_capacity(rows.len());
+    for row in rows {
+        let index = serde_json::from_str::<RecordIndex>(&row.definition)?;
+        if index.fulltext() {
+            indexes.push(index);
+        }
+    }
+    Ok(indexes)
 }
 
 fn key_version(env: &Env) -> u32 {

@@ -157,6 +157,21 @@ impl Envelope {
         ])
     }
 
+    /// The envelope fields stored with a multipart upload row. The raw file
+    /// key is wrapped before it reaches D1, exactly as it is beside R2.
+    pub(crate) fn fields_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(&self.fields())?)
+    }
+
+    /// Re-open the envelope saved for an in-progress multipart upload.
+    pub(crate) async fn open_stored(env: &Env, stored: &str) -> Result<Option<Self>> {
+        if stored.is_empty() {
+            return Ok(None);
+        }
+        let fields: HashMap<String, String> = serde_json::from_str(stored)?;
+        Self::open(env, &fields).await
+    }
+
     /// Encrypt data that starts at segment `index`.
     pub(crate) async fn encrypt(&self, data: &[u8], index: u64, last: bool) -> Result<Vec<u8>> {
         let (subtle, key) = self.session().await?;

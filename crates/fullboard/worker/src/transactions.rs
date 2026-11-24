@@ -197,11 +197,16 @@ impl<'a> Route<'a> {
                 Ok(Response::empty()?.with_status(204))
             }
             Method::Patch => {
+                // Utopia resolves a param from the body and then from the query string, so a
+                // caller may commit with either.
+                let query: Vec<(String, String)> =
+                    request.url()?.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
                 let body = match read_body(request).await? {
                     Ok(body) => body,
                     Err(response) => return Ok(response),
                 };
-                let (Some(commit), Some(rollback)) = (flag(&body, "commit"), flag(&body, "rollback")) else {
+                let (Some(commit), Some(rollback)) = (flag(&body, &query, "commit"), flag(&body, &query, "rollback"))
+                else {
                     return http::error(400, "general_argument_invalid", "Commit and rollback must be booleans.");
                 };
                 match (commit, rollback) {
@@ -329,8 +334,18 @@ fn wire(value: Option<String>, id: &str) -> Result<Response> {
     }
 }
 
-fn flag(body: &Map<String, Value>, name: &str) -> Option<bool> {
-    body.get(name).map_or(Some(false), Value::as_bool)
+fn flag(body: &Map<String, Value>, query: &[(String, String)], name: &str) -> Option<bool> {
+    if let Some(value) = body.get(name) {
+        return value.as_bool();
+    }
+    match query.iter().rev().find(|(key, _)| key == name) {
+        None => Some(false),
+        Some((_, value)) => match value.as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        },
+    }
 }
 
 async fn read_body(request: &mut Request) -> Result<std::result::Result<Map<String, Value>, Response>> {

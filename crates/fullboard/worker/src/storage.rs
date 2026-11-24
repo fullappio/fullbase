@@ -10,6 +10,8 @@ use crate::{
 
 mod buckets;
 mod files;
+pub(crate) use files::encryption;
+pub(crate) use files::upload::sanitize_svg;
 mod gc;
 pub(crate) mod push;
 pub(crate) mod tokens;

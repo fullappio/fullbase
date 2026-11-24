@@ -1,6 +1,7 @@
 use serde_json::json;
+use utopia_auth::otp::EmailToken;
 use worker::{
-    Env, Error, Request, Result, Url,
+    Env, Error, Request, Result,
     js_sys::{Function, JSON, Promise, Reflect},
     wasm_bindgen::{JsCast, JsValue},
     wasm_bindgen_futures::JsFuture,
@@ -13,15 +14,7 @@ pub fn sender(env: &Env) -> Option<String> {
 
 pub fn otp_origin(request: &Request) -> Result<Option<String>> {
     let Some(origin) = request.headers().get("Origin")? else { return Ok(None) };
-    let Some((scheme, authority)) = origin.split_once("://") else { return Ok(None) };
-    if !scheme.eq_ignore_ascii_case("https")
-        || authority.is_empty()
-        || authority.contains(['/', '?', '#', '\\', '@'])
-        || !authority.bytes().all(|byte| (33..=126).contains(&byte))
-    {
-        return Ok(None);
-    }
-    Ok(Url::parse(&origin).ok().and_then(|url| url.host_str().map(|_| url.origin().ascii_serialization())))
+    Ok(EmailToken::new("000000", &origin).map(|token| token.origin().to_owned()))
 }
 
 pub struct Mailer {
@@ -58,8 +51,10 @@ impl Mailer {
         let mut message = json!({"to": to, "from": self.sender, "subject": subject, "text": text});
         if let Some((code, origin)) =
             otp.filter(|(code, _)| code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()))
+            && let Some(token) = EmailToken::new(code, origin)
         {
-            message["headers"] = json!({"OTP-Token": format!("\"{code}\"; origin=\"{origin}\"")});
+            let (name, value) = token.header();
+            message["headers"] = json!({ name: value });
         }
         let message = JSON::parse(&message.to_string())?;
         let response = match self.send.call1(&self.binding, &message) {
