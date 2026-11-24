@@ -6,16 +6,17 @@ use worker::{
 };
 
 use super::{
-    JOURNAL_END, MAX_OPERATIONS, NOW, TIMESTAMP, TransactionStatus, conflict, overlay, owned, stage_limit, state_error,
+    JOURNAL_END, MAX_OPERATIONS, NOW, TIMESTAMP, TransactionStatus, conflict, overlay, owned, privileged, stage_limit,
+    state_error,
 };
 use crate::{
-    database_queries::{Catalog, QueryPlan},
+    database_queries::{Catalog, QueryPlan, STORED_FIELDS},
     databases::Family,
     http, identifiers,
     records::{columns, create_target, same_schema},
 };
 
-pub(crate) const QUERY_PARAMETERS: usize = 10;
+pub(crate) const QUERY_PARAMETERS: usize = 12;
 
 pub(crate) struct QueryMutation<'a> {
     pub args: [&'a str; 5],
@@ -89,12 +90,16 @@ pub(crate) async fn stage_query(
     let patch = serde_json::to_string(request.changes)?;
     let selection = bind_selection(
         db,
-        [request.args[0], request.args[1], request.args[2], request.transaction, &token],
-        0,
-        action,
-        &patch,
-        0,
-        request.args[4],
+        Selection {
+            target: [request.args[0], request.args[1], request.args[2], request.transaction, &token],
+            index: 0,
+            action,
+            patch: &patch,
+            count: 0,
+            proof: request.args[4],
+            grants: "[]",
+            event_fields: None,
+        },
         plan,
     )?;
     let advance = db
@@ -135,6 +140,7 @@ pub(super) struct Expansion<'a> {
     pub selection: &'a str,
     pub token: &'a str,
     pub count: u32,
+    pub grants: &'a str,
 }
 
 pub(super) async fn prepare(
@@ -184,14 +190,30 @@ pub(super) async fn prepare(
             spec.changes.remove("$updatedAt");
             let patch = serde_json::to_string(&spec.changes)?;
             let action = if job.action == "query_update" { "update" } else { "delete" };
+            let event_fields = if plan.selections.is_empty() || plan.selections.iter().any(|key| key == "*") {
+                None
+            } else {
+                let keys = plan
+                    .selections
+                    .iter()
+                    .chain(spec.changes.keys())
+                    .map(String::as_str)
+                    .chain(STORED_FIELDS.iter().copied())
+                    .collect::<Vec<_>>();
+                Some(serde_json::to_string(&keys)?)
+            };
             batch.push(bind_selection(
                 db,
-                [project, &job.database_id, &job.collection_id, transaction, request.token],
-                index,
-                action,
-                &patch,
-                request.count,
-                owner,
+                Selection {
+                    target: [project, &job.database_id, &job.collection_id, transaction, request.token],
+                    index,
+                    action,
+                    patch: &patch,
+                    count: request.count,
+                    proof: owner,
+                    grants: request.grants,
+                    event_fields: event_fields.as_deref(),
+                },
                 &plan,
             )?);
         } else if after_query {
@@ -201,17 +223,21 @@ pub(super) async fn prepare(
     Ok(())
 }
 
-fn bind_selection(
-    db: &D1Database,
-    target: [&str; 5],
+struct Selection<'a> {
+    target: [&'a str; 5],
     index: u32,
-    action: &str,
-    patch: &str,
+    action: &'a str,
+    patch: &'a str,
     count: u32,
-    proof: &str,
-    plan: &QueryPlan<'_>,
-) -> Result<D1PreparedStatement> {
+    proof: &'a str,
+    grants: &'a str,
+    event_fields: Option<&'a str>,
+}
+
+fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_>) -> Result<D1PreparedStatement> {
+    let Selection { target, index, action, patch, count, proof, grants, event_fields } = selection;
     let owner = owned("?10", "t");
+    let privileged = privileged("?10");
     let preview = index == 0;
     let role = if preview { 1 } else { 2 };
     let predicate =
@@ -237,14 +263,25 @@ fn bind_selection(
             .to_owned()
     };
     let previous_resolution = if preview { "o.resolution<>2" } else { "o.resolution<>1" };
+    let wire = overlay("r.response", "v.patch");
+    let response = if preview {
+        format!(
+            "json_patch(CASE WHEN v.patch IS NULL THEN p.payload WHEN v.merge_committed=0 THEN v.patch
+            ELSE {wire} END,coalesce(p.preview_patch,'{{}}'))"
+        )
+    } else {
+        "p.payload".to_owned()
+    };
     let patched = overlay("records.response", "?8");
     let sql = format!(
         r#"
         WITH marker AS MATERIALIZED (
             SELECT o.* FROM platform_transaction_operations o JOIN platform_transactions t
               ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+            JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
             WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?4)
               AND o.action='query_' || ?7 AND {owner}
+              AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
               AND ((?6=0 AND o.token=?5) OR (?6>0 AND o.operation_index=?6 AND t.operations=?9
                 AND t.status='pending' AND t.expires_at_ms>={NOW}))
         ), previous AS MATERIALIZED (
@@ -256,15 +293,27 @@ fn bind_selection(
               AND o.action IN ('create','update','delete') AND {previous_resolution}
               AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
         ), records(cursor_key,response,sequence) AS (
-            SELECT p.record_id,p.payload,coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+p.position)
+            SELECT p.record_id,{response},coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+p.position)
             FROM previous p LEFT JOIN platform_data_records r
               ON (r.project_id,r.database_id,r.collection_id,r.id)=(p.project_id,p.database_id,p.collection_id,p.record_id)
             LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(p.project_id,p.database_id,p.collection_id)
+            LEFT JOIN platform_transaction_views v ON (v.project_id,v.transaction_id,v.position)=(p.project_id,p.transaction_id,p.position)
             WHERE p.latest=1 AND p.action<>'delete'
             {committed}
+        ), collection_access AS MATERIALIZED (
+            SELECT json_extract(c.response,'$.documentSecurity') AS secured,
+                {privileged} AS privileged,
+                coalesce(json_extract(c.response,'$.enabled') AND json_extract(d.response,'$.enabled'),0) AS enabled,
+                EXISTS(SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?11) a ON a.value=p.value
+                    WHERE substr(p.value,1,length(?7)+1)=?7 || '(') AS granted
+            FROM platform_collection_catalog c JOIN platform_database_catalog d ON (d.project_id,d.id)=(c.project_id,c.database_id)
+            WHERE (c.project_id,c.database_id,c.id)=(?1,?2,?3)
         ), chosen AS MATERIALIZED (
             SELECT cursor_key,response,row_number() OVER(ORDER BY {order}) AS ordinal
             FROM records WHERE {predicate} AND (?7='delete' OR ?8<>'{{}}')
+              AND (?6=0 OR EXISTS(SELECT 1 FROM collection_access a WHERE a.privileged OR (a.enabled AND (a.granted
+                OR (a.secured AND EXISTS(SELECT 1 FROM json_each(records.response,'$."$permissions"') p JOIN json_each(?11) g
+                  ON g.value=p.value WHERE substr(p.value,1,length(?7)+1)=?7 || '('))))))
             ORDER BY {order} {range}
         ), tail AS MATERIALIZED (
             SELECT coalesce(max(position),0) AS position FROM platform_transaction_operations
@@ -272,9 +321,9 @@ fn bind_selection(
         )
         INSERT INTO platform_transaction_operations
           (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,
-           schema_revision,action,payload,resolution,queued_at_ms)
+           schema_revision,action,payload,resolution,queued_at_ms,event_fields)
         SELECT ?1,?4,tail.position+records.ordinal,marker.operation_index,?5,?2,?3,records.cursor_key,marker.database_type,
-            marker.schema_revision,?7,CASE WHEN ?7='update' THEN {patched} ELSE records.response END,{role},marker.queued_at_ms
+            marker.schema_revision,?7,CASE WHEN ?7='update' THEN {patched} ELSE records.response END,{role},marker.queued_at_ms,?12
         FROM marker CROSS JOIN tail CROSS JOIN chosen records
     "#
     );
@@ -287,6 +336,8 @@ fn bind_selection(
                 &D1Type::Text(patch),
                 &D1Type::Integer(count as i32),
                 &D1Type::Text(proof),
+                &D1Type::Text(grants),
+                &event_fields.map_or(D1Type::Null, D1Type::Text),
             ])
             .chain(plan.values.iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>().iter()),
     )

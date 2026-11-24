@@ -326,7 +326,7 @@ pub(super) async fn commit(
         if let Some(error) = state_error(transaction.as_ref(), args[2])? {
             return Ok(error);
         }
-        let count = transaction.map_or(0, |transaction| transaction.operations);
+        let (count, has_queries) = transaction.map_or((0, false), |row| (row.operations, row.has_queries != 0));
         if count > MAX_OPERATIONS {
             return http::error(
                 400,
@@ -334,7 +334,7 @@ pub(super) async fn commit(
                 "The transaction has errored. Please check the transaction data and try again.",
             );
         }
-        if let Some(response) = commit_batch(db, args, selection, actor, &grants, count, family).await? {
+        if let Some(response) = commit_batch(db, args, selection, actor, &grants, count, has_queries, family).await? {
             return Ok(response);
         }
     }
@@ -361,6 +361,7 @@ async fn commit_batch(
     actor: &str,
     grants: &str,
     count: u32,
+    has_queries: bool,
     family: Family,
 ) -> Result<Option<Response>> {
     let token = identifiers::mutation_token()?;
@@ -381,15 +382,26 @@ async fn commit_batch(
             SELECT CASE
               WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
                 OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7 OR action NOT IN ('create','update','delete','query_update','query_delete'))
+                OR EXISTS(SELECT 1 FROM journal GROUP BY logical_index HAVING count(*)>1
+                     AND min(bulk_create)=0 AND sum(action IN ('query_update','query_delete'))=0)
                 THEN 'unsupported'
+              WHEN NOT {authorized} AND EXISTS(SELECT 1 FROM journal job
+                   JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,job.database_id,job.collection_id)
+                   JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,job.database_id)
+                   WHERE job.action IN ('query_update','query_delete')
+                     AND (coalesce(json_extract(d.response,'$.enabled'),0)=0 OR coalesce(json_extract(c.response,'$.enabled'),0)=0
+                     OR (coalesce(json_extract(c.response,'$.documentSecurity'),0)=0 AND NOT EXISTS(
+                         SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
+                         WHERE substr(p.value,1,instr(p.value,'(')-1)=substr(job.action,7)))))
+                THEN 'unauthorized'
               WHEN EXISTS(SELECT 1 FROM journal operation
                    LEFT JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,operation.database_id,operation.collection_id)
                    LEFT JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
                    WHERE c.id IS NULL OR d.id IS NULL OR (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)<>operation.schema_revision
                       OR (CASE WHEN operation.database_type IN ('legacy','tablesdb') THEN d.type NOT IN ('legacy','tablesdb')
                             ELSE d.type<>operation.database_type END)) THEN 'conflict'
-              WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND previous_action='delete' AND previous_resolution=2)
-                THEN (SELECT 'missing:' || record_id FROM ops WHERE action='update' AND previous_action='delete'
+              WHEN EXISTS(SELECT 1 FROM ops WHERE action IN ('update','delete') AND previous_action='delete' AND previous_resolution=2)
+                THEN (SELECT 'missing:' || record_id FROM ops WHERE action IN ('update','delete') AND previous_action='delete'
                       AND previous_resolution=2 ORDER BY logical_index,position LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND resolution=0 AND previous_resolution=2)
                 THEN 'unsupported'
@@ -461,7 +473,9 @@ async fn commit_batch(
         RETURNING {MODEL} AS response,failure
     "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)]))?;
     let mut batch = vec![status_query(db, args, selection)?];
-    query::prepare(db, query::Expansion { args, selection, token: &token, count }, &mut batch).await?;
+    if has_queries {
+        query::prepare(db, query::Expansion { args, selection, token: &token, count, grants }, &mut batch).await?;
+    }
     let transition_index = batch.len();
     batch.push(transition);
     replay(db, &bindings[..4], count, &mut batch)?;
@@ -473,9 +487,11 @@ async fn commit_batch(
         ))
         .bind_refs(bindings[..4].iter())?,
     );
-    batch.push(db.prepare(
-        "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
-    ).bind_refs(bindings[..4].iter())?);
+    if has_queries {
+        batch.push(db.prepare(
+            "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
+        ).bind_refs(bindings[..4].iter())?);
+    }
     let result = db.batch(batch).await?;
     let Some((old, finalized)) = result.first().zip(result.get(transition_index)) else {
         return Err(Error::RustError("invalid transaction commit result".into()));
@@ -573,6 +589,10 @@ fn event_publication(
     family: Family,
 ) -> Result<worker::d1::D1PreparedStatement> {
     let authorized = privileged("?2");
+    let payload = r#"(CASE WHEN o.event_fields IS NULL THEN o.wire ELSE (
+        SELECT json_group_object(field.key,json(o.wire -> field.fullkey)) FROM json_each(o.wire) field
+        WHERE field.key IN (SELECT value FROM json_each(o.event_fields))
+    ) END)"#;
     db.prepare(format!(r#"
         INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at,transaction_token,transaction_position)
         SELECT ?1,?6,
@@ -581,8 +601,8 @@ fn event_publication(
             CASE WHEN ?7='tablesdb' THEN 'row.' ELSE 'document.' END || o.event_action,
             'database/' || o.database_id || CASE WHEN ?7='tablesdb' THEN '/table/' ELSE '/collection/' END || o.collection_id ||
               CASE WHEN o.event_action='create' THEN '' WHEN ?7='tablesdb' THEN '/row/' || o.record_id ELSE '/document/' || o.record_id END,
-            CASE WHEN ?7='tablesdb' THEN json_set(json_remove(o.wire,'$."$collectionId"'),'$."$tableId"',o.collection_id)
-                 ELSE o.wire END,{TIMESTAMP},?4,o.position
+            CASE WHEN ?7='tablesdb' THEN json_set(json_remove({payload},'$."$collectionId"'),'$."$tableId"',o.collection_id)
+                 ELSE {payload} END,{TIMESTAMP},?4,o.position
         FROM (
             SELECT o.*,CASE WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
                 CASE WHEN o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)
@@ -612,7 +632,7 @@ fn historical_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<work
         INSERT INTO platform_realtime_acl(outbox_id,parent_acl,child_security,resource_version,hidden_fields)
         SELECT e.id,coalesce(json_extract(c.response,'$."$permissions"'),'[]'),
             coalesce(json_extract(c.response,'$.documentSecurity'),0),
-            CASE WHEN o.bulk_create=1 THEN json_extract(o.payload,'$."$sequence"') ELSE o.deleted_sequence END,
+            CASE WHEN o.action='delete' THEN o.deleted_sequence ELSE json_extract(o.payload,'$."$sequence"') END,
             (SELECT json_group_array(s.key) FROM platform_collection_schema s
               WHERE (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
                 AND s.kind='attribute' AND (coalesce(json_extract(s.definition,'$.status'),'available')<>'available'
@@ -622,7 +642,8 @@ fn historical_audiences(db: &D1Database, bindings: &[D1Type<'_>]) -> Result<work
           ON e.project_id=o.project_id AND e.transaction_token=?4 AND e.transaction_position=o.position
         JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
         JOIN platform_database_catalog d ON (d.project_id,d.id)=(o.project_id,o.database_id)
-        WHERE o.project_id=?1 AND o.transaction_id=?3 AND (o.action='delete' OR o.bulk_create=1) AND {COMMITTED}
+        WHERE o.project_id=?1 AND o.transaction_id=?3
+          AND (o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)) AND {COMMITTED}
           AND json_extract(c.response,'$.enabled')=1 AND json_extract(d.response,'$.enabled')=1
         ON CONFLICT(outbox_id) DO UPDATE SET parent_acl=excluded.parent_acl,child_security=excluded.child_security,
              resource_version=excluded.resource_version,hidden_fields=excluded.hidden_fields
