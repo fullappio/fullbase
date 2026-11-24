@@ -51,6 +51,24 @@
 //! | `Font::has($character)` | [`has_glyph`] |
 //! | colour strings (`ImagickPixel`) | [`Color`] |
 //! | `Exception\ImageException` and its `UnsupportedFormatException`, `CorruptImageException` and `LimitExceededException`; `InvalidArgumentException`, `DivisionByZeroError` | [`Error`] |
+//!
+//! ## Formats
+//!
+//! | Format | Decode | Encode | Notes |
+//! |---|---|---|---|
+//! | JPEG | yes | yes | EXIF orientation (3, 6, 8) is applied to the pixels and not written back; a source's quality and chroma subsampling are kept when no quality is asked for |
+//! | PNG | yes | yes | 8-bit output; quality is ignored, as the reference writer ignores it |
+//! | GIF | yes, every frame | yes, every frame | transparency is binary; quality is ignored |
+//! | WebP | yes, every frame | yes | lossless VP8L without the `libwebp` feature, so `quality` changes nothing; `libwebp` writes lossy VP8 at the requested quality |
+//! | AVIF | only with `libheif` | yes with `ravif` (default) or `libheif` | without a decoder, reading fails with [`Error::UnsupportedFormat`] saying `AVIF input is not available` |
+//! | HEIC | only with `libheif` | only with `libheif` and an HEVC encoder | otherwise `HEIC input/output is not available`; the error is typed, never a panic |
+//!
+//! Everything else — SVG, PDF, PostScript, BMP, TIFF, ICO, PPM — is rejected
+//! from its signature with `Unsupported image format` before a decoder or an
+//! XML parser sees it. SVG in particular is **never rasterised**: the favicon
+//! path sanitizes and serves it as `image/svg+xml` instead. Outputs are 8-bit
+//! RGBA/grayscale, and no metadata is written. A PNG or JPEG animation is
+//! written as its first frame; GIF and WebP keep every frame and its delay.
 
 #![warn(missing_docs)]
 
@@ -68,6 +86,9 @@ mod image;
 mod jpeg_source;
 mod options;
 mod transform;
+
+#[cfg(test)]
+mod conformance;
 
 pub use crate::canvas::{Canvas, Drawing, Transform};
 pub use crate::color::Color;

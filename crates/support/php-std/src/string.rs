@@ -338,6 +338,11 @@ pub fn str_starts_with(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.starts_with(needle)
 }
 
+/// PHP `str_ends_with`.
+pub fn str_ends_with(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.ends_with(needle)
+}
+
 // ---------------------------------------------------------------------------
 // Comparison
 // ---------------------------------------------------------------------------

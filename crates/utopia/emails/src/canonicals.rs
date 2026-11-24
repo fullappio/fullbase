@@ -202,6 +202,19 @@ impl Provider {
         own_domain: false,
     };
 
+    /// Yandex: keeps the local part; every Yandex domain is `yandex.ru`.
+    ///
+    /// PHP: `Canonicals\Providers\Yandex`, which `Email` does not consult
+    /// ([`PROVIDERS`] leaves it out), so [`Provider::of`] never returns it.
+    pub const YANDEX: Provider = Provider {
+        canonical_domain: "yandex.ru",
+        domains: &["yandex.ru", "yandex.ua", "yandex.kz", "yandex.com", "yandex.by", "ya.ru"],
+        plus: false,
+        dots: false,
+        required: false,
+        own_domain: false,
+    };
+
     /// Walla: keeps the local part; `walla.com` is `walla.co.il`.
     pub const WALLA: Provider = Provider {
         canonical_domain: "walla.co.il",

@@ -40,8 +40,13 @@
 //! the PHP engine.
 
 mod compose;
+mod json;
+mod key;
 mod network;
+mod query;
+mod roles;
 mod scalar;
+mod structure;
 mod text;
 
 pub use compose::{
@@ -49,6 +54,12 @@ pub use compose::{
     FCM_URL, GLOBSTAR_DESCRIPTION, JSON_DESCRIPTION, PEM_BEGIN, PEM_END, array_list_description, exclusion,
     fcm_optional_error, fcm_required_error, fcm_url_error, globstar_regex, https_scheme, json_array_description,
     json_length, json_object_description, non_empty, pem_private_key, preg_quote, trim, wildcard,
+};
+pub use json::Json;
+pub use key::{
+    COMPOUND_UID_DESCRIPTION, INTERNAL_KEYS, MAX_UID_LENGTH, UNIQUE, compound_uid, compound_uid_parts, custom_id, key,
+    key_description, key_input, keyword_id, keyword_id_description, project_id, project_id_description, uid,
+    uid_description, uid_input,
 };
 pub use network::{
     DOMAIN_DESCRIPTION, HOST_DESCRIPTION_PREFIX, HOSTNAME_DESCRIPTION, IP_DESCRIPTION, IpType, LOOPBACK_HOSTS,
@@ -58,6 +69,19 @@ pub use network::{
 pub use php_std::filter::Value as FilterValue;
 pub use php_std::url::Component as UrlComponent;
 pub use php_std::value::Number;
+pub use query::{
+    Column, FilterRules, Method, Operand, OrderRules, Query, SELECT_INTERNAL, Schema, SelectRules, branch_cursor,
+    cursor, cursor_document_message, filter, limit, offset, order, select,
+};
+pub use roles::{
+    PERMISSIONS_RULES, PERMISSION_TYPES, ParseError, Part, Permission, ROLES, ROLES_RULES, Role, RoleConfig, Rules,
+    USER_DIMENSIONS, aggregate_permissions, parse_permission, parse_role, permission_string, permissions, role_config,
+    role_string, roles, valid_role,
+};
+pub use structure::{
+    ARRAY_PARAMS_SIZE, ATTRIBUTE_TYPES, AttributeRules, IndexRules, INTERNAL_FILTERS, LENGTH_KEY, Resolved,
+    STRING_MAX_LENGTH, attributes, indexes, resolve,
+};
 pub use scalar::{
     Integer, IntegerError, boolean, float, hex_color, number_le, numeric, port, port_host, port_number, range,
     range_description, range_number,
@@ -66,6 +90,10 @@ pub use text::{
     LABEL_DESCRIPTION, LABEL_MAX_LENGTH, WHITE_LIST_DESCRIPTION, ascii_lower, chars, contains, contains_description,
     identifier, identifier_description, is_blank, label, lower, text_description, text_length, white_list_description,
 };
+
+/// The message a validator reports when it refuses a value: `Validator::getDescription()` in
+/// UTF-8 bytes. A message names the value it refused, so it is built rather than static.
+pub type Message = Vec<u8>;
 
 /// `$int` as PHP interpolates it into a string, appended to `out` without going through
 /// `format!`: what every description that names a length or a size does.

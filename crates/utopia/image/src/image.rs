@@ -21,9 +21,9 @@ use crate::transform::{self, RoundRect};
 ///
 /// Like ImageMagick, an image tracks a *current frame*: the first after
 /// decoding, the last after cropping an animation. Borders, rounded corners,
-/// opacity, rotation and the output format apply to the current frame only,
-/// and an animation is written in its first frame's format. These are kept
-/// from PHP as quirks.
+/// opacity and rotation apply to the current frame only; the output is always
+/// written in the format the caller asks for. These are kept from PHP as
+/// quirks.
 ///
 /// PHP: `Utopia\Image\Image`.
 ///
@@ -161,8 +161,15 @@ impl Image {
     /// PHP: `path($path, $color, $x, $y, $scale)`.
     pub fn fill_path(&mut self, path: &str, color: &str, x: f64, y: f64, scale: f64) -> Result<&mut Self> {
         draw::validate(path)?;
-        let transform = zeno::Transform::scale(scale as f32, scale as f32).then_translate(x as f32, y as f32);
-        draw::fill(&mut self.frames[self.current].pixels, path, transform, Color::parse(color)?);
+        // PHP's `Path` refuses these when it is constructed; a Rust caller has
+        // no such object, and a scale or offset that is finite as an f64 but
+        // infinite as an f32 overflows zeno's mask size.
+        let (scale, x, y) = (scale as f32, x as f32, y as f32);
+        if !scale.is_finite() || scale <= 0.0 || !x.is_finite() || !y.is_finite() {
+            return Err(Error::InvalidArgument("Scale must be positive, and the offset finite".into()));
+        }
+        let transform = zeno::Transform::scale(scale, scale).then_translate(x, y);
+        draw::fill(&mut self.frames[self.current].pixels, path, transform, Color::parse(color)?)?;
         Ok(self)
     }
 
@@ -172,7 +179,11 @@ impl Image {
     /// PHP: `text($text, $font, $size, $color, $x, $y)`, where `$font` is a path.
     pub fn draw_text(&mut self, text: &str, font: &[u8], size: f64, color: &str, x: f64, y: f64) -> Result<&mut Self> {
         let color = Color::parse(color)?;
-        draw::text(&mut self.frames[self.current].pixels, text, font, size as f32, color, x as f32, y as f32)?;
+        let (size, x, y) = (size as f32, x as f32, y as f32);
+        if size <= 0.0 || !size.is_finite() || !x.is_finite() || !y.is_finite() {
+            return Err(Error::InvalidArgument("Size must be positive, and the position finite".into()));
+        }
+        draw::text(&mut self.frames[self.current].pixels, text, font, size, color, x, y)?;
         Ok(self)
     }
 
@@ -321,7 +332,7 @@ impl Image {
         let (mw, mh) = (u32::try_from(w.max(1)).unwrap_or(1), u32::try_from(h.max(1)).unwrap_or(1));
         transform::mask(&mut self.frames[self.current], mw, mh, &shape);
         if let Some(color) = stroke {
-            let frame = transform::stroke(&self.frames[self.current], mw, mh, &shape, self.border_width, color);
+            let frame = transform::stroke(&self.frames[self.current], mw, mh, &shape, self.border_width, color)?;
             self.frames = vec![frame];
             self.current = 0;
         }
@@ -387,9 +398,14 @@ impl Image {
     /// echo substr($image->output('webp', 75), 8, 4), "\n"; // WEBP
     /// ```
     pub fn output(&mut self, format: OutputFormat, quality: i64) -> Result<Vec<u8>> {
-        self.prepare(format, quality)?;
-        let first = &self.frames[0];
-        encode::encode(&self.frames, first.format, first.quality, self.wand_quality)
+        let written = self.prepare(format, quality)?;
+        // `prepare` sets the settings on the current frame; an animation is
+        // written in the format and at the quality the caller asked for, not
+        // in the first frame's (an animation cropped to size leaves the last
+        // frame current).
+        let quality = self.frames[self.current].quality;
+        let wand_quality = self.wand_quality;
+        encode::encode(&self.frames, written, quality, wand_quality)
     }
 
     /// Writes the image to `path`, creating its directory (mode 0755) when
@@ -405,17 +421,17 @@ impl Image {
         if !Path::new(&dir).exists() && (dir.is_empty() || create_dir(&dir).is_err()) {
             return Err(Error::Failed(format!("Can't create directory {dir}")));
         }
-        self.prepare(format, quality)?;
-        let first = &self.frames[0];
-        let written = extension_format(path).unwrap_or(first.format);
+        let written = self.prepare(format, quality)?;
+        let written = extension_format(path).unwrap_or(written);
+        let quality = self.frames[self.current].quality;
+        let wand_quality = self.wand_quality;
         if self.frames.len() == 1 || encode::adjoins(written) {
-            let data = encode::encode(&self.frames, written, first.quality, self.wand_quality)?;
+            let data = encode::encode(&self.frames, written, quality, wand_quality)?;
             return encode::write(path, &data);
         }
         // A format without animations gets one file per frame, numbered as
         // ImageMagick numbers them (`name-0.png`, `name-1.png`, ...); a name
         // without an extension gets only the first frame (`name-0`).
-        let (quality, wand_quality) = (first.quality, self.wand_quality);
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let Some(ext) = path.extension().map(|e| e.to_string_lossy().into_owned()) else {
             let data = encode::encode(&self.frames[..1], written, quality, wand_quality)?;
@@ -428,8 +444,9 @@ impl Image {
         Ok(())
     }
 
-    /// The pending rotation, then the output settings on the current frame.
-    fn prepare(&mut self, format: OutputFormat, quality: i64) -> Result<()> {
+    /// The pending rotation, then the output settings on the current frame;
+    /// returns the format the output is written in.
+    fn prepare(&mut self, format: OutputFormat, quality: i64) -> Result<Format> {
         if self.rotation != 0 {
             transform::rotate(&mut self.frames[self.current], f64::from(self.rotation))?;
             self.rotation = 0;
@@ -462,7 +479,7 @@ impl Image {
                 frame.format = Format::Png;
             }
         }
-        Ok(())
+        Ok(frame.format)
     }
 
     /// Fails when cropping every frame to `width` x `height` would hold more
@@ -496,6 +513,30 @@ impl Image {
     pub fn size_by_fixed_width(&self, width: i64) -> Result<i64> {
         let ratio = div(self.height as f64, self.width as f64)?;
         Ok(intval(width as f64 * ratio))
+    }
+
+    /// The pixels of one frame, for the crate's conformance tests.
+    #[cfg(test)]
+    pub(crate) fn test_frame(&self, index: usize) -> &image::RgbaImage {
+        &self.frames[index].pixels
+    }
+
+    /// The index of the current frame, for the crate's conformance tests.
+    #[cfg(test)]
+    pub(crate) fn test_current(&self) -> usize {
+        self.current
+    }
+
+    /// The delay of one frame in centiseconds, for the crate's conformance tests.
+    #[cfg(test)]
+    pub(crate) fn test_delay(&self, index: usize) -> u32 {
+        self.frames[index].delay
+    }
+
+    /// The pixels of the current frame, for the crate's conformance tests.
+    #[cfg(test)]
+    pub(crate) fn test_current_pixels(&self) -> &image::RgbaImage {
+        &self.frames[self.current].pixels
     }
 }
 

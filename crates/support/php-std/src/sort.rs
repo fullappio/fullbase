@@ -1,11 +1,16 @@
-//! PHP's array sorting and set functions: `sort`, `ksort`, `array_unique`,
-//! `array_diff`, `array_intersect`, `in_array` and `array_search`, with the
-//! `SORT_*` flags.
+//! PHP's array sorting and set functions: `sort`, `rsort`, `asort`, `arsort`,
+//! `ksort`, `krsort`, `natsort`, `natcasesort`, `array_unique`, `array_diff`,
+//! `array_intersect`, `in_array` and `array_search`, with the `SORT_*` flags.
 //!
 //! | PHP | Rust |
 //! |---|---|
 //! | `sort($a, $flags)` | [`sort`] |
+//! | `rsort($a, $flags)` | [`rsort`] |
+//! | `asort($a, $flags)` | [`asort`] |
+//! | `arsort($a, $flags)` | [`arsort`] |
 //! | `ksort($a, $flags)` | [`ksort`] |
+//! | `krsort($a, $flags)` | [`krsort`] |
+//! | `natsort($a)`, `natcasesort($a)` | [`natsort`], [`natcasesort`] |
 //! | `array_unique($a, $flags)` | [`array_unique`] |
 //! | `array_diff($a, ...$b)`, `array_intersect` | [`array_diff`], [`array_intersect`] |
 //! | `in_array($n, $h, $strict)`, `array_search` | [`in_array`], [`array_search`] |
@@ -607,9 +612,39 @@ pub fn sort<X: Extension>(a: &mut Array<X>, flags: SortFlags) -> Result<(), Engi
     sort_values(a, flags, false, true)
 }
 
+/// `rsort($a, $flags)`: values in reverse order, keys renumbered.
+pub fn rsort<X: Extension>(a: &mut Array<X>, flags: SortFlags) -> Result<(), EngineError> {
+    sort_values(a, flags, true, true)
+}
+
+/// `asort($a, $flags)`: values in order, keys kept.
+pub fn asort<X: Extension>(a: &mut Array<X>, flags: SortFlags) -> Result<(), EngineError> {
+    sort_values(a, flags, false, false)
+}
+
+/// `arsort($a, $flags)`: values in reverse order, keys kept.
+pub fn arsort<X: Extension>(a: &mut Array<X>, flags: SortFlags) -> Result<(), EngineError> {
+    sort_values(a, flags, true, false)
+}
+
 /// `ksort($a, $flags)`.
 pub fn ksort<X: Extension>(a: &mut Array<X>, flags: SortFlags) {
     sort_keys(a, flags, false)
+}
+
+/// `krsort($a, $flags)`.
+pub fn krsort<X: Extension>(a: &mut Array<X>, flags: SortFlags) {
+    sort_keys(a, flags, true)
+}
+
+/// `natsort($a)`: `asort` with `SORT_NATURAL`, keys kept.
+pub fn natsort<X: Extension>(a: &mut Array<X>) -> Result<(), EngineError> {
+    sort_values(a, SortFlags::Natural, false, false)
+}
+
+/// `natcasesort($a)`: `asort` with `SORT_NATURAL | SORT_FLAG_CASE`, keys kept.
+pub fn natcasesort<X: Extension>(a: &mut Array<X>) -> Result<(), EngineError> {
+    sort_values(a, SortFlags::NaturalFoldCase, false, false)
 }
 
 // ---------------------------------------------------------------------------

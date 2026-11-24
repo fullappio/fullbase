@@ -226,6 +226,11 @@ impl Canvas {
         if u64::from(transform.width) > self.limits.width || u64::from(transform.height) > self.limits.height {
             return Err(Error::LimitExceeded);
         }
+        // PHP's `Transform` refuses this when it is constructed; a Rust caller
+        // has no such object, and a NaN would silently make every pixel clear.
+        if !transform.opacity.is_finite() || !(0.0..=1.0).contains(&transform.opacity) {
+            return Err(Error::InvalidArgument("Opacity must be between 0 and 1".into()));
+        }
         let colors = [transform.background.as_deref(), transform.border.as_ref().map(|(_, color)| color.as_str())];
         for color in colors.into_iter().flatten() {
             Color::parse(color)?;
@@ -239,13 +244,21 @@ impl Canvas {
     /// cannot be parsed.
     pub fn draw(&self, drawing: Drawing) -> Result<Canvas> {
         match &drawing {
-            Drawing::Path { data, color, .. } => {
+            Drawing::Path { data, color, x, y, scale } => {
                 crate::draw::validate(data)?;
                 Color::parse(color)?;
+                let (scale, x, y) = (*scale as f32, *x as f32, *y as f32);
+                if !scale.is_finite() || scale <= 0.0 || !x.is_finite() || !y.is_finite() {
+                    return Err(Error::InvalidArgument("Scale must be positive, and the offset finite".into()));
+                }
             }
-            Drawing::Text { font, color, .. } => {
+            Drawing::Text { font, color, size, x, y, .. } => {
                 crate::draw::has_glyph(font, ' ')?;
                 Color::parse(color)?;
+                let (size, x, y) = (*size as f32, *x as f32, *y as f32);
+                if size <= 0.0 || !size.is_finite() || !x.is_finite() || !y.is_finite() {
+                    return Err(Error::InvalidArgument("Size must be positive, and the position finite".into()));
+                }
             }
         }
         let mut canvas = self.clone();
@@ -258,6 +271,9 @@ impl Canvas {
     /// `quality` is 0 to 100; `None` keeps a JPEG source's own quality and
     /// otherwise uses the format's default. Metadata is not written.
     pub fn encode(&self, format: OutputFormat, quality: Option<u8>) -> Result<Vec<u8>> {
+        if quality.is_some_and(|quality| quality > 100) {
+            return Err(Error::InvalidArgument("Quality must be between 0 and 100".into()));
+        }
         self.limits.scope(|| {
             let mut image = match &self.source {
                 Source::Encoded(data) => Image::new(data)?,

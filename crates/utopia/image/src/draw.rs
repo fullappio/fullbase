@@ -8,11 +8,32 @@ use zeno::{Command, Fill, Mask, PathData, Transform, Vector};
 
 use crate::color::Color;
 use crate::error::{Error, Result};
+use crate::options::check_pixels;
 
 /// Fills `path` (SVG path data, or commands), transformed, with `color`,
 /// anti-aliased and composited over what is there.
-pub(crate) fn fill(pixels: &mut RgbaImage, path: impl PathData, transform: Transform, color: Color) {
-    let (mask, placement) = Mask::new(path).style(Fill::NonZero).transform(Some(transform)).render();
+pub(crate) fn fill(pixels: &mut RgbaImage, path: impl PathData, transform: Transform, color: Color) -> Result<()> {
+    // A non-finite matrix makes zeno's bounds NaN or infinite; a huge one makes
+    // its mask larger than the pixel budget. Both are refused before render.
+    let finite = [transform.xx, transform.xy, transform.yx, transform.yy, transform.x, transform.y];
+    if !finite.iter().all(|value| value.is_finite()) {
+        return Err(Error::InvalidArgument("The path transform must be finite".into()));
+    }
+    let mut mask = Mask::new(path);
+    mask.style(Fill::NonZero).transform(Some(transform));
+    let (mut width, mut height) = (0, 0);
+    mask.inspect(|_, w, h| {
+        width = w;
+        height = h;
+    });
+    let mask_pixels = u64::from(width).saturating_mul(u64::from(height));
+    if mask_pixels > u64::from(u32::MAX) {
+        return Err(Error::LimitExceeded);
+    }
+    // The mask is one byte a pixel; the image it is composited onto is charged
+    // by the caller, so only the mask is counted here.
+    check_pixels(mask_pixels)?;
+    let (mask, placement) = mask.render();
     let [red, green, blue, alpha] = color.0.map(f32::from);
     for (index, coverage) in mask.iter().enumerate().filter(|(_, coverage)| **coverage > 0) {
         let x = i64::from(placement.left) + (index as u32 % placement.width) as i64;
@@ -30,6 +51,7 @@ pub(crate) fn fill(pixels: &mut RgbaImage, path: impl PathData, transform: Trans
         }
         pixel.0[3] = (out * 255.0).round() as u8;
     }
+    Ok(())
 }
 
 /// Fails unless `path` is SVG path data.
@@ -103,7 +125,7 @@ pub(crate) fn text(
     let advance = |glyph| metrics.advance_width(glyph).unwrap_or(0.0);
     let mut pen = x - glyphs.iter().map(|glyph| advance(*glyph)).sum::<f32>() / 2.0;
     for glyph in glyphs {
-        fill(pixels, &outline(&face, glyph, size), Transform::scale(1.0, -1.0).then_translate(pen, y), color);
+        fill(pixels, &outline(&face, glyph, size), Transform::scale(1.0, -1.0).then_translate(pen, y), color)?;
         pen += advance(glyph);
     }
     Ok(())
@@ -129,7 +151,8 @@ mod tests {
             "M0 0h5v5h-5Z",
             Transform::scale(2.0, 2.0).then_translate(10.0, 20.0),
             Color::rgba(255, 0, 0, 255),
-        );
+        )
+        .unwrap();
         assert_eq!(pixels.get_pixel(15, 25).0, [255, 0, 0, 255]);
         assert_eq!(pixels.get_pixel(9, 25).0, [0, 0, 255, 255]);
         assert_eq!(pixels.get_pixel(20, 25).0, [0, 0, 255, 255]);
@@ -139,7 +162,7 @@ mod tests {
     #[test]
     fn a_translucent_fill_blends_and_what_falls_outside_is_dropped() {
         let mut pixels = canvas();
-        fill(&mut pixels, "M-10 -10h20v20h-20Z", Transform::IDENTITY, Color::rgba(255, 0, 0, 128));
+        fill(&mut pixels, "M-10 -10h20v20h-20Z", Transform::IDENTITY, Color::rgba(255, 0, 0, 128)).unwrap();
         assert_eq!(pixels.get_pixel(5, 5).0, [128, 0, 127, 255]);
         assert_eq!(pixels.get_pixel(15, 15).0, [0, 0, 255, 255]);
     }
@@ -147,7 +170,7 @@ mod tests {
     #[test]
     fn a_fill_on_a_transparent_pixel_keeps_its_own_colour() {
         let mut pixels = RgbaImage::new(4, 4);
-        fill(&mut pixels, "M0 0h4v4h-4Z", Transform::IDENTITY, Color::rgba(10, 20, 30, 128));
+        fill(&mut pixels, "M0 0h4v4h-4Z", Transform::IDENTITY, Color::rgba(10, 20, 30, 128)).unwrap();
         assert_eq!(pixels.get_pixel(1, 1).0, [10, 20, 30, 128]);
     }
 

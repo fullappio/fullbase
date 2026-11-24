@@ -32,7 +32,99 @@ fn corrupt(format: Format, e: impl std::fmt::Display) -> Error {
     Error::Corrupt(format!("{}: {e}", format.magick()))
 }
 
+/// Whether every PNG chunk is wholly present and the stream ends with `IEND`.
+/// A truncated IDAT chunk is a damaged file, not a smaller picture.
+fn png_complete(data: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(header) = data.get(at..at + 8) {
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let Some(end) = at.checked_add(12).and_then(|end| end.checked_add(length)) else {
+            return false;
+        };
+        if end > data.len() {
+            return false;
+        }
+        if &header[4..8] == b"IEND" {
+            return true;
+        }
+        at = end;
+    }
+    false
+}
+
+/// Whether a JPEG's marker stream reaches `EOI`. Entropy-coded bytes stash a
+/// literal `0xFF` as `0xFF 0x00`, so an `EOI` cannot occur inside a scan; a
+/// truncated file has none. `image`'s decoder otherwise returns the rows it
+/// could read.
+fn jpeg_complete(data: &[u8]) -> bool {
+    if data.get(..2) != Some(&[0xFF, 0xD8]) {
+        return false;
+    }
+    let mut at = 2;
+    loop {
+        if data.get(at) != Some(&0xFF) {
+            return false;
+        }
+        while data.get(at) == Some(&0xFF) {
+            at += 1;
+        }
+        let Some(&marker) = data.get(at) else {
+            return false;
+        };
+        at += 1;
+        match marker {
+            0xD9 => return true,
+            // A stuffed byte, a restart marker, or TEM: not a length-bearing segment.
+            0x00 | 0x01 | 0xD0..=0xD7 => continue,
+            0xD8 => return false,
+            _ => {}
+        }
+        let Some(length) = data.get(at..at + 2) else {
+            return false;
+        };
+        let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
+        if length < 2 {
+            return false;
+        }
+        let Some(next) = at.checked_add(length) else {
+            return false;
+        };
+        if next > data.len() {
+            return false;
+        }
+        at = next;
+        if marker == 0xDA {
+            // Skip entropy-coded data to the marker that follows it.
+            loop {
+                let Some(&byte) = data.get(at) else {
+                    return false;
+                };
+                if byte != 0xFF {
+                    at += 1;
+                    continue;
+                }
+                let Some(&following) = data.get(at + 1) else {
+                    return false;
+                };
+                if following == 0x00 || (0xD0..=0xD7).contains(&following) {
+                    at += 2;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+}
+
 fn single(data: &[u8], format: Format) -> Result<Vec<Frame>> {
+    if format == Format::Png && !png_complete(data) {
+        // The `image` PNG decoder returns the rows it could read when the
+        // stream stops early; the reference treats that as corruption.
+        return Err(corrupt(Format::Png, "truncated chunk"));
+    }
+    if format == Format::Jpeg && !jpeg_complete(data) {
+        return Err(corrupt(Format::Jpeg, "truncated scan"));
+    }
     let kind = if format == Format::Jpeg { image::ImageFormat::Jpeg } else { image::ImageFormat::Png };
     let mut reader = image::ImageReader::with_format(Cursor::new(data), kind);
     // A backstop under the check below: the decoder refuses allocations past
@@ -147,7 +239,8 @@ fn webp(data: &[u8]) -> Result<Vec<Frame>> {
     // The decoder's buffer and the RGBA copy made of it, before either exists.
     let read_size = u64::from(w) * u64::from(h) * channels;
     check_pixels(read_size.saturating_add(canvas_size))?;
-    let mut buf = vec![0u8; read_size as usize];
+    let read_len = usize::try_from(read_size).map_err(|_| Error::LimitExceeded)?;
+    let mut buf = vec![0u8; read_len];
     let to_rgba = |buf: &[u8]| -> RgbaImage {
         if alpha {
             RgbaImage::from_raw(w, h, buf.to_vec()).unwrap_or_else(|| RgbaImage::new(w, h))

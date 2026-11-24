@@ -158,9 +158,10 @@ fn over(src: Rgba<u8>, dst: Rgba<u8>) -> Rgba<u8> {
 /// Coverage (0 or 1, as ImageMagick's mask comes out) of pixel (px, py) by the
 /// rounded rectangle `roundRectangle(x0, y0, x1, y1, r, r)`: it spans the
 /// pixels x0..=x1 and y0..=y1 (edges x0 to x1 + 1), sampled at pixel centres.
-/// A zero radius draws nothing, as in ImageMagick.
+/// A zero radius is a plain rectangle, as `roundRectangle(..., 0, 0)` is.
 fn coverage(px: u32, py: u32, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> f32 {
-    if r <= 0.0 || x1 < x0 || y1 < y0 {
+    // A zero radius is a plain rectangle, as `roundRectangle(..., 0, 0)` is.
+    if x1 < x0 || y1 < y0 {
         return 0.0;
     }
     let (x, y) = (f64::from(px) + 0.5, f64::from(py) + 0.5);
@@ -231,7 +232,9 @@ pub(crate) fn stroke(
     shape: &RoundRect,
     stroke_width: u32,
     color: Color,
-) -> Frame {
+) -> Result<Frame> {
+    // The stroked canvas is held alongside the frame it is composited from.
+    check_replacement(&frame.pixels, width.into(), height.into())?;
     let half = f64::from(stroke_width) / 2.0;
     let mut canvas = RgbaImage::new(width.max(1), height.max(1));
     for (x, y, px) in canvas.enumerate_pixels_mut() {
@@ -264,7 +267,7 @@ pub(crate) fn stroke(
     }
     let mut out = Frame::new(canvas, true, 0, Format::Png);
     out.page = Page::at_origin(width.max(1), height.max(1));
-    out
+    Ok(out)
 }
 
 /// `Imagick::setImageAlphaChannel(OPAQUE)` then `evaluateImage()` on alpha:

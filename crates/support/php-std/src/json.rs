@@ -263,9 +263,17 @@ pub const DEFAULT_DEPTH: i64 = 512;
 /// Returns the JSON text, or the error PHP reports: `Err(Error::Json)` where
 /// PHP returns `false` (or throws with `JSON_THROW_ON_ERROR`), and
 /// `Err(Error::Partial)` carrying the output PHP returns when
-/// `JSON_PARTIAL_OUTPUT_ON_ERROR` is set. `depth` is cast to a C `int` like
-/// PHP does; it is not validated (a depth below 1 fails on any array).
+/// `JSON_PARTIAL_OUTPUT_ON_ERROR` is set. `depth` is checked like PHP's
+/// `ZEND_LONG_EXCEEDS_INT` (8.5.13): outside the C `int` range PHP throws a
+/// `ValueError` ([`Error::Value`]), and a depth below 1 fails on any array.
 pub fn encode<X: Extension>(value: &Value<X>, flags: Flags, depth: i64) -> Result<String, Error> {
+    if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&depth) {
+        return Err(Error::Value(format!(
+            "json_encode(): Argument #3 ($depth) must be between {} and {}",
+            i32::MIN,
+            i32::MAX
+        )));
+    }
     let mut encoder =
         Encoder { out: Vec::with_capacity(512), depth: 0, max_depth: depth as i32, error: ErrorCode::None };
     // The engine ignores the encoder's return value here: the error code decides.
@@ -724,7 +732,7 @@ fn decode_depth(json: &[u8], depth: i64, argument: &str) -> Result<i32, Error> {
         return Err(Error::Value(format!("{argument} must be greater than 0")));
     }
     if depth > i64::from(i32::MAX) {
-        return Err(Error::Value(format!("{argument} must be less than {}", i32::MAX)));
+        return Err(Error::Value(format!("{argument} must be less than or equal to {}", i32::MAX)));
     }
     Ok(depth as i32)
 }
@@ -1602,7 +1610,20 @@ mod tests {
             Err(Error::Partial { json: "[0,null]".into(), code: ErrorCode::Utf8 })
         );
         assert_eq!(encode(&v(json!([[1]])), Flags::NONE, 1), Err(Error::Json(ErrorCode::Depth)));
-        assert_eq!(encode(&v(json!([[1]])), Flags::NONE, 4294967298), Ok("[[1]]".into()));
+        assert_eq!(encode(&v(json!([[1]])), Flags::NONE, 2), Ok("[[1]]".into()));
+        // `ZEND_LONG_EXCEEDS_INT` (8.5.13): a ValueError, not a truncation.
+        assert_eq!(
+            encode(&v(json!([[1]])), Flags::NONE, i64::from(i32::MAX) + 1),
+            Err(Error::Value(format!(
+                "json_encode(): Argument #3 ($depth) must be between {} and {}",
+                i32::MIN,
+                i32::MAX
+            )))
+        );
+        assert_eq!(
+            encode(&v(json!([[1]])), Flags::NONE, i64::from(i32::MIN) - 1).unwrap_err().php_class(),
+            "ValueError"
+        );
     }
 
     #[test]
