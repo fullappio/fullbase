@@ -1,0 +1,77 @@
+# État de la migration Rust/Cloudflare
+
+Instantané de la branche `work/migration-rust-cloudflare`. La référence Appwrite reste le commit
+`f5ceb0b92ad128b13f81110b85f63d044d426654`.
+
+## Registre
+
+Le registre régénéré compte **1 510 contrats** :
+
+| État | Nombre | Part |
+|---|---:|---:|
+| `implemented_unverified` | 99 | 6,6 % |
+| `partially_implemented` | 720 | 47,7 % |
+| `requires_review` | 570 | 37,7 % |
+| `discovered` | 112 | 7,4 % |
+| `requires_resolution` | 8 | 0,5 % |
+| `blocked` | 1 | 0,1 % |
+
+Les modules de service cartographiés pendant la vague en cours (avatars, webhooks, vidéos,
+migrations, revues, notifications, usage, VCS, S3, alertes, mock) sont comptés partiels tant que
+leur preuve de lot n'a pas été exécutée.
+
+## Lots déjà commités
+
+| Domaine | Preuve |
+|---|---|
+| Cache de listes | `database-list-cache.json` 15/15, preuve D1 |
+| Relations : suppression, mise à jour, one-way, expansion, cascade, imbrication | 32/32, 17/17, 53/53, 32/32, 115/115, 28/28 |
+| Chiffrement immédiat, différé et par lot | 7/7, 47/47 |
+| Suppression de collection liée | 23/23, preuve D1 |
+| Politique d'envoi Storage | 10 preuves Miniflare |
+| Compression gzip Storage | 11 preuves Miniflare |
+| Livraison Messaging et ordre global des destinataires | 8 preuves Miniflare, preuve de séquence |
+| GraphQL | 22/22 |
+| Attributs spatiaux et index fulltext/spatial/trigram | 28/28, preuve D1 |
+| Realtime admin et impersonation | 3/3 candidate-only |
+
+## Vague en cours
+
+Les lots suivants sont implémentés ou en cours d'intégration dans l'arbre de travail :
+
+- santé complète (`health.rs`) et sondes locales ;
+- recherche plein texte et filtres géographiques des enregistrements ;
+- compte, utilisateurs serveur, équipes, téléphone et LDAP ;
+- avatars, webhooks signés, chiffrement des objets Storage ;
+- vidéos, migrations, revues/advisor, notifications, usage, VCS, S3, alertes/moniteurs, mock ;
+- console admin, fonctions/sites à l'exécution, sites statiques, runtimes ;
+- présence et MQTT, tâches planifiées et nettoyages ;
+- GraphQL, accès/clés/scopes, cœur HTTP ;
+- crates de base : auth, validateurs, image, locale, emails, domaines, DSN, user-agent.
+
+Chaque lot doit fournir sa preuve locale avant d'être compté comme vérifié.
+
+## Reproduction locale
+
+```sh
+cargo +1.99.1 build --locked --offline -p fullboard-migration
+cargo +1.99.1 test -p utopia-auth -p utopia-validators -p utopia-image -p utopia-locale --offline
+cd crates/fullboard/worker
+RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true worker-build --profile worker --out-dir build -- --locked
+```
+
+Les preuves D1 utilisent le module Python `sqlite3` sur
+`v3/d1/miniflare-D1DatabaseObject/*.sqlite`. Les preuves Storage, Messaging, Webhooks, Avatars,
+Vidéos et Realtime utilisent Miniflare v5 avec `modules` et `modulesRoot`. Ne lancer qu'un seul
+`worker-build` à la fois.
+
+## Blocages externes
+
+- **Parité A/B** : PHP, Composer, les bases et Docker ne sont pas installés sur cette machine. Les
+  scénarios croisés ne peuvent pas être exécutés ; les preuves candidate-only, D1 et Miniflare sont
+  la limite vérifiable ici.
+- **Déploiement Cloudflare** : les identifiants et les ressources distantes sont absents. La
+  publication et la campagne sur le réseau réel ne peuvent pas être exécutées.
+- **Console** : `apps/console` est le projet Bun/TanStack de référence. Bun n'est pas installé et
+  les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Le Worker sert
+  les redirections et les API console.
