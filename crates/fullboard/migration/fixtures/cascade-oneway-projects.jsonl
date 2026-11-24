@@ -1,0 +1,1 @@
+{"$id":"parity-oneway-cascade","$sequence":5500,"name":"parity-oneway-cascade","keys":[{"secret":"standard_synthetic_parity-oneway-cascade","scopes":["rows.read","rows.write","tables.read","tables.write","columns.read","columns.write","collections.write","attributes.write"]}]}

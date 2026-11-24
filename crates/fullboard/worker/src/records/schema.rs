@@ -402,6 +402,9 @@ fn relationship_id(value: &Value) -> std::result::Result<String, Problem> {
     match value {
         Value::String(id) if valid_id(id) => Ok(id.clone()),
         Value::Object(fields) => {
+            // Immediate writes plan nested relationship objects into their own documents before
+            // validation. The deferred planner stays at one level, so a deeper object reaches
+            // this guard and is refused.
             let nested = fields.keys().any(|key| {
                 !matches!(
                     key.as_str(),

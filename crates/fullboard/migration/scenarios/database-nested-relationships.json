@@ -152,6 +152,578 @@
         "/type": "row_not_found"
       },
       "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "relation-grandchildren",
+        "type": "oneToMany",
+        "twoWay": true,
+        "key": "chapters",
+        "twoWayKey": "chapter",
+        "onDelete": "setNull"
+      },
+      "expect_json": {
+        "/key": "chapters",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "nested_depth_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/columns/chapters",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "chapters",
+        "/type": "relationship",
+        "/relatedTable": "relation-grandchildren",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "chapter",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "nested_depth_inverse_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-grandchildren/columns/chapter",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "chapter",
+        "/type": "relationship",
+        "/relatedTable": "relation-children",
+        "/relationType": "oneToMany",
+        "/twoWay": true,
+        "/twoWayKey": "chapters",
+        "/side": "child",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "nested_depth_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "parent-two-level",
+        "data": {
+          "name": "Parent Two Level",
+          "children": [
+            {
+              "$id": "level-book-1",
+              "label": "Level Book 1",
+              "chapters": [
+                {
+                  "label": "Level Chapter 1"
+                },
+                {
+                  "$id": "level-chapter-2",
+                  "label": "Level Chapter 2"
+                }
+              ]
+            },
+            {
+              "label": "Level Book 2",
+              "chapters": [
+                {
+                  "$id": "level-chapter-3",
+                  "label": "Level Chapter 3"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-two-level",
+        "/name": "Parent Two Level"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence"
+      ]
+    },
+    {
+      "id": "nested_depth_middle_link",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/level-book-1",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "Level Book 1",
+        "/parent": "parent-two-level"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_deep_link",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-grandchildren/rows/level-chapter-2",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "Level Chapter 2",
+        "/chapter": "level-book-1"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level-upsert",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "name": "Parent Two Level Upsert",
+          "children": [
+            {
+              "label": "Level Book 3",
+              "chapters": [
+                {
+                  "label": "Level Chapter 4"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-two-level-upsert",
+        "/name": "Parent Two Level Upsert"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_upsert_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "name": "Parent Two Level Renamed",
+          "children": [
+            {
+              "$id": "level-book-4",
+              "label": "Level Book 4",
+              "chapters": [
+                {
+                  "$id": "level-chapter-5",
+                  "label": "Level Chapter 5"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "parent-two-level",
+        "/name": "Parent Two Level Renamed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_upsert_middle_link",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/level-book-4",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "Level Book 4",
+        "/parent": "parent-two-level"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_upsert_deep_link",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-grandchildren/rows/level-chapter-5",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "Level Chapter 5",
+        "/chapter": "level-book-4"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_upsert_detached_book",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/level-book-1",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/label": "Level Book 1",
+        "/parent": null
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_invalid_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "rowId": "parent-two-level-invalid",
+        "data": {
+          "name": "Parent Invalid",
+          "children": [
+            {
+              "$id": "level-book-invalid",
+              "label": "Invalid Book",
+              "chapters": [
+                {
+                  "$id": "level-chapter-invalid",
+                  "label": 123
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure"
+      }
+    },
+    {
+      "id": "nested_depth_invalid_create_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level-invalid",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_invalid_book_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-children/rows/level-book-invalid",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_invalid_chapter_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-grandchildren/rows/level-chapter-invalid",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_invalid_upsert",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level-invalid-upsert",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "name": "Parent Invalid Upsert",
+          "children": [
+            {
+              "$id": "level-book-invalid",
+              "label": "Invalid Book",
+              "chapters": [
+                {
+                  "$id": "level-chapter-invalid",
+                  "label": 123
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure"
+      }
+    },
+    {
+      "id": "nested_depth_invalid_upsert_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level-invalid-upsert",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_invalid_upsert_existing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Upsert.php:36:PUT",
+      "method": "PUT",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "data": {
+          "name": "Parent Broken",
+          "children": [
+            {
+              "$id": "level-book-1",
+              "label": "Broken Book",
+              "chapters": [
+                {
+                  "$id": "level-chapter-broken",
+                  "label": 123
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect_json": {
+        "/type": "row_invalid_structure"
+      }
+    },
+    {
+      "id": "nested_depth_invalid_upsert_existing_unchanged",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows/parent-two-level",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/name": "Parent Two Level Renamed"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "nested_depth_deferred_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_depth": "/$id"
+      }
+    },
+    {
+      "id": "nested_depth_deferred_rejected",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/relation-tables/tables/relation-parents/rows",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 501,
+      "json_body": {
+        "rowId": "parent-two-level-deferred",
+        "transactionId": "",
+        "data": {
+          "name": "Parent Deferred",
+          "children": [
+            {
+              "$id": "level-book-deferred",
+              "label": "Deferred Book",
+              "chapters": [
+                {
+                  "$id": "level-chapter-deferred",
+                  "label": "Deferred Chapter"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "body_from_capture": {
+        "/transactionId": "tx_depth"
+      },
+      "expect_json": {
+        "/type": "general_query_unsupported"
+      },
+      "normalize_json_pointers": []
+    },
+    {
+      "id": "nested_depth_deferred_rollback",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_depth}}",
+      "headers": {
+        "x-appwrite-project": "parity-relationship",
+        "x-appwrite-key": "standard_synthetic_parity-relationship"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rollback": true
+      },
+      "expect_json": {
+        "/status": "failed",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
     }
   ]
 }

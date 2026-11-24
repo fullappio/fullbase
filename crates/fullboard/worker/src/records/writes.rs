@@ -72,7 +72,7 @@ struct Check {
 #[derive(Deserialize)]
 struct NestedRow {
     #[serde(rename = "response")]
-    _response: String,
+    response: String,
     update_granted: u8,
 }
 
@@ -197,6 +197,20 @@ struct IdRow {
     id: String,
 }
 
+/// The immediate parent of a nested document, and the relationship attribute that reaches it.
+/// Immediate writes insert the parent before the child and guard the child's insert on the
+/// parent's mutation token, so a second nesting level can gate on the middle document.
+#[derive(Clone)]
+pub(crate) struct NestedEdge {
+    pub(crate) collection: String,
+    pub(crate) id: String,
+    pub(crate) key: String,
+    pub(crate) relation_type: String,
+    pub(crate) side: Option<String>,
+    pub(crate) two_way: bool,
+    pub(crate) two_way_key: Option<String>,
+}
+
 pub(crate) struct NestedDocument {
     pub(crate) collection: String,
     pub(crate) id: String,
@@ -204,6 +218,12 @@ pub(crate) struct NestedDocument {
     pub(crate) kind: &'static str,
     pub(crate) permissions: Option<Vec<String>>,
     pub(crate) payload: Map<String, Value>,
+    /// `None` for a document nested directly in the written parent; a deeper document points at
+    /// the middle document that contains it.
+    pub(crate) parent: Option<NestedEdge>,
+    /// True when this document itself contains planned children; an unchanged nested update then
+    /// still refreshes its mutation token so the children's inserts can gate on it.
+    pub(crate) has_children: bool,
 }
 
 fn nested_fields(value: &Value) -> Option<Map<String, Value>> {
@@ -738,6 +758,10 @@ impl Target<'_> {
         if change.write_record {
             for document in nested {
                 statements.push(self.nested_insert(document, id, &token, now)?);
+                if document.kind == "update" && document.has_children {
+                    statements.push(self.nested_touch(document, id, &token)?);
+                }
+                statements.extend(self.nested_links(document, &token)?);
             }
             let relations = match self.relationship_statements(&data, change.previous, schema, id, &token).await {
                 Ok(relations) => relations,
@@ -793,7 +817,7 @@ impl Target<'_> {
         schema: &Schema,
         now: &str,
         default_permissions: &[String],
-        check_access: bool,
+        immediate: bool,
     ) -> std::result::Result<Vec<NestedDocument>, schema::Problem> {
         let [project, database, _, _, _] = self.args;
         let mut nested = Vec::new();
@@ -810,7 +834,8 @@ impl Target<'_> {
                             related,
                             now,
                             default_permissions,
-                            check_access,
+                            immediate,
+                            None,
                             &mut nested,
                         )
                         .await?;
@@ -824,7 +849,8 @@ impl Target<'_> {
                         related,
                         now,
                         default_permissions,
-                        check_access,
+                        immediate,
+                        None,
                         &mut nested,
                     )
                     .await?
@@ -832,6 +858,83 @@ impl Target<'_> {
             }
         }
         Ok(nested)
+    }
+
+    /// Plan the documents nested in one related document. A middle document may itself contain
+    /// relationship objects; immediate writes descend one more level, while deferred staging keeps
+    /// its one-level contract and lets `relationship_id` refuse the deeper object. The middle
+    /// document is pushed before its children so its mutation token gates their inserts.
+    async fn plan_nested_children(
+        &self,
+        fields: &mut Map<String, Value>,
+        project: &str,
+        database: &str,
+        parent_collection: &str,
+        schema: &Schema,
+        now: &str,
+        default_permissions: &[String],
+        parent_id: &str,
+        nested: &mut Vec<NestedDocument>,
+    ) -> std::result::Result<Vec<String>, schema::Problem> {
+        let mut virtual_keys = Vec::new();
+        for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+            let Some(related) = &attribute.related_collection else { continue };
+            let Some(value) = fields.get_mut(&attribute.key) else { continue };
+            let edge = NestedEdge {
+                collection: parent_collection.to_owned(),
+                id: parent_id.to_owned(),
+                key: attribute.key.clone(),
+                relation_type: attribute.relation_type.clone().unwrap_or_default(),
+                side: attribute.side.clone(),
+                two_way: attribute.two_way,
+                two_way_key: attribute.two_way_key.clone(),
+            };
+            let mut planned = false;
+            match value {
+                Value::Array(items) => {
+                    for item in items {
+                        if nested_fields(item).is_none() {
+                            continue;
+                        }
+                        planned = true;
+                        Box::pin(self.prepare_nested_value(
+                            item,
+                            project,
+                            database,
+                            related,
+                            now,
+                            default_permissions,
+                            true,
+                            Some(edge.clone()),
+                            nested,
+                        ))
+                        .await?;
+                    }
+                }
+                item if nested_fields(item).is_some() => {
+                    planned = true;
+                    Box::pin(self.prepare_nested_value(
+                        item,
+                        project,
+                        database,
+                        related,
+                        now,
+                        default_permissions,
+                        true,
+                        Some(edge),
+                        nested,
+                    ))
+                    .await?;
+                }
+                _ => {}
+            }
+            // A virtual column never lives on the row. Only strip when this write planned children
+            // through it, so a one-level nested document keeps its previous payload.
+            if planned && !attribute.stores_relationship_key() {
+                virtual_keys.push(attribute.key.clone());
+            }
+        }
+        Ok(virtual_keys)
     }
 
     async fn prepare_nested_value(
@@ -842,7 +945,8 @@ impl Target<'_> {
         related: &str,
         now: &str,
         default_permissions: &[String],
-        check_access: bool,
+        immediate: bool,
+        parent: Option<NestedEdge>,
         nested: &mut Vec<NestedDocument>,
     ) -> std::result::Result<(), schema::Problem> {
         let Some(mut fields) = nested_fields(value) else { return Ok(()) };
@@ -869,21 +973,47 @@ impl Target<'_> {
             .nested_snapshot(project, database, related, &id)
             .await
             .map_err(|error| schema::Problem::Invalid(error.to_string()))?;
+        let existing_permissions = existing.as_ref().and_then(|row| {
+            let document = serde_json::from_str::<Map<String, Value>>(&row.response).ok()?;
+            let permissions = document.get("$permissions")?.as_array()?;
+            Some(permissions.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
+        });
         // Every remaining metadata key is readonly for a nested write; only `$permissions` is kept,
         // and only when the caller supplied it for an update.
         for key in fields.keys().filter(|key| key.starts_with('$')).cloned().collect::<Vec<_>>() {
             fields.remove(&key);
         }
+        let inherited = permissions.clone().or(existing_permissions).unwrap_or_else(|| default_permissions.to_vec());
+        let mut children = Vec::new();
+        let virtual_keys = if immediate {
+            self.plan_nested_children(
+                &mut fields,
+                project,
+                database,
+                related,
+                &related_schema,
+                now,
+                &inherited,
+                &id,
+                &mut children,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
+        let has_children = !children.is_empty();
         let document = match existing {
             None => {
-                let permissions = permissions.unwrap_or_else(|| default_permissions.to_vec());
                 schema::validate(self.family, &related_schema.attributes, &mut fields, None, true)?;
+                for key in &virtual_keys {
+                    fields.remove(key);
+                }
                 fields.insert("$id".to_owned(), Value::String(id.clone()));
                 fields.insert("$databaseId".to_owned(), Value::String(database.to_owned()));
                 fields.insert("$collectionId".to_owned(), Value::String(related.to_owned()));
                 fields.insert(
                     "$permissions".to_owned(),
-                    serde_json::to_value(permissions.clone())
+                    serde_json::to_value(inherited.clone())
                         .map_err(|error| schema::Problem::Invalid(error.to_string()))?,
                 );
                 fields.insert("$createdAt".to_owned(), Value::String(now.to_owned()));
@@ -894,19 +1024,24 @@ impl Target<'_> {
                     id: id.clone(),
                     revision: related_schema.revision,
                     kind: "create",
-                    permissions: Some(permissions),
+                    permissions: Some(inherited),
                     payload: fields,
+                    parent,
+                    has_children,
                 }
             }
             Some(existing) => {
                 // Updating a nested document requires update permission on it, exactly like a
                 // direct update; a read-only grant is not enough.
-                if check_access && !self.privileged && existing.update_granted == 0 {
+                if immediate && !self.privileged && existing.update_granted == 0 {
                     return Err(schema::Problem::Unauthorized);
                 }
                 schema::validate_fields(self.family, &related_schema.attributes, &mut fields, None, self.privileged)?;
                 for key in fields.keys().filter(|key| key.starts_with('$')).cloned().collect::<Vec<_>>() {
                     fields.remove(&key);
+                }
+                for key in &virtual_keys {
+                    fields.remove(key);
                 }
                 if let Some(permissions) = &permissions {
                     fields.insert(
@@ -922,10 +1057,13 @@ impl Target<'_> {
                     kind: "update",
                     permissions,
                     payload: fields,
+                    parent,
+                    has_children,
                 }
             }
         };
         nested.push(document);
+        nested.append(&mut children);
         *value = Value::String(id);
         Ok(())
     }
@@ -966,6 +1104,10 @@ impl Target<'_> {
         let schema = same_schema("?8");
         let permissions = serde_json::to_string(document.permissions.as_deref().unwrap_or(&[]))?;
         let payload = serde_json::to_string(&document.payload)?;
+        // A document nested directly in the written parent gates on that row. A deeper document
+        // gates on its middle parent, which the same batch inserted with the same token.
+        let (parent_collection, parent_id) =
+            document.parent.as_ref().map_or((collection, current), |edge| (edge.collection.as_str(), edge.id.as_str()));
         let primary = "EXISTS(SELECT 1 FROM platform_data_records p
             WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
               AND p.id=?10 AND p.mutation_token=?11)";
@@ -982,8 +1124,9 @@ impl Target<'_> {
         } else {
             format!(
                 "INSERT INTO platform_data_records
-                   (project_id, database_id, collection_id, id, source_sequence, response)
-                 SELECT ?1,?2,?3,?6,sequence,json_set(?7,'$.\"$sequence\"',CAST(sequence AS TEXT),'$.\"$updatedAt\"',?12)
+                   (project_id, database_id, collection_id, id, source_sequence, response, mutation_token)
+                 SELECT ?1,?2,?3,?6,sequence,
+                        json_set(?7,'$.\"$sequence\"',CAST(sequence AS TEXT),'$.\"$updatedAt\"',?12),?11
                  FROM ({eligible})
                  WHERE EXISTS({schema}) AND {primary}
                  ON CONFLICT (project_id,database_id,collection_id,id) DO NOTHING"
@@ -999,14 +1142,135 @@ impl Target<'_> {
                 &document.id,
                 &payload,
                 &document.revision,
-                collection,
-                current,
+                parent_collection,
+                parent_id,
                 token,
                 now,
             ]
             .map(D1Type::Text)
             .iter(),
         )
+    }
+
+    /// Refresh a nested update's mutation token without touching its response, so children planned
+    /// under an unchanged middle document can still gate their inserts on it.
+    fn nested_touch(&self, document: &NestedDocument, current: &str, token: &str) -> Result<D1PreparedStatement> {
+        let [project, database, collection, _, _] = self.args;
+        let (parent_collection, parent_id) =
+            document.parent.as_ref().map_or((collection, current), |edge| (edge.collection.as_str(), edge.id.as_str()));
+        let primary = "EXISTS(SELECT 1 FROM platform_data_records p
+            WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
+              AND p.id=?10 AND p.mutation_token=?11)";
+        self.db
+            .prepare(format!(
+                "UPDATE platform_data_records SET mutation_token=?11
+                 WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND id=?6
+                   AND EXISTS({}) AND {primary}",
+                same_schema("?8")
+            ))
+            .bind_refs(
+                [
+                    D1Type::Text(project),
+                    D1Type::Text(database),
+                    D1Type::Text(&document.collection),
+                    D1Type::Null,
+                    D1Type::Null,
+                    D1Type::Text(&document.id),
+                    D1Type::Null,
+                    D1Type::Text(&document.revision),
+                    D1Type::Text(parent_collection),
+                    D1Type::Text(parent_id),
+                    D1Type::Text(token),
+                ]
+                .iter(),
+            )
+    }
+
+    /// Links a middle document to the documents nested under it. The parent's stored key, the
+    /// inverse key and many-to-many junctions follow the same rules as `relationship_statements`;
+    /// the guard only applies the link when the middle row was written by this batch.
+    fn nested_links(&self, document: &NestedDocument, token: &str) -> Result<Vec<D1PreparedStatement>> {
+        let [project, database, ..] = self.args;
+        let Some(edge) = &document.parent else { return Ok(Vec::new()) };
+        let primary = "EXISTS(SELECT 1 FROM platform_data_records p
+            WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
+              AND p.id=?10 AND p.mutation_token=?11)";
+        if edge.relation_type == "manyToMany" {
+            let Some(two_way_key) = &edge.two_way_key else { return Ok(Vec::new()) };
+            let parent = edge.side.as_deref() == Some("parent");
+            let (parent_collection, parent_key, parent_id, child_collection, child_key, child_id) = if parent {
+                (
+                    edge.collection.as_str(),
+                    edge.key.as_str(),
+                    edge.id.as_str(),
+                    document.collection.as_str(),
+                    two_way_key.as_str(),
+                    document.id.as_str(),
+                )
+            } else {
+                (
+                    document.collection.as_str(),
+                    two_way_key.as_str(),
+                    document.id.as_str(),
+                    edge.collection.as_str(),
+                    edge.key.as_str(),
+                    edge.id.as_str(),
+                )
+            };
+            return Ok(vec![
+                self.db
+                    .prepare(format!(
+                        "INSERT INTO platform_record_relations
+                           (project_id,database_id,parent_collection_id,parent_key,parent_id,
+                            child_collection_id,child_key,child_id,created_at)
+                         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,
+                           strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                         WHERE {primary}
+                         ON CONFLICT DO NOTHING"
+                    ))
+                    .bind_refs(
+                        [
+                            project,
+                            database,
+                            parent_collection,
+                            parent_key,
+                            parent_id,
+                            child_collection,
+                            child_key,
+                            child_id,
+                            &edge.collection,
+                            &edge.id,
+                            token,
+                        ]
+                        .map(D1Type::Text)
+                        .iter(),
+                    )?,
+            ]);
+        }
+        if !edge.two_way {
+            return Ok(Vec::new());
+        }
+        let inverse_side = if edge.side.as_deref() == Some("parent") { "child" } else { "parent" };
+        if !schema::relationship_stores_key(&edge.relation_type, inverse_side, true) {
+            return Ok(Vec::new());
+        }
+        let Some(two_way_key) = &edge.two_way_key else { return Ok(Vec::new()) };
+        let path = format!("$.{}", serde_json::json!(two_way_key));
+        Ok(vec![
+            self.db
+                .prepare(
+                    "UPDATE platform_data_records SET response=json_set(response,?6,?5)
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND id=?4
+                       AND EXISTS(SELECT 1 FROM platform_data_records p
+                         WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?7
+                           AND p.id=?5 AND p.mutation_token=?8)",
+                )
+                .bind_refs(
+                    [project, database, &document.collection, &document.id, &edge.id, &path, &edge.collection, token]
+                        .map(D1Type::Text)
+                        .iter(),
+                )?,
+        ])
     }
 
     async fn relationship_statements(

@@ -24,6 +24,19 @@ const RELATION_ATTRIBUTE: &str = "a.project_id=src.project_id AND a.database_id=
     AND json_extract(a.definition,'$.type')='relationship'
     AND coalesce(json_extract(a.definition,'$.status'),'available')='available'";
 
+/// The same attribute test for a one-way relationship declared on a peer and
+/// pointing at the deleted row's collection. `twoWay=false` means the declaring
+/// row owns the reference and the deleted collection has no inverse attribute to
+/// read, so the deleted collection's own schema cannot find the peer. A
+/// self-relation reuses the same collection and follows the same rule.
+const PEER_ATTRIBUTE: &str = "a.project_id=src.project_id AND a.database_id=src.database_id
+    AND a.kind='attribute'
+    AND json_extract(a.definition,'$.type')='relationship'
+    AND coalesce(json_extract(a.definition,'$.status'),'available')='available'
+    AND coalesce(json_extract(a.definition,'$.twoWay'),0)=0
+    AND json_extract(a.definition,'$.relatedCollection')=src.collection_id
+    AND coalesce(json_extract(a.definition,'$.onDelete'),'restrict')='cascade'";
+
 pub(crate) fn immediate_scope() -> &'static str {
     "src.project_id=?1 AND src.database_id=?2 AND src.scope_id=?3||'/'||?6 AND src.operation_index=0"
 }
@@ -75,7 +88,14 @@ pub(crate) fn commit_roots() -> &'static str {
                AND r.collection_id=o.collection_id AND r.id=o.record_id)"#
 }
 
-/// Insert the next depth of scalar cascade peers and manyToMany parent-side peers.
+/// Insert the next depth of cascade peers: a scalar inverse that stores the
+/// reference, a `manyToMany` junction whose parent is the deleted row, and the
+/// same two shapes for a one-way attribute declared on the peer itself. The
+/// one-way arms mirror `deletes::peer_effect`: the peer stores the reference
+/// under its own key, and a junction cascades only when the peer declares the
+/// child side, making the deleted row the parent. The scalar arm keeps exactly
+/// the relation types for which `relationship_stores_key(type,"parent",false)`
+/// is true, so the virtual `oneToMany` side stays out.
 pub(crate) fn expand(scope_and_depth: &str) -> String {
     format!(
         r#"INSERT OR IGNORE INTO platform_record_delete_plan
@@ -110,6 +130,37 @@ pub(crate) fn expand(scope_and_depth: &str) -> String {
             AND rel.parent_id=src.record_id
             AND rel.child_collection_id=json_extract(a.definition,'$.relatedCollection')
             AND rel.child_key=json_extract(a.definition,'$.twoWayKey')
+           WHERE {scope_and_depth} AND {not_junction}
+             AND EXISTS (SELECT 1 FROM platform_data_records child
+                 WHERE child.project_id=rel.project_id AND child.database_id=rel.database_id
+                   AND child.collection_id=rel.child_collection_id AND child.id=rel.child_id)
+           UNION ALL
+           SELECT src.project_id, src.database_id, src.scope_id, src.operation_index,
+                  peer.collection_id, peer.id, src.depth+1
+           FROM platform_record_delete_plan src
+           JOIN platform_collection_schema a ON {PEER_ATTRIBUTE}
+            AND coalesce(json_extract(a.definition,'$.relationType'),'oneToOne') NOT IN ('oneToMany','manyToMany')
+            AND json_extract(a.definition,'$.key') IS NOT NULL
+           JOIN platform_data_records peer
+             ON peer.project_id=src.project_id AND peer.database_id=src.database_id
+            AND peer.collection_id=a.collection_id
+            AND json_extract(peer.response, '$."' || json_extract(a.definition,'$.key') || '"')=src.record_id
+           WHERE {scope_and_depth} AND {not_scalar}
+           UNION ALL
+           SELECT src.project_id, src.database_id, src.scope_id, src.operation_index,
+                  rel.child_collection_id, rel.child_id, src.depth+1
+           FROM platform_record_delete_plan src
+           JOIN platform_collection_schema a ON {PEER_ATTRIBUTE}
+            AND json_extract(a.definition,'$.relationType')='manyToMany'
+            AND coalesce(json_extract(a.definition,'$.side'),'')<>'parent'
+            AND json_extract(a.definition,'$.twoWayKey') IS NOT NULL
+           JOIN platform_record_relations rel
+             ON rel.project_id=src.project_id AND rel.database_id=src.database_id
+            AND rel.parent_collection_id=src.collection_id
+            AND rel.parent_key=json_extract(a.definition,'$.twoWayKey')
+            AND rel.parent_id=src.record_id
+            AND rel.child_collection_id=a.collection_id
+            AND rel.child_key=json_extract(a.definition,'$.key')
            WHERE {scope_and_depth} AND {not_junction}
              AND EXISTS (SELECT 1 FROM platform_data_records child
                  WHERE child.project_id=rel.project_id AND child.database_id=rel.database_id

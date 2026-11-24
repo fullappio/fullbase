@@ -39,6 +39,8 @@ fn assign(value: &mut Value) -> Result<()> {
 
 /// Plan the nested documents of a staged create. An invalid child leaves the parent staged with a
 /// validation error, like the rest of the deferred write: the transaction fails at commit.
+/// Only one level is planned here: a relationship object inside a nested document reaches
+/// `relationship_id` and remains a 501 on the deferred path.
 pub(super) async fn plan(
     target: &Target<'_>,
     schema: &Schema,

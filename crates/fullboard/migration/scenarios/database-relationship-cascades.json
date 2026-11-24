@@ -1735,6 +1735,923 @@
       "expect_json": {
         "/type": "row_not_found"
       }
+    },
+    {
+      "id": "oneway_cascade_owner_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-cascade-owners",
+        "type": "manyToOne",
+        "twoWay": false,
+        "key": "owner",
+        "twoWayKey": "ownersByPet",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "oneway-cascade-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByPet",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_cascade_owner_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/columns/owner",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "owner",
+        "/type": "relationship",
+        "/relatedTable": "oneway-cascade-owners",
+        "/relationType": "manyToOne",
+        "/twoWay": false,
+        "/twoWayKey": "ownersByPet",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_cascade_links_relation_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Relationship/Create.php:38:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/columns/relationship",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 202,
+      "json_body": {
+        "relatedTableId": "oneway-cascade-pets",
+        "type": "manyToMany",
+        "twoWay": false,
+        "key": "links",
+        "twoWayKey": "parentsByLink",
+        "onDelete": "cascade"
+      },
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "oneway-cascade-pets",
+        "/relationType": "manyToMany",
+        "/twoWay": false,
+        "/twoWayKey": "parentsByLink",
+        "/side": "parent"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/status"
+      ]
+    },
+    {
+      "id": "oneway_cascade_links_relation_available",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Columns/Get.php:50:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/columns/links",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "await_status_ms": 30000,
+      "await_expected_json": true,
+      "expect_json": {
+        "/key": "links",
+        "/type": "relationship",
+        "/relatedTable": "oneway-cascade-pets",
+        "/relationType": "manyToMany",
+        "/twoWay": false,
+        "/twoWayKey": "parentsByLink",
+        "/side": "parent",
+        "/status": "available"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "oneway_cascade_immediate_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-im",
+        "data": {
+          "name": "ow-im"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-im"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_immediate_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-im",
+        "data": {
+          "animal": "pet-im",
+          "owner": "ow-im"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-im"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_immediate_owner_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-im",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_immediate_pet_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-im",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_cascade_link_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-link",
+        "data": {
+          "name": "ow-link"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-link"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_link_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-link-a",
+        "data": {
+          "animal": "pet-link-a"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-link-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_link_set",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-link",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "pet-link-a"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "ow-link"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_link_owner_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-link",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_link_pet_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-link-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_cascade_keep_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-keep",
+        "data": {
+          "name": "ow-keep"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_keep_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-keep",
+        "data": {
+          "animal": "pet-keep"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_keep_link_set",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-keep",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "pet-keep"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "ow-keep"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_keep_pet_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-keep",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_keep_owner_survives",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-keep",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "ow-keep",
+        "/links": []
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_tx_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-df",
+        "data": {
+          "name": "ow-df"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-df"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_tx_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-df",
+        "data": {
+          "animal": "pet-df",
+          "owner": "ow-df"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-df"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_tx_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_scalar": "/$id"
+      }
+    },
+    {
+      "id": "oneway_cascade_tx_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-df?transactionId={{tx_scalar}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_tx_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_scalar}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_cascade_tx_pet_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-df",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_cascade_txm_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-dfm",
+        "data": {
+          "name": "ow-dfm"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-dfm"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_txm_pet_a",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-dfm-a",
+        "data": {
+          "animal": "pet-dfm-a"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-dfm-a"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_txm_pet_b",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-dfm-b",
+        "data": {
+          "animal": "pet-dfm-b"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-dfm-b"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_txm_link_set",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-dfm",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "data": {
+          "links": [
+            "pet-dfm-a",
+            "pet-dfm-b"
+          ]
+        }
+      },
+      "expect_json": {
+        "/$id": "ow-dfm"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_txm_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_links": "/$id"
+      }
+    },
+    {
+      "id": "oneway_cascade_txm_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-dfm?transactionId={{tx_links}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_txm_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_links}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_cascade_txm_pet_a_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-dfm-a",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_cascade_txm_pet_b_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-dfm-b",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "oneway_cascade_pre_owner",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "ow-pre",
+        "data": {
+          "name": "ow-pre"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "ow-pre"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_pre_pet",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "rowId": "pet-pre",
+        "data": {
+          "animal": "pet-pre",
+          "owner": "ow-pre"
+        },
+        "permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "expect_json": {
+        "/$id": "pet-pre"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/$sequence",
+        "/$id"
+      ]
+    },
+    {
+      "id": "oneway_cascade_pre_open",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ],
+      "capture_json": {
+        "tx_pre": "/$id"
+      }
+    },
+    {
+      "id": "oneway_cascade_pre_stage",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-pre?transactionId={{tx_pre}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_pre_pet_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-pets/rows/pet-pre",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "oneway_cascade_pre_commit",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tx_pre}}",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$id",
+        "/$createdAt",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "oneway_cascade_pre_owner_absent",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/oneway-cascade-tables/tables/oneway-cascade-owners/rows/ow-pre",
+      "headers": {
+        "x-appwrite-project": "parity-oneway-cascade",
+        "x-appwrite-key": "standard_synthetic_parity-oneway-cascade"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
     }
   ]
 }

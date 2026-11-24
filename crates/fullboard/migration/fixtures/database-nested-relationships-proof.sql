@@ -1,3 +1,7 @@
+-- Recette D1 du premier niveau d'imbrication.
+-- Le manifeste database-nested-relationships.json couvre aussi deux niveaux depuis l'extension
+-- profonde : exécuter database-nested-relationships-depth-proof.sql pour les lignes, les liens
+-- et les compteurs de ce profil. Les requêtes ci-dessous restent valables pour le niveau un.
 SELECT id,json_extract(response,'$.label') AS label,json_extract(response,'$.parent') AS parent,
        json_type(response,'$.children') AS children_type
 FROM platform_data_records
