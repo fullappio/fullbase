@@ -224,7 +224,14 @@ impl<'a> Route<'a> {
                 let current: Map<String, Value> = serde_json::from_str(&definition)?;
                 if current.get("type").and_then(Value::as_str) == Some("relationship") {
                     if self.operation == Operation::Update {
-                        return Input::unsupported("Mutations of relationships have not been ported.").response();
+                        if self.attribute_type != Some("relationship") {
+                            return self.error(
+                                400,
+                                "type_invalid",
+                                &format!("The requested attribute or column '{key}' has a different type."),
+                            );
+                        }
+                        return context.update_relationship(&current, body).await;
                     }
                     if snapshot.indexed != 0 {
                         return self.dependency(&key);
@@ -407,14 +414,8 @@ impl<'a> Route<'a> {
         let Some(event) = event else {
             return parent.concurrent_change().await;
         };
-        let mut payload: Value = serde_json::from_str(&event.payload)?;
-        if self.tables
-            && let Some(fields) = payload.as_object_mut()
-            && let Some(related) = fields.remove("relatedCollection")
-        {
-            fields.insert("relatedTable".to_owned(), related);
-        }
-        Ok(http::json_response(&payload)?.with_status(202))
+        Ok(http::json_response(&parent.relationship_payload(serde_json::from_str::<Value>(&event.payload)?))?
+            .with_status(202))
     }
 
     fn model(&self) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -542,14 +543,20 @@ impl Mutation<'_> {
         let Some(event) = event else {
             return self.concurrent_change().await;
         };
-        let mut payload: Value = serde_json::from_str(&event.payload)?;
+        Ok(http::json_response(&self.relationship_payload(serde_json::from_str::<Value>(&event.payload)?))?
+            .with_status(202))
+    }
+
+    fn relationship_payload(&self, payload: Value) -> Value {
+        let Value::Object(mut fields) = payload else {
+            return payload;
+        };
         if self.route.tables
-            && let Some(fields) = payload.as_object_mut()
             && let Some(related) = fields.remove("relatedCollection")
         {
             fields.insert("relatedTable".to_owned(), related);
         }
-        Ok(http::json_response(&payload)?.with_status(202))
+        Value::Object(fields)
     }
 
     async fn delete(&self, env: &Env) -> Result<Response> {
@@ -613,6 +620,271 @@ impl Mutation<'_> {
             );
         }
         self.submit(statements, "delete", token, env).await
+    }
+
+    /// Rename a relationship attribute and/or change its delete action.
+    ///
+    /// The reference accepts `newKey`, `onDelete` and `description` here. Its
+    /// migration destination notes that utopia's partner update throws on a
+    /// one-way relationship, so a delete-action change on one-way is rejected
+    /// with `relationship_value_invalid` instead of being stored on one side
+    /// only. A two-way change updates both rows.
+    async fn update_relationship(&self, current: &Map<String, Value>, body: Map<String, Value>) -> Result<Response> {
+        let [project, database, collection, kind, key, ..] = self.args;
+        let next = match body.get("newKey") {
+            None | Some(Value::Null) => key,
+            Some(value) => match value.as_str().filter(|value| valid_id(value)) {
+                Some(value) => value,
+                None => return invalid_id("newKey"),
+            },
+        };
+        let two_way = current.get("twoWay").and_then(Value::as_bool).unwrap_or(false);
+        let current_on_delete = current.get("onDelete").and_then(Value::as_str).unwrap_or("restrict");
+        let on_delete = match body.get("onDelete") {
+            None | Some(Value::Null) => current_on_delete,
+            Some(Value::String(value)) if matches!(value.as_str(), "cascade" | "restrict" | "setNull") => value,
+            Some(_) => return http::error(400, "general_argument_invalid", "Invalid `onDelete` param"),
+        };
+        let description = match body.get("description") {
+            None | Some(Value::Null) => current.get("description").and_then(Value::as_str).unwrap_or(""),
+            Some(Value::String(value)) if value.chars().count() <= 1024 => value,
+            Some(_) => return http::error(400, "general_argument_invalid", "Invalid `description` param"),
+        };
+        if current.get("status").and_then(Value::as_str).is_some_and(|value| value != "available") {
+            return self.route.error(400, "not_available", "The requested attribute or column is not yet available.");
+        }
+        if !two_way && on_delete != current_on_delete {
+            return http::error(
+                400,
+                "relationship_value_invalid",
+                "The delete constraint of a one-way relationship cannot be changed.",
+            );
+        }
+        if next != key {
+            let conflict = self
+                .db
+                .prepare(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM platform_collection_schema
+                       WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?5
+                     ) AS conflict",
+                )
+                .bind_refs([project, database, collection, kind, next].map(D1Type::Text).iter())?
+                .first::<u8>(Some("conflict"))
+                .await?
+                .unwrap_or(0);
+            if conflict != 0 {
+                return self.route.duplicate(next);
+            }
+        }
+        let related = current.get("relatedCollection").and_then(Value::as_str).filter(|value| valid_id(value));
+        let two_way_key = current.get("twoWayKey").and_then(Value::as_str).filter(|value| valid_id(value));
+        let inverse = if two_way {
+            let (Some(related), Some(two_way_key)) = (related, two_way_key) else {
+                return self.route.error(400, "general_argument_invalid", "Invalid relationship definition");
+            };
+            let Some(inverse) = snapshot(self.db, [project, database, related, kind, two_way_key]).await? else {
+                return database_missing(database);
+            };
+            if inverse.revision.is_none() {
+                return collection_missing(self.route.tables, related);
+            }
+            let Some(definition) = inverse.definition else {
+                return self.route.missing(two_way_key);
+            };
+            let definition: Map<String, Value> = serde_json::from_str(&definition)?;
+            if definition.get("type").and_then(Value::as_str) != Some("relationship")
+                || definition.get("twoWayKey").and_then(Value::as_str) != Some(key)
+                || definition.get("relatedCollection").and_then(Value::as_str) != Some(collection)
+            {
+                return self.route.error(400, "general_argument_invalid", "Invalid relationship definition");
+            }
+            Some((related, two_way_key, definition))
+        } else {
+            None
+        };
+        let token = identifiers::mutation_token()?;
+        let mut extras = vec![
+            D1Type::Text(next),
+            D1Type::Text(self.now),
+            D1Type::Text(&token),
+            D1Type::Text(on_delete),
+            D1Type::Text(description),
+        ];
+        let mut guard = String::new();
+        if let Some((related, two_way_key, _)) = &inverse {
+            let related_parameter = 9 + extras.len() + 1;
+            extras.push(D1Type::Text(related));
+            let key_parameter = 9 + extras.len() + 1;
+            extras.push(D1Type::Text(two_way_key));
+            guard = format!(
+                " AND EXISTS (SELECT 1 FROM platform_collection_schema i
+                     WHERE i.project_id = ?1 AND i.database_id = ?2 AND i.collection_id = ?{related_parameter}
+                       AND i.kind = ?4 AND i.key = ?{key_parameter}
+                       AND json_extract(i.definition, '$.type') = 'relationship'
+                       AND coalesce(json_extract(i.definition, '$.status'), 'available') = 'available'
+                       AND json_extract(i.definition, '$.twoWayKey') = ?5
+                       AND json_extract(i.definition, '$.relatedCollection') = ?3)"
+            );
+        }
+        let mutate = self.bind_extra(
+            format!(
+                r#"UPDATE platform_collection_schema
+                   SET key = ?10,
+                       definition = json_set(definition, '$.key', ?10, '$.onDelete', ?13, '$.description', ?14,
+                         '$."$updatedAt"', ?11),
+                       detail = CASE WHEN detail IS NOT NULL THEN
+                         json_set(detail, '$.key', ?10, '$.onDelete', ?13, '$.description', ?14, '$."$updatedAt"', ?11) END,
+                       validation = CASE WHEN validation IS NOT NULL THEN
+                         json_set(validation, '$.key', ?10, '$.onDelete', ?13, '$.description', ?14, '$."$updatedAt"', ?11) END,
+                       mutation_token = ?12
+                   WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
+                     AND coalesce(json_extract(definition, '$.status'), 'available') = 'available'
+                     AND NOT EXISTS (SELECT 1 FROM platform_collection_schema t
+                                     WHERE t.project_id = ?1 AND t.database_id = ?2 AND t.collection_id = ?3
+                                       AND t.kind = ?4 AND t.key = ?10 AND t.key <> ?5){guard}"#,
+            ),
+            extras,
+        )?;
+        let mut statements = vec![mutate];
+        if let Some((related, two_way_key, _)) = &inverse {
+            statements.push(
+                self.db
+                    .prepare(
+                        r#"UPDATE platform_collection_schema
+                           SET definition = json_set(definition, '$.twoWayKey', ?8, '$.onDelete', ?9, '$."$updatedAt"', ?10),
+                               detail = CASE WHEN detail IS NOT NULL THEN
+                                 json_set(detail, '$.twoWayKey', ?8, '$.onDelete', ?9, '$."$updatedAt"', ?10) END,
+                               validation = CASE WHEN validation IS NOT NULL THEN
+                                 json_set(validation, '$.twoWayKey', ?8, '$.onDelete', ?9, '$."$updatedAt"', ?10) END,
+                               mutation_token = ?11
+                           WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?5
+                             AND coalesce(json_extract(definition, '$.status'), 'available') = 'available'
+                             AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                                         WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?6
+                                           AND s.kind = ?4 AND s.key = ?7 AND s.mutation_token = ?11)"#,
+                    )
+                    .bind_refs(
+                        [
+                            project,
+                            database,
+                            related,
+                            kind,
+                            two_way_key,
+                            collection,
+                            next,
+                            next,
+                            on_delete,
+                            self.now,
+                            token.as_str(),
+                        ]
+                        .map(D1Type::Text)
+                        .iter(),
+                    )?,
+            );
+        }
+        if next != key {
+            let old_path = json_path(key);
+            let new_path = json_path(next);
+            // Only the requested key is renamed. The related collection stores
+            // the inverse key (`twoWayKey`), which keeps its name; for a
+            // self-relation the owning and related collections are the same.
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "UPDATE platform_data_records
+                         SET response = json_remove(json_set(response, ?8, json(response -> ?7)), ?7)
+                         WHERE {ADDRESS} AND json_type(response, ?7) IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM platform_collection_schema
+                                       WHERE {ENTRY} AND mutation_token = ?6)"
+                    ))
+                    .bind_refs(
+                        [self.args[0], self.args[1], self.args[2], self.args[3], next, &token, &old_path, &new_path]
+                            .map(D1Type::Text)
+                            .iter(),
+                    )?,
+            );
+            if current.get("relationType").and_then(Value::as_str) == Some("manyToMany") {
+                let (column, owner) = if current.get("side").and_then(Value::as_str) == Some("child") {
+                    ("child_key", "child_collection_id")
+                } else {
+                    ("parent_key", "parent_collection_id")
+                };
+                statements.push(
+                    self.db
+                        .prepare(format!(
+                            "UPDATE platform_record_relations SET {column} = ?5
+                             WHERE project_id = ?1 AND database_id = ?2 AND {owner} = ?3 AND {column} = ?4
+                               AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                                           WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?3
+                                             AND s.kind = ?6 AND s.key = ?7 AND s.mutation_token = ?8)"
+                        ))
+                        .bind_refs(
+                            [project, database, collection, key, next, kind, next, token.as_str()]
+                                .map(D1Type::Text)
+                                .iter(),
+                        )?,
+                );
+            }
+            statements.push(
+                self.db
+                    .prepare(
+                        r#"UPDATE platform_collection_schema
+                           SET definition = CASE
+                                 WHEN json_type(definition, '$.attributes') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(definition, '$.attributes') e WHERE e.value = ?5)
+                                   THEN json_set(definition, '$.attributes',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(definition, '$.attributes') e),
+                                     '$."$updatedAt"', ?7)
+                                 WHEN json_type(definition, '$.columns') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(definition, '$.columns') e WHERE e.value = ?5)
+                                   THEN json_set(definition, '$.columns',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(definition, '$.columns') e),
+                                     '$."$updatedAt"', ?7)
+                                 ELSE definition END,
+                               detail = CASE
+                                 WHEN detail IS NOT NULL AND json_type(detail, '$.attributes') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(detail, '$.attributes') e WHERE e.value = ?5)
+                                   THEN json_set(detail, '$.attributes',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(detail, '$.attributes') e),
+                                     '$."$updatedAt"', ?7)
+                                 WHEN detail IS NOT NULL AND json_type(detail, '$.columns') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(detail, '$.columns') e WHERE e.value = ?5)
+                                   THEN json_set(detail, '$.columns',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(detail, '$.columns') e),
+                                     '$."$updatedAt"', ?7)
+                                 ELSE detail END
+                           WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = 'index'
+                             AND (EXISTS (SELECT 1 FROM json_each(definition, '$.attributes') e WHERE e.value = ?5)
+                                  OR EXISTS (SELECT 1 FROM json_each(definition, '$.columns') e WHERE e.value = ?5))
+                             AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                                         WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?3
+                                           AND s.kind = ?4 AND s.key = ?6 AND s.mutation_token = ?8)"#,
+                    )
+                    .bind_refs(
+                        [project, database, collection, kind, key, next, self.now, token.as_str()]
+                            .map(D1Type::Text)
+                            .iter(),
+                    )?,
+            );
+        }
+        statements.push(self.event("update", next, &token)?);
+        let results = self.db.batch(statements).await?;
+        if let Some(event) = results.last().ok_or_else(missing_result)?.results::<Event>()?.pop() {
+            return http::json_response(&self.relationship_payload(serde_json::from_str::<Value>(&event.payload)?));
+        }
+        if next != key
+            && snapshot(self.db, [project, database, collection, kind, next])
+                .await?
+                .is_some_and(|model| model.definition.is_some())
+        {
+            return self.route.duplicate(next);
+        }
+        self.concurrent_change().await
     }
 
     async fn submit(
@@ -835,6 +1107,10 @@ impl Mutation<'_> {
     }
 
     fn bind<const N: usize>(&self, sql: String, extra: [D1Type<'_>; N]) -> Result<D1PreparedStatement> {
+        self.bind_extra(sql, extra.into_iter().collect())
+    }
+
+    fn bind_extra(&self, sql: String, extra: Vec<D1Type<'_>>) -> Result<D1PreparedStatement> {
         let args = self.args.map(D1Type::Text).into_iter().chain(extra).collect::<Vec<_>>();
         self.db.prepare(sql).bind_refs(args.iter())
     }
