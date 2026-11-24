@@ -1,7 +1,7 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `a53272a8f3` au
-rafraîchissement du 24 novembre 2026 (23:15 UTC), arbre en cours d'édition. La
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `c4eac2075c` au
+rafraîchissement du 24 novembre 2026 (23:24 UTC), arbre en cours d'édition. La
 référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
@@ -102,7 +102,7 @@ consignent des exécutions partielles, les autres sont des audits statiques ou d
 ## Vérification
 
 - La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
-  passe sur l'instantané de référence.
+  passe sur l'instantané de référence (rejouée à 23:24 UTC, 45 avertissements, 0 erreur).
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
   24 novembre (22:10–22:32 UTC) : **399 tests passés, 4 échecs** sur 403 cas.
   `utopia-validators` échoue 1 test sur 38, `utopia-image` 3 sur 36 ; `utopia-auth`,

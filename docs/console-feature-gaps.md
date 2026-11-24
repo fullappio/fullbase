@@ -232,8 +232,11 @@ were not run.
 
 ## 9. Files changed by this work
 
-Code (now part of `HEAD b9e56f4e3e` through a concurrent tree commit; this task
-did not create that commit):
+A concurrent process committed the working tree while this task ran. This task
+did not create any commit; the code and this document were picked up by those
+commits.
+
+Code:
 
 - `apps/console/src/components/pages/projects/$projectId/auth/users/Security.tsx` (new)
 - `apps/console/src/lib/react-query/hooks/user-security.ts` (new)
@@ -241,9 +244,9 @@ did not create that commit):
 - `apps/console/src/components/pages/projects/$projectId/auth/_components/UserContextMenu.tsx`
 - `apps/console/src/lib/react-query/hooks/index.ts`
 
-Documentation (untracked in this working tree):
+Documentation:
 
-- `docs/console-feature-gaps.md` (new)
+- `docs/console-feature-gaps.md` (this file)
 
 Not modified by this work but relevant and verified:
 

@@ -75,8 +75,8 @@ neither; at this snapshot that set is empty.
 | Registered scenarios | 2,970 (2,924 HTTP + 46 realtime) |
 | Candidate-only manifests | 9 |
 | Candidate-only scenarios | 55 |
-| Proof-named artifacts under `fixtures/` | 143 (19 `.md`, 57 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
-| Substantive proof artifacts | 143 |
+| Proof-named artifacts under `fixtures/` | 144 (19 `.md`, 58 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`) |
+| Substantive proof artifacts | 144 |
 | Services with at least one registered scenario | 20 |
 | Services with proof artifacts but no registered scenario | 16 |
 | Services with neither a scenario nor a proof | **0** |
@@ -100,7 +100,7 @@ Service status distribution:
 | Registered scenarios | 2,835 | 2,970 | +135 |
 | Candidate-only manifests | 4 | 9 | +5 |
 | Candidate-only scenarios | 35 | 55 | +20 |
-| Proof artifacts | 81 | 143 | +62 |
+| Proof artifacts | 81 | 144 | +63 |
 | Services with no scenario and no proof | 13 | 0 | −13 |
 
 The 15 new manifests are `account-mfa` (22), `account-session-invalidation` (25),
@@ -235,6 +235,7 @@ These are runnable proofs, not manifests. Unless a recorded result is cited, the
 | `fixtures/storage-acl-proof.mjs` | Storage ACL | bucket any/users/user/team/role matrices, file ACL/list/mutation, cross-project denial |
 | `fixtures/storage-encryption-proof.mjs` | Storage encryption | AES-GCM segmented envelope, ranges, push, multipart, compression+encryption, policy change, placeholder-key rejection |
 | `fixtures/storage-compression-proof.mjs` | Storage compression | gzip sizes/signature, range/push, preview, multipart, zstd 501, antivirus disabled, size accounting |
+| `fixtures/storage-pagination-proof.mjs` | Storage lists | bucket/file pagination, search, total and tie-break behaviour |
 | `fixtures/storage-tokens-proof.mjs` | `/v1/tokens` | create/read/list/update/access, wrong tenant denial, expiry, revocation, legacy signature, secret never persisted |
 | `fixtures/services-proof.mjs` | Importers | users, webhooks, videos, migrations, reviews, notifications, usage, alerts, schedules, avatars, VCS rows, sequences, idempotence, FK rejection, sealed secrets |
 | `fixtures/record-relations-proof.mjs` | Relation importer | two-way/one-way `manyToMany`, scalar relations, canonical junction rows from JSONL imports |
@@ -305,7 +306,7 @@ unless Appendix B marks its area `recorded`.
 | Realtime | Partial | `tests/e2e/Services/Realtime/RealtimeCustomClientTest.php` — 6 / 105 | 70 / 46 | `realtime-edges`, `realtime-admin` | 46 registered scenarios cover handshake/auth/revocation, subscribe/merge/unsubscribe, filters, permissions, presences, records/transactions, connection limits, guest policy and URL/channel limits. 24 candidate scenarios and the edges proof cover min factors, frame limits, subscription validation, presence release and tail refusals. Console tail is still refused. |
 | Reviews | Proof only | `tests/e2e/Services/Reviews/ReviewsConsoleClientTest.php` — 1 / 11 | 0 | `reviews` | Repository/review/finding/learning lifecycle and `/v1/reports` proofed; no manifest. External repository token still 501 and review chats are not stored. |
 | Sites | Partial | `tests/e2e/Services/Sites/SitesCustomServerTest.php` — 3 / 84 | 48 / 48 | `static-sites`, `compute-execution` | CRUD, catalog/framework/specs, deployments, downloads, duplicates, cancellation, native builds and logs registered. Templates are routed; screenshots, SSR streaming, adapter detection/mismatch and retention are absent. |
-| Storage | Partial | `tests/e2e/Services/Storage/StorageBase.php` — 4 / 90 | 51 / 48 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy`, `s3-gateway`, `object-keys` | ACL is now registered (30 scenarios). Upload policy, encryption, compression, tokens, object keys and the simple S3 gateway are proofed. Bucket CRUD, previews/cache, chunked/multipart ordering, antivirus and S3 multipart/copy/folder markers remain open. |
+| Storage | Partial | `tests/e2e/Services/Storage/StorageBase.php` — 4 / 90 | 51 / 48 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-pagination`, `storage-tokens`, `storage-upload-policy`, `s3-gateway`, `object-keys` | ACL is now registered (30 scenarios). Upload policy, encryption, compression, tokens, object keys and the simple S3 gateway are proofed. Bucket CRUD, previews/cache, chunked/multipart ordering, antivirus and S3 multipart/copy/folder markers remain open. |
 | TablesDB | Partial | `tests/e2e/Services/TablesDB/DatabasesStringTypesTest.php` — 13 / 32 | 800 / 778 | Shared DB/record proofs incl. `database-relation-permissions`, `database-relation-join` | Tables/rows/relationships/cascades/transactions covered; relation permissions are now registered (13). The dedicated string/numeric type suite is unrepresented; the spatial manifest is candidate-only, though the spatial operators are proofed. |
 | Teams | Partial | `tests/e2e/Services/Teams/TeamsBase.php` — 3 / 44 | 21 / 21 | `teams-lifecycle` | CRUD, memberships, invitations, prefs, role changes and storage ACL registered. Privacy defaults, concurrent last-owner removal, pending-owner counting and organization-header isolation are proof-only. |
 | Tokens | Partial | `tests/e2e/Services/Tokens/TokensBase.php` — 3 / 12 | 1 / 1 | `storage-tokens` | One registered token create/download scenario in `storage-acl`; the proof covers create/read/list/update/access, expiry and revocation. Console variants and remaining CRUD paths are unproven. |
@@ -424,8 +425,8 @@ detection/mismatch and deployment retention are absent.
 
 **Storage.** 48 registered storage scenarios: upload policy (9), storage ACL (29 storage paths;
 the 30th ACL scenario creates a `/v1/tokens` file token), team-role reads (2) and messaging
-uploads (8). Proofs cover ACL matrices, encryption, gzip compression,
-tokens, object-key namespacing, upload policy and the simple S3 gateway. Compression has an
+uploads (8). Proofs cover ACL matrices, encryption, gzip compression, pagination, tokens, object-key
+namespacing, upload policy and the simple S3 gateway. Compression has an
 unregistered 3-scenario manifest. No scenario for bucket CRUD, previews/cache, chunked/multipart
 upload ordering/resume, antivirus quarantine, S3 multipart/signed copy/folder markers or the
 full file-token CRUD surface. `zstd` and antivirus uploads return 501 by design.
@@ -739,7 +740,7 @@ Registered: 140 manifests / 2970 scenarios. Candidate-only: 9 manifests / 55 sce
 
 ### Appendix B — Proof artifacts by area
 
-There are 143 proof-named files: 19 `.md`, 57 `.mjs`, 65 `.sql`, 1 `.rs` and 1 `.sh`. Names
+There are 144 proof-named files: 19 `.md`, 58 `.mjs`, 65 `.sql`, 1 `.rs` and 1 `.sh`. Names
 below are relative to `crates/fullboard/migration/fixtures/`. `candidate` means the file has
 not been executed in this audit; `recorded` means `migration-status.md` or the RFC records an
 executed count.
@@ -750,7 +751,7 @@ executed count.
 | Relation / outbox integrity | 4 | `relation-integrity`, `record-relations`, `outbox-autoincrement`, `cleanup-indexes` | candidate |
 | Account / sessions / OAuth2 / passkeys / users | 20 | `account-flow`, `session-lifecycle` (`.md` + `.mjs`), `session-provider`, `session-refresh`, `oauth2-*`, `native-oidc`, `project-oauth2`, `access`, `passkey-device` (`.md` + `.mjs`), `users-admin` (`.md` + `.mjs`), `users-alerts-unsubscribed`, `impersonation` | candidate (SQL seed proofs are companion evidence) |
 | Messaging / MQTT / presences | 11 | `messaging` (dispatch, dispatch-hardening, providers, provider, message-import/write, push-ledger-import, target, target-sequence), `presences-mqtt` | recorded for dispatch/recipient order; others candidate |
-| Storage / S3 / object keys | 12 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy` (each `.md` + `.mjs`), `s3-gateway`, `object-keys` | compression/upload-policy recorded; encryption/tokens/ACL/S3 candidate |
+| Storage / S3 / object keys | 13 | `storage-acl`, `storage-compression`, `storage-encryption`, `storage-tokens`, `storage-upload-policy` (each `.md` + `.mjs`), `storage-pagination`, `s3-gateway`, `object-keys` | compression/upload-policy recorded; encryption/tokens/ACL/S3 candidate |
 | Compute / scheduler / static sites / runtimes | 9 | `compute-execution`, `deployment-upload`, `native-build`, `native-build-cleanup`, `project-platform` (`.mjs` + `.sql`), `runtimes`, `static-sites`, `worker-scheduler` | scheduler/runtimes recorded; others candidate |
 | Console / health / HTTP core / compat | 13 | `abuse`, `abuse-writes`, `config-coverage`, `console-admin`, `console-admin-access`, `console-key`, `health`, `http-core`, `mock-routes`, `operations`, `origin`, `compat-proof.rs` + `compat-proof.sh` | candidate |
 | Realtime | 5 | `realtime-admin` (`.md` + `.sql`), `realtime-edges` (`.md` + `.mjs` + `.sql`) | admin recorded candidate-only; edges candidate |
@@ -769,7 +770,7 @@ executed count.
 
 Other runnable harnesses that are not named `*proof*`: `fixtures/fuzz-http.mjs` (negative-input
 fuzz boundary), `fixtures/new-services-smoke.mjs` (candidate smoke over the new services) and
-`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 143.
+`fixtures/worker-harness.mjs` (shared Miniflare helper). They are not counted in the 144.
 
 ### Appendix C — Reproducing the counts
 
@@ -811,7 +812,7 @@ jq -s 'map(.scenarios | length) | add' crates/fullboard/migration/scenarios/*.js
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_http.rs
 grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_realtime.rs
 
-# 143 proof-named files
+# 144 proof-named files
 ls crates/fullboard/migration/fixtures/*proof* | wc -l
 ```
 

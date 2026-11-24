@@ -6,9 +6,9 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24 (refreshed 23:15 UTC) |
+| Audited on | 2026-11-24 (refreshed 23:24 UTC) |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `a53272a8f3`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:15 UTC |
+| Commit | `c4eac2075c`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:24 UTC |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
 | Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`) + `cargo check -p fullboard-worker`. No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |
@@ -22,7 +22,7 @@ edited during the audit, so re-grep the symbol if a line has moved.
 
 | Check | State | Evidence |
 |---|---|---|
-| Worker type-check | **Pass** — `cargo +1.99.1 check --offline -p fullboard-worker` exits 0 | run against this tree at 2026-11-24 22:56 UTC |
+| Worker type-check | **Pass** — `cargo +1.99.1 check --offline -p fullboard-worker` exits 0 (45 warnings) | re-run against this tree at 2026-11-24 23:24 UTC |
 | Final build and proof suite | **Running** — the `worker-build` release bundle and the local proof scripts are in flight; no frozen-candidate result exists yet | `rfc/migration-rust-cloudflare.md` §3 |
 | Proofs already recorded | 17 batches (listed below) | RFC, “Statut consolidé au 24 novembre 2026” |
 | A/B parity and remote deployment | **Not run** — no PHP/Composer/Docker and no Cloudflare credentials | [§16](#16-external-blockers) |

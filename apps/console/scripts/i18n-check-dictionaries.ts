@@ -86,7 +86,9 @@ function parseDictionary(source: string, file: string): Entry[] {
           value += String.fromCharCode(Number.parseInt(source.slice(i + 2, i + 6), 16))
           i += 6
           continue
-        } else value += next
+        } else {
+          value += next
+        }
         i += 2
       } else if (char === quote) {
         i += 1
