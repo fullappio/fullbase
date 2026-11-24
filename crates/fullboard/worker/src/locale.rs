@@ -137,12 +137,21 @@ pub(crate) fn translate(locale: &str, key: &str) -> Option<&'static str> {
         TRANSLATIONS.get(locale).or_else(|| locale.get(..2).and_then(|language| TRANSLATIONS.get(language)));
     dictionary
         .and_then(|values| values.get(key))
-        .or_else(|| TRANSLATIONS.get("en").and_then(|values| values.get(key)))
+        .filter(|value| !value.is_empty())
+        .or_else(|| TRANSLATIONS.get("en").and_then(|values| values.get(key)).filter(|value| !value.is_empty()))
         .map(String::as_str)
 }
 
 pub(crate) fn requested_locale(request: &Request, env: &worker::Env) -> Result<String> {
-    let requested = request.headers().get("x-appwrite-locale")?.unwrap_or_default();
+    let header = request.headers().get("x-appwrite-locale")?.unwrap_or_default();
+    let query = request
+        .url()?
+        .query_pairs()
+        .filter(|(key, _)| key == "locale")
+        .last()
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    let requested = if query.is_empty() { header } else { query };
     if CATALOG.codes.iter().any(|item| item.code == requested) {
         return Ok(requested);
     }
@@ -150,8 +159,16 @@ pub(crate) fn requested_locale(request: &Request, env: &worker::Env) -> Result<S
 }
 
 pub fn country_name(request: &Request, default: &str, country: &str) -> Result<&'static str> {
-    let requested = request.headers().get("x-appwrite-locale")?.unwrap_or_default();
-    let locale = if CATALOG.codes.iter().any(|item| item.code == requested) { &requested } else { default };
+    let header = request.headers().get("x-appwrite-locale")?.unwrap_or_default();
+    let query = request
+        .url()?
+        .query_pairs()
+        .filter(|(key, _)| key == "locale")
+        .last()
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    let requested = if query.is_empty() { header } else { query };
+    let locale = if CATALOG.codes.iter().any(|item| item.code == requested) { requested.as_str() } else { default };
     let country = format!("countries.{}", country.to_ascii_lowercase());
     Ok(translate(locale, &country).or_else(|| translate(locale, "locale.country.unknown")).unwrap_or("Unknown"))
 }
@@ -194,8 +211,8 @@ fn geo(request: &Request, locale: &str) -> Result<Value> {
         .get("cf-connecting-ip")?
         .filter(|ip| ip.parse::<IpAddr>().is_ok())
         .unwrap_or_else(|| "0.0.0.0".to_owned());
-    let country = request.cf().and_then(|cf| cf.country()).unwrap_or_else(|| "--".to_owned());
-    let continent = request.cf().and_then(|cf| cf.continent()).unwrap_or_else(|| "--".to_owned());
+    let country = request.cf().and_then(|cf| cf.country()).unwrap_or_else(|| "--".to_owned()).to_ascii_uppercase();
+    let continent = request.cf().and_then(|cf| cf.continent()).unwrap_or_else(|| "--".to_owned()).to_ascii_uppercase();
     let unknown = translate(locale, "locale.country.unknown").unwrap_or("");
     let country_name = translate(locale, &format!("countries.{}", country.to_ascii_lowercase())).unwrap_or(unknown);
     let continent_name =
