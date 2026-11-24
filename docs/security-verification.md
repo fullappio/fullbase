@@ -31,12 +31,12 @@ Status legend:
 | 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
 | 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
-| 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4356-4377`, call at `:4318`; `vcs-proof.mjs:874-879` |
+| 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4374-4395`, call at `:4336`; `vcs-proof.mjs:874-879` |
 | 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:384-403`; `webhooks-proof.mjs:518-531` |
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
 | 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
 | 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
-| 19 | Low | Screenshot error detail | **Fixed** | `avatars/generated.rs:821-837`, `921-923` |
+| 19 | Low | Screenshot error detail | **Fixed** | `avatars/generated.rs:821-840`, `921-923` |
 | 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:893-921`; `migrations-api-proof.mjs:843-880` |
 
 **Counts:** 16 Fixed, 2 Partially fixed, 2 Open, 0 Not reproducible.
@@ -294,12 +294,12 @@ Scenario: `authorize_state_pkce_and_redirect_hardening`.
 
 **Status: Fixed.**
 
-**Code path.** `vcs.rs:4356-4377` `read_limited_body` now:
+**Code path.** `vcs.rs:4374-4395` `read_limited_body` now:
 
-1. parses `Content-Length` and returns `413 general_payload_too_large` before reading if it exceeds the cap (`:4357-4361`);
-2. otherwise streams the body and checks each chunk against the remaining budget (`:4363-4375`), so a missing/lying `Content-Length` is still bounded.
+1. parses `Content-Length` and returns `413 general_payload_too_large` before reading if it exceeds the cap (`:4375-4379`);
+2. otherwise streams the body and checks each chunk against the remaining budget (`:4381-4393`), so a missing/lying `Content-Length` is still bounded.
 
-The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `:4318`) **before** signature verification (`:4322`) and before UTF-8 conversion/parsing (`:4337`).
+The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `:4336`) **before** signature verification (`:4340`) and before UTF-8 conversion/parsing (`:4355`).
 
 **Proof.** `vcs-proof.mjs:874-879` posts a 1,048,577-byte unsigned GitHub body and asserts `413`. Scenario: `webhook_body_size_enforced_before_buffering`.
 
@@ -358,11 +358,11 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Fixed.**
 
-`avatars/generated.rs:821-837` no longer formats `error.to_string()` or the upstream status into the response; every branch passes a fixed category (`the screenshot service is unavailable`, `… rejected the request`, `… returned no image`). `screenshot_failed` (`:921-923`) documents that transport errors and upstream bodies are never echoed, and emits only `Screenshot generation failed: {category}.` The redirect-chain and unreachable-page messages were already fixed.
+`avatars/generated.rs:821-840` no longer formats `error.to_string()` or the upstream status into the response; every branch passes a fixed category (`the screenshot service is unavailable`, `… rejected the request`, `… returned no image`). `screenshot_failed` (`:921-923`) documents that transport errors and upstream bodies are never echoed, and emits only `Screenshot generation failed: {category}.` The redirect-chain and unreachable-page messages were already fixed.
 
 **Proof.** `avatars-proof.mjs:548-571` asserts the browser-redirect failure is `404 avatar_remote_url_failed`; the fixture does not yet assert the exact message for a transport failure, so this is code-verified.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:821-837`, `:921-923`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:821-840`, `:921-923`.
 
 ---
 
