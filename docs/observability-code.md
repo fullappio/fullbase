@@ -311,7 +311,7 @@ CARGO_TARGET_DIR=/tmp/fullboard-observability-test \
 While the module declaration is absent, the file is not part of the crate graph
 and that command compiles zero tests for it. For this change the module was
 compiled and tested through a scratch crate that includes the file by `#[path]`
-(not committed); all 18 tests pass. The helper imports only `serde`,
+(not committed); all 19 tests pass. The helper imports only `serde`,
 `serde_json` and `getrandom`, all already in `fullboard-worker`'s dependency
 graph, so no `Cargo.toml` change is needed.
 
@@ -321,7 +321,7 @@ The tests cover:
 |---|---|
 | Id acceptance/rejection | `accepts_safe_request_ids`, `rejects_unsafe_request_ids`, `accepts_only_well_formed_cf_rays`, `incoming_ids_prefer_x_request_id_then_cf_ray`, `request_id_falls_back_to_generated_value` |
 | Duration | `timer_saturates_and_ignores_backwards_clock` |
-| Redaction | `redacts_url_query_fragment_and_userinfo`, `redacts_token_shaped_path_segments`, `redacts_free_text_secrets`, `redacts_json_pairs_and_unicode_emails`, `redacts_known_secret_values_without_reproducing_them`, `phone_like_values_are_bounded_to_real_numbers`, `redacts_spaced_phone_formats_and_preserves_dates`, `redaction_removes_log_injection_characters` |
+| Redaction | `redacts_url_query_fragment_and_userinfo`, `redacts_token_shaped_path_segments`, `redacts_free_text_secrets`, `redacts_json_pairs_and_unicode_emails`, `redacts_known_secret_values_without_reproducing_them`, `phone_like_values_are_bounded_to_real_numbers`, `redacts_spaced_phone_formats_and_preserves_dates`, `long_unrecognized_words_are_not_partially_logged`, `redaction_removes_log_injection_characters` |
 | JSON contract | `server_error_log_is_emitted_only_for_5xx`, `error_log_has_a_stable_json_shape`, `error_log_sanitizes_every_field_it_echoes`, `all_error_categories_have_stable_wire_values` |
 
 After wiring, send a request that reaches a 500 and check:

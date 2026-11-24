@@ -1,6 +1,8 @@
 mod access;
 mod account;
+mod alerts;
 mod auth_secrets;
+mod avatars;
 mod catalog_page;
 mod catalog_writes;
 mod collections;
@@ -14,6 +16,7 @@ mod cors;
 mod database_queries;
 mod databases;
 mod email;
+mod embeddings;
 mod events;
 mod graphql;
 mod health;
@@ -22,7 +25,11 @@ mod identifiers;
 mod jwt;
 mod locale;
 mod messaging;
+mod migrations;
+mod mock;
 mod mqtt;
+mod notifications;
+mod observability;
 mod oauth2_mock;
 mod oidc_mock;
 mod origin;
@@ -32,7 +39,9 @@ mod project;
 mod public_keys;
 mod realtime;
 mod records;
+mod reviews;
 mod runtimes;
+mod s3;
 mod schema_writes;
 mod session;
 #[path = "../../site_paths.rs"]
@@ -42,6 +51,10 @@ mod storage;
 mod teams;
 mod transactions;
 mod upload_range;
+mod usage;
+mod vcs;
+mod videos;
+mod webhooks;
 #[path = "../../worker_bundle.rs"]
 mod worker_bundle;
 
@@ -118,6 +131,36 @@ async fn dispatch(request: &mut Request, env: &Env) -> Result<Response> {
 
 async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     let path = request.path();
+    if embeddings::matches(&path) {
+        return embeddings::respond(&mut *request, env).await;
+    }
+    if avatars::matches(&path) {
+        return avatars::respond(&mut *request, env).await;
+    }
+    if alerts::matches(&path) {
+        return alerts::respond(&mut *request, env).await;
+    }
+    if s3::matches(&path) {
+        return s3::respond(&mut *request, env).await;
+    }
+    if vcs::matches(&path) {
+        return vcs::respond(&mut *request, env).await;
+    }
+    if migrations::matches(&path) {
+        return migrations::respond(&mut *request, env).await;
+    }
+    if notifications::matches(&path) {
+        return notifications::respond(&mut *request, env).await;
+    }
+    if reviews::matches(&path) {
+        return reviews::respond(&mut *request, env).await;
+    }
+    if usage::matches(&path) {
+        return usage::respond(&mut *request, env).await;
+    }
+    if videos::matches(&path) {
+        return videos::respond(&mut *request, env).await;
+    }
     if let Some(route) = console::Route::lookup(&request.method(), &path) {
         return route.respond(request, env).await;
     }
@@ -227,6 +270,14 @@ async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
             }
             return route.respond(env).await;
         }
+    }
+
+    if mock::matches(&path) {
+        return mock::respond(&mut *request, env).await;
+    }
+
+    if webhooks::matches(&path) {
+        return webhooks::respond(&mut *request, env).await;
     }
 
     http::route_not_found()
