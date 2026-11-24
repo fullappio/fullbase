@@ -681,10 +681,10 @@ Why this order:
 * Renditions/segments/captions/timelines have FKs to videos and parents.
   `videos-sql` already emits them parents-first; do not split a project across
   phases in a way that reorders them.
-* `videos-sql` fires eight outbox triggers per imported row set; its suppression
-  is exact-match. Apply it as one batch and do not have imported webhooks live
-  yet. `webhooks-sql` remains last for the same reason it is last in
-  `data-import.md` §8.2.
+* `videos-sql` has eight outbox trigger definitions over the video, rendition and
+  caption tables; its suppression is exact-match. Apply it as one batch and do
+  not have imported webhooks live yet. `webhooks-sql` remains last for the same
+  reason it is last in `data-import.md` §8.2.
 * `platform_video_sequences` is seeded by `videos-sql`; never import it
   separately.
 

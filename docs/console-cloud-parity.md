@@ -565,9 +565,9 @@ resource filters. Could be built later; it is a real feature, not a port.
 `canAccessProjectAgentConnect(queryClient, projectId)`. The latter delegates to
 `canShowAgentMcpConnectCta`, which only checks org roles. On self-hosted,
 `orgRoles` is false, so `FULL_ACCESS` is returned; enabling the debug override
-makes the screen reachable and it calls `/v1/agent/**`. The canonical profile
-hides it, so this is a debug-only leak, but it is still a profile gate that is
-missing.
+makes the MCP connect screen reachable. That screen does not call the agent
+API directly, but it is a Cloud-only product surface and the profile gate is
+missing. The canonical profile hides it, so this is a debug-only leak.
 
 **Correct gate.** Add `isCloudProfile()` to the route loader (before the debug
 check) and to `canShowAgentMcpConnectCta`. Prefer `beforeLoad` over `loader`.
