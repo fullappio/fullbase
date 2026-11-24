@@ -309,6 +309,12 @@ impl Target<'_> {
             }
             let mut current: Map<String, Value> = serde_json::from_str(&snapshot.response)?;
             let mut patch = data.clone();
+            let now = String::from(JsDate::from(Date::now()).to_iso_string());
+            let operator_write =
+                match schema::apply_operators(self.family, attributes, &mut patch, Some(&current), &now) {
+                    Ok(write) => write,
+                    Err(problem) => return problem.response(item),
+                };
             if let Err(problem) = schema::validate(self.family, attributes, &mut patch, Some(&current), self.privileged)
             {
                 return problem.response(item);
@@ -316,7 +322,8 @@ impl Target<'_> {
             if let Some(permissions) = &permissions {
                 patch.insert("$permissions".to_owned(), Value::from(permissions.clone()));
             }
-            let changed = patch.iter().any(|(key, value)| current.get(key).unwrap_or(&Value::Null) != value);
+            let changed =
+                operator_write || patch.iter().any(|(key, value)| current.get(key).unwrap_or(&Value::Null) != value);
             let (granted, allowed_actions) = if changed {
                 (snapshot.granted != 0, self.args[3])
             } else {
@@ -329,7 +336,6 @@ impl Target<'_> {
             if old_updated_at.zip(request_time).is_some_and(|(old, requested)| old > requested) {
                 return self.update_conflict();
             }
-            let now = String::from(JsDate::from(Date::now()).to_iso_string());
             if changed && !patch.contains_key("$updatedAt") {
                 let last = old_updated_at.and_then(|value| value.checked_add_signed(TimeDelta::milliseconds(1)));
                 let next = last

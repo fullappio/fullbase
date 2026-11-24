@@ -17,10 +17,6 @@ impl Target<'_> {
         permissions: Option<Vec<String>>,
         schema: &Schema,
     ) -> Result<Response> {
-        if data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
-            return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
-                .response(self.item());
-        }
         let read_grants = self.roles.iter().map(|role| permission("read", role)).collect::<Vec<_>>();
         let read_grants = serde_json::to_string(&read_grants)?;
         let create_grants = self.roles.iter().map(|role| permission("create", role)).collect::<Vec<_>>();
@@ -31,6 +27,9 @@ impl Target<'_> {
             let snapshot = self.snapshot(id, &read_grants).await?;
             let now = String::from(JsDate::from(Date::now()).to_iso_string());
             let Some(snapshot) = snapshot else {
+                if let Err(problem) = schema::apply_operators(self.family, &schema.attributes, &mut next, None, &now) {
+                    return problem.response(self.item());
+                }
                 let grants = permissions.clone().unwrap_or_else(|| self.default_grants());
                 if let Err(problem) = self.prepare_create(&mut next, id, grants, &now, schema) {
                     return problem.response(self.item());
@@ -46,11 +45,17 @@ impl Target<'_> {
                 return Denial::Unauthorized.response();
             }
             let current: Map<String, Value> = serde_json::from_str(&snapshot.response)?;
+            let operator_write =
+                match schema::apply_operators(self.family, &schema.attributes, &mut next, Some(&current), &now) {
+                    Ok(write) => write,
+                    Err(problem) => return problem.response(self.item()),
+                };
             let (unchanged, same_permissions) =
                 match self.upsert_changes(&mut next, &current, permissions.as_deref(), schema) {
                     Ok(changes) => changes,
                     Err(problem) => return problem.response(self.item()),
                 };
+            let unchanged = unchanged && !operator_write;
             let (value, allowed_actions) = if unchanged {
                 if snapshot.read_granted == 0 {
                     return Denial::Unauthorized.response();

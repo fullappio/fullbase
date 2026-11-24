@@ -8,6 +8,9 @@ use worker::{Response, Result};
 use super::{numbers, store_relation_ids};
 use crate::{databases::Family, http};
 
+mod operators;
+pub(super) use operators::{apply_operators, has_mutation};
+
 #[derive(Deserialize)]
 pub(super) struct Attribute {
     pub key: String,
@@ -33,6 +36,8 @@ pub(super) struct Attribute {
 
 pub(super) enum Problem {
     Invalid(String),
+    OperatorSyntax(String),
+    OperatorResultTooLarge,
     Unsupported(&'static str),
 }
 
@@ -44,6 +49,10 @@ impl Problem {
                 &format!("{item}_invalid_structure"),
                 &format!("Invalid document structure: {message}"),
             ),
+            Self::OperatorSyntax(message) => http::error(400, "general_bad_request", &message),
+            Self::OperatorResultTooLarge => {
+                http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.")
+            }
             Self::Unsupported(message) => http::error(501, "general_query_unsupported", message),
         }
     }
@@ -91,9 +100,6 @@ pub(super) fn validate_fields(
     }
 
     for (key, value) in data.iter_mut().filter(|(key, _)| !matches!(key.as_str(), "$createdAt" | "$updatedAt")) {
-        if previous.is_some() && is_operator(value) {
-            return Err(Problem::Unsupported("Attribute mutation operators have not been ported."));
-        }
         let Some(attribute) = attributes.iter().find(|attribute| attribute.key == *key) else {
             if family == Family::Documents {
                 continue;
@@ -301,47 +307,6 @@ fn integer_bound(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse::<i64>().ok())
 }
 
-pub(super) fn has_mutation(value: &Value) -> bool {
-    is_operator(value)
-        || match value {
-            Value::Object(fields) => fields.iter().any(|(key, value)| !key.starts_with('$') && has_mutation(value)),
-            Value::Array(items) => items.iter().any(has_mutation),
-            _ => false,
-        }
-}
-
-fn is_operator(value: &Value) -> bool {
-    fn method(value: &Value) -> bool {
-        value.get("method").and_then(Value::as_str).is_some_and(|method| {
-            matches!(
-                method,
-                "increment"
-                    | "decrement"
-                    | "multiply"
-                    | "divide"
-                    | "modulo"
-                    | "power"
-                    | "arrayAppend"
-                    | "arrayPrepend"
-                    | "arrayRemove"
-                    | "arrayInsert"
-                    | "arrayUnique"
-                    | "arrayIntersect"
-                    | "arrayDiff"
-                    | "arrayFilter"
-                    | "stringConcat"
-                    | "stringReplace"
-                    | "toggle"
-            )
-        })
-    }
-    method(value)
-        || value
-            .as_str()
-            .and_then(|value| serde_json::from_str::<Value>(value).ok())
-            .is_some_and(|value| method(&value))
-}
-
 fn timestamp(value: &str) -> Option<String> {
     Some(parse_timestamp(value)?.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
@@ -354,7 +319,8 @@ pub(crate) fn normalize_default(definition: &Map<String, Value>, value: &mut Val
         serde_json::from_value(Value::Object(definition.clone())).map_err(|error| error.to_string())?;
     match attribute.validate(value, false) {
         Ok(()) => Ok(()),
-        Err(Problem::Invalid(message)) => Err(message),
+        Err(Problem::Invalid(message) | Problem::OperatorSyntax(message)) => Err(message),
+        Err(Problem::OperatorResultTooLarge) => Err("Record exceeds D1's row size limit.".to_owned()),
         Err(Problem::Unsupported(message)) => Err(message.to_owned()),
     }
 }

@@ -171,7 +171,10 @@ impl Target<'_> {
                 Ok(grants) => grants,
                 Err(message) => return http::error(400, "general_bad_request", message),
             };
-            if upsert && document.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
+            if upsert
+                && transaction.is_some()
+                && document.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value))
+            {
                 return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
                     .response(item);
             }
@@ -321,12 +324,18 @@ impl Target<'_> {
             let mut write = true;
             if let Some(previous) = previous {
                 let current: Map<String, Value> = serde_json::from_str(&previous.response)?;
+                let operator_write =
+                    match schema::apply_operators(self.family, &schema.attributes, &mut document, Some(&current), &now)
+                    {
+                        Ok(write) => write,
+                        Err(problem) => return problem.response(item).map(Some),
+                    };
                 let (unchanged, same_permissions) =
                     match self.upsert_changes(&mut document, &current, permissions.as_deref(), schema) {
                         Ok(changes) => changes,
                         Err(problem) => return problem.response(item).map(Some),
                     };
-                if unchanged {
+                if unchanged && !operator_write {
                     write = false;
                     document.clear();
                 } else {
@@ -337,10 +346,18 @@ impl Target<'_> {
                         return problem.response(item).map(Some);
                     }
                 }
-            } else if let Err(problem) =
-                self.prepare_create(&mut document, id, permissions.clone().unwrap_or_default(), &now, schema)
-            {
-                return problem.response(item).map(Some);
+            } else {
+                if action == "upsert"
+                    && let Err(problem) =
+                        schema::apply_operators(self.family, &schema.attributes, &mut document, None, &now)
+                {
+                    return problem.response(item).map(Some);
+                }
+                if let Err(problem) =
+                    self.prepare_create(&mut document, id, permissions.clone().unwrap_or_default(), &now, schema)
+                {
+                    return problem.response(item).map(Some);
+                }
             }
             let payload = serde_json::to_string(&document)?;
             if payload.len()
