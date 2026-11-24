@@ -68,8 +68,9 @@ bound. Registration is in `app/controllers/general.php:1062` (request) and
 
 A filter is a **backward** mapper: `V16` converts the 1.4 shape to 1.3, `V27`
 converts the 2.0 shape to 1.9.5, and so on. The chain is cumulative: a request
-for `1.8.0` runs `V27`, `V26`, `V25`, `V24`, `V23`, `V22`, `V21`, and `V19`, in
-that order.
+for `1.8.0` runs `V30`, `V29`, `V28`, `V27`, `V26`, `V25`, `V24`, `V23`, `V22`,
+`V21`, and `V19`, in that order. (`V20` starts below 1.8.0 and `V18` below
+1.6.0.)
 
 When the requested format is **newer** than the server, the reference adds:
 

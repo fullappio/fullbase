@@ -278,7 +278,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | `platform_messaging_push_ledger` | MQTT/push | `messaging/dispatch/mqtt.rs:259-269` | Swept 7 days; publications cascade |
 | `platform_mqtt_connections/rates/cursors` | MQTT | `mqtt/auth.rs:136-143` | Swept, indexed |
 | `platform_site_logs`, `platform_function_executions` | delivery/runtime | module prune | Swept, indexed |
-| `platform_webhook_deliveries` | outbox trigger | `webhooks/delivery.rs:220-252` | 7-day terminal / 30-day pending, but outbox cascade deletes pending at 7 days (M-05) |
+| `platform_webhook_deliveries` | outbox trigger | `webhooks/delivery.rs:220-252` | 7-day terminal / 30-day pending; current `0106` has no outbox FK and a `(status,created_at_ms)` index, so pending survives. An old applied `0106` still cascades (M-05) |
 | `platform_usage_events` | no producer in this Worker | `workers/maintenance.rs:102-116` | Swept 180 days, index gap (M-06) |
 | `platform_storage_gc`, `platform_storage_upload_gc`, `platform_compute_build_objects` | storage/compute | `storage/gc.rs`, `compute_builds/objects.rs` | Swept |
 | `platform_jwt_session_owners` | session trigger | none | **Unbounded**, one row per session ever (M-11) |
@@ -304,8 +304,8 @@ The migrations use only features D1 documents as supported. The risks are limits
 | 1 | Record full-text writes scan the whole FTS table; fulltext-index changes rebuild a collection inside a trigger | Critical | M-01 (`0103:12-171`) | Companion rowid map + contentless FTS; move backfill to batched schema jobs |
 | 2 | Project deletion is an unbounded synchronous cascade through FTS, compute and storage triggers | High | M-03 (`write.rs:198-205`, `0038:52-56`, `0103:84-90`, `0107:184-252`, `0013:74-84`) | Tombstone + bounded delete worker; batch by collection |
 | 3 | `0130` fixes future outbox id reuse but cannot recover an already-deleted high-water, and copies/deletes/restores every outbox and ledger row in one migration | High | M-04 (`0004:4`, `0130:30-125`, `realtime/delivery.rs:32-35`) | Seed a durable high-water, force one cursor reset, and size-test the rebuild |
-| 4 | Pending webhook deliveries are cascade-deleted with the outbox at 7 days | High | M-05 (`0106:42`, `maintenance.rs:36-47`, `webhooks/delivery.rs:36-37`) | Skip outbox deletion while a pending delivery exists, or remove the cascade |
-| 5 | Cleanup sweeps full-scan sessions, tokens, refresh, transactions, outbox, usage and webhooks | High | M-06 (eight statements/plans) | Add the eight indexes in one migration; test plans |
+| 4 | In-place edits to already-authored migrations cannot reach a database that applied the old file, while the Worker now expects the new columns/constraints | High | M-05 (`0106:44-68`, `0112:90-95`, `0111:63-75`, `0104`) | Freeze applied files, ship repairs as new migrations, lock file hashes in CI |
+| 5 | Cleanup sweeps full-scan sessions, tokens, refresh, transactions, outbox and usage events | High | M-06 (seven statements/plans) | Add the seven indexes in one migration; test plans |
 | 6 | Deployments have no resource index; listing/deleting one resource scans all project deployments | High | M-07 (`0038:12-31`) | `(project_id, resource_kind, resource_id, resource_sequence)` |
 | 7 | VCS jobs are persisted but never consumed or pruned | High | M-08 (`0112:97-124`, `vcs.rs:4936-4960`) | Add the worker/prune or remove the feature |
 | 8 | Project-transfer secret is plaintext | Critical | M-02 (`0111:12`, `transfers.rs:180-202`) | Store a digest, return the secret once |
@@ -336,7 +336,9 @@ Notes on that list:
 - `0119` is bounded (one row per scheduled task name).
 - `0131` is safe from the Critical/High review but has the silent orphan-edge deletion in M-10; quarantine/count before running it on real data.
 
-**Files with a Critical/High finding:** `0002`, `0004`, `0009`, `0013`, `0015`, `0033`, `0034`, `0038`, `0047`, `0057`, `0061`, `0079`, `0103`, `0106`, `0107`, `0110`, `0111`, `0112`, `0130`. `0102` and `0104` are numbering gaps, not files. Medium/Low-only files are intentionally not in this blocking list; their defects are still in §4 and §7.
+**Files with a Critical/High schema finding:** `0002`, `0004`, `0009`, `0013`, `0015`, `0033`, `0034`, `0038`, `0047`, `0057`, `0061`, `0079`, `0103`, `0107`, `0110`, `0111`, `0112`, `0130`. `0102`, `0113`, `0115`–`0117` and `0120`–`0129` are gaps. Medium/Low-only files are intentionally not in this blocking list; their defects are still in §4 and §7.
+
+**Files edited in place after authoring:** `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118` (M-05 process risk). These are not counted as schema defects, but a database that applied an earlier revision will not receive the current DDL through Wrangler.
 
 ## 10. Verification limits
 

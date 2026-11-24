@@ -1447,7 +1447,6 @@ been exported for evidence.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
     the tree: **118** files through `0133`, `AVATARS` declared, gaps at `0102`,
     `0113`, `0115`-`0117` and `0120`-`0129`. Re-count before using the appendix.
-    Re-count before using the appendix.
 12. `request_project` defaults to `console` when no project is named; the query
     parameter wins over the header (`src/access.rs:291-301`).
 

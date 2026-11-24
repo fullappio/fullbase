@@ -117,7 +117,7 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   `Tokens/Http/Tokens/Buckets/Files/Create.php:48`. `tests/e2e/General/AbuseTest.php`
   exercises document, transaction, file, membership, token and avatar limits.
 - **Rust:** the shared write counter landed during this review
-  (`crates/fullboard/worker/src/access.rs:465-502`): it paces Databases/TablesDB/
+  (`crates/fullboard/worker/src/access.rs:464-506`): it paces Databases/TablesDB/
   DocumentsDB/VectorsDB writes (120/min create/update, 60/min delete), Storage file
   writes and Tokens writes (60/min); Teams memberships use `Kind::TeamInvitation`. The
   remaining reference families have no counter: **Reviews 11, Proxy 4, Usage 2,
@@ -127,7 +127,7 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
   advisor routes beyond the reference limits. This is an availability/abuse exposure,
   not a data leak.
 - **Evidence:** `write_class` returns `None` for those namespaces
-  (`access.rs:486-502`); the 134 reference labels show the expected limits.
+  (`access.rs:490-506`); the 134 reference labels show the expected limits.
 - **Status:** **new residual**, much narrower than the pre-22:56 tree. `e2e-coverage.md`
   risk #8 still says no scenario covers abuse.
 
@@ -176,7 +176,7 @@ all 851 declarations now have an arm, so it is reported in §9 instead of here.*
 | **B2** | **Import residual**: no object mode for avatar photo bytes or video R2 artifacts; `reviewChats` has no table. The 11 service importers (`webhooks-sql`, `videos-sql`, `schedules-sql`, `vcs-sql`, …), `record-relations-sql` and `alertsUnsubscribed` in `users-sql` now exist. | `main.rs:1353` usage (no `avatars-objects`/`videos-objects`); `services.rs:3992-3999` writes photo metadata only; `services.rs` has no review-chat writer | `data-import.md` §6.2-§6.3, §9 (its "29 missing" count is stale) |
 | **B3** | **Console notifications are never created**: `platform_notifications` has read/update paths only; no `INSERT` in the Worker. | `notifications.rs` list/get/update; no `INSERT INTO platform_notifications` anywhere under `worker/src` | `data-model.md:1005` |
 | **B4** | **Monitors are never evaluated**: no evaluator job reads `platform_monitors`; the API can create a monitor but it cannot fire. | no `platform_monitor*` consumer in `workers/` or `events.rs` | `operations.md` §13.2 item 6 |
-| **B5** | **VCS webhook jobs have no consumer**: `platform_vcs_jobs` is inserted, never selected/updated, so a push never creates a deployment. | `vcs.rs:4936` insert; no `FROM platform_vcs_jobs`/`UPDATE platform_vcs_jobs` in `worker/src` | `data-model.md:1000` |
+| **B5** | **VCS webhook jobs have no consumer**: `platform_vcs_jobs` is inserted, never selected/updated, so a push never creates a deployment. | `vcs.rs:5075` insert; no `FROM platform_vcs_jobs`/`UPDATE platform_vcs_jobs` in `worker/src` | `data-model.md:1000` |
 | **B6** | **No video transcoder**: renditions stay `pending`; only metadata/playback routes work. | no encoder in `workers/` or `events.rs`; `videos/api.rs` creates `status:"pending"` | `architecture.md:302`, `data-model.md` §3.10 |
 | **B7** | **`worker-stats-usage` has no writer**: usage *events* are read but never produced; only resource gauges are written. | `workers/stats.rs` header; no writer for `platform_usage_events` | `data-model.md:565` |
 | **B8** | **Realtime console tail is rejected**: `console.tail*` subscriptions return a policy error; no tail authorization/termination. | `realtime/protocol.rs:96-97` | `e2e-coverage.md` §5 #6 |
