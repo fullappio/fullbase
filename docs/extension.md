@@ -357,7 +357,7 @@ class here.
 | Requirement | Why | Source |
 |---|---|---|
 | Rust 1.97.1 (CI pins this; workspace MSRV is 1.97) | Workspace edition 2024 / MSRV | [`Cargo.toml:23`](../Cargo.toml), [`.github/workflows/ci.yml:456-460`](../.github/workflows/ci.yml) |
-| PHP 8.5 **development headers** and `php-config` | ext-php-rs compiles against the Zend API; the CI uses setup-php 8.5 | [`README.md:18-19`](../crates/extension/README.md), [`.github/workflows/ci.yml:437-441`](../.github/workflows/ci.yml) |
+| PHP 8.5 **development headers** and `php-config` | ext-php-rs compiles against the Zend API; the CI uses setup-php 8.5 | [`README.md:18-19`](../crates/extension/README.md), [`.github/workflows/ci.yml:428-437`](../.github/workflows/ci.yml) |
 | libclang (clang ≥ 18), `libclang-dev` | bindgen for Zend headers | [`.github/workflows/ci.yml:437`](../.github/workflows/ci.yml) |
 | `libheif-dev` at build, `libheif1` at run time | `utopia-image` features `libwebp`, `libheif` | [`Cargo.toml:24`](../crates/extension/Cargo.toml), [`Dockerfile:55-68`](../Dockerfile) |
 | `pkg-config`, `build-base`/C toolchain | native codecs and bindgen | [`Dockerfile:57`](../Dockerfile) |
@@ -383,7 +383,7 @@ The extension crate is excluded from `cargo test --workspace` because it is a PH
 | Job | What it does |
 |---|---|
 | `Packages / Extension` ([`.github/workflows/ci.yml:410-468`](../.github/workflows/ci.yml)) | Installs PHP 8.5 + clang/libclang/libheif, builds `libutopia.so`, uploads the artifact. Runs when any native package or linked dependent changes. |
-| `Packages / <name>` ([`.github/workflows/ci.yml:471-547`](../.github/workflows/ci.yml)) | Downloads the artifact when the package `require`s `ext-utopia` (`auth`, `domains`, `emails`, `user-agent`, `validators`, `image` excepted) or is a linked dependent; installs Composer deps with `--ignore-platform-reqs`; runs `bin/monorepo check` and `bin/monorepo test`. |
+| `Packages / <name>` ([`.github/workflows/ci.yml:471-547`](../.github/workflows/ci.yml)) | Downloads the artifact when the package `require`s `ext-utopia` (`auth`, `domains`, `emails`, `user-agent`, `validators`; `image` is excluded and runs in the Extension job) or is a linked dependent; installs Composer deps with `--ignore-platform-reqs`; runs `bin/monorepo check` and `bin/monorepo test`. |
 | `Extension` ([`.github/workflows/ci.yml:551-582`](../.github/workflows/ci.yml)) | Builds the toolchain image, runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace --exclude utopia-extension`, builds the development image, runs [`crates/extension/tests/run.sh`](../crates/extension/tests/run.sh). |
 
 The extension path filter is [`packages/image/`, `packages/validators/`, `packages/auth/`,

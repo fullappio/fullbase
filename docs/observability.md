@@ -21,7 +21,7 @@ where noted below.
 
 ## 1. What the configuration now declares
 
-`crates/fullboard/worker/wrangler.toml` (line numbers are a snapshot):
+`crates/fullboard/worker/wrangler.toml` (keys are stable; line numbers move):
 
 | Key | Value | Effect |
 |---|---|---|
@@ -76,9 +76,10 @@ npx wrangler queues list
 
 Wrangler's deploy preflight only resolves queue names declared as
 `queues.producers` or `queues.consumers`; it does **not** preflight the
-`dead_letter_queue` value. A missing DLQ therefore fails while the consumer is
-created, not with the friendly `Queue "..." does not exist` messages. Create it
-first, and never point `dead_letter_queue` at the queue itself.
+`dead_letter_queue` value. A missing DLQ is therefore not caught by that
+preflight: Cloudflare rejects a consumer that names a queue that does not exist,
+and the failure surfaces while the consumer is created. Create the queue first,
+and never point `dead_letter_queue` at the queue itself.
 
 ### 2.1 `[env.production]`
 
@@ -150,7 +151,7 @@ Cloudflare therefore sees these invocations as successful, and
 `wrangler tail --status error` will not show them. Use `--search` on the log
 text, the persisted log queries, and the health routes instead.
 
-Messages worth searching for, all exact prefixes in the current code:
+Messages worth searching for (exact substrings in the current code):
 
 | Search string | Meaning | Emitted by |
 |---|---|---|
@@ -278,8 +279,7 @@ The exact missing hook, if a DLQ consumer is wanted later:
    value) and **no** `dead_letter_queue` of its own:
    `[[queues.consumers]] queue = "fullboard-events-dlq-local"`.
 
-Until that guard exists in Rust, do not add the consumer and do not add a
-`dead_letter_queue` pointing at a queue that itself has a consumer.
+Until that guard exists in Rust, do not add the consumer.
 
 ## 6. Signals and recommended alerts
 
@@ -358,13 +358,16 @@ Pass criteria:
 
 - exit code 0 and `--dry-run: exiting now.`;
 - no `WARNING Processing ... configuration` block (an unknown key produces
-  `Unexpected fields found in ...`, e.g. `observability` or
-  `queues.consumers[0]`);
+  `Unexpected fields found in ...`, for example `Unexpected fields found in
+  observability field` or `Unexpected fields found in queues.consumers[0]
+  field`);
 - the binding list still shows `env.EVENTS (fullboard-events-local)` and the
   other bindings unchanged.
 
 This validates the config shape only. It does not validate that the bundle
-imports resolve, because `--no-bundle` uploads `entry.mjs` alone.
+imports resolve, because `--no-bundle` uploads `entry.mjs` alone. The direct form
+`wrangler deploy --dry-run --outdir /tmp/fullboard-observability` was not run for
+this change: it executes `[build].command` and therefore a full `worker-build`.
 
 ### 7.3 Full preflight (runs the Rust build) — not run for this change
 

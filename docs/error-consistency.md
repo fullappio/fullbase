@@ -184,7 +184,7 @@ Sites, not types, for the Worker; declared types for the reference.
 | 403 | 21 | 17 | Aligned |
 | 404 | 80 | 164 | Aligned, except 9 `general_cursor_not_found` sites (F-09) |
 | 405 | 2 | 2 | Aligned (`graphql_method_unsupported`, `general_not_implemented`) |
-| 408 | 4 | 1 | `database_timeout` never emitted by the Worker (F-14) |
+| 408 | 4 | 1 | `database_timeout` never emitted by the Worker (F-16) |
 | 409 | 60 | 94 | **32 of 94 sites use the undefined `general_conflict`** (F-08) |
 | 410 | 2 | 2 | Aligned |
 | 412 | 2 | 5 | Aligned (`project_provider_disabled`, `user_password_reset_required`) |
@@ -192,12 +192,12 @@ Sites, not types, for the Worker; declared types for the reference.
 | 416 | 1 | 3 | Aligned |
 | 424 | 3 | 3 | Aligned |
 | 426 | 1 | 3 | 1 aligned, 2 non-catalogue combinations (F-18, F-19) |
-| 429 | 1 | 5 | Type and message aligned; headers differ (F-15) |
+| 429 | 1 | 5 | Type and message aligned; headers differ (F-12) |
 | 451 | 1 | 2 | Aligned |
 | 500 | 4 | 31 | **Message masking and `general_unknown` missing** (F-04, F-05) |
-| 501 | 2 | 32 | **22 of 32 sites use types that do not exist** (F-12, F-13) |
+| 501 | 2 | 32 | **22 of 32 sites use types that do not exist** (F-13, F-14) |
 | 502 | 1 | 0 | Reference type is worker-only and unreachable over HTTP (§8) |
-| 503 | 7 | 15 | `general_service_unavailable` is undefined; `general_cache_unavailable` missing (F-13, F-14) |
+| 503 | 7 | 15 | `general_service_unavailable` is undefined; `general_cache_unavailable` missing (F-13, F-16) |
 | 1003/1008/1013 | 3 | 0 | WS close codes; the HTTP path uses 426 instead (F-18) |
 
 112 of the 348 reference types are never emitted by the Worker. Most are unavailable
@@ -265,10 +265,10 @@ observe, not about internal code quality.
 
 - **Reference:** `app/controllers/general.php:1505-1526`; every non-allowlisted status
   (including 500) is rewritten to `message = "Server Error"`.
-- **Worker:** 31 sites return `general_server_error` with the underlying detail, e.g.
-  `health.rs:175` `"Cache failure on: cache"`, `storage/files/delivery.rs`
-  `"The stored file does not decrypt to its recorded size."`,
-  `lib.rs:75` `"An internal server error occurred."`.
+- **Worker:** 31 sites return `general_server_error`; several embed the underlying detail,
+  e.g. `health.rs:175` `"Cache failure on: cache"`, `storage/files/delivery.rs`
+  `"The stored file does not decrypt to its recorded size."`, while `lib.rs:75` returns a
+  generic `"An internal server error occurred."`.
 - **Impact:** internal state (storage layout, cache, crypto) is disclosed to unauthenticated
   callers; message-level tests and support runbooks written against “Server Error” no
   longer match. GraphQL propagates the same text (`graphql.rs:272`) because the reference
@@ -295,9 +295,10 @@ observe, not about internal code quality.
   public allowlist, so the reference can never emit it (a 413 thrown by a module would be
   rewritten to 500).
 - **Worker:** `general_payload_too_large` at 413 in `account.rs:274` (request bodies),
-  `graphql/transport.rs:129` (>512 KB GraphQL input), `vcs.rs:4251,4260`, and 8 record
+  `graphql/transport.rs:129` (>512 KB GraphQL input), `vcs.rs:4251,4260`, and the record
   write paths (`records.rs:730`, `records/writes/bulk.rs:413`,
-  `transactions/effects/*.rs`) with `"Record exceeds D1's row size limit."`.
+  `records/writes/mutations/filtered_operators.rs:116`, `records/schema.rs:78`,
+  `transactions/effects*.rs`) with `"Record exceeds D1's row size limit."`.
 - **Impact:** a new status/type pair no SDK error map, docs page or Console knows about;
   bodies that the reference accepts (or rejects with 400 `general_argument_invalid`) now
   fail with 413. The messages also name the storage engine (`D1`), which is internal.
