@@ -1,0 +1,141 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_transaction_bulk_create_commit",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "reader",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=databases.bulk-legacy.collections.bulk-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.bulk-legacy.collections.bulk-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "POST",
+          "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "status": 200,
+          "body": {
+            "transactionId": "parity-txn-legacy-null",
+            "documents": [
+              {
+                "$permissions": [
+                  "read(\"any\")"
+                ],
+                "$id": "bulk-create-realtime-a",
+                "tag": "first"
+              },
+              {
+                "$permissions": [
+                  "read(\"any\")"
+                ],
+                "$id": "bulk-create-realtime-b",
+                "tag": "second"
+              }
+            ]
+          }
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-realtime-a",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "status": 200,
+          "body": {
+            "transactionId": "parity-txn-legacy-null",
+            "data": {
+              "tag": "edited"
+            }
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "reader",
+          "timeout_ms": 1200
+        },
+        {
+          "op": "http",
+          "method": "PATCH",
+          "path": "/v1/databases/transactions/parity-txn-legacy-null",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "status": 200,
+          "body": {
+            "commit": true
+          }
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.bulk-items.documents.bulk-create-realtime-a.create",
+            "/data/payload/$id": "bulk-create-realtime-a",
+            "/data/payload/tag": "first"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.bulk-items.documents.bulk-create-realtime-b.create",
+            "/data/payload/$id": "bulk-create-realtime-b",
+            "/data/payload/tag": "second"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.bulk-items.documents.bulk-create-realtime-a.update",
+            "/data/payload/$id": "bulk-create-realtime-a",
+            "/data/payload/tag": "edited"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        }
+      ]
+    }
+  ]
+}

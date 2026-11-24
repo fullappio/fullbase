@@ -1,0 +1,1823 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "txn_bulk_create_legacy_open_legacy_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_first_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-a",
+            "tag": "alpha"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-b",
+            "tag": "bravo"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-c",
+            "tag": "charlie"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_counts_as_one_operation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Get.php:27:GET",
+      "method": "GET",
+      "path": "/v1/databases/transactions/{{legacy_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_outside_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_inside_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-a?transactionId={{legacy_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "alpha",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_inside_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/XList.php:54:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents?transactionId={{legacy_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "bulk-create-a",
+        "/documents/1/$id": "bulk-create-b",
+        "/documents/2/$id": "bulk-create-c"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$sequence",
+        "/documents/0/$updatedAt",
+        "/documents/1/$createdAt",
+        "/documents/1/$sequence",
+        "/documents/1/$updatedAt",
+        "/documents/2/$createdAt",
+        "/documents/2/$sequence",
+        "/documents/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_patch_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Update.php:56:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "edited"
+        }
+      },
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_delete_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Delete.php:51:DELETE",
+      "method": "DELETE",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-b?transactionId={{legacy_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "txn_bulk_create_legacy_inside_delete_masks_creation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-b?transactionId={{legacy_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-d",
+            "tag": "delta"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-e",
+            "tag": "echo"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_commit_ordinary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_after_commit_reads_edited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_after_commit_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_after_commit_reads_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-d",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "delta"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_open_legacy_bulk_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk_invalid": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-valid-sibling",
+            "tag": "valid"
+          },
+          {
+            "$id": "bulk-create-invalid"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk_invalid"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_reject_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk_invalid}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 400,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "document_invalid_structure"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_rollback_invalid",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-valid-sibling",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_open_legacy_bulk_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Create.php:33:POST",
+      "method": "POST",
+      "path": "/v1/databases/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "legacy_bulk_duplicate": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_stage_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-duplicate",
+            "tag": "one"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-duplicate",
+            "tag": "two"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "legacy_bulk_duplicate"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_reject_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/{{legacy_bulk_duplicate}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "transaction_conflict"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_rollback_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-duplicate",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_append_to_historical_journal",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Create.php:70:POST",
+      "method": "POST",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-historical-a",
+            "tag": "new first"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-historical-b",
+            "tag": "new second"
+          }
+        ],
+        "transactionId": "parity-txn-legacy-bulk-existing"
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      }
+    },
+    {
+      "id": "txn_bulk_create_legacy_read_historical_pending_record",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-historical?transactionId=parity-txn-legacy-bulk-existing",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "historical"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_commit_historical",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Transactions/Update.php:63:PATCH",
+      "method": "PATCH",
+      "path": "/v1/databases/transactions/parity-txn-legacy-bulk-existing",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 2
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_commit_preserves_historical_record",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-historical",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "historical"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_legacy_commit_preserves_new_record",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Documents/Get.php:42:GET",
+      "method": "GET",
+      "path": "/v1/databases/bulk-legacy/collections/bulk-items/documents/bulk-create-historical-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "new second"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_open_tables_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "tables_bulk": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_stage_first_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-a",
+            "tag": "alpha"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-b",
+            "tag": "bravo"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-c",
+            "tag": "charlie"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 3,
+        "/rows": []
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_counts_as_one_operation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Get.php:26:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/transactions/{{tables_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_outside_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_inside_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-a?transactionId={{tables_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "alpha",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_inside_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/XList.php:36:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows?transactionId={{tables_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/rows/0/$id": "bulk-create-a",
+        "/rows/1/$id": "bulk-create-b",
+        "/rows/2/$id": "bulk-create-c"
+      },
+      "normalize_json_pointers": [
+        "/rows/0/$createdAt",
+        "/rows/0/$sequence",
+        "/rows/0/$updatedAt",
+        "/rows/1/$createdAt",
+        "/rows/1/$sequence",
+        "/rows/1/$updatedAt",
+        "/rows/2/$createdAt",
+        "/rows/2/$sequence",
+        "/rows/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_stage_patch_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Update.php:36:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "edited"
+        }
+      },
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_bulk"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_stage_delete_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Delete.php:39:DELETE",
+      "method": "DELETE",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-b?transactionId={{tables_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "txn_bulk_create_tables_inside_delete_masks_creation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-b?transactionId={{tables_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_stage_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-d",
+            "tag": "delta"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-e",
+            "tag": "echo"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/rows": []
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_commit_ordinary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tables_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_after_commit_reads_edited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_after_commit_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_after_commit_reads_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-d",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "delta"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_open_tables_bulk_unique",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "tables_bulk_unique": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_tables_stage_unique_conflict",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Create.php:44:POST",
+      "method": "POST",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "rows": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-unique-a",
+            "tag": "same"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-unique-b",
+            "tag": "same"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/rows": []
+      },
+      "body_from_capture": {
+        "/transactionId": "tables_bulk_unique"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_reject_unique_conflict",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Transactions/Update.php:33:PATCH",
+      "method": "PATCH",
+      "path": "/v1/tablesdb/transactions/{{tables_bulk_unique}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 409,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/type": "transaction_conflict"
+      }
+    },
+    {
+      "id": "txn_bulk_create_tables_rollback_unique_conflict",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Rows/Get.php:34:GET",
+      "method": "GET",
+      "path": "/v1/tablesdb/bulk-tables/tables/bulk-items/rows/bulk-create-unique-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "row_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_open_documents_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "documents_bulk": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_reject_guest",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red"
+      },
+      "expected_status": 401,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-guest",
+            "tag": "guest"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_stage_first_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-a",
+            "tag": "alpha"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-b",
+            "tag": "bravo"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-c",
+            "tag": "charlie"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_counts_as_one_operation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/transactions/{{documents_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_outside_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_inside_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-a?transactionId={{documents_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "alpha",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_inside_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?transactionId={{documents_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "bulk-create-a",
+        "/documents/1/$id": "bulk-create-b",
+        "/documents/2/$id": "bulk-create-c"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$sequence",
+        "/documents/0/$updatedAt",
+        "/documents/1/$createdAt",
+        "/documents/1/$sequence",
+        "/documents/1/$updatedAt",
+        "/documents/2/$createdAt",
+        "/documents/2/$sequence",
+        "/documents/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_stage_patch_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "tag": "edited"
+        }
+      },
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_bulk"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_stage_delete_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-b?transactionId={{documents_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "txn_bulk_create_documents_inside_delete_masks_creation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-b?transactionId={{documents_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_stage_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Create.php:48:POST",
+      "method": "POST",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "tag": "delta"
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "unique()",
+            "tag": "echo"
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "documents_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_capture_generated_delta",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?transactionId={{documents_bulk}}&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22tag%22%2C%22values%22%3A%5B%22delta%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/tag": "delta"
+      },
+      "capture_json": {
+        "bulk_auto_delta": "/documents/0/$id"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$id",
+        "/documents/0/$sequence",
+        "/documents/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_capture_generated_echo",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents?transactionId={{documents_bulk}}&queries%5B%5D=%7B%22method%22%3A%22equal%22%2C%22attribute%22%3A%22tag%22%2C%22values%22%3A%5B%22echo%22%5D%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/documents/0/tag": "echo"
+      },
+      "capture_json": {
+        "bulk_auto_echo": "/documents/0/$id"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$id",
+        "/documents/0/$sequence",
+        "/documents/0/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_commit_ordinary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/documentsdb/transactions/{{documents_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_after_commit_reads_edited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "edited"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_after_commit_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/bulk-create-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_documents_committed_uses_same_generated_delta",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/{{bulk_auto_delta}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "delta"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_documents_committed_uses_same_generated_echo",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/DocumentsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/documentsdb/bulk-documents/collections/bulk-items/documents/{{bulk_auto_echo}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/tag": "echo"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_open_vectors_bulk",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Create.php:26:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/transactions",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 201,
+      "json_body": {
+        "ttl": 120
+      },
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 0
+      },
+      "capture_json": {
+        "vectors_bulk": "/$id"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_stage_first_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-a",
+            "embeddings": [
+              1,
+              2,
+              3
+            ],
+            "metadata": {
+              "label": "alpha"
+            }
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-b",
+            "embeddings": [
+              1,
+              2,
+              3
+            ],
+            "metadata": {
+              "label": "bravo"
+            }
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-c",
+            "embeddings": [
+              1,
+              2,
+              3
+            ],
+            "metadata": {
+              "label": "charlie"
+            }
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 3,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_vectors_counts_as_one_operation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Get.php:25:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/transactions/{{vectors_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/status": "pending",
+        "/operations": 1
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_outside_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_vectors_inside_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-a?transactionId={{vectors_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "alpha",
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_inside_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/XList.php:34:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents?transactionId={{vectors_bulk}}&queries%5B%5D=%7B%22method%22%3A%22orderAsc%22%2C%22attribute%22%3A%22%24id%22%7D",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 3,
+        "/documents/0/$id": "bulk-create-a",
+        "/documents/1/$id": "bulk-create-b",
+        "/documents/2/$id": "bulk-create-c"
+      },
+      "normalize_json_pointers": [
+        "/documents/0/$createdAt",
+        "/documents/0/$sequence",
+        "/documents/0/$updatedAt",
+        "/documents/1/$createdAt",
+        "/documents/1/$sequence",
+        "/documents/1/$updatedAt",
+        "/documents/2/$createdAt",
+        "/documents/2/$sequence",
+        "/documents/2/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_stage_patch_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Update.php:34:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "transactionId": "",
+        "data": {
+          "metadata": {
+            "label": "edited"
+          }
+        }
+      },
+      "expect_json": {
+        "/metadata/label": "edited"
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_bulk"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_stage_delete_of_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Delete.php:37:DELETE",
+      "method": "DELETE",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-b?transactionId={{vectors_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "txn_bulk_create_vectors_inside_delete_masks_creation",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-b?transactionId={{vectors_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_vectors_stage_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Create.php:42:POST",
+      "method": "POST",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "documents": [
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-d",
+            "embeddings": [
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "$permissions": [
+              "read(\"any\")"
+            ],
+            "$id": "bulk-create-e",
+            "embeddings": [
+              0,
+              1,
+              0
+            ],
+            "metadata": {
+              "label": "echo"
+            }
+          }
+        ],
+        "transactionId": ""
+      },
+      "expect_json": {
+        "/total": 2,
+        "/documents": []
+      },
+      "body_from_capture": {
+        "/transactionId": "vectors_bulk"
+      }
+    },
+    {
+      "id": "txn_bulk_create_vectors_commit_ordinary",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Transactions/Update.php:32:PATCH",
+      "method": "PATCH",
+      "path": "/v1/vectorsdb/transactions/{{vectors_bulk}}",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "json_body": {
+        "commit": true
+      },
+      "expect_json": {
+        "/status": "committed",
+        "/operations": 4
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$id",
+        "/$updatedAt",
+        "/expiresAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_after_commit_reads_edited",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-a",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/metadata/label": "edited"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "txn_bulk_create_vectors_after_commit_deleted",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-b",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "document_not_found"
+      }
+    },
+    {
+      "id": "txn_bulk_create_vectors_after_commit_reads_second_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Databases/Http/VectorsDB/Collections/Documents/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/vectorsdb/bulk-vectors/collections/bulk-items/documents/bulk-create-d",
+      "headers": {
+        "x-appwrite-project": "parity-bulk-red",
+        "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/embeddings": [
+          1,
+          0,
+          0
+        ]
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$sequence",
+        "/$updatedAt"
+      ]
+    }
+  ]
+}
