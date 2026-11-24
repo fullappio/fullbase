@@ -528,7 +528,16 @@ aws s3api head-object \
   --bucket fullboard-files-local \
   --key "fullboard/files/<key>" \
   --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+
+# [external] inventory comparison: object count vs ready file rows
+aws s3 ls "s3://fullboard-files-local/fullboard/files/" --recursive --summarize \
+  --endpoint-url "https://<ACCOUNT_ID>.r2.cloudflarestorage.com"
+npx wrangler d1 execute PLATFORM --remote --command \
+  "SELECT count(*) AS ready_files FROM platform_storage_files WHERE state='ready';" --yes
 ```
+
+The object count should be at least the ready-file count; extra objects are
+orphans awaiting `platform_storage_gc`, and missing objects are a restore gap.
 
 - `GET /v1/health/storage` returns 200 (four probed buckets).
 - A download through the API returns the original bytes; for a single-part
@@ -1310,7 +1319,20 @@ staging smoke, not as a remote command.
 | Disk/DB growth | D1/R2 retention | Check `wrangler d1 info`, R2 size, `platform_outbox`, `platform_usage_events`, `platform_storage_gc`; do not delete ledger rows ad hoc |
 | Cross-tenant data | Isolation bug or compromised key | SEV1: disable affected projects (`rest_enabled=0`), preserve evidence, rotate keys/sessions, run §11.2 |
 
-### 12.4 Data-loss decisions
+### 12.4 Recovery objectives (proposed)
+
+| Data | RPO | RTO | Basis |
+|---|---|---|---|
+| D1, Time Travel path | 5 min | 1–2 h | Continuous bookmarks within the 30-day window; whole-database restore |
+| D1, logical export path | 24 h | 4 h | Latest verified export; scratch restore and cutover |
+| R2 objects | 24 h | 4 h | Daily external copy; per-object restore is faster |
+| Durable Object state | 0 (ephemeral) | minutes | Clients reconnect; no restore |
+| Secrets | 0 (password manager) | minutes | Re-put from the vault; no Wrangler history |
+
+These are proposed; the repository contains no backup schedule or RPO/RTO
+commitment. Ratify them before advertising an availability target.
+
+### 12.5 Data-loss decisions
 
 | Situation | Preferred recovery | Cost |
 |---|---|---|
@@ -1324,7 +1346,7 @@ staging smoke, not as a remote command.
 Never run a Time Travel restore or a full import until the current D1 state has
 been exported for evidence.
 
-### 12.5 Recovery validation
+### 12.6 Recovery validation
 
 1. `/v1/health/db`, `/v1/health/storage`, `/v1/health/cache`,
    `/v1/health/pubsub` are 200.
@@ -1338,7 +1360,7 @@ been exported for evidence.
 6. Old sessions/JWTs are rejected if rotation was part of the response.
 7. The next cron tick has no `last_error` for the affected task.
 
-### 12.6 Post-incident
+### 12.7 Post-incident
 
 - Record timeline, root cause, blast radius, data-loss window, and the exact
   version/secret/migration state.

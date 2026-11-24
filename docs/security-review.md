@@ -29,7 +29,7 @@ Severity labels:
 | 6 | **Medium** | Migrations | Export files are written to R2 as plaintext while both the bucket and the file model claim `encryption: true` | Confirmed |
 | 7 | **Medium** | VCS | Session-mode VCS authorization checks membership roles but not the project `$permissions` read grant used by `project::GRANTED` | Confirmed |
 | 8 | **Medium** | Webhooks | Failure logs keep URL query values and raw fetch error text, and the log is returned by the API | Confirmed |
-| 9 | **Medium** | VCS | Entire receipts/tokens accept a missing `exp`; provider API requests follow redirects with bearer tokens attached | Confirmed |
+| 9 | **Medium** | VCS | Provider API requests follow redirects with bearer tokens/client secrets; receipts accept missing `exp` | Confirmed |
 | 10 | **Medium** | Outbound fetch | Webhook/avatar/migration destination checks are syntactic; DNS answers are not resolved and pinned | Conditional / hardening |
 
 ---
@@ -253,27 +253,19 @@ Query-string credentials (for example `https://example/hook?token=...`) remain i
 
 ---
 
-### 9. Medium — Entire token validation accepts missing `exp`; provider calls follow redirects with bearer tokens
+### 9. Medium — VCS provider HTTP requests follow redirects with bearer tokens
 
-**Files:** `crates/fullboard/worker/src/vcs.rs:4133-4135`, `:2170-2179`, `:958-961`
+**Files:** `crates/fullboard/worker/src/vcs.rs:958-961`, `:971-982`, `:942-965`
 
-`verify_entire_token` treats a missing `exp` as acceptable:
+`send()` creates a `RequestInit` without setting `RequestRedirect`, so provider API requests use the default `Follow`. Provider requests carry `Authorization: Bearer <installation/OAuth token>` (`vcs.rs:971-982`). A provider endpoint (particularly a self-hosted Gitea/GitLab endpoint or a compromised/malicious provider) that redirects can cause the token to be sent to the redirect target, depending on the runtime's redirect credential handling. The same client is used for OAuth token exchange, where the request body also contains the client secret.
 
-```rust
-if claims["exp"].as_i64().is_none_or(|exp| now_ms() / 1000 >= exp + 300) {
-    return false;
-}
-```
+**Exploit path:** A self-hosted provider endpoint under attacker control, or a compromised provider, returns a redirect to an attacker host. The worker follows it with the installation/OAuth bearer token (and, for token exchange, the client credentials) and the attacker captures them.
 
-`Option::is_none_or` returns `true` when `exp` is absent, so a correctly signed token without an expiry is accepted indefinitely. The receipt verifier has the same optional-exp pattern (`vcs.rs:2170-2179`), mitigated by the one-time receipt lock.
+**Impact:** Theft of a provider installation/OAuth token or OAuth client secret, permitting repository access or token minting outside the platform. Conditional on control/compromise of the configured provider endpoint, but the redirect policy should not rely on provider goodwill.
 
-Separately, `send()` creates a `RequestInit` without setting `RequestRedirect`, so provider API requests use the default `Follow`. Provider requests carry `Authorization: Bearer <installation/OAuth token>` (`vcs.rs:971-982`). A provider endpoint (particularly a self-hosted Gitea/GitLab endpoint or a compromised/malicious provider) that redirects can cause the token to be sent to the redirect target, depending on the runtime's redirect credential handling.
+**Fix:** Set `RequestRedirect::Error` (or manual with explicit same-origin validation) on all provider API and token-exchange requests. Add a test that a provider redirect is not followed. Also require `exp`/`iat` on all provider JWTs and receipts; see the receipt note below.
 
-**Exploit path:** A captured Entire bearer token whose claims lack `exp` remains usable; replaying it with a fresh `x-entire-delivery` value creates new jobs where no unique delivery key exists. Separately, a provider endpoint controlled by an attacker (or a compromised self-hosted endpoint) returns a redirect to an attacker host to capture the `Authorization` header.
-
-**Impact:** Replay of a captured Entire token (until delivery-id deduplication or provider key rotation) and possible token disclosure to a redirect target. Both are conditional on external provider behavior but are avoidable.
-
-**Fix:** Require `exp`, `iat`, and (when present) `nbf`; enforce a maximum token lifetime and reject tokens more than a small skew in the future. Set `RequestRedirect::Error` (or manual with explicit same-origin validation) on all provider API requests. Add a test that an Entire token without `exp` is rejected.
+**Related low-severity note:** `verify_receipt` accepts a receipt without `exp` (`vcs.rs:2170-2179`) and binds the one-time lock to `state.project_id`, so an unexpired-but-expired-less receipt can be replayed once per project if it is captured. The Entire event JWT itself correctly rejects missing `exp` (`vcs.rs:4133`). Require `exp` on receipts and bind the receipt lock to the provider and project.
 
 ---
 
@@ -491,7 +483,7 @@ The provider report endpoints take `key`, `serviceAccount`, `password`, etc. fro
 6. **Apply the storage encryption envelope to migration exports (Finding 6).** Or mark them unencrypted and document; ensure imports decrypt.
 7. **Use `project::GRANTED` for VCS session authorization (Finding 7).** Enforces project `$permissions`, not just team role names.
 8. **Redact webhook URL query values and transport errors (Finding 8).** Keep only origin/path and a fixed error category in logs.
-9. **Require `exp`/`iat` for Entire tokens and disable redirects on provider calls (Finding 9).** Use `RequestRedirect::Error`, and add negative tests.
+9. **Disable redirects on provider calls and require receipt expiry (Finding 9).** Use `RequestRedirect::Error`; require `exp` on receipts and bind the receipt lock to provider/project.
 10. **Harden outbound destination resolution (Finding 10) and the S3 signed-header rules (Finding 11).** Resolve/pin public addresses, block metadata/private ranges, reject `UNSIGNED-PAYLOAD`/missing `host` for header-authenticated S3 requests.
 
 Lower-priority follow-ups: migration IPv4-mapped host parsing (#12), VCS OAuth redirect/state/PKCE (#13), VCS webhook body buffering (#14), webhook 3xx handling (#15), SVG CSP (#16), avatar rate limits (#17), provider query credentials (#18), screenshot error detail (#19), import read limit (#20).

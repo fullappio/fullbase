@@ -11,10 +11,10 @@ shape. It does not restate the reference API or the migration contract registry.
 
 **Short version.** One Worker serves every tenant. D1 is the system of record, R2 stores
 objects, Durable Objects own realtime connections, a single Queue carries deferred work,
-and a one-minute Cron trigger performs recovery, cleanup and scheduled work. Mutations and
-their outbox rows share a D1 batch; the outbox is both the event feed for realtime and the
-input to function events, webhooks and audit delivery. There is no per-project database,
-bucket, queue or Worker.
+and a one-minute Cron trigger performs recovery, cleanup and scheduled work. Event-emitting
+mutations write their outbox row in the same D1 batch; the outbox is the event feed for
+realtime and the input to function events, webhook delivery and audit. There is no
+per-project database, bucket, queue or Worker.
 
 ---
 
@@ -149,9 +149,10 @@ synthetic request; see §4.
 Every module begins with one of two patterns:
 
 - `access::require` / `access::require_project` for the project API. This loads the
-  `platform_projects` row, checks API and service enablement, resolves a standard key,
-  JWT or session, checks scopes, and checks account state (blocked, password reset, MFA
-  factors).
+  `platform_projects` row, checks API and service enablement for the session/guest path,
+  resolves a standard key, JWT or session, checks scopes, and checks account state
+  (blocked, password reset, MFA factors). The project-key branch returns before the
+  service/protocol checks; see R3 in §8.
 - A module-local `Grant::authenticate` for console/admin or service-specific routes. It
   calls `project::console_proof` when `admin_mode` is set, or resolves a standard key and
   its scopes otherwise.
@@ -174,9 +175,10 @@ After the handler returns:
 3. Failures in this post-response work are logged, not returned to the client. The
    one-minute Cron republishes any outbox rows that remain undispatched.
 
-The outbox row is written in the same D1 batch as the mutation, either directly or by a
-trigger. That is the core consistency rule: **a committed mutation has an outbox row, and
-an uncommitted mutation has neither**.
+For a mutation that emits an event, the outbox row is written in the same D1 batch,
+either directly or by a trigger. That is the core consistency rule for published events:
+**a committed event-emitting mutation has its outbox row, and a rolled-back mutation has
+neither**. Mutations that do not publish an event simply have no outbox row.
 
 ### 2.7 Worked example: a record write
 
@@ -356,7 +358,7 @@ tables**, with **162 trigger definitions**. Conventions:
   fulltext index that declares the attribute.
 - Query filters, sorting, cursors and totals are compiled in
   [`database_queries.rs`](../crates/fullboard/worker/src/database_queries.rs); unsupported
-  operators are rejected with 501 rather than silently downgraded.
+  query features are rejected with an explicit 400 or 501 rather than silently downgraded.
 
 ### 5.3 Migrations and lifecycle
 
