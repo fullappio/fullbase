@@ -6,7 +6,7 @@ use worker::{Date, Env, Error, Response, Result, d1::D1Type, js_sys::Date as JsD
 
 use super::{
     ColumnResponse, Schema, Target, UNIQUE_INDEXES, create_target, record_event_namespace, same_schema,
-    same_unique_values, schema, upsert::prepare_replacement,
+    same_unique_values, schema, staged, upsert::prepare_replacement,
 };
 use crate::{
     access::Denial,
@@ -252,6 +252,13 @@ impl Target<'_> {
                 Ok(error) => error,
                 Err(problem) => return problem.response(self.item()),
             };
+            let mut parsed = payload.clone();
+            let operator_error =
+                schema::parse_nested_fields(&schema.attributes, &mut parsed).err().map(staged::operator_error);
+            if operator_error.is_none() {
+                payload = parsed;
+            }
+            let validation_error = operator_error.or(validation_error);
             let mut view = data;
             schema::strip_generated_fields(&mut view);
             self.stamp_create(&mut view, &id, permissions);

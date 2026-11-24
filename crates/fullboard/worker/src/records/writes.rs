@@ -28,7 +28,7 @@ use crate::{
     http, identifiers,
     permissions::{self, format as permission},
     session::SessionUser,
-    transactions::{self, StagedAction, StagedWrite},
+    transactions::{self, StagedAction, StagedView, StagedWrite},
 };
 
 pub(super) struct Target<'a> {
@@ -229,14 +229,27 @@ impl Target<'_> {
         if creating {
             if let Some(transaction) = transaction {
                 let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+                let permissions = permissions.unwrap_or_default();
+                let mut pending = data.clone();
+                schema::strip_generated_fields(&mut pending);
+                self.stamp_create(&mut pending, id, permissions.clone());
                 let mut data = data;
-                let validation_error =
-                    match self.prepare_staged_create(&mut data, id, permissions.unwrap_or_default(), &schema) {
-                        Ok(error) => error,
-                        Err(problem) => return problem.response(item),
-                    };
+                let validation_error = match self.prepare_staged_create(&mut data, id, permissions, &schema) {
+                    Ok(error) => error,
+                    Err(problem) => return problem.response(item),
+                };
+                // Appwrite stages the raw descriptor and parses it at commit. Keep the pending view raw while
+                // storing the value the commit will write.
+                let mut parsed = data.clone();
+                let operator_error =
+                    schema::parse_nested_fields(attributes, &mut parsed).err().map(staged::operator_error);
+                if operator_error.is_none() {
+                    data = parsed;
+                }
+                let validation_error = operator_error.or(validation_error);
                 let mut args = self.args;
                 args[4] = &proof;
+                let view_patch = (data != pending).then_some(StagedView { patch: &pending, merge_committed: false });
                 let result = transactions::stage_write(
                     self.db,
                     StagedWrite {
@@ -251,7 +264,7 @@ impl Target<'_> {
                         previous: None,
                         preview_patch: None,
                         patch: None,
-                        view_patch: None,
+                        view_patch,
                         special: StagedAction::Write,
                     },
                 )
@@ -259,10 +272,11 @@ impl Target<'_> {
                 if let Some(rejected) = result {
                     return Ok(rejected);
                 }
-                data.entry("$createdAt".to_owned()).or_insert_with(|| Value::from(""));
-                data.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(""));
-                data.insert("$sequence".to_owned(), Value::from(""));
-                let response = self.public_record(&serde_json::to_string(&data)?, &schema)?;
+                let mut pending = pending;
+                pending.entry("$createdAt".to_owned()).or_insert_with(|| Value::from(""));
+                pending.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(""));
+                pending.insert("$sequence".to_owned(), Value::from(""));
+                let response = self.public_record(&serde_json::to_string(&pending)?, &schema)?;
                 return Ok(http::json_response(&response)?.with_status(201));
             }
             let now = String::from(JsDate::from(Date::now()).to_iso_string());

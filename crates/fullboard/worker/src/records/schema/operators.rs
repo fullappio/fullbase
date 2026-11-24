@@ -59,6 +59,19 @@ fn nested_mutation(value: &Value) -> bool {
 // Appwrite parses an operator at every named field of a nested object or array. Utopia then extracts
 // operators only at the document level, so a nested Operator reaches the adapter as a PHP object and
 // json_encode() writes `{}`. Reproduce that observable result instead of evaluating the operator.
+pub(in crate::records) fn parse_nested_fields(
+    attributes: &[Attribute],
+    changes: &mut Map<String, Value>,
+) -> Result<(), Problem> {
+    for (field, value) in changes.iter_mut().filter(|(field, _)| !field.starts_with('$')) {
+        if attributes.iter().any(|attribute| attribute.kind == "relationship" && attribute.key == *field) {
+            continue;
+        }
+        parse_nested_operators(value, attributes)?;
+    }
+    Ok(())
+}
+
 fn parse_nested_operators(value: &mut Value, attributes: &[Attribute]) -> Result<(), Problem> {
     match value {
         Value::Array(items) => {

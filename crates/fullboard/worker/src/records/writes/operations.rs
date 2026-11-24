@@ -1,7 +1,7 @@
 use serde_json::{Map, Number, Value};
 use worker::{Env, Error, Response, Result, d1::D1Database};
 
-use super::{Schema, Target, numeric::number, object_data};
+use super::{Schema, Target, numeric::number, object_data, schema, staged};
 use crate::{
     access::Denial,
     account::invalid_parameter,
@@ -13,7 +13,7 @@ use crate::{
         parent,
     },
     transactions::{
-        self, SnapshotAccess, StagedAction, StagedWrite,
+        self, SnapshotAccess, StagedAction, StagedView, StagedWrite,
         operations::{Action, Operation, StageContext},
     },
 };
@@ -98,10 +98,22 @@ pub(crate) async fn stage_operation(
             if !scope.privileged && !target.collection_granted {
                 return Denial::Unauthorized.response();
             }
-            let invalid = match target.prepare_staged_create(&mut data, id, permissions.unwrap_or_default(), &schema) {
+            let permissions = permissions.unwrap_or_default();
+            let mut pending = data.clone();
+            schema::strip_generated_fields(&mut pending);
+            target.stamp_create(&mut pending, id, permissions.clone());
+            let invalid = match target.prepare_staged_create(&mut data, id, permissions, &schema) {
                 Ok(invalid) => invalid,
                 Err(problem) => return problem.response(target.item()),
             };
+            let mut parsed = data.clone();
+            let operator_error =
+                schema::parse_nested_fields(&schema.attributes, &mut parsed).err().map(staged::operator_error);
+            if operator_error.is_none() {
+                data = parsed;
+            }
+            let invalid = operator_error.or(invalid);
+            let view_patch = (data != pending).then_some(StagedView { patch: &pending, merge_committed: false });
             let rejected = transactions::stage_write(
                 db,
                 StagedWrite {
@@ -116,7 +128,7 @@ pub(crate) async fn stage_operation(
                     previous: None,
                     preview_patch: None,
                     patch: None,
-                    view_patch: None,
+                    view_patch,
                     special: StagedAction::Write,
                 },
             )
