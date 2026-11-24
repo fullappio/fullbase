@@ -239,6 +239,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/record-filter-operators.json"),
         include_str!("../scenarios/record-bulk-upserts.json"),
         include_str!("../scenarios/record-attribute-operators.json"),
+        include_str!("../scenarios/record-nested-operators.json"),
         include_str!("../scenarios/database-transactions.json"),
         include_str!("../scenarios/database-transaction-mutations.json"),
         include_str!("../scenarios/record-numeric-changes.json"),
@@ -536,8 +537,8 @@ fn request(origin: &str, scenario: &Scenario, captures: &Captures) -> Result<Req
             }
             let source = captures.get(name).ok_or("body capture was not declared in an earlier scenario")?;
             let destination = data.pointer_mut(pointer).ok_or("body capture has no matching field")?;
-            if !destination.is_null() {
-                return Err("body capture must replace a null placeholder".into());
+            if !destination.is_null() && destination.as_str() != Some("") {
+                return Err("body capture must replace a null or empty placeholder".into());
             }
             *destination = Value::String(source.clone());
         }

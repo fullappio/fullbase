@@ -56,6 +56,45 @@ fn nested_mutation(value: &Value) -> bool {
     }
 }
 
+// Appwrite parses an operator at every named field of a nested object or array. Utopia then extracts
+// operators only at the document level, so a nested Operator reaches the adapter as a PHP object and
+// json_encode() writes `{}`. Reproduce that observable result instead of evaluating the operator.
+fn parse_nested_operators(value: &mut Value, attributes: &[Attribute]) -> Result<(), Problem> {
+    match value {
+        Value::Array(items) => {
+            // A list element is not a named field, so it is never an operator itself.
+            for item in items {
+                parse_nested_operators(item, attributes)?;
+            }
+        }
+        Value::Object(fields) => {
+            for (field, value) in fields.iter_mut() {
+                if field.starts_with('$')
+                    || attributes.iter().any(|attribute| attribute.kind == "relationship" && attribute.key == *field)
+                {
+                    continue;
+                }
+                let Some((method, raw)) = encoded(value) else {
+                    parse_nested_operators(value, attributes)?;
+                    continue;
+                };
+                let operation = Operator { method, name: raw["method"].as_str().expect("recognized method"), field };
+                if let Some(attribute_name) =
+                    raw.get("attribute").filter(|value| !value.is_null() && !value.is_string())
+                {
+                    return Err(operation.syntax("attribute", "a string", attribute_name));
+                }
+                if let Some(values) = raw.get("values").filter(|value| !value.is_null() && !value.is_array()) {
+                    return Err(operation.syntax("values", "an array", values));
+                }
+                *value = Value::Object(Map::new());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(in crate::records) fn apply_operators(
     family: Family,
     attributes: &[Attribute],
@@ -111,9 +150,7 @@ fn evaluate_patch(
             continue;
         }
         let Some((method, raw)) = encoded(value) else {
-            if nested_mutation(value) {
-                return Err(Problem::Unsupported("Nested attribute mutation operators have not been ported."));
-            }
+            parse_nested_operators(value, attributes)?;
             continue;
         };
         let operation = Operator { method, name: raw["method"].as_str().expect("recognized method"), field };

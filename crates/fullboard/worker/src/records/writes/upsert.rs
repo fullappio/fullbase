@@ -325,7 +325,13 @@ impl OperatorUpsert {
             schema::apply_operators(self.family, &self.schema.attributes, &mut changes, prior.as_ref(), now).and_then(
                 |write| {
                     schema::validate_fields(self.family, &self.schema.attributes, &mut changes, prior.as_ref(), true)?;
-                    Ok(write || stored.is_none())
+                    let changed = write
+                        || stored.is_none()
+                        || changes.iter().any(|(key, value)| {
+                            user_attribute(key)
+                                && prior.as_ref().is_none_or(|prior| prior.get(key).unwrap_or(&Value::Null) != value)
+                        });
+                    Ok(changed)
                 },
             );
         match evaluated {
