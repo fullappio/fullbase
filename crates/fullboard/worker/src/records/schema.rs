@@ -271,7 +271,7 @@ impl Attribute {
     }
 
     fn validate_relationship(&self, value: &mut Value, stored_as_null: bool) -> std::result::Result<(), Problem> {
-        if !matches!(self.relation_type.as_deref(), Some("oneToOne" | "oneToMany" | "manyToOne")) {
+        if !matches!(self.relation_type.as_deref(), Some("oneToOne" | "oneToMany" | "manyToOne" | "manyToMany")) {
             return Err(Problem::Unsupported("Writes of this relationship type have not been ported."));
         }
         if value.is_null() {

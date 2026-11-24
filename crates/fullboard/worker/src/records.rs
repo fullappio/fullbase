@@ -350,6 +350,7 @@ impl<'a> Route<'a> {
                         return missing_record(&id);
                     };
                     record_model(&mut record, &columns, self.tables());
+                    populate_relations(&db, &project, &database, &collection, &columns, &mut record).await?;
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
                     Ok(response)
@@ -362,6 +363,7 @@ impl<'a> Route<'a> {
             Page::Rows { total, mut documents } => {
                 for record in &mut documents {
                     record_model(record, &columns, self.tables());
+                    populate_relations(&db, &project, &database, &collection, &columns, record).await?;
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
             }
@@ -493,6 +495,45 @@ pub(crate) async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<Record
         .results::<Column>()?;
 
     Ok(rows.into_iter().map(|row| serde_json::from_str(&row.definition)).collect::<serde_json::Result<_>>()?)
+}
+
+#[derive(Deserialize)]
+struct RelatedId {
+    id: String,
+}
+
+async fn populate_relations(
+    db: &D1Database,
+    project: &str,
+    database: &str,
+    collection: &str,
+    columns: &[RecordColumn],
+    record: &mut Map<String, Value>,
+) -> Result<()> {
+    let Some(id) = record.get("$id").and_then(Value::as_str).map(str::to_owned) else { return Ok(()) };
+    for column in columns
+        .iter()
+        .filter(|column| column.kind == "relationship" && column.relation_type.as_deref() == Some("manyToMany"))
+    {
+        let (sql, args) = if column.side.as_deref() == Some("parent") {
+            (
+                "SELECT child_id AS id FROM platform_record_relations
+                 WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
+                   AND parent_key=?4 AND parent_id=?5 ORDER BY child_id",
+                [project, database, collection, column.key.as_str(), &id],
+            )
+        } else {
+            (
+                "SELECT parent_id AS id FROM platform_record_relations
+                 WHERE project_id=?1 AND database_id=?2 AND child_collection_id=?3
+                   AND child_key=?4 AND child_id=?5 ORDER BY parent_id",
+                [project, database, collection, column.key.as_str(), &id],
+            )
+        };
+        let rows = db.prepare(sql).bind_refs(args.map(D1Type::Text).iter())?.all().await?.results::<RelatedId>()?;
+        record.insert(column.key.clone(), Value::Array(rows.into_iter().map(|row| Value::String(row.id)).collect()));
+    }
+    Ok(())
 }
 
 fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool) {

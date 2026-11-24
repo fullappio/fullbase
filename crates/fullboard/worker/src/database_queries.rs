@@ -249,6 +249,10 @@ pub struct RecordColumn {
     #[serde(default)]
     pub array: bool,
     status: Option<String>,
+    #[serde(default, rename = "relationType")]
+    pub relation_type: Option<String>,
+    #[serde(default)]
+    pub side: Option<String>,
 }
 
 impl RecordColumn {

@@ -683,6 +683,112 @@ impl Target<'_> {
                 continue;
             };
             let Some(value) = data.get(&attribute.key) else { continue };
+            if attribute.relation_type.as_deref() == Some("manyToMany") {
+                let (parent_collection, parent_key, child_collection, child_key) =
+                    if attribute.side.as_deref() == Some("parent") {
+                        (collection, attribute.key.as_str(), related.as_str(), two_way_key.as_str())
+                    } else {
+                        (related.as_str(), two_way_key.as_str(), collection, attribute.key.as_str())
+                    };
+                let old = if attribute.side.as_deref() == Some("parent") {
+                    self.db
+                        .prepare(
+                            "SELECT child_id AS id FROM platform_record_relations
+                             WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
+                               AND parent_key=?4 AND parent_id=?5",
+                        )
+                        .bind_refs([project, database, collection, &attribute.key, id].map(D1Type::Text).iter())?
+                        .all()
+                        .await?
+                        .results::<IdRow>()?
+                } else {
+                    self.db
+                        .prepare(
+                            "SELECT parent_id AS id FROM platform_record_relations
+                             WHERE project_id=?1 AND database_id=?2 AND child_collection_id=?3
+                               AND child_key=?4 AND child_id=?5",
+                        )
+                        .bind_refs([project, database, collection, &attribute.key, id].map(D1Type::Text).iter())?
+                        .all()
+                        .await?
+                        .results::<IdRow>()?
+                };
+                let old: BTreeSet<String> = old.into_iter().map(|row| row.id).collect();
+                let new = relationship_ids(Some(value));
+                let primary = "EXISTS(SELECT 1 FROM platform_data_records p
+                    WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
+                      AND p.id=?10 AND p.mutation_token=?11)";
+                for related_id in old.difference(&new) {
+                    let (parent_id, child_id) = if attribute.side.as_deref() == Some("parent") {
+                        (id, related_id.as_str())
+                    } else {
+                        (related_id.as_str(), id)
+                    };
+                    statements.push(
+                        self.db
+                            .prepare(format!(
+                                "DELETE FROM platform_record_relations
+                                 WHERE project_id=?1 AND database_id=?2 AND parent_collection_id=?3
+                                   AND parent_key=?4 AND parent_id=?5 AND child_collection_id=?6
+                                   AND child_key=?7 AND child_id=?8 AND {primary}"
+                            ))
+                            .bind_refs(
+                                [
+                                    project,
+                                    database,
+                                    parent_collection,
+                                    parent_key,
+                                    parent_id,
+                                    child_collection,
+                                    child_key,
+                                    child_id,
+                                    collection,
+                                    id,
+                                    token,
+                                ]
+                                .map(D1Type::Text)
+                                .iter(),
+                            )?,
+                    );
+                }
+                for related_id in new.difference(&old) {
+                    let (parent_id, child_id) = if attribute.side.as_deref() == Some("parent") {
+                        (id, related_id.as_str())
+                    } else {
+                        (related_id.as_str(), id)
+                    };
+                    statements.push(
+                        self.db
+                            .prepare(format!(
+                                "INSERT INTO platform_record_relations
+                                   (project_id,database_id,parent_collection_id,parent_key,parent_id,
+                                    child_collection_id,child_key,child_id,created_at)
+                                 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,
+                                   strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                                 WHERE {primary}
+                                 ON CONFLICT DO NOTHING"
+                            ))
+                            .bind_refs(
+                                [
+                                    project,
+                                    database,
+                                    parent_collection,
+                                    parent_key,
+                                    parent_id,
+                                    child_collection,
+                                    child_key,
+                                    child_id,
+                                    collection,
+                                    id,
+                                    token,
+                                ]
+                                .map(D1Type::Text)
+                                .iter(),
+                            )?,
+                    );
+                }
+                continue;
+            }
             let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };
             let inverse_stores = schema::relationship_stores_key(
                 attribute.relation_type.as_deref().unwrap_or("oneToOne"),
