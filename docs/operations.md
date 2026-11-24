@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, not the PHP/self-hosted stack |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | Working tree at 2026-11-24, HEAD `2db9504eee` at refresh (23:02 UTC), under active edit |
+| Snapshot | Working tree at 2026-11-24, HEAD `a53272a8f3` at refresh (23:15 UTC), under active edit |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tooling assumed | Wrangler 4.166.0 (`crates/fullboard/worker/package.json:5`), worker-build 0.8.7, Rust 1.99.1 |
 | Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. None was executed for this document. |

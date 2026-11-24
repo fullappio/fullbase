@@ -19,12 +19,26 @@
 //     the same schema signature;
 //   * the final object counts, the ten `platform_video_profiles` columns, its
 //     project cascade and its order/unique indexes;
-//   * a representative project, user, record and video profile insert, read
-//     back, and delete with the project cascade without a foreign-key
-//     violation;
-//   * the migrations that are safe to re-apply (0093, 0094, 0095, 0098, 0130,
-//     0131) run a second time on the populated database without a duplicate
-//     object error and keep the rows.
+//   * the tail of the set: 0130's outbox `AUTOINCREMENT` and triggers, 0131's
+//     eight-column relation key and five cascades, 0132's record-search mapping
+//     table and external-content FTS index, 0133's batch previous snapshot,
+//     0134's relation validation triggers, 0135's eight cleanup indexes, 0136's
+//     upload envelope, 0137's worker lease columns and 0138's schedule claims;
+//   * a representative project, user, record, relation, schedule claim and
+//     video profile insert, read back, and delete with the project cascade
+//     without a foreign-key violation; `0134` rejects a relation to a missing
+//     record before the foreign key fires;
+//   * the migrations that are safe to re-apply (0093, 0094, 0095, 0098, 0135)
+//     run a second time on the populated database without a duplicate object
+//     error and keep the rows. 0130 and 0131 are drop-and-rebuild migrations
+//     and are one-shot: a second run would drop the index 0137 adds to the
+//     outbox and the triggers 0134 adds to the relation table.
+//
+// Counts re-measured on 2026-11-24 after 0132–0138 (the record-search mapping
+// table, the batch previous snapshot, the relation validation triggers, the
+// cleanup indexes, the upload envelope, the worker lease columns and the
+// schedule claims): 123 migrations, 151 logical tables, 13 FTS5 tables with 64
+// shadow tables, 21 views, 178 triggers and 190 explicit indexes.
 //
 // The proof needs no Worker bundle, Wrangler or Cloudflare account.
 
@@ -39,30 +53,34 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-24 over the 115 migrations in the tree. Update these
-// numbers with the migration that changes the schema; a mismatch means the
-// replay no longer produces the schema the rest of the repository expects.
+// Measured on 2026-11-24 over the 123 migrations in the tree. `platform_record_search`
+// is external-content since 0132, so it creates four shadow tables and the other
+// twelve FTS5 tables five each (64 in total). Update these numbers with the
+// migration that changes the schema; a mismatch means the replay no longer
+// produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 115,
-  plainTables: 146,
+  migrations: 123,
+  plainTables: 151,
   ftsTables: 13,
-  shadowTables: 65,
+  shadowTables: 64,
   views: 21,
-  triggers: 160,
-  indexes: 175,
+  triggers: 178,
+  indexes: 190,
 };
 
 // Migrations whose statements are written to survive a second application:
-// `IF NOT EXISTS` guards for 0093/0094/0095/0098, and a drop-and-rebuild of
-// their own scratch objects for 0130/0131. The other migrations are one-shot
-// schema changes that Wrangler records and never replays.
+// `IF NOT EXISTS` guards for 0093/0094/0095/0098/0135. 0130 and 0131 are
+// deliberately not in this list: they drop and rebuild their table, so a second
+// run would drop the objects later migrations added to it (0137's
+// `platform_outbox_delivered` index, 0134's relation validation triggers). The
+// other migrations are one-shot schema changes that Wrangler records and never
+// replays.
 const replayable = [
   "0093_record_relations.sql",
   "0094_transaction_relations.sql",
   "0095_transaction_nested_documents.sql",
   "0098_record_delete_plan.sql",
-  "0130_outbox_autoincrement.sql",
-  "0131_relation_integrity.sql",
+  "0135_cleanup_indexes.sql",
 ];
 
 const PROJECT = "migrations-replay-proof";
@@ -336,8 +354,9 @@ assert.deepEqual(profileUnique, [
 pass("platform_video_profiles columns, project cascade and order/unique indexes match 0111");
 
 // ---------------------------------------------------------------------------
-// The two migrations at the end of the set: 0130 rebuilds the outbox, 0131
-// rebuilds the relation table with the integrity constraints.
+// The tail of the set: 0130 rebuilds the outbox, 0131 rebuilds the relation
+// table with the integrity constraints, 0132–0138 change the record search,
+// batch, relation, cleanup, storage and schedule shapes.
 // ---------------------------------------------------------------------------
 const outboxSql = db.prepare("SELECT sql FROM sqlite_master WHERE name='platform_outbox'").get().sql;
 assert.match(outboxSql, /\bid\s+INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/i, "0130 makes the outbox id monotonic");
@@ -346,7 +365,13 @@ assert.deepEqual(
     .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='platform_outbox' AND sql IS NOT NULL ORDER BY name")
     .all()
     .map((index) => index.name),
-  ["platform_outbox_pending", "platform_outbox_realtime_cursor", "platform_outbox_transaction"],
+  [
+    "platform_outbox_delivered",
+    "platform_outbox_pending",
+    "platform_outbox_realtime_cursor",
+    "platform_outbox_transaction",
+  ],
+  "0130 restores its three outbox indexes and 0137 adds the delivered sweep",
 );
 assert.equal(
   db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_outbox'").get().n,
@@ -389,6 +414,191 @@ assert.deepEqual(
 pass("0130 keeps the outbox AUTOINCREMENT and its indexes/triggers, 0131 keeps the relation key and cascades");
 
 // ---------------------------------------------------------------------------
+// 0132_record_search_index replaced the contentful shared FTS table with a
+// mapping table plus an external-content FTS5 index.
+// ---------------------------------------------------------------------------
+assert.equal(
+  db.prepare("SELECT strict FROM pragma_table_list WHERE name='platform_record_search_index'").get().strict,
+  1,
+  "0132 makes the record-search mapping table STRICT",
+);
+assert.deepEqual(
+  db
+    .prepare("PRAGMA table_info(platform_record_search_index)")
+    .all()
+    .map((column) => [column.name, column.type, column.notnull, column.dflt_value, column.pk]),
+  [
+    ["search_rowid", "INTEGER", 0, null, 1],
+    ["project_id", "TEXT", 1, null, 0],
+    ["database_id", "TEXT", 1, null, 0],
+    ["collection_id", "TEXT", 1, null, 0],
+    ["record_id", "TEXT", 1, null, 0],
+    ["attribute", "TEXT", 1, null, 0],
+    ["terms", "TEXT", 1, null, 0],
+    ["indexed", "INTEGER", 1, "1", 0],
+  ],
+  "the mapping table keeps the tenant tuple, the terms and the indexed flag",
+);
+assert.deepEqual(
+  indexColumns("platform_record_search_collection"),
+  ["project_id", "database_id", "collection_id", "record_id"],
+  "0132 seeks a record by its tenant tuple",
+);
+assert.deepEqual(
+  db
+    .prepare("PRAGMA index_list(platform_record_search_index)")
+    .all()
+    .filter((index) => index.unique === 1)
+    .map((index) => indexColumns(index.name)),
+  [["project_id", "database_id", "collection_id", "record_id", "attribute"]],
+  "0132 keeps the tenant tuple unique",
+);
+const recordSearchSql = db.prepare("SELECT sql FROM sqlite_master WHERE name='platform_record_search'").get().sql;
+assert.match(recordSearchSql, /content\s*=\s*'platform_record_search_index'/i);
+assert.match(recordSearchSql, /content_rowid\s*=\s*'search_rowid'/i);
+assert.equal(
+  db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='platform_record_search_legacy'").get().n,
+  0,
+  "0132 drops the legacy contentful table after the copy",
+);
+assert.deepEqual(
+  db
+    .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_data_records' AND name LIKE 'platform_record_search_%' ORDER BY name")
+    .all()
+    .map((trigger) => trigger.name),
+  ["platform_record_search_delete", "platform_record_search_insert", "platform_record_search_update"],
+  "0132 recreates the three record-search triggers",
+);
+pass("0132 keeps the record-search mapping table, its unique tuple and the external-content FTS index");
+
+// ---------------------------------------------------------------------------
+// 0133 snapshots the batch rows, 0134 validates relation references, 0135 adds
+// the cleanup indexes, 0136 the upload envelope, 0137 the worker lease and
+// 0138 the schedule claims.
+// ---------------------------------------------------------------------------
+assert.deepEqual(
+  db
+    .prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('platform_record_batch') WHERE name IN ('previous','previous_token') ORDER BY name")
+    .all()
+    .map((column) => [column.name, column.type, column.notnull, column.dflt_value]),
+  [
+    ["previous", "TEXT", 0, null],
+    ["previous_token", "TEXT", 0, null],
+  ],
+  "0133 adds the previous response and its token",
+);
+assert.deepEqual(indexColumns("platform_record_batch_previous"), ["token", "id", "previous_token"]);
+
+const relationTriggers = db
+  .prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_record_relations' ORDER BY name")
+  .all();
+assert.deepEqual(
+  relationTriggers.map((trigger) => trigger.name),
+  ["platform_record_relations_child_exists", "platform_record_relations_parent_exists"],
+  "0134 adds one validation trigger per relation end",
+);
+for (const trigger of relationTriggers) {
+  assert.match(trigger.sql, /BEFORE INSERT ON platform_record_relations/i, `${trigger.name} runs before the insert`);
+  assert.match(trigger.sql, /RAISE\(ABORT, 'relationship_value_invalid/, `${trigger.name} raises the reference error`);
+}
+
+const cleanupIndexes = [
+  ["platform_sessions_expiry", "platform_sessions", ["expires_at_ms"], false],
+  ["platform_file_tokens_expiry", "platform_file_tokens", ["expires_at_ms"], true],
+  ["platform_session_refresh_expiry", "platform_session_refresh", ["expires_at_ms"], false],
+  ["platform_transactions_expiry", "platform_transactions", ["expires_at_ms"], false],
+  ["platform_usage_events_retention", "platform_usage_events", ["time_ms"], false],
+  ["platform_messaging_delivery_plans_retention", "platform_messaging_delivery_plans", ["touched_at_ms"], true],
+  ["platform_compute_deployments_cleanup", "platform_compute_deployments", ["status", "created_at_ms", "id"], false],
+  [
+    "platform_notifications_track",
+    "platform_notifications",
+    ["message_id", "channel", "recipient_hash", "target_project_id", "sequence"],
+    false,
+  ],
+];
+for (const [name, table, columns, partial] of cleanupIndexes) {
+  const index = db.prepare("SELECT tbl_name FROM sqlite_master WHERE type='index' AND name=?").get(name);
+  assert.ok(index, `${name} exists`);
+  assert.equal(index.tbl_name, table, `${name} indexes ${table}`);
+  assert.deepEqual(indexColumns(name), columns, `${name} columns`);
+  assert.equal(
+    db.prepare("SELECT partial FROM pragma_index_list(?) WHERE name=?").get(table, name).partial,
+    partial ? 1 : 0,
+    `${name} partiality`,
+  );
+}
+pass("0133 keeps the previous snapshot, 0134 the relation triggers, 0135 its eight cleanup indexes");
+
+const envelope = db
+  .prepare("SELECT type, \"notnull\", dflt_value FROM pragma_table_info('platform_storage_files') WHERE name='encryption_envelope'")
+  .get();
+assert.deepEqual({ ...envelope }, { type: "TEXT", notnull: 1, dflt_value: "''" }, "0136 defaults the envelope to empty");
+assert.match(
+  db.prepare("SELECT sql FROM sqlite_master WHERE name='platform_storage_files'").get().sql,
+  /encryption_envelope TEXT NOT NULL DEFAULT ''[\s\S]*json_valid\(encryption_envelope\)/i,
+  "0136 constrains the envelope to a JSON object",
+);
+assert.equal(
+  db.prepare("SELECT type FROM pragma_table_info('platform_file_tokens') WHERE name='source_sequence'").get().type,
+  "TEXT",
+  "0136 adds the upload source sequence to the file token",
+);
+
+assert.deepEqual(
+  db
+    .prepare("SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('platform_worker_jobs') WHERE name IN ('lease_token','lease_until_ms','revision') ORDER BY name")
+    .all()
+    .map((column) => [column.name, column.type, column.notnull, column.dflt_value]),
+  [
+    ["lease_token", "TEXT", 0, null],
+    ["lease_until_ms", "INTEGER", 1, "0"],
+    ["revision", "INTEGER", 1, "0"],
+  ],
+  "0137 adds the single-flight lease and the cursor revision",
+);
+assert.deepEqual(indexColumns("platform_outbox_delivered"), ["dispatched_at", "id"]);
+assert.equal(
+  db.prepare("PRAGMA index_list('platform_outbox')").all().find((index) => index.name === "platform_outbox_delivered").partial,
+  1,
+  "the delivered sweep only covers dispatched rows",
+);
+
+assert.equal(
+  db.prepare("SELECT strict FROM pragma_table_list WHERE name='platform_schedule_claims'").get().strict,
+  1,
+  "0138 makes the schedule claims STRICT",
+);
+assert.deepEqual(
+  db
+    .prepare("PRAGMA table_info(platform_schedule_claims)")
+    .all()
+    .map((column) => [column.name, column.type, column.notnull, column.dflt_value, column.pk]),
+  [
+    ["schedule_id", "TEXT", 1, null, 1],
+    ["next_due_ms", "INTEGER", 1, "0", 0],
+    ["lease_token", "TEXT", 0, null, 0],
+    ["lease_until_ms", "INTEGER", 1, "0", 0],
+    ["revision", "INTEGER", 1, "0", 0],
+    ["last_fired_ms", "INTEGER", 0, null, 0],
+    ["failures", "INTEGER", 1, "0", 0],
+    ["last_error", "TEXT", 0, null, 0],
+  ],
+  "0138 keeps the claim cursor, lease and failure state",
+);
+assert.deepEqual(
+  db
+    .prepare("PRAGMA foreign_key_list(platform_schedule_claims)")
+    .all()
+    .map((key) => [key.table, key.from, key.to, key.on_delete]),
+  [["platform_schedules", "schedule_id", "id", "CASCADE"]],
+  "0138 cascades the claim with its schedule",
+);
+assert.deepEqual(indexColumns("platform_schedule_claims_due"), ["next_due_ms", "lease_until_ms"]);
+assert.deepEqual(indexColumns("platform_schedules_active"), ["region", "active", "resource_type", "created_at"]);
+pass("0136 keeps the upload envelope, 0137 the worker lease, 0138 the schedule claims and their indexes");
+
+// ---------------------------------------------------------------------------
 // Representative rows: project, user, record and video profile.
 // ---------------------------------------------------------------------------
 db.prepare("INSERT INTO platform_projects (id) VALUES (?)").run(PROJECT);
@@ -412,6 +622,31 @@ db.prepare(
      (project_id, id, name, video_bit_rate, audio_bit_rate, width, height, created_at, updated_at)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 ).run(PROJECT, "replay-profile", "1080p", 4000, 128, 1920, 1080, STAMP, STAMP);
+db.prepare(
+  `INSERT INTO platform_schedules
+     (id, project_id, resource_type, resource_id, resource_updated_at, created_at, updated_at)
+   VALUES ('replay-schedule', ?, 'function', 'replay-function', ?, ?, ?)`,
+).run(PROJECT, STAMP, STAMP, STAMP);
+db.prepare("INSERT INTO platform_schedule_claims (schedule_id, next_due_ms) VALUES ('replay-schedule', 0)").run();
+
+// 0134 rejects a relation that names a record the replay never inserted, and
+// 0131's cascades remove the valid edge with the project.
+const insertRelation = (parentId, childId) =>
+  db
+    .prepare(
+      `INSERT INTO platform_record_relations
+         (project_id, database_id, parent_collection_id, parent_key, parent_id,
+          child_collection_id, child_key, child_id, created_at)
+       VALUES (?, ?, ?, 'parent', ?, ?, 'child', ?, ?)`,
+    )
+    .run(PROJECT, DATABASE, COLLECTION, parentId, COLLECTION, childId, STAMP);
+assert.throws(
+  () => insertRelation("replay-record", "missing-record"),
+  /relationship_value_invalid/,
+  "0134 rejects a relation to a record that does not exist",
+);
+insertRelation("replay-record", "replay-record");
+assert.equal(db.prepare("SELECT count(*) AS n FROM platform_record_relations WHERE project_id=?").get(PROJECT).n, 1);
 
 assert.deepEqual(
   {
@@ -421,8 +656,10 @@ assert.deepEqual(
 );
 assert.equal(db.prepare("SELECT count(*) AS n FROM platform_users WHERE project_id=?").get(PROJECT).n, 1);
 assert.equal(db.prepare("SELECT count(*) AS n FROM platform_data_records WHERE project_id=?").get(PROJECT).n, 1);
+assert.equal(db.prepare("SELECT count(*) AS n FROM platform_record_relations WHERE project_id=?").get(PROJECT).n, 1);
+assert.equal(db.prepare("SELECT count(*) AS n FROM platform_schedule_claims WHERE schedule_id='replay-schedule'").get().n, 1);
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-pass("representative project, user, record and video profile rows insert and read back");
+pass("representative project, user, record, relation, schedule claim and video profile rows insert and read back");
 
 // ---------------------------------------------------------------------------
 // Safe migrations replay a second time on the populated database.
@@ -449,6 +686,7 @@ assert.equal(db.prepare("SELECT count(*) AS n FROM platform_projects WHERE id=?"
 assert.equal(db.prepare("SELECT count(*) AS n FROM platform_users WHERE project_id=?").get(PROJECT).n, 1);
 assert.equal(db.prepare("SELECT count(*) AS n FROM platform_data_records WHERE project_id=?").get(PROJECT).n, 1);
 assert.equal(db.prepare("SELECT count(*) AS n FROM platform_video_profiles WHERE project_id=?").get(PROJECT).n, 1);
+assert.equal(db.prepare("SELECT count(*) AS n FROM platform_schedule_claims WHERE schedule_id='replay-schedule'").get().n, 1);
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 pass(`${replayable.length} replayable migrations run twice without a duplicate object error`);
 
@@ -459,13 +697,20 @@ db.prepare("DELETE FROM platform_projects WHERE id=?").run(PROJECT);
 for (const table of [
   "platform_users",
   "platform_data_records",
+  "platform_record_relations",
+  "platform_schedules",
   "platform_video_profiles",
   "platform_database_catalog",
   "platform_collection_catalog",
 ]) {
   assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE project_id=?`).get(PROJECT).n, 0, table);
 }
+assert.equal(
+  db.prepare("SELECT count(*) AS n FROM platform_schedule_claims WHERE schedule_id='replay-schedule'").get().n,
+  0,
+  "platform_schedule_claims cascades with its schedule",
+);
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-pass("deleting the project cascades the user, record, video profile and catalog rows");
+pass("deleting the project cascades the user, record, relation, schedule, video profile and catalog rows");
 
 console.log(`migrations-replay-proof: ${scenarios} scenarios passed`);

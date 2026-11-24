@@ -566,6 +566,7 @@ try {
     );
     assert.equal(browserRedirect.status, 404);
     assert.equal(JSON.parse(browserRedirect.bytes).type, "avatar_remote_url_failed");
+    assert.equal(JSON.parse(browserRedirect.bytes).message, "Screenshot generation failed: the screenshot service redirected the request.");
     // The rendered picture also goes through the decode budget.
     const huge = await request(
       "GET",
@@ -614,8 +615,9 @@ try {
     assert.ok(row, "photo metadata recorded");
     assert.equal(row.mime_type, "image/png");
     assert.equal(row.size, logo.length);
-    const object = await avatars.get(`_photos/photo-user/${row.photo_id}`);
-    assert.ok(object, "photo stored in AVATARS");
+    const object = await avatars.get(`${project}/avatars/users/photo-user/${row.photo_id}`);
+    assert.ok(object, "photo stored in AVATARS under the project prefix");
+    assert.equal(await avatars.get(`_photos/photo-user/${row.photo_id}`), null, "no unprefixed photo object");
     assert.deepEqual(Buffer.from(await object.arrayBuffer()), logo);
 
     const exact = await request("GET", "/avatars/photo?width=0&height=0", { session });
@@ -694,7 +696,10 @@ try {
       .prepare("SELECT photo_id FROM platform_team_photos WHERE project_id=? AND team_id=?")
       .bind(project, "photo-team")
       .first();
-    assert.ok(await avatars.get(`_photos_teams/photo-team/${teamRow.photo_id}`), "team photo stored in AVATARS");
+    assert.ok(
+      await avatars.get(`${project}/avatars/teams/photo-team/${teamRow.photo_id}`),
+      "team photo stored in AVATARS under the project prefix",
+    );
     passed("team_photo");
   }
 
@@ -754,8 +759,12 @@ try {
       .bind(project, "photo-user")
       .first();
     assert.notEqual(after.photo_id, before.photo_id, "the placeholder is a new photo");
-    assert.equal(await avatars.get(`_photos/photo-user/${before.photo_id}`), null, "the previous object is gone");
-    const placeholder = await avatars.get(`_photos/photo-user/${after.photo_id}`);
+    assert.equal(
+      await avatars.get(`${project}/avatars/users/photo-user/${before.photo_id}`),
+      null,
+      "the previous object is gone",
+    );
+    const placeholder = await avatars.get(`${project}/avatars/users/photo-user/${after.photo_id}`);
     assert.ok(placeholder, "the placeholder is stored");
     const fetched = await request("GET", "/avatars/photo?width=0&height=0", { session });
     assert.deepEqual(pngSize(fetched.bytes), { width: 1024, height: 1024 });

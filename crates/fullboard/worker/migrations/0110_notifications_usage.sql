@@ -96,8 +96,10 @@ CREATE INDEX platform_usage_gauges_window
 --
 -- Storage and user totals are also sampled by `workers/stats.rs` every ten
 -- minutes (one point per project and metric when the value changed). The
--- triggers below only make the series visible immediately after a mutation;
--- the scheduled sweep remains the steady-state producer. Console notifications
+-- triggers below only make the series visible immediately after a create or
+-- update; the scheduled sweep remains the steady-state producer and also
+-- reflects deletions, so no delete trigger writes a gauge for a project that
+-- may be in the middle of its cascade. Console notifications
 -- have no local writer: the reference notifications worker and its alert
 -- producers are not ported, so `platform_notifications` is populated by import
 -- or an external process and served read-only here.
@@ -217,26 +219,6 @@ BEGIN
       AND time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000;
 END;
 
-CREATE TRIGGER platform_users_usage_delete AFTER DELETE ON platform_users
-BEGIN
-    INSERT INTO platform_usage_gauges (project_id, metric, time_ms, value, dimensions)
-    SELECT
-        OLD.project_id,
-        'users',
-        (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000,
-        (SELECT count(*) FROM platform_users WHERE project_id = OLD.project_id),
-        '{}'
-    WHERE NOT EXISTS (
-        SELECT 1 FROM platform_usage_gauges g
-        WHERE g.project_id = OLD.project_id AND g.metric = 'users'
-          AND g.time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000
-    );
-    UPDATE platform_usage_gauges
-    SET value = (SELECT count(*) FROM platform_users WHERE project_id = OLD.project_id)
-    WHERE project_id = OLD.project_id AND metric = 'users'
-      AND time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000;
-END;
-
 CREATE TRIGGER platform_storage_files_usage_insert AFTER INSERT ON platform_storage_files
 BEGIN
     INSERT INTO platform_usage_gauges (project_id, metric, time_ms, value, dimensions)
@@ -286,26 +268,3 @@ BEGIN
       AND time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000;
 END;
 
-CREATE TRIGGER platform_storage_files_usage_delete AFTER DELETE ON platform_storage_files
-BEGIN
-    INSERT INTO platform_usage_gauges (project_id, metric, time_ms, value, dimensions)
-    SELECT
-        OLD.project_id,
-        'files.storage',
-        (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000,
-        (SELECT coalesce(sum(CAST(json_extract(response, '$.sizeActual') AS REAL)), 0)
-         FROM platform_storage_files
-         WHERE project_id = OLD.project_id AND state = 'ready'),
-        '{}'
-    WHERE NOT EXISTS (
-        SELECT 1 FROM platform_usage_gauges g
-        WHERE g.project_id = OLD.project_id AND g.metric = 'files.storage'
-          AND g.time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000
-    );
-    UPDATE platform_usage_gauges
-    SET value = (SELECT coalesce(sum(CAST(json_extract(response, '$.sizeActual') AS REAL)), 0)
-                 FROM platform_storage_files
-                 WHERE project_id = OLD.project_id AND state = 'ready')
-    WHERE project_id = OLD.project_id AND metric = 'files.storage'
-      AND time_ms = (CAST(unixepoch('subsec') * 1000 AS INTEGER) / 600000) * 600000;
-END;

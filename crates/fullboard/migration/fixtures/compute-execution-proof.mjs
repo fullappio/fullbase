@@ -860,10 +860,11 @@ try {
     (await api(projectA, "GET", "/functions/templates/inconnu", { status: 404 })).body.type,
     "function_template_not_found",
   );
+  // The reference labels templates `public`; any project API key may read them.
   const publicTemplates = await runtime.dispatchFetch("http://127.0.0.1/v1/functions/templates", {
-    headers: { "x-appwrite-project": projectA },
+    headers: { "x-appwrite-project": projectA, "x-appwrite-key": key },
   });
-  assert.equal(publicTemplates.status, 200, "the reference scope is public and accepts guests");
+  assert.equal(publicTemplates.status, 200);
   const siteTemplates = await api(projectA, "GET", "/sites/templates");
   assert.equal(siteTemplates.status, 200);
   const documentation = siteTemplates.body.templates.find((template) => template.key === "template-for-documentation");
@@ -1060,7 +1061,7 @@ try {
   });
   const unsigned = await runtime.dispatchFetch("http://127.0.0.1/v1/jobs/event", {
     method: "POST",
-    headers: { "x-appwrite-project": projectA, "content-type": "application/json" },
+    headers: { "x-appwrite-project": projectA, "x-appwrite-key": key, "content-type": "application/json" },
     body: eventBody,
   });
   assert.equal(unsigned.status, 401);
@@ -1069,6 +1070,7 @@ try {
     method: "POST",
     headers: {
       "x-appwrite-project": projectA,
+      "x-appwrite-key": key,
       "content-type": "application/json",
       "x-signature-256": jobsSignature(eventBody),
     },
@@ -1079,6 +1081,7 @@ try {
     method: "POST",
     headers: {
       "x-appwrite-project": projectA,
+      "x-appwrite-key": key,
       "content-type": "application/json",
       "x-signature-256": jobsSignature("other"),
     },

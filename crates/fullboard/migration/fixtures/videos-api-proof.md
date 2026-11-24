@@ -132,6 +132,12 @@ Sortie attendue :
 {"suite":"videos-api-proof","scope":"candidate","status":"passed","scenarios":[...]}
 ```
 
+Exécution locale de référence (bundle dev `--dev --no-opt`, mêmes routes et
+mêmes octets) : 26 scénarios `passed`, dont CRUD, pagination/cursors, filtres,
+isolation projet, scopes, validation du fichier, cycle rendition, manifestes
+importés HLS/DASH, playlist générée, `Range`/`416`, captions, timeline,
+miniature, conflits `409` et cascade de suppression.
+
 ## Limites restantes
 
 - Aucun encodage/timeline réelle : les créations restent `pending`, et les

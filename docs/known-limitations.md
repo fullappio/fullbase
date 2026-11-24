@@ -1,0 +1,325 @@
+# Known limitations — Rust/Cloudflare port
+
+**Status: read-only registry, 2026-11-24.** This document consolidates every
+explicit limitation, 501/500 refusal, disabled feature and blocked surface found
+in the Rust Worker (`crates/fullboard/worker`) and its supporting audits. It
+does not change code, configuration, scenarios, the RFC or any existing
+document.
+
+| | |
+|---|---|
+| Reference commit | `f5ceb0b92ad128b13f81110b85f63d044d426654` |
+| Candidate | Branch `work/migration-rust-cloudflare`, HEAD `b9e56f4e3e` plus the working tree |
+| Primary sources | RFC §2–§3; `final-gaps`, `security-review`, `security-verification`, `sql-safety`, `migration-lint`, `concurrency`, `api-compatibility`, `pagination`, `error-consistency`, `retention`, `data-import`, `console-api-coverage`, `console-ui-coverage`, `console-ui-quality`, `console-feature-gaps`, `operations`, `deployment`, `provisioning`, `realtime-protocol`, `e2e-coverage`, `registry-final` |
+| Verification level | Static source reading plus the recorded local proofs. No A/B run against PHP, no Cloudflare deployment, no console build |
+| Rule of precedence | The cited source file wins over any prose, including this table. Several audited documents predate the current tree; see LIM-88 in §9 |
+
+The tree moved while the audits were written. A row below is therefore pinned to
+the behaviour of the cited owner file at this snapshot, not to the status word in
+an older report. Where an older report is contradicted by source, the
+contradiction is recorded in §13 (former gaps now covered) or in LIM-88.
+
+## Legend
+
+| Class | Meaning |
+|---|---|
+| **S** | Deliberate scope choice: the capability is a non-goal for this delivery, or only a subset is claimed |
+| **R** | Runtime or platform constraint: Workers, D1, R2, Durable Objects, Queues, Cron, or a missing native codec/transport |
+| **X** | External dependency: the PHP reference, Docker/Bun/Composer, Cloudflare account resources, credentials, or a third-party service |
+| **P** | Accepted parity debt: a client-visible deviation that is not blocked by the platform, but is not yet fixed |
+| **C** | Cloud-only surface: no route exists in this repository's PHP reference, so it cannot be ported from this source |
+
+A row may name two classes when the cause is truly mixed; the first is the
+dominant one. “Proof” means either a registered scenario, a local proof fixture,
+or a static audit section with no runtime execution.
+
+## Summary
+
+| Section | Rows | S | R | X | P |
+|---|---:|---:|---:|---:|---:|
+| 1. Storage and media | 10 | 5 | 4 | 1 | 0 |
+| 2. Identity, mail and directory | 8 | 4 | 3 | 1 | 0 |
+| 3. Messaging, realtime and MQTT | 11 | 7 | 1 | 1 | 2 |
+| 4. Databases and query surface | 14 | 4 | 0 | 0 | 10 |
+| 5. Compute, VCS and deployments | 10 | 6 | 2 | 1 | 1 |
+| 6. Reviews, advisor and background products | 8 | 7 | 0 | 1 | 0 |
+| 7. Migrations, import and retention | 14 | 9 | 4 | 1 | 0 |
+| 8. Console | 3 | 2 | 0 | 1 | 0 |
+| 9. Delivery, parity and verification | 10 | 1 | 0 | 9 | 0 |
+| **Product/runtime subtotal** | **88** | **45** | **14** | **16** | **13** |
+| 10. Cloud-only surfaces | 15 | 15 | 0 | 0 | 0 |
+| **Total** | **103** | **60** | **14** | **16** | **13** |
+
+Mixed-cause rows are assigned to their dominant class (the first in the cell).
+The Cloud-only table is counted separately from the 88 product/runtime rows
+because those surfaces are not port defects: their PHP reference does not exist.
+Many product rows are also named in `final-gaps`; the rest consolidate findings
+from the topic audits. The source file remains authoritative when the counts
+drift.
+
+---
+
+## 1. Storage and media
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-01 | Bucket compression `zstd` | Upload returns **501 `general_service_unsupported`** (`File compression zstd has not been ported; use none or gzip`). A stored zstd object is also refused on download and preview. `gzip` and `none` work, including the 20 MB threshold. | **R** — no zstd codec in the Worker build | `storage/files/upload.rs:69-82`; `storage/files/compression.rs:1-10`; `storage/files/delivery.rs:45-50`; `storage/files/preview.rs:82-88` | `fixtures/storage-compression-proof.mjs`; `scenarios/storage-compression.json` (candidate-only) |
+| LIM-02 | Bucket antivirus | Upload returns **501 `general_service_unsupported`** when `APP_STORAGE_ANTIVIRUS=enabled` and the bucket policy has `antivirus=true`. S3 PUT returns **400 `InvalidRequest`** (`S3 writes require a bucket with antivirus disabled`). `/v1/health/anti-virus` returns **500 `general_server_error`** when enabled. No scan exists. | **R** — no antivirus service | `storage/files/upload.rs:75-80`; `s3.rs:1639-1645`; `health.rs:321-328` | `fixtures/storage-upload-policy-proof.mjs`; `fixtures/health-proof.mjs`; RFC line 39 |
+| LIM-03 | Single-request and multipart upload | A single request is capped at **20,000,000 bytes**; a larger body returns **501** (`This upload requires the multipart implementation`). Multipart then refuses SVG sanitization, image metadata stripping, and image `stripMetadata` with **501**. | **R** — multipart parts are stored before assembly, so a whole-file sanitizer cannot run | `storage/files/upload.rs:26,52,69-72,165-199` | `fixtures/storage-upload-policy-proof.mjs` |
+| LIM-04 | Metadata stripping codecs | `stripMetadata` on TIFF, HEIC and AVIF returns **501** (`Metadata removal ... has not been ported; upload with stripMetadata disabled`). JPEG, PNG, GIF and WebP metadata is rewritten without re-encoding pixels. | **R** — no TIFF/HEIF metadata rewriter | `storage/files/upload.rs:189-199,508-521` | `fixtures/storage-upload-policy-proof.mjs` |
+| LIM-05 | S3 gateway subset | Multipart create/part/complete/abort/list, folder markers, and unmodelled S3 subresources return **501 `NotImplemented`**. Single PUT/GET/HEAD/DELETE, bucket operations, bulk delete and a simple server-side copy work. | **S** — only the Appwrite-compatible S3 subset is in scope | `s3.rs:136-137,923-940,1277-1323,1487,1527` | `fixtures/s3-gateway-proof.mjs`; final-gaps B12 |
+| LIM-06 | Video thumbnails | A `width`/`height` request returns **501 `general_service_unsupported`** (`Thumbnail resizing has not been ported`). An `output` format different from the stored one also returns **501**. The imported thumbnail can be served as stored. | **S** — no transform pipeline for video thumbnails | `videos/playback.rs:236-252` | `fixtures/videos-api-proof.mjs` |
+| LIM-07 | Video transcoder | Renditions stay `pending`; no encoder job or consumer exists. Metadata, playback, captions and segments routes work on imported artifacts. | **S** — transcoding is out of scope | `videos/api.rs`; no `workers/` consumer | final-gaps B6; `docs/architecture.md` §3.4 |
+| LIM-08 | Avatar screenshots | Without `_APP_BROWSER_HOST`, returns **404 `avatar_remote_url_failed`** (`no browser service is configured`). `output=heic` returns **501** (no HEVC encoder). The browser service is a separate deployment and owns its own egress policy. | **X** — capture service not deployed; no HEVC encoder | `avatars/generated.rs:713-775,814-840` | `fixtures/avatars-proof.mjs`; security finding 4 |
+| LIM-09 | Deployment screenshots | No capture, retry or clearing job exists. Deployment screenshot fields are preserved exactly as imported. | **S** — no screenshot service is invented | `workers/mod.rs:20-23` | final-gaps B17; `docs/e2e-coverage.md` |
+| LIM-10 | Deployment retention | Old deployments are not pruned. No resource retention sweep reads `platform_compute_deployments`. | **S** — retention policy is not defined for compute | No owner code; `workers/` has no deployment prune | final-gaps B17; `docs/retention.md` |
+
+---
+
+## 2. Identity, mail and directory
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-11 | LDAP sign-in and test | Sign-in returns **501 `general_service_unsupported`** when hosts/baseDn are configured, and **501 `user_auth_method_unsupported`** when they are not; it never attempts a bind. `POST /v1/project/ldap/tests` returns **501 `general_service_unsupported`**. | **R** — the Worker runtime has no LDAP transport | `account/ldap.rs:33-45`; `project/ldap.rs:338-349` | No LDAP scenario (final-gaps D4); static source |
+| LIM-12 | Project SMTP delivery and test | Project `smtp` settings are stored but never read for delivery. Every transactional message is built from `AUTH_EMAIL_FROM` and sent through the `AUTH_EMAIL` binding. `POST /v1/project/smtp/tests` returns **501** (`requires an SMTP transport`). Canonical account/MFA/team mail therefore ignores a configured SMTP server. | **R** — no raw TCP/SMTP client; the platform transport is `AUTH_EMAIL` | `email.rs:9-43`; `project/smtp.rs:282-297` | final-gaps A2; no SMTP proof |
+| LIM-13 | Central mail queue | There is no durable central mail queue. Each producer keeps its own D1 state (`platform_account_tokens.delivery_state`, `platform_mfa_challenges.delivery_state`, `platform_team_invite_mail.state`). A `sending` row that goes silent becomes `uncertain` and is never resent automatically. The `mail.backlog` task only counts the backlog. | **S** — no central queue is invented | `workers/mail.rs:1-45` | `docs/deployment.md` §7; RFC §2 |
+| LIM-14 | Phone OTP delivery | Without `_APP_SMS_PROVIDER`, phone routes return **503 `general_phone_disabled`**. With the variable set, the route is enabled but no SMS is sent; the code is generated locally and only mock numbers have a known code. | **S** — SMS is not delivered by this deployment | `account/phone.rs:139-141,245-267,591-596` | final-gaps B15; RFC line 132 |
+| LIM-15 | Breached-password check | With `_APP_PWNED_PASSWORDS_DSN` set to a real service, every password check returns **503 `general_pwned_passwords_unavailable`**. With no DSN, the result is `false` (not breached). No breach lookup runs. | **X** — no breached-password service client | `account/policy.rs:166-176,193-198` | RFC line 116; static source |
+| LIM-16 | MFA authenticator administration | `DELETE /v1/users/:userId/mfa/authenticators/:type` accepts **only `totp`**; any other type returns **400 `general_argument_invalid`**. A Console Security view now lists and revokes passkeys and reads/rotates MFA recovery codes, but the API has no admin passkey-create route and email/phone authenticators still cannot be removed. | **S** — the remaining factor types are out of scope on this route | `account/users/mfa.rs:62-63`; `apps/console/src/components/pages/projects/$projectId/auth/users/Security.tsx` | `docs/console-feature-gaps.md` §1, §7 items 1, 7 |
+| LIM-17 | Project transfer expiry | `platform_project_transfers` stores a secret and an expiry, but no scheduled sweep deletes expired rows. | **S** — no transfer sweep is implemented | `project/directory/transfers.rs:185`; no `workers/` reader | final-gaps B18; `docs/data-model.md` §3.2 |
+| LIM-18 | Password policy breadth | Password history, dictionary, personal-data, rotation and revocation policy are applied; compromised-password detection is not (LIM-15), and legacy hash profiles above the Worker verification cap cannot log in (api-compatibility R19). | **R** — CPU cap and missing breach service | `account/password.rs`; `account/policy.rs` | `docs/api-compatibility.md` R19 |
+
+---
+
+## 3. Messaging, realtime and MQTT
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-19 | Message network delivery | The planner resolves recipients and publishes MQTT only. No dispatch path sends email, SMS or APNs. A plan whose recipients are not all native MQTT waits for its adapters and never reaches network delivery. Provider test adapters exist for Resend, Mailgun, SendGrid, Twilio and mock; other providers return **501 `general_not_implemented`** on the test route. | **S** — only the native MQTT broker is wired to dispatch | `messaging/dispatch/mqtt.rs`; `messaging/providers/delivery.rs:55-60`; `messaging/providers.rs:237-239` | `fixtures/messaging-dispatch-proof.mjs`; final-gaps B16 |
+| LIM-20 | Console live tail | Every `console.tail` or `console.tail.*` subscription returns WebSocket **1008 policy violation** (`Console live tail is only available on an authorized console connection`). No tail authorization, rate limit or revocation exists. | **S** — tail registry not ported | `realtime/protocol.rs:96-98` | realtime-protocol RT-05; final-gaps B8 |
+| LIM-21 | Realtime event families | Eight event prefixes are delivered (`users`, `teams`, `presences`, `documents`, `rows`, `files`, plus legacy/typed database variants). Console/admin subscriptions never receive `projects`, `executions`, `deployments`, `schema`, `reports`, `videos`, `rules`, `migrations` or `monitors`. | **S** — only data-plane event families are wired | `realtime.rs`; `realtime/delivery.rs` | realtime-protocol RT-04; RFC line 259 |
+| LIM-22 | Realtime limits | Frame cap is **512,000 bytes** (reference 64,000), message rate **120/min** (reference 32/min when abuse is enabled), connections **2,048 per project Durable Object** (reference ~1,200 per worker). There is **no per-IP connection-attempt limit** (reference 128/min). Subscriptions/channels/queries caps of 100 match. | **S** — limits are pinned by the candidate proof; per-DO counting is deliberate | `realtime.rs:30-31,291,361-386`; `realtime/protocol.rs:73-80` | realtime-protocol RT-10/RT-11, D-1; `realtime-admin-proof.md` |
+| LIM-23 | Realtime delivery semantics | The candidate closes a socket **before** delivering the event that revoked access (reference delivers then closes); re-subscribing to an existing `subscriptionId` resets `from = latest` and can skip queued events; backlog drain is about **20 events/s/project**; a create/update can be dropped when the row is deleted or recreated before delivery. | **P** — delivery ordering and cursor semantics are not yet matched | `realtime.rs`; `realtime/delivery.rs`; `realtime/protocol.rs` | realtime-protocol RT-01/RT-02/RT-03/RT-07 |
+| LIM-24 | MQTT 3.1.1 authentication | Protocol level 4 is parsed but the username/password fields are ignored, so every stock MQTT 3.1.1 client receives **CONNACK 5** (not authorized). Only MQTT 5 enhanced authentication (`appwrite-session`, `appwrite-jwt`) works. | **S** — level 4 auth is not implemented; the reference is also nominal here | `mqtt/packet.rs:176`; `mqtt.rs:409` | realtime-protocol MQ-01 |
+| LIM-25 | MQTT inbound publish and QoS 2 | Inbound `PUBLISH` is validated and discarded; no `PUBACK`, `PUBREC`, `PUBREL` or `PUBCOMP` is sent, and nothing is routed. QoS 2 is not implemented; the broker grants at most QoS 1. | **S** — the broker is push-only | `mqtt.rs:377-381`; `mqtt/packet.rs:300-315` | realtime-protocol MQ-02/MQ-04; `messaging-dispatch-proof.mjs` |
+| LIM-26 | MQTT session semantics | Will messages are parsed but never published; retained messages are neither stored nor delivered; client-id takeover and `Session Expiry Interval` are not implemented. Reconnect grace is **45 s** (reference 30 s). | **S** — non-retained, no-will broker semantics | `mqtt.rs:28,387-444`; `mqtt/packet.rs:418-429` | realtime-protocol MQ-05/MQ-06/MQ-07/MQ-18 |
+| LIM-27 | MQTT delivery latency | Live delivery polls the journal every **3 seconds**; session revocation is observed on the next poll, so idle connections can outlive a deleted session by up to ~30 s and subscribed ones by ~3 s. The reference pushes from pub/sub immediately. | **R** — Durable Object alarm polling | `mqtt.rs:113-114,190-197` | realtime-protocol MQ-08/MQ-09 |
+| LIM-28 | MQTT over TCP | `#[event(connect)]` has no production ingress. TLS 8883 needs Spectrum or an equivalent TCP proxy; only MQTT over WebSocket (`/v1/mqtt`) works through the normal fetch route. | **X** — Cloudflare ingress resource not provisioned | `lib.rs:65-68`; `mqtt/tcp.rs:19-35`; `wrangler.toml` | `docs/deployment.md` §1 |
+| LIM-29 | Realtime admin credentials | `mode=admin` accepts a standard project key with any read scope and then grants all project read roles to the viewer; `team:` audiences are not covered. This is broader than the key's REST authority. | **P** — scope narrowing is not implemented | `realtime.rs:982-1009,701-713` | realtime-protocol RT-06; security review |
+
+---
+
+## 4. Databases and query surface
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-30 | Unsupported filter methods | `Query.regex`, `Query.orderRandom` and every join method (`join`, `innerJoin`, `leftJoin`, `rightJoin`, `fullOuterJoin`, `crossJoin`, `naturalJoin`) return **501 `general_query_unsupported`**. | **P** — these methods are not translated to SQLite | `database_queries.rs:1140-1170` | final-gaps B10; `database-query-operators-proof.mjs` |
+| LIM-31 | Aggregate, distinct and vector edge cases | Base aggregates (`count`, `sum`, `avg`, `min`, `max`), `groupBy`, `having`, `distinct` and vector distance work on record lists. A **cursor** with any shaped read returns **501**; **relationship expansion** with a shaped read returns **501**; aggregates/distinct over an **encrypted attribute** return **501**. | **P** — list shaping is implemented; the combinations are not | `records.rs:396-427`; `database_queries.rs:903-1000` | RFC spatial/aggregate batches; B10 blanket claim is stale |
+| LIM-32 | Search edges | Top-level `search` works on databases, collections, tables, buckets and files (pagination P-09 is stale for those) and query-level search works on identities. `GET /v1/users/identities?search=` remains **501** because `Catalog::Identities` is not in the top-level whitelist. `search` over a **pending transaction view** returns **501 `general_query_unsupported`** because staged rows are not in the FTS table. A record search without a declared full-text index returns the reference **400**. | **P** — two search paths are still not exposed; staged rows are not indexed | `database_queries.rs:585-605,1163-1195,1727-1739`; `records.rs:359-370` | pagination P-09; RFC transaction reads; §13 |
+| LIM-33 | Attribute and index ordering | Ordering attributes or indexes by `$sequence`, and filtering indexes by `attributes`, returns **501 `general_query_unsupported`**. | **P** — schema catalog does not map those fields | `database_queries.rs:118,265` | pagination P-20 |
+| LIM-34 | List limit above 5000 | Any `catalog_page` list with `limit > 5000` returns **501** (`This catalog query method has not been ported to D1`) instead of the reference value error **400**. | **P** — a product cap is reported as a port gap | `database_queries.rs:617-621`; `catalog_page.rs:199-201` | pagination P-17 |
+| LIM-35 | Nested relationship depth | Immediate creates/upserts descend two levels. Deeper recursion, deeper deferred paths, nested relationship documents inside a relationship value, and some grouped relationship writes return **501**. | **S** — two levels are the claimed contract | `records/schema.rs:563`; `records/writes/nested.rs:43`; `records/writes.rs:1685` | `database-nested-relationships-depth-proof.sql`; RFC lines 234-238 |
+| LIM-36 | Writes during attribute provisioning | Writing an attribute whose schema status is not `available` returns **501** (`Writes during attribute provisioning have not been ported`). | **S** — asynchronous attribute provisioning is not implemented | `records/schema.rs:392-395` | RFC line 144 |
+| LIM-37 | Encrypted attributes with operators | Deferred, bulk and upsert writes that combine an **operator** with an **encrypted attribute** return **501** (`Encrypted attributes are not supported on this write path`). Plain encrypted values and deferred encryption batches do work. | **S** — commit evaluates the operator against a stored envelope and cannot seal supplied plaintext | `records/writes/staged.rs:25`; `bulk.rs:207`; `upsert.rs:106` | `database-transaction-encryption-proof.sql` |
+| LIM-38 | GraphQL fields with no REST handler | Fields whose REST handler is missing resolve to a **404 or GraphQL error**. The RFC records **46** such fields at its snapshot. GraphQL otherwise preserves the `data` and `path` clusters, 204/binary responses and FCM `serviceAccountJSON`. | **S** — GraphQL only exposes the implemented REST surface | `graphql.rs:31`; schema metadata | RFC line 37; final-gaps B9; `graphql-proof.md` |
+| LIM-39 | Legacy API response formats | `X-Appwrite-Response-Format` is applied on only six sites (project settings and compute variables). 32 of 44 versioned models keep the 2.7.2 shape for older SDKs (renames such as `functionId`→`resourceId`, `jwt`→`secret`, removals as extra fields). Request filters `V16`–`V27` are mostly absent; the SDK generator still pins `1.8.0`. | **P** — response/request shapers are not centralised | `project/model.rs:48-101`; `docs/api-compatibility.md` R1-R4, R6-R20 | api-compatibility R1-R20; `docs/api-mapping.md` |
+| LIM-40 | Pagination contract | The PHP server-SDK cursor document is rejected; a missing cursor returns **404** instead of **400** in nine sites; schedules/transfers drop filters, cursor and non-createdAt order; video profiles lose search/cursor/default limit; seven totals are not capped; cursor/offset is rejected by notifications and webhooks; ordered attributes are not index-backed. | **P** — pages are implemented, but the contract differs on these edges | `catalog_page.rs`; `project/directory/schedules.rs`; `project/directory/transfers.rs`; `project/videos.rs` | pagination P-01…P-21 |
+| LIM-41 | Error and status contract | Any non-empty `Authorization` header returns **501 `user_auth_method_unsupported`** (F-01). `mode=admin` on a route using `access::require` returns **501** (F-02/R5). 32 sites emit unknown **409 `general_conflict`**. Nine cursor sites emit **404** where the reference says **400**. `storage_invalid_file` is **400** instead of **403**. 501 vocabulary uses unknown `general_query_unsupported` / `general_service_unsupported`. `general_service_unavailable` is **501 on some routes and 503 on others**. 31 sites leak internal detail on **500**. `X-RateLimit-Limit` is missing on **429**. S3 contention returns **500 `InternalError`** instead of **503 `SlowDown`**. | **P** — error mapping was not normalised to the reference catalogue | `access.rs:340-350,519-520`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440`; `s3.rs` | error-consistency F-01…F-21; final-gaps B21 |
+| LIM-42 | Account and organization API keys | `account_…` and `organization_…` key types return **501**. Their scope catalogs are absent; organization keys cannot create or grant project keys. Accepted types are `standard`, `ephemeral`, `dynamic` and unprefixed. | **P** — two key types and their catalogs are not implemented | `access.rs:506-520`; `project/keys/scopes.rs` | api-compatibility R13 |
+| LIM-43 | PDO-era input shapes | Pre-1.5 query-string syntax, `<1.9.2` policy/email-template fields, webhook write fields, legacy relationship-update aliases and `X-Appwrite-Reason` are not parsed or persisted. The two relationship-update aliases return **404**. | **P** — legacy request shapers are mostly absent | `access.rs`; `webhooks.rs`; `project/policies.rs` | api-compatibility R4, R9, R10, R11, R14, R18 |
+
+---
+
+## 5. Compute, VCS and deployments
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-44 | Dynamic Workers dependency | Functions and Sites execution requires the `worker_loaders` beta and a compatible published Worker bundle. With no compatible bundle the route returns **501 `general_service_unavailable`**. Without the beta binding, invocation fails; the deployment audit records 501 for every deployment. | **R** — beta feature and account allowlist | `compute_runtime.rs:245-250,365`; `wrangler.toml:60-61` | `docs/deployment.md` §8; final-gaps D7 |
+| LIM-45 | Runtime and build compatibility | Native builds accept pre-bundled Node ESM and a conforming Worker descriptor. Shell commands, unbundled dependencies, historical Linux runtimes, build logs and arbitrary system binaries are not supported; such a runtime remains blocked until an equivalent Workers implementation exists. | **R** — no Linux/Docker executor in the target | `compute_builds.rs`; `compute_builds/artifacts.rs` | RFC line 84; RFC line 392; deployment §1 |
+| LIM-46 | VCS webhook jobs | `platform_vcs_jobs` is inserted by the GitHub/GitLab/Gitea/Bitbucket webhook handler and never selected or updated. A push therefore creates **no deployment**. No prune exists either, so the payload rows grow without bound. | **S** — the consumer is not implemented | `vcs.rs:5075`; no `FROM platform_vcs_jobs` under `worker/src` | final-gaps B5; retention F-02; migration-lint M-08 |
+| LIM-47 | Non-GitHub provider archives | GitHub, GitLab, Gitea, Bitbucket, Entire and Origin are parsed. Entire and Origin return **500 `general_server_error`** (`getRepositoryPresignedUrl() is not supported`). A GitLab or Gitea deployment without its endpoint variable returns **500** (`provider is not configured`). GitLab repository listing also filters after the provider page cut (pagination P-10). | **S/X** — provider adapters are partial and need external endpoints | `compute/remote.rs:42-116,255-304` | `docs/deployment.md` §11.8; pagination P-10 |
+| LIM-48 | Template deployment into a connected repository | Returns **501 `general_service_unavailable`** (`Template deployments into a connected repository require the open-runtimes jobs service`) when `providerRepositoryId` is set. | **X** — the open-runtimes jobs service is absent | `compute/remote.rs:189-194` | `docs/console-ui-coverage.md` §4.2; final-gaps D4 |
+| LIM-49 | Git deployment rebuild | Duplicating a deployment whose previous document carries `providerRepositoryOwner`/`Name` returns **501 `general_service_unavailable`** (`Git deployment rebuilds require a compatible repository binding`). | **S** — no repository binding for a rebuild | `compute/duplicates.rs:66-75` | final-gaps D4; `deployment-duplicates.json` |
+| LIM-50 | Disconnecting an imported VCS repository | `PATCH /v1/functions/:id` or `/v1/sites/:id` that clears a previously set repository returns **501 `general_not_implemented`** (`Disconnecting an imported VCS repository is unavailable`). | **S** — the disconnect path is not implemented | `project/compute/mutations/fields.rs:300-315` | final-gaps D4 |
+| LIM-51 | Legacy template builds | Creating a resource with `templateRepository`, `templateOwner`, `templateRootDirectory` or `templateVersion` returns **501 `general_not_implemented`** (`Legacy template builds are unavailable`). | **S** — legacy template build path dropped | `project/compute/mutations/fields.rs:207-213` | final-gaps D4 |
+| LIM-52 | Signed jobs event is a no-op | `POST /v1/jobs/event` verifies the HMAC and returns **204** but does not enqueue or apply a build result, because the build pipeline is native. A deployment created from a connected repo therefore never receives a remote build result. | **S** — jobs-service callbacks are not modelled | `project/compute/jobs.rs:10-38` | final-gaps B20; `docs/console-ui-coverage.md` §5 row 5 |
+| LIM-53 | Build log and command parity | Build logs, output byte layout and build-command compatibility differ from historical Linux builds. Only the Worker artifact and static-site layout are reproduced; this is a verification gap, not a route gap. | **P** — outputs are structurally different by design | `compute_builds/output.rs`; `compute_builds/artifacts.rs` | RFC lines 84-94; final-gaps D4 |
+
+---
+
+## 6. Reviews, advisor and background products
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-54 | Code review service | The review API reads and writes repository/review rows, but nothing runs, resumes or completes an analysis. `POST /v1/reviews/repositories/:id/tokens` returns **501 `general_service_unsupported`** (no GitHub App client). `POST …/usage` returns **404 `review_chat_not_found`** because no webhook queues a chat. | **S/X** — the Hansi review service and GitHub App are absent | `reviews.rs:1-12,103-122`; `reviews/repository.rs:344-392` | final-gaps B14; `data-import.md:388` |
+| LIM-55 | Review chats | `reviewChats` has no table and no importer; a comment that would queue an answer is never stored. | **S** — review-chat model not ported | `services.rs` (no review-chat writer); `main.rs` importer table | final-gaps B2; data-import §6.3 |
+| LIM-56 | Advisor reports | Reports and insights are import-only. The API lists, reads and deletes them and reads insights; nothing produces an analysis. The Console `/projects/:id/advisor` page is a `ComingSoonView` placeholder with a disabled sidebar item. No `/v1/agent/**` route exists. | **S** — advisor analysis and Cloud agent are out of scope | `reviews/report.rs:1-6`; `console-ui-coverage.md` §4.5 | console-ui-coverage row 13; final-gaps Cloud table |
+| LIM-57 | Monitors | Monitor create/update/delete routes exist for usage, HTTP, DNS, TCP and SMTP, and alerts can be acknowledged. No evaluator or probe job reads `platform_monitors` or `platform_monitor_usage_metrics`, so no monitor ever fires. | **S** — evaluator is absent | `alerts.rs`; no `workers/` consumer | final-gaps B4; migration-lint M-18 |
+| LIM-58 | Console notifications | `platform_notifications` has list/get/update readers but no `INSERT` anywhere in the Worker. The notification centre is permanently empty after migration. | **S** — no notification producer | `notifications.rs`; no `INSERT INTO platform_notifications` | final-gaps B3; retention F-08 |
+| LIM-59 | Usage events and charts | `platform_usage_events` is read and expired (180 days) but never produced; only resource gauges are written. Usage charts for metrics with no local source render an empty series rather than an error, so ClickHouse-only metrics look like zero usage. | **S** — the request-metrics pipeline is absent | `workers/stats.rs:1-26`; `usage.rs:1008-1052` | final-gaps B7; console-ui-coverage row 10 |
+| LIM-60 | Residual abuse limits | The shared write counter paces database/table/document/vector writes (120/min create-update, 60/min delete), storage and token writes (60/min) and team invitations. **22** review (11), proxy (4), usage (2), organization (2), console (2) and advisor (1) declarations have no counter. | **S** — lower-volume routes were not wired to the limiter | `access.rs:464-506` | final-gaps A4 |
+| LIM-60A | Outbound DNS pinning and screenshot egress | Webhook, avatar and migration-report destinations are validated syntactically and reject literal private IPs, but no hostname is resolved or pinned. A public name whose DNS answer becomes loopback/RFC1918/link-local at connect time passes validation. The avatar screenshot path additionally depends on an external browser service whose subresource fetches and second DNS resolution the Worker cannot inspect; `allowRedirects:false` is advisory. Migration-provider access is dormant because reports return 501. | **X** — DNS resolution happens inside `fetch`/the browser service | `webhooks/url.rs:44-84`; `avatars/generated.rs:765-834,867-917,975-993`; `migrations/providers.rs:336-388` | security-verification findings 4, 10; security-review finding 10 |
+
+---
+
+## 7. Migrations, import and retention
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-61 | External migration providers | Provider **report** routes return **501 `general_service_unsupported`** (`outbound network access to provider APIs is disabled`). Provider **import** creation returns **202** but the job is immediately marked failed with `PROVIDER_UNAVAILABLE`; no source is read. JSON and CSV transfers work. Provider credentials are still read from GET query strings on the report routes. | **S/X** — provider outbound is disabled | `migrations/providers.rs:180-295`; `migrations/transfer.rs:307-316` | `migrations-api-proof.mjs`; security finding 18 |
+| LIM-62 | Import input format | Importers read a JSONL dump of the reference **collections**, not the public migration API payload. The public JSON export destination supports rows only, so it cannot be the source either. A cutover must produce the collection-dump shape. | **S** — importer contract is internal | `main.rs:1352-1388`; `src/projects.rs:1-30`; `src/users.rs:22-48` | data-import §1 |
+| LIM-62A | Migration execution is Cron-driven | Import and export requests create a job and return; progress advances only when the scheduled handler claims the next batch. A job that reaches 20 attempts is failed, and there is no completion webhook: the client polls the job. If Cron is paused, the job waits. | **R** — asynchronous job execution on the Cron trigger | `migrations.rs:47-90`; `migrations/jobs.rs` | `migrations-replay-proof.mjs`; `migrations-api-proof.mjs`; RFC §2 |
+| LIM-63 | Object and review-chat import | There is no object mode for avatar photo bytes or video R2 artifacts; `services.rs` writes photo metadata only. `reviewChats` has no table or importer. A cutover silently loses those bytes and rows. | **S** — only metadata import is claimed | `main.rs:1353`; `services.rs:3992-3999` | final-gaps B2; data-import §6.2-§6.3 |
+| LIM-64 | D1 recovery | No down migrations; a bad schema change needs a forward fix. Time Travel is **whole-database** and limited to **30 days**; there is no per-tenant restore or per-tenant time travel. | **R** — D1 platform behaviour | `wrangler.toml`; `docs/operations.md` §3.5, §3.6 | operations §3.6, §12.5 |
+| LIM-65 | Single-database ceiling | One D1 database holds every tenant, record, file row, outbox event, list-cache page, site log and execution. The hard ceiling is **10 GB**, not increasable; the practical record ceiling is roughly 2.2 million rows at the current row overhead. | **R** — D1 hard limit and single-writer design | `wrangler.toml:34-38`; schema | capacity §1.4, §2.4; migration-lint risk 10 |
+| LIM-66 | Outbox and audit retention | The outbox/audit journal is swept every 10 min with `LIMIT 500` and a 7-day window, capping it at **72,000 events/day**. Above that, the “7-day” journal grows without bound. There is no dedicated audit table; project deletion erases the only audit trail. | **S/R** — bounded sweep, no audit store | `workers/maintenance.rs`; `platform_outbox` | retention F-01, F-06 |
+| LIM-67 | Message content retention | Sent and failed message rows, their search index and topic/user ID lists never expire; delivery plans and recipients expire 7 days after terminal status. Message bodies therefore live forever unless the API deletes them. | **S** — no message-content retention policy | `platform_messaging_messages`; `workers/maintenance.rs` | retention F-03 |
+| LIM-68 | Video artifact garbage collection | Deleting a video or project cascades rows, but R2 artifacts under `videos/{projectId}/` have no GC ledger or listing sweep, so bytes remain permanently. | **S** — no video artifact ledger | `videos/storage.rs:133`; `storage/gc.rs` | retention F-04 |
+| LIM-69 | Unbounded service tables | `platform_vcs_jobs` is never read or pruned; notifications, reviews, reports, insights, usage gauges, monitor series, migration history, JWT session owners and project transfers have no retention. `platform_project_transfers` has no expiry sweep. | **S** — retention was defined for the core tables only | `retention.md` §3.7-§3.13 | retention F-02/08/09/10/14/16; migration-lint §7 |
+| LIM-70 | Dead-letter queue | `wrangler.toml` declares `max_retries = 5` and `fullboard-events-dlq-local`, but the DLQ does not exist, has no consumer and has no alarm. A poisonous message parks there; recovery still depends on the outbox/Cron. | **S** — no DLQ consumer | `wrangler.toml:69-80`; `events.rs:282-390` | operations §5.3; final-gaps B19 |
+| LIM-71 | Key rotation re-seal | There is no re-seal or re-encrypt job for values written under an older `_APP_OPENSSL_KEY_Vx`. Rotation keeps old versions available but does not rewrite rows. | **S** — rotation is read-compatible only | `auth_secrets.rs`; `storage/files/encryption.rs` | operations §12.2/§13.2 item 4 |
+| LIM-72 | Durable Object export | Realtime and MQTT Durable Object state is not exportable. A DO loss is recovered by client reconnect; there is no state backup. | **R** — DO storage is not in the D1/R2 backup path | `realtime.rs`; `mqtt.rs` | operations §12.5, §13.1 item 5 |
+| LIM-73 | Certificate issuance | Certificate expiry is reported by the scheduled task, but issuance/renewal is delegated to the edge. Without Cloudflare custom-hostname credentials, no certificate is issued. | **X** — edge service and API token absent | `workers/certificates.rs`; `project/proxy.rs` | RFC line 400; deployment §11.8 |
+
+---
+
+## 8. Console
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-74 | Console frontend build | The Worker serves console redirects and APIs, not the Bun/TanStack bundle. `apps/console` was not installed, built or exercised; Bun and network dependencies are absent. `_APP_CONSOLE_URL` only redirects browser paths to a separately hosted console. | **X** — Bun absent; bundle not built | `console/redirects.rs:28-60`; `apps/console/package.json` | deployment §1; final-gaps D6 |
+| LIM-75 | Console route status | Of 512 route sources, **241** are wired, **143** Cloud-only, **77** frontend-only, **1** placeholder (`advisor`), **50** local non-UI handlers, **0** blocked. Two navigation targets (`logs`, `errors`) have no route. The published 44 missing API call sites are stale. | **S/P** — most remaining Console surface is not portable or not implemented | `apps/console/src/routes`; `console-ui-coverage.md` §1-§5 | console-ui-coverage §1, §5; final-gaps §7 |
+| LIM-76 | Console admin gaps | A Security view now lists/revokes passkeys and reads/rotates MFA recovery codes, but admin passkey creation is impossible (registration is the account ceremony); email/phone MFA factors cannot be removed through the API. Advisor remains a placeholder; project logs/errors are disabled “soon” links. Project-scoped avatar calls now have a project-session path, so the earlier blanket 403 caveat is stale. | **S** — UI flows not built or not backed by an API | `console-feature-gaps.md` §1, §7; `console-ui-coverage.md` §5 | console-feature-gaps §1, §7; console-ui-coverage §5 |
+
+---
+
+## 9. Delivery, parity and verification
+
+| ID | Area | Exact behaviour | Class and reason | Owner (file / route) | Proof or scenario |
+|---|---|---|---|---|---|
+| LIM-77 | A/B parity | **No scenario has been executed against the PHP reference.** PHP, Composer, Docker and the reference databases are not installed. `e2e-coverage` records 134 manifests / 2,870 scenarios; 130 manifests / 2,835 scenarios are registered for attribution. The final RFC §3 campaign has not run. | **X** — reference runtime absent | `crates/fullboard/migration/scenarios/`; `parity_http.rs`; `parity_realtime.rs` | e2e-coverage headline; migration-status “Blocages externes” |
+| LIM-78 | Candidate-only scenarios | Four manifests / 35 scenarios are not registered: `database-spatial`, `storage-compression`, `realtime-admin-impersonation-proof`, `realtime-relationship-peer-events`. A later local-campaign snapshot lists nine candidate-only manifests. These are not parity evidence. | **X** — registration gap, not a code gap | `parity_http.rs`; `parity_realtime.rs` | e2e-coverage §1; local-campaign inventory |
+| LIM-79 | Remote deployment | No Cloudflare deployment or remote verification exists. `wrangler whoami` reports not authenticated; no `CLOUDFLARE_*` variable is present. A local provisioning script (`crates/fullboard/migration/provision-cloudflare.sh`) prepares the ordered commands but its `--apply` path has not run. The tracked configuration is local-only. | **X** — account credentials and resources absent | `crates/fullboard/worker/wrangler.toml`; `crates/fullboard/migration/provision-cloudflare.sh` | deployment §1, §16; provisioning §9-§11; final-gaps D7 |
+| LIM-80 | Deploy blockers | `workers_dev=false`, `preview_urls=false`, no route or custom domain; D1 `database_id` is the zero UUID and the name ends `-local`; queues and all five R2 buckets are `-local` and do not exist. Deploying unchanged cannot work. | **X** — provisioning not done | `wrangler.toml:5-6,34-58,69-80` | deployment §1 blockers B1-B4 |
+| LIM-81 | Missing secrets and identity | `_APP_OPENSSL_KEY_V1` is unset and the tracked `.env` value is the rejected placeholder. `AUTH_EMAIL_FROM` is unset, so the account recovery/verification/email-token routes return **503** and the cron mail senders skip pending rows. `_APP_DOMAIN`/`_APP_CONSOLE_URL` are unset, so browser origins are denied and console redirects fall back to localhost. | **X** — secret provisioning absent | `auth_secrets.rs:31-37`; `email.rs:9-12`; `origin.rs:150-188`; `cors.rs:38-61` | deployment §1 blockers B5-B7; §12 |
+| LIM-82 | Plan and beta entitlements | The bundle is **5.73 MB gzip**, above the free 3 MiB limit and under the paid 10 MiB limit, so Workers Paid is required. Dynamic Workers (`worker_loaders`) is a beta with an account allowlist. Email Sending needs the service enabled on the zone and a verified sender. MQTT TCP needs Spectrum (LIM-28). | **X** — Cloudflare plan/product entitlements | `wrangler.toml`; deployment §3, §8, §7 | deployment §1, §3; operations §13.1 item 6 |
+| LIM-83 | Operations and observability | `[observability]` declares Workers Logs and a 10% trace sample, but persistence is Paid-only, there is no alert delivery or external log sink, and the DLQ has no alarm. There is no CI deploy workflow; deployment and rollback are manual. Operator commands (`doctor`, `queue-*`, `maintenance`, `stats-resources`) always pass `--local`. | **S/X** — manual operations are the accepted model | `wrangler.toml:16-32`; `ops.rs:189-205` | operations §5.3, §13.2; deployment §1 |
+| LIM-84 | Candidate freeze | Local D1 is at `0099_list_cache.sql` (**99 of 123** applied, 24 pending); applied migrations were edited in place; `candidate-freeze.md` does not exist. The earlier duplicate `0132` collision is resolved (`0132_record_search_index.sql`, cleanup indexes moved to `0135`), but a frozen candidate still cannot be reproduced from this local state. | **X** — freeze manifest absent, local state stale | `migrations/`; `.wrangler/state` | migration-status “Schéma D1”, “Blocages externes” |
+| LIM-85 | Documentation and registry drift | Several reports still describe an earlier tree: `final-gaps` A3 says schedules are inert (a consumer now exists), B10 says aggregates/geo are 501 (they are implemented; regex/joins/random remain), `console-api-coverage` says 44 call sites missing, `sdk-api-coverage` says 26 methods missing, `console-ui-coverage` rows 3-4 lack the new Security view, and `migration-status` repeats A3 and “search/geo in progress”. The registry itself moved from **99 implemented / 720 partial / 570 review / 112 discovered** in `final-gaps` to **504 / 336 / 570 / 91** in `registry-final` at 23:15. Regenerate or annotate before the freeze. | **X** — reports not regenerated before the freeze | `docs/final-gaps.md` §7; `migration-status.md`; `registry-final.md` | final-gaps §7; registry-final; this document's source checks |
+| LIM-86 | Security and load proofs | Security fixes 1, 2, 3, 5 and 6 are fixed in source; finding 17 is partial (no concurrency cap or cache). The proofs (VCS, SigV4, avatars, webhooks, migrations) have no committed run log. Upload/HTTP findings remain open. `load-run` nominal/peak/noisy campaigns have not run. A static fix is not a verified fix. | **X** — disposable runtime absent | `security-verification.md` §“Verification limits” | security-verification; load-run; final-gaps D8 |
+
+---
+
+## 10. Cloud-only surfaces
+
+These 15 surfaces have **no HTTP route under `src/Appwrite/Platform/Modules/**`
+in this repository's PHP reference**. They are Appwrite Cloud control-plane
+APIs, or newer APIs absent from this reference. They are not Worker route gaps
+and cannot be implemented from this source. Counts are Console call sites from
+`console-api-coverage.md`; the 15 account for 484 of the 554 frontend-only call
+sites.
+
+| ID | Surface | Console call sites | Why it cannot be ported | Class |
+|---|---|---:|---|---|
+| LIM-C01 | Custom domains and DNS | 107 | No PHP route; Cloud DNS control plane | **C** |
+| LIM-C02 | Organization billing, invoices, add-ons, credits | 86 | No PHP route | **C** |
+| LIM-C03 | AI agent / assistant | 67 | No `/v1/agent/**` route in this fork | **C** |
+| LIM-C04 | App distribution (`apps`) | 59 | No PHP route | **C** |
+| LIM-C05 | Dedicated PostgreSQL | 31 | Cloud-only product | **C** |
+| LIM-C06 | Dedicated MySQL | 25 | Cloud-only product | **C** |
+| LIM-C07 | Product analytics | 23 | No PHP route | **C** |
+| LIM-C08 | OAuth2 provider server (consent/token/PAR) | 21 | No PHP route | **C** |
+| LIM-C09 | WAF | 18 | Cloud-only product | **C** |
+| LIM-C10 | Dedicated database backups | 16 | Cloud-only product | **C** |
+| LIM-C11 | Affiliates | 13 | Cloud-only product | **C** |
+| LIM-C12 | Cloud manager | 12 | Cloud-only product | **C** |
+| LIM-C13 | Activities and audit feed | 3 | No PHP route | **C** |
+| LIM-C14 | `/v1/account/zero` project claim | 2 | Cloud-only | **C** |
+| LIM-C15 | Growth conversations | 1 | Cloud-only | **C** |
+
+Two related non-API surfaces are also outside the Worker: the Console frontend
+bundle (`apps/console`, 512 route sources) and the marketing/docs/media
+frontend-only routes. They are counted in LIM-74/LIM-75, not here.
+
+---
+
+## 11. Reproduction and maintenance
+
+Line numbers are a snapshot of the working tree. Re-grep the cited symbol before
+acting on a row:
+
+```sh
+cd /home/mabza/.t3/projects/fullboard
+
+# every explicit 501/500 boundary in the Worker
+grep -rn --include='*.rs' -E 'http::error\((501|500)|unsupported\(|not_implemented\(' \
+  crates/fullboard/worker/src
+
+# every disabled/inert product table
+grep -rn 'platform_vcs_jobs\|platform_notifications\|platform_usage_events\|platform_monitors' \
+  crates/fullboard/worker/src
+
+# registered scenarios and candidate-only manifests
+grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_http.rs
+grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_realtime.rs
+
+# local D1 state and pending migrations
+npx wrangler d1 migrations list PLATFORM --local
+```
+
+When a row closes, move it to §13 with the source and proof that closed it. Do
+not delete the row silently: the limitation counts in this document are used as
+the delivery checklist for the final campaign.
+
+---
+
+## 12. Top 10 limitations by user impact
+
+Ranking is by broken user flow first, then breadth, then security/compliance.
+
+| # | Limitation | Rows | Why it ranks here |
+|---:|---|---|---|
+| 1 | **Messaging never leaves the platform** — only MQTT is dispatched; email, SMS and APNs plans wait forever; provider tests cover only Resend/Mailgun/SendGrid/Twilio/mock. | LIM-19, LIM-13 | The product accepts and schedules messages but cannot deliver them. This is the largest functional hole. |
+| 2 | **LDAP and project SMTP are inert** — LDAP sign-in/test return 501; project SMTP settings are ignored for delivery and the test returns 501. | LIM-11, LIM-12 | Enterprise directory login is impossible and custom mail configuration has no effect. |
+| 3 | **The Console frontend is not built or served** — the Worker only redirects to an externally hosted console; Bun is absent and the bundle was never exercised. | LIM-74, LIM-75 | Without a separately hosted build there is no UI for any API, including the ones that work. |
+| 4 | **Git push does not create a deployment, and build results are not applied** — `platform_vcs_jobs` has no consumer; `/v1/jobs/event` is a signed no-op; template-into-connected-repo and rebuild paths return 501. | LIM-46, LIM-52, LIM-48, LIM-49 | The CI/CD story is advertised in the Console but cannot complete. |
+| 5 | **No A/B parity and no remote deployment** — 2,870 scenarios have not run against PHP; no Cloudflare credentials or resources exist; the tracked config is local-only. | LIM-77, LIM-79, LIM-80 | There is no evidence that the port behaves like the reference, and it cannot be deployed unchanged. |
+| 6 | **Realtime and MQTT are partial** — console live tail is always refused, nine console/schema event families never arrive, MQTT 3.1.1 cannot authenticate, inbound publish/QoS 2/will/retain are absent. | LIM-20, LIM-21, LIM-24, LIM-25, LIM-26 | Live debugging and standard MQTT clients are unusable; the protocol is push-only and MQTT-5-only. |
+| 7 | **The database query surface is incomplete** — regex, random order and joins return 501; search over a pending transaction view returns 501; aggregates/distinct/vector fail with a cursor, relation expansion or encrypted attributes. | LIM-30, LIM-31, LIM-32, LIM-33 | Console filters and SDK queries that work on Appwrite fail or silently narrow. |
+| 8 | **Video is metadata-only** — no transcoder, renditions stay pending, thumbnail resize/format conversion return 501. | LIM-07, LIM-06 | Every video workflow that needs a derivative is blocked. |
+| 9 | **Background products are inert** — monitors never fire, notifications are never created, usage events are never produced, advisor/reviews have no engine. | LIM-57, LIM-58, LIM-59, LIM-54, LIM-56 | Several Console screens look functional but can never produce a result. |
+| 10 | **Storage rejects configured features** — zstd and antivirus return 501/400, S3 multipart and folder markers return 501, metadata stripping rejects TIFF/HEIC/AVIF. | LIM-01, LIM-02, LIM-05, LIM-04 | A bucket can be configured into a state where uploads fail; AWS SDK multipart clients cannot use the gateway. |
+
+Honourable mentions: Cloud-only surfaces (LIM-C01-C15) are the largest parity
+gap by call-site count, and the 22 uncounted abuse routes (LIM-60) are the
+largest remaining availability exposure.
+
+---
+
+## 13. Former gaps now covered
+
+These were open in an earlier audit or RFC paragraph and are now implemented in
+the tree. They must not be re-reported as current gaps without re-checking the
+cited source.
+
+| Former gap | Current evidence | What remains |
+|---|---|---|
+| All 851 reference HTTP declarations missing dispatcher arms | `final-gaps` §1: **851 / 851** have an arm and a handler; all 79 Account, 47 Users, 132 Project, 34 Functions, 27 Sites, 52 Messaging, 14 Storage, 13 Teams, 16 Organization, 8 Locale, 15 Health, 19 Mock, 12 Proxy and 25 Videos declarations are served | Route-level only; behavioural parity is not claimed |
+| 15 missing route families (webhooks, team photos, DocumentsDB/VectorsDB indexes, relationship aliases) | `webhooks.rs:99-121`; `avatars.rs:31-45`; `catalog_writes/indexes.rs:69-115` | Proofs outstanding for the newly wired routes |
+| Project schedules are never consumed (final-gaps A3) | `workers/schedules.rs` bridges recurring functions and dispatches one-shot execution/message rows; migration `0138_worker_schedules.sql`; `worker-scheduler-proof.mjs` covers 11/11 including console schedules | `final-gaps` A3 and `migration-status` are stale |
+| Migration imports/exports run inline and block the request | `migrations/transfer.rs:158,274` only calls `jobs::create`; `events.rs:132-133` calls `migrations::scheduled`, which claims jobs and runs bounded batches | External provider jobs are accepted then failed, and report routes return 501 (LIM-61) |
+| SMTP and LDAP test routes return a false 204 | `project/smtp.rs:282-297` and `project/ldap.rs:338-349` now return honest **501** | The underlying transports are still absent (LIM-11/LIM-12) |
+| VCS deployments are GitHub-only | `compute/remote.rs` parses GitHub, GitLab, Gitea, Bitbucket, Entire and Origin | Entire/Origin archives return 500; no webhook consumer (LIM-46/LIM-47) |
+| Security findings 1, 2, 3, 5 and 6 | VCS admin grant (`vcs.rs:435-480`), placeholder key rejection (`storage/files/encryption.rs:103`), S3 SigV4 hex compare (`s3/auth.rs:132-190`), webhook Cron drain (`events.rs:54`), migration export envelope (`migrations/transfer.rs:1538-1616`) | Finding 17 is only partially fixed (no concurrency cap/cache); proof logs not committed; findings 4, 10, 17, 18 and residuals remain (LIM-86) |
+| Database aggregates, distinct, groupBy/having, spatial filters and vector distance are 501 (final-gaps B10 blanket claim) | `records.rs:432-560` `shaped_read`; `database_queries.rs:917-1000` shape SQL; `database_queries.rs:1411-1523` distance/geometry/vector SQL; `database-spatial-proof.sql` 28/28 | Regex, random order and joins remain 501 (LIM-30); cursor/relation/encrypted combinations remain 501 (LIM-31) |
+| DocumentsDB/VectorsDB index writes and relationship aliases missing | `catalog_writes/indexes.rs:69-115`; `catalog_writes.rs` relationship aliases | Behavioural proofs outstanding |
+| Console has nine blocked routes | `console-ui-coverage.md` §4.2: **0 blocked**; SMTP/LDAP, video profiles, templates, VCS, users MFA and passkeys are dispatched | Several are wired but partial (LIM-12, LIM-46-LIM-51) |
+| Console passkeys and MFA recovery codes had no screen | `console-feature-gaps.md` §1: a Security view at `/projects/$projectId/auth/users/$userId?view=security` lists/revokes passkeys and reads/rotates recovery codes | No admin passkey create; email/phone MFA delete still unsupported (LIM-16) |
+| `/stores` and `/domains/continue` were reachable without a self-hosted guard | `console-feature-gaps.md` §6: both routes have `beforeLoad` `isCloudProfile()` guards and redirect to the project overview/account | The underlying Cloud APIs remain unavailable (LIM-C01, LIM-C04) |
+| 29 missing importers | 11 service importers plus `record-relations-sql` registered; `alertsUnsubscribed` imported by `users-sql` (`main.rs:1378-1388`) | Avatar/video object bytes and review chats remain (LIM-63) |
+| Config mismatches `rows.read`, `documents.read`, `war` | `project/keys/scopes.rs:39,46`; `s3.rs:67` (11 formats) | `config-coverage-proof.mjs` was not rerun (final-gaps D5) |
+| Catalog search on databases, collections, tables, buckets and files (pagination P-09) | `database_queries.rs:585-605` admits those catalogs; `catalog_search_fields` at `:1727-1739` provides substring search; query-level identity search uses the same path | `/v1/users/identities?search=` and search over a pending transaction view remain (LIM-32) |
+| Relationship, cascade, nested, encryption, list-cache and linked-collection batches unproven | RFC table: cascade/one-way 115/115, list cache 15/15, relation delete 32/32, update 17/17, one-way 53/53, select 32/32, two-level nesting 28/28, encrypted 7/7, deferred/batch encryption 47/47, linked-collection delete 23/23, storage upload 10 checks, messaging 7 checks, GraphQL 22/22, compression 11 checks, spatial 28/28 | These are candidate proofs, not A/B parity (LIM-77) |
+| Avatar project-scoped photo calls always 403 | `avatars/photo.rs:120-198` accepts a project session, a scoped key, and a console proof; the earlier blanket caveat in `console-ui-coverage` is stale | Verify on a running Worker |
+
+---

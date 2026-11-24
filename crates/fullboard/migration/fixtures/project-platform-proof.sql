@@ -94,6 +94,17 @@ CREATE TABLE platform_schedules (
     updated_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE platform_project_deletions (
+    project_id TEXT PRIMARY KEY NOT NULL,
+    actor_id TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT 'tenant',
+    deleted_rows INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+) STRICT;
+
 CREATE TABLE platform_video_profiles (
     project_id TEXT NOT NULL REFERENCES platform_projects (id) ON DELETE CASCADE,
     id TEXT NOT NULL,
@@ -291,9 +302,60 @@ SELECT 'audit_names_match' AS probe,
            ('project.smtp.update', 'project.smtp.update', 'project.smtp/proj-a'),
            ('transfer.update', 'transfer.update', 'project/proj-a'))) = 2 AS ok;
 
--- 11. Deleting a project cascades every platform surface.
-DELETE FROM platform_projects WHERE id = 'proj-a';
+-- 11. Deletion is a durable, bounded job: the project is hidden immediately,
+-- tenant rows leave in batches of 100, and a resumed run continues the cursor.
+WITH RECURSIVE many(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM many WHERE n < 250)
+INSERT INTO platform_schedules
+  (id, project_id, resource_type, resource_id, resource_updated_at, schedule, interval_minutes, active, created_at, updated_at)
+SELECT 'bulk-' || n, 'proj-a', 'function', 'fn-a', '2026-01-01T00:00:00.000+00:00', '5 4 * * *', 0, 1,
+       '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00'
+FROM many;
+UPDATE platform_projects
+   SET project_metadata = json_set(project_metadata, '$.status', 'deleting')
+ WHERE id = 'proj-a';
+INSERT INTO platform_project_deletions (project_id, actor_id, stage, deleted_rows, attempts, created_at, updated_at)
+VALUES ('proj-a', 'owner-a', 'tenant', 0, 0, '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+SELECT 'deleting_project_is_hidden' AS probe,
+       (SELECT json_extract(project_metadata, '$.status') = 'deleting' FROM platform_projects WHERE id='proj-a')
+       AND (SELECT count(*) FROM platform_projects
+             WHERE id='proj-a' AND coalesce(json_extract(project_metadata,'$.status'),'active')<>'deleting') = 0 AS ok;
+DELETE FROM platform_schedules
+ WHERE rowid IN (SELECT rowid FROM platform_schedules WHERE project_id='proj-a' LIMIT 100);
+UPDATE platform_project_deletions
+   SET deleted_rows = deleted_rows + 100, attempts = attempts + 1,
+       updated_at = '2026-01-01T00:00:01.000+00:00'
+ WHERE project_id='proj-a' AND stage='tenant';
+SELECT 'delete_batch_is_bounded' AS probe,
+       (SELECT count(*) FROM platform_schedules WHERE project_id='proj-a') = 151
+       AND (SELECT deleted_rows FROM platform_project_deletions WHERE project_id='proj-a') = 100 AS ok;
+-- A resumed run continues from the remaining rows, not from the start.
+DELETE FROM platform_schedules
+ WHERE rowid IN (SELECT rowid FROM platform_schedules WHERE project_id='proj-a' LIMIT 100);
+UPDATE platform_project_deletions
+   SET deleted_rows = deleted_rows + 100, attempts = attempts + 1
+ WHERE project_id='proj-a' AND stage='tenant';
+SELECT 'delete_resumes' AS probe,
+       (SELECT count(*) FROM platform_schedules WHERE project_id='proj-a') = 51
+       AND (SELECT deleted_rows FROM platform_project_deletions WHERE project_id='proj-a') = 200 AS ok;
+DELETE FROM platform_schedules WHERE project_id='proj-a';
+UPDATE platform_project_deletions
+   SET stage='project', deleted_rows = deleted_rows + 51, attempts = attempts + 1
+ WHERE project_id='proj-a' AND stage='tenant';
+DELETE FROM platform_projects
+ WHERE id = 'proj-a' AND coalesce(json_extract(project_metadata,'$.status'),'active')='deleting';
+UPDATE platform_project_deletions
+   SET stage='done', updated_at = '2026-01-01T00:00:02.000+00:00',
+       completed_at = '2026-01-01T00:00:02.000+00:00'
+ WHERE project_id='proj-a';
 SELECT 'project_delete_cascades' AS probe,
        (SELECT count(*) FROM platform_schedules WHERE project_id='proj-a') = 0
        AND (SELECT count(*) FROM platform_video_profiles WHERE project_id='proj-a') = 0
-       AND (SELECT count(*) FROM platform_project_transfers WHERE project_id='proj-a') = 0 AS ok;
+       AND (SELECT count(*) FROM platform_project_transfers WHERE project_id='proj-a') = 0
+       AND (SELECT stage FROM platform_project_deletions WHERE project_id='proj-a') = 'done' AS ok;
+-- Enqueueing again after completion is a no-op that keeps the job done.
+UPDATE platform_projects
+   SET project_metadata = json_set(project_metadata, '$.status', 'deleting')
+ WHERE id = 'proj-a';
+SELECT 'delete_is_idempotent' AS probe,
+       (SELECT count(*) FROM platform_projects WHERE id='proj-a') = 0
+       AND (SELECT stage FROM platform_project_deletions WHERE project_id='proj-a') = 'done' AS ok;

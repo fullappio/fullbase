@@ -196,3 +196,27 @@ END;
 
 ALTER TABLE platform_account_tokens ADD COLUMN delivery_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE platform_mfa_challenges ADD COLUMN delivery_attempts INTEGER NOT NULL DEFAULT 0;
+-- Account/User responses always carry impersonatorUserId (null unless the request
+-- is impersonating another user). Normalize existing rows and writers that do not
+-- build the full profile themselves.
+UPDATE platform_users
+   SET account_profile = json_set(account_profile, '$.impersonatorUserId', NULL)
+ WHERE json_type(account_profile, '$.impersonatorUserId') IS NULL;
+
+CREATE TRIGGER platform_user_impersonator_default_insert
+AFTER INSERT ON platform_users
+WHEN json_type(NEW.account_profile, '$.impersonatorUserId') IS NULL
+BEGIN
+    UPDATE platform_users
+       SET account_profile = json_set(account_profile, '$.impersonatorUserId', NULL)
+     WHERE (project_id, id) = (NEW.project_id, NEW.id);
+END;
+
+CREATE TRIGGER platform_user_impersonator_default_update
+AFTER UPDATE OF account_profile ON platform_users
+WHEN json_type(NEW.account_profile, '$.impersonatorUserId') IS NULL
+BEGIN
+    UPDATE platform_users
+       SET account_profile = json_set(account_profile, '$.impersonatorUserId', NULL)
+     WHERE (project_id, id) = (NEW.project_id, NEW.id);
+END;

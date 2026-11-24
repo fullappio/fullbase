@@ -527,6 +527,7 @@ try {
   const repositories = await request(
     "/vcs/github/installations/install-a/providerRepositories?type=runtime&total=true",
   );
+  console.error("repositories", repositories.status, repositories.body);
   assert.equal(repositories.status, 200);
   assert.equal(repositories.body.type, "runtime");
   assert.equal(repositories.body.total, 1);

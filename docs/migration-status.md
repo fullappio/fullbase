@@ -1,72 +1,77 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `29d3c7ac80` au
-rafraîchissement du 24 novembre 2026 (23:07 UTC), arbre en cours d'édition. La
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `a53272a8f3` au
+rafraîchissement du 24 novembre 2026 (23:15 UTC), arbre en cours d'édition. La
 référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
-Ce document est le point de situation ; [`README.md`](README.md) indexe les 41 documents
-de `docs/`. Les compteurs et numéros de ligne bougent avec l'arbre : les preuves et le code
-cités priment sur la prose.
+Ce document est le point de situation ; [`README.md`](README.md) indexe les 45 documents
+de premier niveau de `docs/` (le corpus `docs/references/` est hors index). Les compteurs
+et numéros de ligne bougent avec l'arbre : les preuves et le code cités priment sur la
+prose.
 
 ## Jeu de documents
 
-Depuis le dernier instantané, 20 audits et plans ont été ajoutés à l'index (sécurité HTTP,
-uploads, SQL, pagination, concurrence, lint des migrations, rétention, dépendances,
-protocole realtime, sauvegarde/restauration, charge, threat model, vérification de
-sécurité, notes de version, qualité Console, CI, exécution des tests, compatibilité API,
-gaps finaux, observabilité du code). Le jeu complet compte 41 fichiers :
+Depuis le dernier instantané, 24 audits, plans et runbooks ont été ajoutés à l'index
+(sécurité HTTP, uploads, SQL, pagination, concurrence, lint des migrations, rétention,
+confidentialité, dépendances, protocole realtime, sauvegarde/restauration, charge, threat
+model, vérification de sécurité, notes de version, qualité Console, correctifs Console,
+provisioning, CI, exécution des tests, compatibilité API, gaps finaux, observabilité du
+code, SBOM). Le jeu complet compte 45 fichiers :
 
 | Groupe | Nombre | Documents |
 |---|---:|---|
 | État et architecture | 4 | [migration-status](migration-status.md), [architecture](architecture.md), [data-model](data-model.md), [final-gaps](final-gaps.md) |
 | Surfaces et couverture | 9 | [api-mapping](api-mapping.md), [api-compatibility](api-compatibility.md), [console-api-coverage](console-api-coverage.md), [console-ui-coverage](console-ui-coverage.md), [sdk-api-coverage](sdk-api-coverage.md), [e2e-coverage](e2e-coverage.md), [config-coverage](config-coverage.md), [unit-test-coverage](unit-test-coverage.md), [extension](extension.md) |
 | Sécurité et correction | 10 | [security-review](security-review.md), [security-verification](security-verification.md), [threat-model](threat-model.md), [http-security](http-security.md), [upload-security](upload-security.md), [sql-safety](sql-safety.md), [error-consistency](error-consistency.md), [pagination](pagination.md), [concurrency](concurrency.md), [realtime-protocol](realtime-protocol.md) |
-| Données et migrations | 3 | [migration-lint](migration-lint.md), [retention](retention.md), [data-import](data-import.md) |
-| Opérations et performance | 9 | [deployment](deployment.md), [operations](operations.md), [observability](observability.md), [observability-code](observability-code.md), [capacity](capacity.md), [performance](performance.md), [load-run](load-run.md), [backup-restore](backup-restore.md), [dependencies](dependencies.md) |
-| Livraison, tests et Console | 5 | [ci](ci.md), [test-run](test-run.md), [local-campaign](local-campaign.md), [release-notes](release-notes.md), [console-ui-quality](console-ui-quality.md) |
+| Données et migrations | 4 | [migration-lint](migration-lint.md), [retention](retention.md), [privacy](privacy.md), [data-import](data-import.md) |
+| Opérations et performance | 10 | [deployment](deployment.md), [provisioning](provisioning.md), [operations](operations.md), [observability](observability.md), [observability-code](observability-code.md), [capacity](capacity.md), [performance](performance.md), [load-run](load-run.md), [backup-restore](backup-restore.md), [dependencies](dependencies.md) |
+| Livraison, tests et Console | 7 | [ci](ci.md), [test-run](test-run.md), [local-campaign](local-campaign.md), [release-notes](release-notes.md), [sbom](sbom.md), [console-ui-quality](console-ui-quality.md), [console-fixes](console-fixes.md) |
 | Hors périmètre migration | 1 | [releases](releases.md) |
 
-Cinq sujets demandés restent sans document : `sbom.md`, `candidate-freeze.md`,
-`privacy.md`, `console-fixes.md` et `console-feature-parity.md`. L'audit i18n est couvert
-par [`console-ui-quality.md`](console-ui-quality.md) §3 ; il n'existe ni plan de
-remédiation Console ni manifeste de candidat gelé.
+Deux sujets demandés restent sans document : `candidate-freeze.md` et
+`console-feature-parity.md`. L'audit i18n est couvert par
+[`console-ui-quality.md`](console-ui-quality.md) §3 et les correctifs prioritaires hors i18n
+par [`console-fixes.md`](console-fixes.md) ; il n'existe pas de plan de parité Console ni de
+manifeste de candidat gelé.
 
 ## Registre
 
-Le registre régénéré compte **1 510 contrats** (comptage du 23:02) :
+Le registre régénéré compte **1 510 contrats** (comptage du 24 novembre 2026 à 23:15 UTC) :
 
 | État | Nombre | Part |
 |---|---:|---:|
-| `implemented_unverified` | 99 | 6,6 % |
-| `partially_implemented` | 720 | 47,7 % |
+| `implemented_unverified` | 504 | 33,4 % |
+| `partially_implemented` | 336 | 22,3 % |
 | `requires_review` | 570 | 37,7 % |
-| `discovered` | 112 | 7,4 % |
+| `discovered` | 91 | 6,0 % |
 | `requires_resolution` | 8 | 0,5 % |
 | `blocked` | 1 | 0,1 % |
 
-Ces états ne doivent pas être lus comme l'état du code présent :
-[`final-gaps.md`](final-gaps.md) §7 constate que le binaire de `target/debug` précède
-l'arbre et que des routes déjà servies (`/v1/jobs/event`, `/v1/functions/templates`,
-`/v1/users/:id/passkeys`) restent `discovered`. Régénérer le registre avant de conclure.
-Les modules cartographiés pendant la vague (avatars, webhooks, vidéos, migrations, revues,
-notifications, usage, VCS, S3, alertes, mock) restent comptés partiels tant que leur preuve
-de lot n'a pas été exécutée.
+Le registre a été régénéré depuis cet arbre avec le binaire construit hors cible ; les
+états restants et leurs raisons sont détaillés dans
+[`registry-final.md`](registry-final.md). Les modules de service cartographiés (avatars,
+webhooks, vidéos, migrations, revues, notifications, usage, VCS, S3, alertes, mock, santé,
+compte/utilisateurs/équipes, projet, stockage, messagerie, temps réel, calcul) sont classés
+selon leur preuve de lot : `implemented_unverified` lorsqu'une preuve et un gestionnaire
+existent, `partially_implemented` lorsqu'un 501 documenté subsiste (zstd et antivirus,
+analyse des revues, captures d'écran, fournisseurs de migration, transcodage vidéo,
+multipart S3, builds VCS/template, NTP de santé).
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **123 fichiers au comptage de 23:07**, de
-`0001_platform.sql` à `0138_worker_schedules.sql`. Les numéros `0102`, `0113`, `0115`–`0117`,
-`0120`–`0129` et `0135` ne sont pas utilisés. L'arbre présente de nouveau **deux fichiers
-`0132`** (`0132_cleanup_indexes.sql` et `0132_record_search_index.sql`) : collision à
-résoudre avant de figer le candidat. Les derniers ajouts couvrent l'outbox monotone
-(`0130`), l'intégrité puis la validation des relations (`0131`, `0134`), les index de
-nettoyage et de recherche (`0132`), l'instantané de ligne précédente (`0133`), l'enveloppe
-d'envoi Storage (`0136`), le Cron (`0137`) et les schedules (`0138`).
+`crates/fullboard/worker/migrations` compte **123 fichiers au comptage de 23:12**, de
+`0001_platform.sql` à `0138_worker_schedules.sql`. Les numéros `0102`, `0113`, `0115`–`0117`
+et `0120`–`0129` ne sont pas utilisés. La collision `0132` observée pendant le
+rafraîchissement est résolue : les index de nettoyage sont passés en `0135`, et `0132` ne
+nomme plus que `0132_record_search_index.sql`. Les derniers ajouts couvrent l'outbox
+monotone (`0130`), l'intégrité puis la validation des relations (`0131`, `0134`), l'index
+de recherche (`0132`), l'instantané de ligne précédente (`0133`), les index de nettoyage
+(`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron (`0137`) et les schedules (`0138`).
 
 La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 24 en attente** sur
 les 123 fichiers. L'audit [`migration-lint.md`](migration-lint.md) décrit un instantané de
-116 fichiers (22:55) et doit être rejoué après résolution de la collision `0132`.
+116 fichiers (22:55) et doit être rejoué après le déplacement des index de nettoyage.
 
 ## Lots déjà commités
 
@@ -91,7 +96,8 @@ plages d'envoi, les routes revues/repositories/rapports, les scénarios realtime
 CI, les sondes de santé D1/R2/Durable Object, la configuration Workers Logs/traces et file de
 rebut, les migrations `0137`/`0138`, ainsi que le runner de campagne locale. Ces lots sont
 présents dans le code ; seuls ceux du tableau ci-dessus ont une preuve de lot enregistrée.
-Les 20 audits ajoutés au jeu de documents ne sont pas des preuves d'exécution.
+Les 24 documents ajoutés ne remplacent pas les preuves de lot : `test-run` et `load-run`
+consignent des exécutions partielles, les autres sont des audits statiques ou des runbooks.
 
 ## Vérification
 
@@ -104,7 +110,10 @@ Les 20 audits ajoutés au jeu de documents ne sont pas des preuves d'exécution.
   `php-std` passent ; `fullboard-migration` compile sans test.
 - Le dernier run enregistré de [`local-campaign.md`](local-campaign.md) donne 39 preuves
   automatisées passées, 0 échec, 68 preuves manuelles non lancées et 3 seeds ignorés. Il
-  porte sur un candidat mobile, pas sur un candidat gelé.
+  porte sur un candidat en mouvement, pas sur un candidat gelé.
+- [`sbom.md`](sbom.md) recense 569 composants (436 crates Cargo, 133 paquets npm) et
+  123 migrations. Le bundle qu'il décrit a été construit à 20:49 UTC, avant l'arbre courant :
+  il est marqué **STALE** et ses hashs ne sont pas une preuve de release.
 - La construction finale (`worker-build`) et la suite de preuves locale sont **encore en
   cours d'exécution** ; aucun résultat de campagne sur candidat gelé n'est enregistré ici.
 - Preuves déjà acquises et consignées dans le RFC (tableau « Statut consolidé ») : cascade et
@@ -141,13 +150,14 @@ preuves.
 
 | Audit | Constat | Risque principal | État |
 |---|---|---|---|
-| [sql-safety](sql-safety.md) | 1 349 requêtes analysées, aucune injection ; 3 constats confirmés, 4 durcissements H1–H4 | import de migration qui écrit sous le projet du fichier source ; agrégats de santé lisibles avec une clé projet ; objet R2 orphelin après échec d'upload ; clés R2 non préfixées par projet | corriger avant gel ; aucune preuve runtime |
+| [sql-safety](sql-safety.md) | 1 349 instructions SQL analysées, aucune injection ; 3 constats confirmés, 4 durcissements H1–H4 et des clés R2 non préfixées | import de migration qui écrit sous le projet du fichier source ; agrégats de santé lisibles avec une clé projet ; objet R2 orphelin après échec d'upload ; clés R2 non préfixées par projet | corriger avant gel ; aucune preuve runtime |
 | [api-compatibility](api-compatibility.md) | 20 risques R1–R20 | les filtres `X-Appwrite-Response-Format` ne sont appliqués que sur 6 sites : 32 des 44 modèles versionnés gardent la forme 2.7.2 ; le générateur SDK épingle encore `1.8.0` ; 2 alias de relations manquent | risque client majeur ; à traiter avant de régénérer les SDK |
-| [pagination](pagination.md) | 21 constats, 4 High, 10 Medium, 6 Low, sur 82 routes à requêtes | documents de curseur du SDK PHP rejetés ; curseur absent en 404 au lieu de 400 ; schedules/transfers perdent filtres et ordre ; liste de profils vidéo sans recherche ni curseur | contrat de liste divergent ; corriger avant la campagne A/B |
+| [pagination](pagination.md) | 21 constats, 4 High, 10 Medium, 6 Low, 1 Low à vérifier, sur 82 routes à requêtes | documents de curseur du SDK PHP rejetés ; curseur absent en 404 au lieu de 400 ; schedules/transfers perdent filtres et ordre ; liste de profils vidéo sans recherche ni curseur | contrat de liste divergent ; corriger avant la campagne A/B |
 | [concurrency](concurrency.md) | 20 constats : 0 High, 9 Medium, 11 Low | `platform_identity_emails` sans unicité au schéma ; refresh OAuth qui consomme le jeton avant le CAS D1 ; bail de build natif fixe à 120 s ; S3 met à jour ligne, total et GC dans des transactions séparées | correct sous l'hypothèse D1 mono-écrivain ; risque de portabilité |
-| [migration-lint](migration-lint.md) | 10 risques principaux, dont 2 Critical ; 818 instructions rejouées sans erreur | écritures FTS qui balaient toute la table ; suppression de projet par cascade non bornée ; reconstruction `0130` de l'outbox ; édits de migrations déjà appliquées ; index de nettoyage manquants ; secret de transfert en clair | rejouer après résolution de `0132` ; geler les fichiers appliqués |
+| [migration-lint](migration-lint.md) | 10 risques principaux, dont 2 Critical ; 818 instructions rejouées sans erreur | écritures FTS qui balaient toute la table ; suppression de projet par cascade non bornée ; reconstruction `0130` de l'outbox ; édits de migrations déjà appliquées ; index de nettoyage manquants ; secret de transfert en clair | rejouer après le déplacement des index de nettoyage ; geler les fichiers appliqués |
 | [retention](retention.md) | 44 entrées Cron, 15 risques principaux, tables sans borne | outbox à capacité nominale, `platform_vcs_jobs` et messages jamais purgés, artefacts vidéo R2 sans GC, données personnelles recopiées dans le journal, pas de table d'audit | risque de croissance D1 et de conformité |
-| [http-security](http-security.md) | 46 chemins de réponse, 8 Medium | HTTP non forcé en HTTPS ; domaines personnalisés et upgrades contournent le hook d'en-têtes ; cookies `SameSite=None` et `Domain=.<host>` ; pas de `no-store` par défaut ; origine MQTT non vérifiée ; préflight CORS permissif | durcissement à planifier avant déploiement |
+| [privacy](privacy.md) | 52 tables à données personnelles, 25 à credentials, 9 canaux d'exposition, 24 constats dont 6 High | lectures admin renvoyant hashes de mot de passe et tokens OAuth d'autres utilisateurs ; entrées d'exécution en clair dans R2 ; SMTP/LDAP en clair ; journal d'événements recopiant le document complet ; suppression laissant device metadata et avatar | risque de conformité et de fuite ; à traiter avant exposition |
+| [http-security](http-security.md) | 46 chemins de réponse, 8 Medium, 2 Low/Medium et 5 Low | HTTP non forcé en HTTPS ; domaines personnalisés et upgrades contournent le hook d'en-têtes ; cookies `SameSite=None` et `Domain=.<host>` ; pas de `no-store` par défaut ; origine MQTT non vérifiée ; préflight CORS permissif | durcissement à planifier avant déploiement |
 | [upload-security](upload-security.md) | 20 constats, dont 3 High et 7 Medium | S3 lit le corps avant authentification ; S3 contourne MIME et assainissement SVG ; multipart stocke les chunks en clair avant chiffrement ; limites de taille basées sur `Content-Length` | traiter les 3 High avant d'exposer S3/multipart |
 | [realtime-protocol](realtime-protocol.md) | 5 zones de divergence | révocation livrée avant l'événement qui la motive ; re-souscription qui saute le curseur ; console tail absent ; MQTT poussée seule, QoS 2 absent ; limites et close codes divergents | décisions produit à confirmer ; preuves candidate-only |
 | [threat-model](threat-model.md) | actifs, acteurs, 10+ frontières, STRIDE | surfaces HTTP, sessions, console, realtime, MQTT, S3, Storage, compute, sorties | aucune revendication runtime ou edge vérifiée |
@@ -188,7 +198,8 @@ trois défauts sont corrigés dans l'arbre :
 
 Les audits postérieurs ajoutent des constats non soldés : [`upload-security.md`](upload-security.md)
 (3 High, 7 Medium), [`http-security.md`](http-security.md) (8 Medium),
-[`sql-safety.md`](sql-safety.md) (3 confirmés, H1–H4), la rétention et le modèle de menace.
+[`sql-safety.md`](sql-safety.md) (3 confirmés, H1–H4), [`privacy.md`](privacy.md),
+la rétention et le modèle de menace.
 La preuve d'exécution reste partielle : la preuve Storage couvre 12 scénarios, dont le rejet
 du placeholder ; SigV4, VCS, avatars, webhooks et migrations attendent une revérification
 d'exécution ; aucune campagne A/B n'a tourné. La migration n'est pas déclarée terminée.
@@ -199,16 +210,18 @@ d'exécution ; aucune campagne A/B n'a tourné. La migration n'est pas déclaré
   Les scénarios croisés ne peuvent pas être exécutés et la campagne A/B n'a pas été lancée ;
   les preuves candidate-only, D1 et Miniflare sont la limite vérifiable ici.
 - **Déploiement Cloudflare** : les identifiants et les ressources distantes sont absents.
-  `wrangler.toml` reste local (`-local`, identifiant D1 factice, aucune route d'entrée) ; la
-  publication et la campagne sur le réseau réel n'ont pas été exécutées.
+  `wrangler.toml` reste local (`-local`, identifiant D1 factice, aucune route d'entrée) ;
+  [`provisioning.md`](provisioning.md) n'a été validé qu'en `--check` et `--dry-run`, jamais
+  appliqué. La publication et la campagne sur le réseau réel n'ont pas été exécutées.
 - **Console** : `apps/console` est le projet Bun/TanStack de référence. Bun n'est pas installé
-  et les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Le Worker
-  sert les redirections et les API console.
+  et les dépendances réseau manquent ; le bundle frontend n'est pas reconstruit ici. Les
+  correctifs de [`console-fixes.md`](console-fixes.md) sont des changements source non
+  construits ni testés au navigateur. Le Worker sert les redirections et les API console.
 - **Intégrations externes** : service navigateur/capture, edge de certificats, fournisseurs
   OAuth/VCS/revue, vérification de mots de passe compromis, SMTP/SMS/FCM/APNs et Email
   Sending exigent des comptes, des secrets et des homologues locaux absents.
 - **Preuves de sécurité et de charge** : les correctifs VCS/S3/Storage et les constats
-  upload/HTTP doivent être rejoués sur une instance jetable ; les campagnes
+  upload/HTTP non soldés doivent être revus puis rejoués sur une instance jetable ; les campagnes
   [`load-run.md`](load-run.md) `nominal`/`peak`/`noisy` n'ont pas tourné. Un correctif statique
   n'est pas un correctif vérifié.
 - **Candidat gelé** : aucun manifeste `candidate-freeze.md` n'existe ; la campagne finale ne

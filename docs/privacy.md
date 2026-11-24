@@ -4,7 +4,7 @@
 |---|---|
 | Scope | `crates/fullboard/worker` (D1 `PLATFORM`, R2 `FILES`/`FUNCTIONS`/`SITES`/`BUILDS`/`AVATARS`, queue, Cron, Durable Objects) |
 | Snapshot | Working tree at 2026-11-24, branch `work/migration-rust-cloudflare` |
-| Method | Static, read-only review of all 116 migrations and all 270 Rust files (105,100 lines); no code, config, migration, RFC or existing document changed |
+| Method | Static, read-only review of all 123 migrations and all 273 Rust files (110,280 lines) at inspection time; no code, config, migration, RFC or existing document changed |
 | Audience | Privacy owner, operator, reviewer |
 | Companion | [`docs/retention.md`](retention.md) (what is kept and for how long), [`docs/data-model.md`](data-model.md) (schema), [`docs/security-review.md`](security-review.md) (security flaws), [`docs/operations.md`](operations.md) §3 (backups and time travel) |
 | Status | **Code-level only.** No request, deployment, D1 export, R2 listing or provider flow was executed. Counts are static, not runtime measurements. |
@@ -20,18 +20,18 @@ Counts, all static and reproducible from the tree:
 
 | Metric | Count | Basis |
 |---|---:|---|
-| Migration files | 116 | `crates/fullboard/worker/migrations/*.sql` |
-| Ordinary D1 tables (live) | 146 | migrated schema, as counted in `docs/retention.md` §1 |
+| Migration files | 123 | `crates/fullboard/worker/migrations/*.sql`, at inspection |
+| Ordinary D1 tables (live) | ≈148 | 146 in `docs/retention.md` §1 plus two tables added by `0132`/`0138` |
 | D1 tables holding personal data or a copy | **52** | Appendix A |
 | D1 tables holding credentials or access material | **25** | Appendix B (overlaps the 52) |
 | R2 buckets | 5 | `wrangler.toml` |
-| R2 object families carrying personal data | **6** | §3.2 |
-| Audit/event producers | **153** textual sites | 113 `INSERT INTO platform_outbox` in Rust + 40 in migration triggers; some triggers are re-created, so the live count is lower |
-| Worker log call sites | **95** | `console_log!` / `console_warn!` / `console_error!` |
-| Distinct PII exposure channels | **9** | §4 |
-| Responses using an explicit private helper | 133 | `private_json(...)` call sites |
+| R2 object families carrying personal data | **6** | §2.3 |
+| Audit/event producers | **151** textual sites | 111 `INSERT INTO platform_outbox` in Rust + 40 in migration triggers; some triggers are re-created, so the live count is lower |
+| Worker log call sites | **104** | `console_log!` / `console_warn!` / `console_error!` |
+| Distinct PII exposure channels | **9** | §3 |
+| Responses using an explicit private helper | 135 | `private_json(...)` call sites |
 | Responses using the plain JSON helper | 108 | `http::json_response(...)` call sites |
-| Explicit `Cache-Control` assignments | 31 | `no-store` / private directives |
+| Explicit `Cache-Control` assignments | 32 | `no-store` / private directives |
 
 **Verdict.** The Worker is strong on *credential sealing*: API keys, webhook secrets, OAuth2
 client secrets, VCS installation tokens, TOTP seeds, recovery codes, e-mail token links and
@@ -89,8 +89,8 @@ Appendix A enumerates all 52 tables; Appendix B enumerates the 25 credential sto
 | Bucket | Key pattern | Personal data | Encrypted by the Worker? |
 |---|---|---|---|
 | `FILES` | `fullboard/files/{random}` | user file bytes, name kept in D1 | per-file AES-256-GCM when the bucket policy enables it — default `encryption: true` |
-| `FILES` | `fullboard/migrations/{fileId}` | decrypted collection export (see P-11) | only when `_APP_OPENSSL_KEY_V*` is configured |
-| `AVATARS` (fallback `FILES`) | `_photos/{userId}/{photoId}`, `_photos_teams/{teamId}/{photoId}` | profile photo bytes, user/team ID in the key | **no** |
+| `FILES` | `fullboard/migrations/{fileId}` → now `{project}/migrations/{fileId}` | decrypted collection export (see P-11) | only when `_APP_OPENSSL_KEY_V*` is configured |
+| `AVATARS` (fallback `FILES`) | `{project}/avatars/users/{userId}/{photoId}`, `{project}/avatars/teams/{teamId}/{photoId}` | profile photo bytes, user/team ID in the key | **no** |
 | `FUNCTIONS` | `function-execution-inputs/{project}/{execution}.json` | request body, cookies, authorization header, event payload | **no** (see P-03) |
 | `FILES` | `videos/{project}/...` | video, rendition, caption, thumbnail and sprite bytes | policy-dependent |
 | `BUILDS` / `SITES` / `FILES` | `compute-source/...`, `native-.../{digest}`, site assets | source archives, built bundles (can contain secrets/PII in code/config) | **no** |
@@ -104,7 +104,7 @@ The remaining object families (health probes, build manifests) carry no personal
 | `platform_site_logs` | method, `requestPath` **including query string**, `content-type`/`agent`/`content-length`/`host`, `x-appwrite-client-ip`, status, duration | IP, UA, all query values (tokens, e-mails, search terms) | 14 days default, capped sweep |
 | `platform_function_executions` | same shape for HTTP-triggered executions; `logs`/`errors` hold function stdout/stderr, visible to API keys and masked for members | IP header not added here, but UA + query values + user output | 14 days default, capped sweep |
 | `platform_webhooks.logs` | printable URL, status, **response body up to 10 000 chars**, transport error | receiver-controlled; can echo the event payload | overwritten on the next failure, otherwise indefinite |
-| Worker logs/traces | 95 `console_*` sites; query strings stripped by `wrangler.toml`; invocation logs and 10 % traces persisted | error text only; no request bodies or headers are logged by the Worker | Cloudflare plan retention (`persist = true`), no Logpush |
+| Worker logs/traces | 104 `console_*` sites; query strings stripped by `wrangler.toml`; invocation logs and 10 % traces persisted | error text only; no request bodies or headers are logged by the Worker | Cloudflare plan retention (`persist = true`), no Logpush |
 | D1 time travel / operator dumps | every row above | everything | operator-defined, typically 30 days for D1 time travel |
 
 ## 3. Exposure channels
@@ -133,8 +133,8 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   (algorithm, salt/params), for every user in the list or get response.
 - **Flow:** `GET /v1/users`, `GET /v1/users/{id}`, user create/update/security responses when
   authenticated by an API key. `USER_MODEL` unconditionally substitutes the hash into the
-  public `password` field (`src/account/users.rs:27-30`, `:169-174`); only an impersonating
-  console session gets `REDACTED_MODEL` (`:120-128`).
+  public `password` field (`src/account/users.rs:28-31`, `:170-175`); only an impersonating
+  console session gets `REDACTED_MODEL` (`:126-130`).
 - **Impact:** one `users.read` key exfiltrates every hash in a page (default page 100). Argon2
   hashes are slow to crack but not uncrackable; md5/sha/phpass imported users are trivially
   reversible. The same response is not cached by the Worker, but is logged by any client that
@@ -150,10 +150,11 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** `providerAccessToken`, `providerRefreshToken`, `providerIdToken` for OAuth
   identities and sessions.
 - **Flow:** `GET /v1/account/sessions` and `GET /v1/users/{id}/sessions` call
-  `render_with_provider_credentials` (`src/account/sessions.rs:190-207`,
+  `render_with_provider_credentials` (`src/account/sessions.rs:182-207`,
   `src/account/user_sessions.rs:185`); `GET /v1/users/identities` and
   `GET /v1/account/identities` decrypt `platform_identities.credentials` and insert all three
-  fields (`src/account/identities.rs:186-192`). The only guard is the impersonation header.
+  fields (`src/account/identities.rs:186-192`). Session rendering suppresses the tokens only
+  when an impersonation header is present; the identity list has no equivalent guard.
 - **Impact:** a key with `sessions.read` **or** `users.read` can read the Google/GitHub/etc.
   access and refresh tokens of any user in the project, then act as that user at the provider
   (mail, repositories, cloud). This is a privacy breach and an account-takeover primitive; the
@@ -188,11 +189,11 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   (client IP, country, provider UID, and for e-mail login the e-mail in `providerUid`), record
   bodies (including field-decrypted attributes), file metadata, message payloads, monitor
   headers/body.
-- **Flow:** `platform_outbox.payload` is written by 153 producers (for example the
+- **Flow:** `platform_outbox.payload` is written by 151 textual producers (for example the
   `platform_user_registered` and `platform_session_started` triggers,
   `migrations/0130_outbox_autoincrement.sql:330-351`; `users` update/delete at
-  `src/account/users/update.rs:141-149`, `src/account/lifecycle.rs:68-77`,
-  `src/account/users.rs:197-206`). The same string is fanned out to webhooks
+  `src/account/users/update.rs:150-156`, `src/account/lifecycle.rs:68-77`,
+  `src/account/users.rs:201-208`). The same string is fanned out to webhooks
   (`migrations/0106_webhooks.sql:73-87`), function event payloads, realtime and the audit
   ledger. Only `users.*`/`teams.*` function payloads get credential-field stripping
   (`src/realtime/delivery.rs:479-500`); IP, e-mail, phone and push targets remain.
@@ -212,9 +213,9 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** APNS/FCM/WebPush registration tokens (`identifier`), `providerId`,
   `providerType`, `bundleId`, `environment`, target name.
 - **Flow:** targets are stored inside `platform_users.account_profile.$.targets`
-  (`src/account/authenticate.rs:624-637`); the target model returns the token verbatim
+  (`src/account/authenticate.rs:630-643`); the target model returns the token verbatim
   (`src/messaging/targets/writes.rs:259-264`). Because the profile is the event payload for
-  every `users.update*` (`src/account/users/update.rs:141-149`), each profile change copies all
+  every `users.update*` (`src/account/users/update.rs:150-156`), each profile change copies all
   push tokens into the outbox, webhooks and functions. `GET /v1/account`, `GET /v1/users` and
   `GET /v1/users/{id}/targets` return them to keys with `users.read`.
 - **Impact:** push tokens are device credentials: with the project's provider key they allow
@@ -231,7 +232,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** SMTP `password` and LDAP `bindPassword` inside
   `platform_projects.project_metadata` JSON.
 - **Flow:** request fields are merged into `metadata["smtp"]`
-  (`src/project/smtp.rs:94-99`) and `metadata["ldap"]` (`src/project/ldap.rs:127-128`); the
+  (`src/project/smtp.rs:94-99`) and `metadata["ldap"]` (`src/project/ldap.rs:127-129`); the
   project row is updated as plain JSON. The API masks them as `smtpPassword: ""` and
   `ldapBindPassword: ""` (`src/project/model.rs:123`, `:132`), which makes the exposure
   invisible to a casual review. Audit payloads for these routes contain only `{"$id": ...}`, so
@@ -254,7 +255,8 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   body, URL including userinfo/query, DNS/HTTP/TCP probe configuration.
 - **Flow:** `MonitorRow` stores `headers`/`body` as strings (`src/alerts.rs:319-322`) and returns
   them in the model (`:355-358`); `monitor_payload_sql` copies them into `monitor.create` and
-  `monitor.update` events (`:1872-1892`), which reach webhooks, functions and realtime.
+  `monitor.update` events (`:1872-1892`), which reach webhooks and functions (and realtime when
+  an ACL row exists).
 - **Impact:** projects use monitors to check authenticated endpoints; the credential then lives
   in D1 in clear and is disclosed to every webhook/function subscribed to monitor events.
   Anyone with `monitors.read`, or a console member in admin mode, can retrieve it.
@@ -286,7 +288,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Flow:** `failure_log` (`src/webhooks/delivery.rs:139-156`) is stored in
   `platform_webhooks.logs` and mirrored in `platform_webhook_deliveries.error` (`:472-510`);
   `platform_webhooks.logs` is returned by `GET /v1/webhooks` and `GET /v1/webhooks/{id}`
-  (`src/webhooks.rs:69-84`) and is overwritten only on the next failure. A receiver that
+  (`src/webhooks.rs:70-85`) and is overwritten only on the next failure. A receiver that
   echoes the request (debug endpoints, error pages) writes the signed event payload — full
   profile and session IP — into the log.
 - **Impact:** a second PII copy, in a table that is not covered by the outbox retention sweep
@@ -302,7 +304,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** repository name/URL, branch, commit hash and message, `headCommitAuthorName`,
   **`headCommitAuthorEmail`**, author URL, affected files, pull request number/action.
 - **Flow:** every repository webhook inserts the payload into `platform_vcs_jobs.payload`
-  (`src/vcs.rs:4936-4958`, `insert_job` at `:4960-4990`; schema
+  (`src/vcs.rs:4941-4963`, `insert_job` at `:5063-5093`; schema
   `migrations/0112_vcs.sql:101-125`). No code reads or deletes these rows.
 - **Impact:** commit author names and e-mails of people who never signed up for this product,
   retained indefinitely and replicated per linked resource; also a D1 growth time bomb
@@ -319,9 +321,9 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
   `:1457`). The file model carries `signature` (MD5 of the plaintext) and the filename.
 - **Flow:** the export is written to the project's `default` bucket
   (`src/migrations/transfer.rs:1538-1605`). It is encrypted only if
-  `_APP_OPENSSL_KEY_V*` is configured (`:1553-1560`); otherwise the plaintext JSON/CSV is an
+  `_APP_OPENSSL_KEY_V*` is configured (`:1554-1561`); otherwise the plaintext JSON/CSV is an
   R2 object. `$permissions` is `read:user:{actor}` when the actor is non-empty, otherwise empty
-  (`:1572-1576`), and the object inherits the default bucket's policy via the files query.
+  (`:1573-1577`), and the object inherits the default bucket's policy via the files query.
 - **Impact:** field-level encryption protects the row but not the export. A pre-existing default
   bucket with `users`/`any` read grants turns the export into a project-wide download of the
   most sensitive columns. A console session with an empty actor produces a file with no
@@ -337,7 +339,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** account profile/prefs (e-mail, phone, name, targets), monitor configuration
   (headers/body), notifications (title/body), usage series (IP/geo dimensions where populated).
 - **Flow:** `GET /v1/account`, `GET /v1/account/prefs` and `PATCH /v1/account/prefs` use the
-  plain `http::json_response` (`src/account.rs:141`, `:334`); monitors use
+  plain `http::json_response` (`src/account.rs:194`, `:387`); monitors use
   `http::json_response` (`src/alerts.rs:484`, `:494`, `:631`, `:1826`); notifications use it
   too (`src/notifications.rs:203`, `:224`). GraphQL only marks a response private when the
   inner REST response already says `private`/`no-store`
@@ -371,7 +373,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** old address in `platform_legacy_identity_emails` and in
   `platform_identity_email_owners` (email → user).
 - **Flow:** changing the account e-mail updates `platform_users.email` and
-  `account_profile.$.email` (`src/account/contact.rs:267-268`) but never updates or deletes the
+  `account_profile.$.email` (`src/account/contact.rs:267-271`) but never updates or deletes the
   legacy/identity rows or the owner mapping. The owner table is populated only from
   `platform_legacy_identity_emails` and `platform_identities.provider_email`
   (`migrations/0104_identity_email_ownership.sql:10-31`), and no trigger watches
@@ -393,7 +395,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** a 128-bit `secret` that lets the recipient claim a project, plus sender/recipient
   team names and project display name.
 - **Flow:** generated at `src/project/directory/transfers.rs:180` and inserted into
-  `platform_project_transfers.secret` (`:184-198`); returned to the owner and revealed to the
+  `platform_project_transfers.secret` (`:185-199`); returned to the owner and revealed to the
   recipient with the query secret (`:270`, `:304`, `:472-512`). Unlike every other token, it is
   not hashed or sealed.
 - **Impact:** one D1 read yields live project-takeover capabilities. Rows have `expires_at_ms`
@@ -406,11 +408,11 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 
 - **Data:** existence of an e-mail, phone or user ID in a project.
 - **Flow:** public registration returns `409 user_already_exists` for a duplicate ID/e-mail/phone
-  (`src/account/authenticate.rs:462-467`); magic-url issuance returns
-  `409 user_email_already_exists` (`src/account/authenticate/login_tokens.rs:290-297`);
+  (`src/account/authenticate.rs:466-472`); magic-url issuance returns
+  `409 user_email_already_exists` (`src/account/authenticate/login_tokens.rs:288-294`);
   membership invite (`src/teams/memberships.rs:521-526`), admin create
-  (`src/account/users/create.rs:243-247`) and phone change
-  (`src/account/contact.rs:322-326`) use similar messages.
+  (`src/account/users/create.rs:247-251`) and phone change
+  (`src/account/contact.rs:328-332`) use similar messages.
 - **Impact:** an unauthenticated caller can test whether an address is registered, which is
   personal data in itself and enables credential-stuffing targeting. Rate limits reduce but do
   not remove the oracle.
@@ -440,19 +442,20 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** total projects, users, records and ready files; D1 footprint computed from
   `platform_users` e-mail/profile/prefs lengths and all record/storage rows.
 - **Flow:** `/v1/health/usage` and `/v1/health/stats` run unscoped `SELECT count(*)`/`sum(length(...))`
-  over the whole database (`src/health.rs:286-305`, `:337-355`). They require `health.read`,
-  which is a grantable project-key scope (`src/project/keys/scopes.rs:101`), not a console
-  role.
+  over the whole database (`src/health.rs:335-360`, `:385-410`). The key branch of
+  `access::require` treats `Scope::HealthRead` as always permitted
+  (`src/access.rs:517-521`), so **any valid project API key**, even one without `health.read`,
+  reaches these routes.
 - **Impact:** a key for one project learns the size and growth of every other tenant — not
   identifiers, but commercially and personally sensitive aggregate data (number of users).
 - **Fix:** scope the queries to the caller's project, or restrict these routes to the console
   admin role. Do not compute footprint from user e-mail/profile columns in a tenant-readable
-  endpoint.
+  endpoint. Require an explicit `health.read` grant instead of the unconditional allow.
 
 ### P-19 — Low — Whole-document payloads for monitors, memberships and messages
 
 - **Data:** monitor headers/body (P-07), membership `userEmail`/`userName`/`userPhone`
-  (`src/teams/memberships.rs:29-48`), message `data` except `image.url`
+  (`src/teams/memberships.rs:28-48`), message `data` except `image.url`
   (`src/messaging/messages/writes.rs:19`, `:421-428`), alert `acknowledgedByName`
   (`src/alerts.rs:660-680`).
 - **Flow:** these are the outbox payloads used by webhooks/functions/realtime; membership PII is
@@ -469,7 +472,7 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Flow:** `src/observability.rs` implements `redact_text`, `redact_url`, `redact_email`,
   `redact_phone` and a structured 5xx line, and its own guide says wiring is not applied
   (`docs/observability-code.md:4`). `src/lib.rs:1-48` has no `mod observability;`; grep finds
-  no caller of `redact_text` or `error_log`. All 95 log sites use raw `console_*!`.
+  no caller of `redact_text` or `error_log`. All 104 log sites use raw `console_*!`.
 - **Impact:** the only redaction in force is Cloudflare's `redact_query_string = true`, which
   covers request URLs, not message text. Most messages are generic and safe today, but
   `health.rs:301` already returns a raw D1 error to the caller, and future code that interpolates
@@ -483,9 +486,9 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 - **Data:** target user e-mail/phone/user ID in `X-Appwrite-Impersonate-User-Email`/`-Phone`/`-Id`;
   the current session credential in `X-Fallback-Cookies`.
 - **Flow:** the headers are accepted on account/user routes and allowed by CORS
-  (`src/cors.rs:13-16`); the session credential is set on every login/refresh and exposed to
-  JavaScript through `Access-Control-Expose-Headers` (`src/cors.rs:77`,
-  `src/session.rs:191-206`). `X-Fallback-Cookies` is intended for non-browser SDKs.
+  (`src/cors.rs:9-14`); the session credential is set on every login/refresh and exposed to
+  JavaScript through `Access-Control-Expose-Headers` (`src/cors.rs:84`,
+  `src/session.rs:195-209`). `X-Fallback-Cookies` is intended for non-browser SDKs.
 - **Impact:** the target's e-mail/phone appears in any proxy/access log that records headers
   (the Worker does not log them itself). The fallback header defeats `HttpOnly` for the session
   that just authenticated if a script runs on an allowed origin.
@@ -498,13 +501,13 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 
 - **Data:** documents of any list response, including personal fields in user collections.
 - **Flow:** `ttl` is capped at 86 400 s (`src/records.rs:320-327`); the cache row is written on
-  read (`src/records.rs:494-495`) and deliberately not invalidated on writes (migration
+  read (`src/records.rs:509`) and deliberately not invalidated on writes (migration
   `0099_list_cache.sql` header). Reads consult only `expires_at_ms`
   (`src/records/cache.rs:63-96`); the prune deletes expired rows.
 - **Impact:** after a record (or a user-owned document) is deleted, a cached list can still
   serve it for the remaining TTL; the copy also lives in D1, outside the record table's
   deletion path. Collections with encrypted attributes are correctly excluded
-  (`src/records.rs:373-383`).
+  (`src/records.rs:392-402`).
 - **Fix:** delete cache rows for the collection on create/update/delete (at least on delete),
   or cap `ttl` at 60 s for collections whose schema contains personal attributes. Add a
   `cacheable` policy flag that projects can disable.
@@ -524,18 +527,18 @@ preconditions; **Medium** = exposure limited by privilege, retention or configur
 
 ### P-24 — Low — Avatar bytes are orphaned on account, team and project delete
 
-- **Data:** profile photo bytes under `_photos/{userId}/{photoId}` and
-  `_photos_teams/{teamId}/{photoId}`.
-- **Flow:** the key embeds the user/team ID (`src/avatars/photo.rs:406-407`); the bucket is
-  `AVATARS` or `FILES` (`:522-523`). Replace deletes the previous object best-effort (`:490-500`),
-  and delete replaces the photo with a placeholder (`:229-231`); account/team/project deletion
+- **Data:** profile photo bytes under `{project}/avatars/users/{userId}/{photoId}` and
+  `{project}/avatars/teams/{teamId}/{photoId}`.
+- **Flow:** the key embeds the user/team ID (`src/avatars/photo.rs:406-409`); the bucket is
+  `AVATARS` or `FILES` (`:539`). Replace deletes the previous object best-effort (`:503-515`),
+  and delete replaces the photo with a placeholder (`:225-227`); account/team/project deletion
   cascades only the D1 row, with no GC ledger entry.
 - **Impact:** a deleted person's photo remains readable to any R2 reader indefinitely, under a
   key that names their user ID. Retention F-12 covers the orphan mechanics; this is the
   personal-data erasure failure.
 - **Fix:** register every avatar put in `platform_storage_gc` (or a dedicated ledger) before the
   put; delete the object in the account/team/project delete path; add a prefix reconciliation
-  job for `_photos*`.
+  job for `{project}/avatars/`.
 
 ## 5. Data minimization and purpose limitation
 
@@ -564,8 +567,8 @@ schedules required by law, and cross-border transfer safeguards are not assessed
 | Path | Removes | Evidence |
 |---|---|---|
 | Account delete | `platform_users` row; cascades sessions, identities, memberships, MFA, tokens, passkeys, presences, messaging subscribers/target sessions, MQTT rows, photos, target sequences | `src/account/lifecycle.rs:60-85`; FK graph in migrations |
-| Admin user delete | same row/cascades | `src/account/users.rs:197-216` |
-| Project delete | every table with a project FK (132 of 146, per retention §6), storage rows cascade and queue R2 deletion, outbox payloads are blanked | `src/project.rs:453-475`; `src/project/directory/write.rs:191-212`; `migrations/0130_outbox_autoincrement.sql:371-377` |
+| Admin user delete | same row/cascades | `src/account/users.rs:201-220` |
+| Project delete | every table with a project FK (132 of 146 in retention §6), storage rows cascade and queue R2 deletion, outbox payloads are blanked | `src/project.rs:501`; `src/project/directory/write.rs:225`; `migrations/0130_outbox_autoincrement.sql:371-377` |
 | File delete | D1 row; trigger queues `object_key` for `storage::collect_garbage` | `migrations/0013_storage.sql:74-86`; `src/storage/gc.rs:26-56` |
 | Sessions | expired rows every 10 min; max-session cleanup on insert; revoked project sessions | `src/events.rs:137-147`; `migrations/0130_outbox_autoincrement.sql:346-360`; `src/workers/deletes.rs:29-41` |
 | Devices | expired rows only | `src/account/devices.rs:404-413` |
@@ -708,18 +711,18 @@ Reviewed and found adequately handled:
   per-record AAD for reveal; only a non-JWT key path can reveal, and the model emits an empty
   `secret` otherwise (`src/project/keys.rs:124-125`, `:184-186`, `:290-296`).
 - **Webhook signing secret and basic-auth password:** sealed, never returned after create/rotate,
-  `authPassword` always empty (`src/webhooks.rs:69-84`; `src/webhooks/delivery.rs:88-93`).
+  `authPassword` always empty (`src/webhooks.rs:70-85`; `src/webhooks/delivery.rs:88-93`).
 - **OAuth2 client secrets:** sealed with project/sequence AAD; the view returns an empty
   secret; endpoint URLs with userinfo/password are rejected
-  (`src/project/oauth2/update.rs:269-308`, `:396-420`; `src/project/oauth2.rs:189-214`).
+  (`src/project/oauth2/update.rs:275-350`, `:396-420`; `src/project/oauth2.rs:189-214`).
 - **VCS installation access/refresh tokens:** sealed with project/installation AAD and never
-  serialized in the installation model (`src/vcs.rs:1917-1929`).
+  serialized in the installation model (`src/vcs.rs:1900-1907`).
 - **TOTP seeds, recovery codes and MFA challenge codes:** sealed per user/record; the API
   returns only counts (`src/account/mfa/factors.rs:169`, `:284`;
   `src/account/mfa/challenges.rs:77`).
 - **E-mail token links and OTPs:** sealed with a context binding, cleared after delivery or
   expiry, and the audit payload is written before the clear secret is attached
-  (`src/account/email_tokens.rs:227-266`, `:300`; `src/account/email_tokens/delivery.rs:31-36`).
+  (`src/account/email_tokens.rs:227-266`, `:300`; `src/account/email_tokens/delivery.rs:36-48`).
 - **Session secrets:** stored as SHA-256 digests; the session model always blanks `secret`, and
   provider credentials are suppressed when impersonating (`src/session.rs:184-186`;
   `src/account/sessions.rs:193-199`).
@@ -732,9 +735,10 @@ Reviewed and found adequately handled:
 - **Passkeys:** only public-key documents, random handles and proof digests are stored; no
   biometric data (`migrations/0031_project_settings.sql`, `0032_passkey_ceremonies.sql`).
 - **File bytes and keys:** random per-file 32-byte keys, AES-256-GCM segmented with AAD, keys
-  wrapped by the instance key and stored only in R2 custom metadata; filenames are not in the
-  object key or R2 metadata (`src/storage/files/encryption.rs:16-64`,
-  `src/storage/files/upload.rs:228-239`).
+  wrapped by the instance key and stored beside the object (single upload) or in an in-progress
+  multipart row (wrapped); filenames are not in the object key or R2 metadata
+  (`src/storage/files/encryption.rs:16-64`, `src/storage/files/upload.rs:228-239`, `:254`,
+  `src/storage/files/multipart.rs:160-172`).
 - **Encryption key placeholder rejection:** both `auth_secrets` and the file cipher reject the
   shipped `your-secret-key` and fail closed (`src/auth_secrets.rs:31-45`;
   `src/storage/files/encryption.rs:95-105`).
@@ -744,7 +748,7 @@ Reviewed and found adequately handled:
 - **File tokens:** signed JWTs, verified against the live file row by object key, so a token
   cannot serve bytes after the file row is deleted (`src/storage/tokens.rs:248-320`).
 - **List cache and encrypted fields:** collections with an encrypted attribute are never cached
-  (`src/records.rs:373-383`); the cache key covers project, roles, privilege, query, schema
+  (`src/records.rs:392-402`); the cache key covers project, roles, privilege, query, schema
   revision and permissions (`src/records/cache.rs:52-96`).
 - **CORS:** allowed origins are reflected only after an allowlist check; no wildcard with
   credentials (`src/cors.rs:24-67`).
@@ -755,7 +759,7 @@ Reviewed and found adequately handled:
   (`src/workers/stats.rs:98-103`); the event side is P-17.
 - **Export encryption flag:** the export file now reports `encryption: envelope.is_some()`
   instead of claiming encryption while writing plaintext
-  (`src/migrations/transfer.rs:1593`), correcting `docs/security-review.md` #6 at the model
+  (`src/migrations/transfer.rs:1594`), correcting `docs/security-review.md` #6 at the model
   level; the plaintext-when-no-key case remains P-11.
 - **No third-party analytics SDK:** no tracking pixel, analytics client or external log sink in
   the Worker; the only outbound paths are the processor hand-offs in §7.3.
@@ -816,14 +820,16 @@ secret/password), `platform_project_transfers` (plaintext secret), `platform_fil
 
 - **Schema:** all `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `CREATE VIEW`, `CREATE VIRTUAL
   TABLE` and trigger definitions were parsed from `crates/fullboard/worker/migrations/*.sql`
-  (116 files, 161 create-table statements before renames, 146 live ordinary tables). Table
-  counts cross-check with `docs/retention.md` §1.
+  (123 files at inspection, 161 create-table statements in the original set plus later ones,
+  ≈148 live ordinary tables). Table counts cross-check with `docs/retention.md` §1.
 - **Handlers:** every `src/**/*.rs` file was searched for `email|phone|password|token|secret|ip|
   user.?agent|identity|credential|destination`. Flows were traced from handler to SQL to the
   outbox/response/log/R2 write and back through the read path.
-- **Counts:** `INSERT INTO platform_outbox` occurrences in Rust (113) plus migration triggers
-  (40); `console_log!`/`console_warn!`/`console_error!` (95); `private_json(` (133);
-  `http::json_response(` (108); `no-store` (31).
+- **Counts:** `INSERT INTO platform_outbox` occurrences in Rust (111) plus migration triggers
+  (40); `console_log!`/`console_warn!`/`console_error!` (104); `private_json(` (135);
+  `http::json_response(` (108); `no-store` (32). Counts are textual snapshots taken while other
+  documents in the tree were being edited; they are reproducible with the greps above but may
+  drift by a few sites.
 - **Not verified at runtime:** no D1 query, R2 listing, HTTP request, provider call or Cron
   execution was performed. The conditionality markers (P-17, P-18, P-11) state what would need
   to be true in deployment.

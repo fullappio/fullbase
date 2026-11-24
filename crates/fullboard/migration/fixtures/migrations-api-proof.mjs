@@ -1101,6 +1101,34 @@ try {
 
   const afterAll = await listMigrations([query("limit", undefined, [50])]);
   assert.equal(afterAll.total, 15);
+
+  // 17. P-05: the total follows the reference 5,000-row cap instead of counting an unbounded set.
+  await db
+    .prepare(
+      `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 5001)
+       INSERT INTO platform_migrations
+         (project_id,id,sequence,status,stage,source,destination,resource_id,parent_resource_id,
+          created_at,updated_at,idempotency_key,response)
+       SELECT ?1, 'cap-' || x, x, 'completed', 'finished', 'JSON', 'Appwrite', '', '',
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'cap-' || x,
+              json_object(
+                '$id', 'cap-' || x, '$createdAt', '2026-01-01T00:00:00.000Z',
+                '$updatedAt', '2026-01-01T00:00:00.000Z', 'status', 'completed',
+                'stage', 'finished', 'source', 'JSON', 'destination', 'Appwrite',
+                'resources', json('[]'), 'resourceId', '', 'resourceInternalId', '',
+                'resourceType', '', 'parentResourceId', '', 'parentResourceInternalId', '',
+                'parentResourceType', '', 'destinationResourceId', '',
+                'destinationResourceInternalId', '', 'destinationResourceType', '',
+                'statusCounters', json('{}'), 'resourceData', json('{}'),
+                'errors', json('[]'), 'options', json('{}'))
+         FROM n`,
+    )
+    .bind(other)
+    .run();
+  const capped = await call("GET", "/migrations?total=true", { projectId: other, apiKey: otherKey });
+  assert.equal(capped.total, 5000);
+  assert.equal(capped.migrations.length, 25);
+  passed("total_cap");
   console.log(JSON.stringify({ scenarios }, null, 2));
 } finally {
   await runtime.dispose();

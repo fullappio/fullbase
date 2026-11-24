@@ -64,8 +64,9 @@ node crates/fullboard/migration/fixtures/notifications-usage-proof.mjs \
 ```
 
 La preuve crée le projet `notifications-usage`, ses clés synthétiques
-`standard_synthetic_notifications_usage` (`usage.read`) et
-`standard_synthetic_notifications_usage_reader` (`project.read`), trois
+`standard_synthetic_notifications_usage` (`usage.read`, `users.write`,
+`buckets.write`, `files.write`) et
+`standard_synthetic_notifications_usage_reader` (`project.read`), cinq
 utilisateurs du projet `console`, une équipe et ses notifications.
 
 | Scénario | Attendu |

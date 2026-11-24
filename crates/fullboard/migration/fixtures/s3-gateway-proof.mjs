@@ -1,3 +1,4 @@
+// Run: node crates/fullboard/migration/fixtures/s3-gateway-proof.mjs <worker bundle directory> <local D1 persistence directory>
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";

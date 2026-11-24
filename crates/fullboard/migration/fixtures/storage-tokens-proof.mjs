@@ -280,7 +280,7 @@ try {
   assert.equal(created.resourceId, `tokens-private:${fileA}`);
   assert.equal(created.resourceType, "files");
   assert.equal(created.expire, null);
-  assert.equal(created.accessedAt, null);
+  assert.equal(created.accessedAt, "", "the resource-token model defaults accessedAt to an empty string");
   assert.equal(typeof created.secret, "string");
   assert.ok(created.secret.split(".").length === 3, "the token secret is a JWT");
 
@@ -305,6 +305,7 @@ try {
   const storedModel = JSON.parse(storedCreate.response);
   assert.ok(!("secret" in storedModel), "the stored model holds no secret");
   assert.ok(!("resourceInternalId" in storedModel), "the stored model holds no internal resource id");
+  assert.equal(storedModel.accessedAt, "", "the stored model keeps the empty accessedAt default");
   assert.deepEqual(Object.keys(storedModel).sort(), [
     "$createdAt",
     "$id",
@@ -319,6 +320,7 @@ try {
   assert.equal(fetched.$id, created.$id);
   assert.equal(fetched.secret, created.secret, "reads re-derive the same signed secret");
   assert.ok(!("resourceInternalId" in fetched), "a read does not expose the internal resource id");
+  assert.equal(fetched.accessedAt, "", "a read returns the empty accessedAt default");
   assert.ok(!("$updatedAt" in fetched), "a read matches the response model");
 
   const listed = await jsonRequest("admin", "GET", `/tokens/buckets/tokens-private/files/${fileA}`);
@@ -327,6 +329,7 @@ try {
   assert.ok(listedToken, "the list returns the token");
   assert.equal(listedToken.secret, created.secret);
   assert.equal(listedToken.resourceId, `tokens-private:${fileA}`);
+  assert.equal(listedToken.accessedAt, "", "a list returns the empty accessedAt default");
   assert.ok(!("resourceInternalId" in listedToken));
 
   const expire = new Date(Date.now() + 3_600_000).toISOString();

@@ -16,7 +16,26 @@ use crate::{REFERENCE, Result, write_record};
 struct Manifest {
     reference: String,
     candidate: String,
+    /// Present only for a candidate frozen with `--allow-dirty`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    working_tree: Option<WorkingTree>,
     artifacts: BTreeMap<String, Artifact>,
+}
+
+/// Provenance of an uncommitted working tree, so that a dirty freeze still
+/// identifies the exact tracked changes and untracked paths it was taken from.
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct WorkingTree {
+    /// SHA-256 of the tracked entries of `git status --porcelain=v1 -z`
+    /// (`XY<space>path` per entry, sorted by path). Untracked paths are compared
+    /// as a list, so a manifest written inside the repository does not
+    /// invalidate itself.
+    status_sha256: String,
+    /// Sorted untracked paths (`??`), minus the candidate directory and, when
+    /// verifying, the manifest itself (wherever it is written, it cannot be
+    /// part of the tree it describes).
+    untracked: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -26,11 +45,21 @@ struct Artifact {
     bytes: u64,
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Clean,
+    Dirty,
+}
+
 pub fn freeze(args: &[String], mut output: impl Write) -> Result<()> {
-    let [root] = args else {
-        return Err("usage: fullboard-migration freeze-candidate <candidate-directory>".into());
+    let (mode, root) = match args {
+        [root] => (Mode::Clean, root),
+        [flag, root] if flag == "--allow-dirty" => (Mode::Dirty, root),
+        _ => {
+            return Err("usage: fullboard-migration freeze-candidate [--allow-dirty] <candidate-directory>".into());
+        }
     };
-    let manifest = current(Path::new(root))?;
+    let (manifest, _) = snapshot(Path::new(root), mode, None)?;
     write_record(&mut output, &manifest)?;
     output.flush()?;
     Ok(())
@@ -41,9 +70,15 @@ pub fn verify(args: &[String]) -> Result<()> {
         return Err("usage: fullboard-migration verify-candidate <candidate-directory> <frozen-manifest>".into());
     };
     let expected: Manifest = serde_json::from_reader(BufReader::new(File::open(manifest)?))?;
-    let current = current(Path::new(root))?;
+    let mode = if expected.working_tree.is_some() { Mode::Dirty } else { Mode::Clean };
+    let (current, scope) = snapshot(Path::new(root), mode, Some(Path::new(manifest)))?;
     if current.reference != expected.reference || current.candidate != expected.candidate {
         return Err("the checked-out revision differs from the frozen candidate".into());
+    }
+    match (expected.working_tree.as_ref(), current.working_tree.as_ref()) {
+        (None, None) => {}
+        (Some(frozen), Some(actual)) => compare_working_tree(frozen, actual, scope.manifest.as_deref())?,
+        _ => return Err("the frozen manifest does not describe this working tree mode".into()),
     }
     for (name, digest) in &expected.artifacts {
         if current.artifacts.get(name) != Some(digest) {
@@ -56,22 +91,53 @@ pub fn verify(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn current(path: &Path) -> Result<Manifest> {
-    let candidate = clean_revision()?;
+fn snapshot(path: &Path, mode: Mode, manifest: Option<&Path>) -> Result<(Manifest, Scope)> {
     let root = fs::canonicalize(path)?;
-    let git_root = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?.trim());
+    let git_root = repo_root()?;
     if root == git_root || git_root.starts_with(&root) || root.starts_with(git_root.join(".git")) {
         return Err("provide a directory containing only the prepared release artifacts".into());
     }
+    let scope = Scope::new(&git_root, &root, manifest);
+    let candidate = match mode {
+        Mode::Clean => clean_revision()?,
+        Mode::Dirty => head()?,
+    };
+    let working_tree = match mode {
+        Mode::Clean => None,
+        Mode::Dirty => Some(status_snapshot(&git_root, &scope)?),
+    };
     let mut artifacts = BTreeMap::new();
     visit(&root, &root, &mut artifacts)?;
     if artifacts.is_empty() {
         return Err("the candidate contains no release artifacts".into());
     }
-    if clean_revision()? != candidate {
-        return Err("the source revision changed during the read".into());
+    let unchanged = match mode {
+        Mode::Clean => clean_revision()? == candidate,
+        Mode::Dirty => head()? == candidate && Some(status_snapshot(&git_root, &scope)?) == working_tree,
+    };
+    if !unchanged {
+        return Err(match mode {
+            Mode::Clean => "the source revision changed during the read".into(),
+            Mode::Dirty => "the working tree changed during the read".into(),
+        });
     }
-    Ok(Manifest { reference: REFERENCE.to_string(), candidate, artifacts })
+    Ok((Manifest { reference: REFERENCE.to_string(), candidate, working_tree, artifacts }, scope))
+}
+
+fn compare_working_tree(frozen: &WorkingTree, actual: &WorkingTree, manifest: Option<&str>) -> Result<()> {
+    let expected: Vec<&str> =
+        frozen.untracked.iter().map(String::as_str).filter(|path| Some(*path) != manifest).collect();
+    let current: Vec<&str> = actual.untracked.iter().map(String::as_str).collect();
+    if let Some(path) = expected.iter().find(|path| !current.contains(path)) {
+        return Err(format!("frozen untracked path is missing from the working tree: {path}").into());
+    }
+    if let Some(path) = current.iter().find(|path| !expected.contains(path)) {
+        return Err(format!("untracked path is absent from the frozen manifest: {path}").into());
+    }
+    if frozen.status_sha256 != actual.status_sha256 {
+        return Err("the working tree status differs from the frozen candidate".into());
+    }
+    Ok(())
 }
 
 fn visit(root: &Path, directory: &Path, artifacts: &mut BTreeMap<String, Artifact>) -> Result<()> {
@@ -113,7 +179,87 @@ fn clean_revision() -> Result<String> {
     if !git(&["status", "--porcelain=v1", "--untracked-files=normal"])?.is_empty() {
         return Err("the source tree must be committed before freezing a release candidate".into());
     }
+    head()
+}
+
+fn head() -> Result<String> {
     Ok(git(&["rev-parse", "--verify", "HEAD"])?.trim().to_owned())
+}
+
+fn repo_root() -> Result<PathBuf> {
+    let root = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?.trim());
+    Ok(fs::canonicalize(root)?)
+}
+
+/// Repository-relative paths that must not be part of the working-tree record:
+/// the candidate directory (its artifacts are hashed instead) and the manifest
+/// itself, which is written after the freeze and therefore cannot be in it.
+struct Scope {
+    directory: Option<String>,
+    manifest: Option<String>,
+}
+
+impl Scope {
+    fn new(git_root: &Path, root: &Path, manifest: Option<&Path>) -> Self {
+        Self {
+            directory: relative(git_root, root),
+            manifest: manifest.and_then(|path| fs::canonicalize(path).ok()).and_then(|path| relative(git_root, &path)),
+        }
+    }
+
+    fn excludes(&self, path: &str) -> bool {
+        if let Some(directory) = &self.directory
+            && (path == directory || path.strip_prefix(directory).is_some_and(|rest| rest.starts_with('/')))
+        {
+            return true;
+        }
+        self.manifest.as_deref() == Some(path)
+    }
+}
+
+fn relative(git_root: &Path, path: &Path) -> Option<String> {
+    path.strip_prefix(git_root).ok().and_then(Path::to_str).map(str::to_owned)
+}
+
+fn status_snapshot(git_root: &Path, scope: &Scope) -> Result<WorkingTree> {
+    let root = git_root.to_str().ok_or("the repository path must be UTF-8")?;
+    let raw = git(&["-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let mut status = Vec::new();
+    let mut untracked = Vec::new();
+    let mut entries = raw.split('\0');
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        let code = entry.get(..2).ok_or("Git status output could not be parsed")?;
+        let path = entry.get(3..).ok_or("Git status output could not be parsed")?;
+        if entry.as_bytes().get(2) != Some(&b' ') || !code.is_ascii() || path.is_empty() {
+            return Err("Git status output could not be parsed".into());
+        }
+        let renamed = matches!(code.as_bytes()[0], b'R' | b'C') || matches!(code.as_bytes()[1], b'R' | b'C');
+        if renamed && entries.next().is_none() {
+            return Err("Git status output could not be parsed".into());
+        }
+        if scope.excludes(path) {
+            continue;
+        }
+        if code == "??" {
+            untracked.push(path.to_owned());
+        } else {
+            status.push((code.to_owned(), path.to_owned()));
+        }
+    }
+    status.sort_by(|left, right| left.1.cmp(&right.1));
+    untracked.sort();
+    untracked.dedup();
+    let mut hasher = Sha256::new();
+    for (code, path) in &status {
+        hasher.update(code.as_bytes());
+        hasher.update(b" ");
+        hasher.update(path.as_bytes());
+        hasher.update(b"\n");
+    }
+    Ok(WorkingTree { status_sha256: format!("{:x}", hasher.finalize()), untracked })
 }
 
 fn git(args: &[&str]) -> Result<String> {

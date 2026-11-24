@@ -328,7 +328,7 @@ try {
     ...readyFunction(projectB, "sched-fn-b", "s1"),
     ...readyFunction(projectA, "sched-fn-off", "s3"),
     schedule("fn-sched-a", projectA, "function", "sched-fn-a", "* * * * *", { sequence: "s1" }),
-    schedule("fn-sched-b", projectB, "function", "sched-fn-b", "0 0 29 2 *", { sequence: "s1" }),
+    schedule("fn-sched-b", projectB, "function", "sched-fn-b", "0 0 31 2 *", { sequence: "s1" }),
     schedule("fn-sched-off", projectA, "function", "sched-fn-off", "* * * * *", { sequence: "s3", active: 0 }),
     statement(
       `INSERT INTO platform_function_executions(project_id,function_id,function_sequence,id,created_at_ms,source_order,response)
@@ -424,7 +424,7 @@ try {
   assert.equal(await gauge(projectA, "files"), 1);
   assert.equal(await gauge(projectA, "storage"), 12);
   assert.equal(await gauge(projectB, "sessions"), 1);
-  assert.equal(await gauge(projectB, "deployments"), 1);
+  assert.equal(await gauge(projectB, "deployments"), 2);
   passed("resource_gauges_aggregated_from_rows");
 
   // Console schedules: functions are bridged into the recurring table, one-shots
@@ -569,7 +569,7 @@ try {
   await statement(
     `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
      INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
-     SELECT 100000+n,?,'','proof.backlog','','','{}',?,? FROM seq`,
+     SELECT 100000+n,?,'','functions.proof.backlog','','','{}',?,? FROM seq`,
     projectA, old, old,
   ).run();
   await statement(
@@ -595,6 +595,18 @@ try {
   await rerun();
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id BETWEEN 100001 AND 110000"), 0);
   assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id IN (200000,200001)"), 2);
+  // Drain the journal completely, then insert one event: the id must continue
+  // above the last one so a realtime cursor held across retention still
+  // addresses newer rows (migration 0130).
+  await statement("DELETE FROM platform_event_log").run();
+  await statement("DELETE FROM platform_outbox").run();
+  await statement(
+    `INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+     VALUES(?,'','proof.after-retention','','','{}',?)`,
+    projectB, iso(now),
+  ).run();
+  const continued = await row("SELECT max(id) AS id FROM platform_outbox");
+  assert.ok(Number(continued.id) > 200001, "outbox ids never restart after retention empties the journal");
   passed("outbox_10k_backlog_drains_and_reruns");
 
   // ---- Overlapping Cron: a live lease skips, an expired lease is taken over. ----

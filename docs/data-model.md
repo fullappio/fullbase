@@ -10,7 +10,7 @@ same database holds every project, user, database record, file metadata row and 
 ledger. There is no per-tenant database and no schema-level row-level security: `project_id` is
 the tenant key, enforced by application queries and, where present, by composite foreign keys.
 
-Audit snapshot: 2026-11-24T22:05Z, working tree including untracked migrations. The migration
+Audit snapshot: 2026-11-24T23:20Z, working tree including untracked migrations. The migration
 directory is under active development; re-run the counts if files change.
 
 Counts below were derived by applying all migration files in filename order to a temporary
@@ -21,29 +21,31 @@ the current `migrations/` directory, not the older snapshot in `docs/deployment.
 
 | Measure | Value |
 |---|---:|
-| Migration files | 113 (`0001_platform.sql` … `0119_worker_jobs.sql`) |
-| Logical application tables | 145 |
-| FTS5 virtual tables | 13 (65 additional shadow tables) |
+| Migration files | 123 (`0001_platform.sql` … `0138_worker_schedules.sql`) |
+| Logical application tables | 151 |
+| FTS5 virtual tables | 13 (64 additional shadow tables) |
 | Views | 21 |
-| Triggers | 160 |
-| Explicit indexes | 172 |
-| Columns across logical tables | 1,313 |
-| `STRICT` logical tables | 144 of 145 |
-| Logical tables with `project_id` | 134 of 145 |
-| Foreign-key constraints | 260 |
-| `ON DELETE CASCADE` constraints | 256 |
+| Triggers | 178 |
+| Explicit indexes | 190 |
+| Columns across logical tables | 1,369 |
+| `STRICT` logical tables | 151 of 151 |
+| Logical tables with `project_id` | 139 of 151 |
+| Foreign-key constraints | 278 |
+| `ON DELETE CASCADE` constraints | 274 |
 | `ON DELETE SET NULL` | 2 |
 | `ON DELETE RESTRICT` | 1 |
 | Widest table | `platform_monitors`, 43 columns (D1 limit is 100) |
 
-The 13 FTS5 tables are real tables in `sqlite_master` and each creates five shadow tables
-(`_data`, `_idx`, `_content`, `_docsize`, `_config`). That is why a raw SQLite inventory reports
-210 non-virtual table objects (145 application tables + 65 FTS shadow tables) and 223 table
-objects in total, while the logical model has 145 tables.
+The 13 FTS5 tables are real tables in `sqlite_master`. Twelve are contentful and create five
+shadow tables each (`_data`, `_idx`, `_content`, `_docsize`, `_config`); `platform_record_search`
+is external-content since `0132_record_search_index.sql` and creates four (no `_content`). That
+is why a raw SQLite inventory reports 215 non-virtual table objects (151 application tables + 64
+FTS shadow tables) and 228 table objects in total, while the logical model has 151 tables.
 
-`platform_record_relations` (`0093_record_relations.sql`) is the only logical table that is not
-`STRICT`; it has a composite business key but no foreign keys. See
-[Schema risks](#63-schema-risks).
+Every logical table is `STRICT`. `0131_relation_integrity.sql` rebuilt
+`platform_record_relations` (created by `0093_record_relations.sql`) as `STRICT` with five
+cascading foreign keys, and `0134_relation_validation.sql` rejects a relation that names a
+missing record. See [Schema risks](#63-schema-risks).
 
 ## 2. Migration inventory by domain
 
@@ -53,22 +55,24 @@ touch more than one domain (for example `0002_sessions.sql` adds project columns
 
 | Domain | Primary migrations | Tables | Views | FTS5 |
 |---|---|---:|---:|---:|
-| Projects and tenancy | `0001_platform.sql`, `0024_graphql.sql`, `0033_project_keys.sql`, `0034_project_platforms.sql`, `0035_proxy_rules.sql`, `0036_proxy_hostnames.sql`, `0037_proxy_hostname_ownership.sql`, `0058_project_oauth2.sql`, `0111_project_platform.sql` | 10 | 3 | 2 |
-| Users, sessions and teams | `0002_sessions.sql`, `0003_account_profile.sql`, `0017_identity.sql`, `0018_mfa.sql`, `0019_session_jwt_ownership.sql`, `0020_users_catalog.sql`, `0021_teams.sql`, `0025_email_tokens.sql`, `0026_email_login_tokens.sql`, `0027_account_tokens.sql`, `0028_blocked_account_tokens.sql`, `0029_external_identities.sql`, `0030_auth_devices.sql`, `0031_project_settings.sql`, `0032_passkey_ceremonies.sql`, `0059_session_provider_credentials.sql`, `0060_oidc_native.sql`, `0061_oauth2_session_refresh.sql`, `0062_oauth2_browser_flows.sql`, `0063_oauth2_login_proofs.sql`, `0064_oauth2_pkce.sql`, `0065_oauth2_oidc_endpoints.sql`, `0105_avatar_photos.sql` | 24 | 4 | 3 |
-| Databases, collections and records | `0006_database_catalog.sql`, `0007_catalog_order.sql`, `0008_collection_catalog.sql`, `0009_data_records.sql`, `0010_record_writes.sql`, `0011_catalog_writes.sql`, `0012_schema_jobs.sql`, `0093_record_relations.sql`, `0099_list_cache.sql`, `0103_record_query_operators.sql` | 10 | 0 | 1 |
-| Transactions and mutation journals | `0075_record_create_batches.sql`, `0077_record_mutation_batches.sql`, `0078_record_batch_snapshots.sql`, `0079_transactions.sql`, `0080_transaction_validation.sql`, `0081_transaction_mutations.sql`, `0082_transaction_numeric_changes.sql`, `0083_transaction_upserts.sql`, `0084_transaction_bulk_creates.sql`, `0085_transaction_query_mutations.sql`, `0086_transaction_bulk_upserts.sql`, `0087_transaction_operation_batches.sql`, `0088_transaction_unit_upserts.sql`, `0089_transaction_numeric_specs.sql`, `0090_filtered_record_operators.sql`, `0091_transaction_operator_patches.sql`, `0092_transaction_operator_upserts.sql`, `0094_transaction_relations.sql`, `0095_transaction_nested_documents.sql`, `0096_transaction_nested_updates.sql`, `0098_record_delete_plan.sql` | 16 | 0 | 0 |
-| Outbox and realtime | `0004_account_preferences.sql`, `0005_event_delivery.sql`, `0022_realtime.sql`, `0023_presences.sql`, `0074_typed_record_realtime.sql`, `0076_realtime_upserts.sql`, `0097_realtime_peer_updates.sql` | 5 | 0 | 0 |
-| Storage | `0013_storage.sql`, `0014_storage_multipart.sql`, `0015_file_tokens.sql`, `0016_storage_previews.sql` | 6 | 0 | 0 |
+| Projects and tenancy | `0001_platform.sql`, `0024_graphql.sql`, `0033_project_keys.sql`, `0034_project_platforms.sql`, `0035_proxy_rules.sql`, `0036_proxy_hostnames.sql`, `0037_proxy_hostname_ownership.sql`, `0058_project_oauth2.sql`, `0111_project_platform.sql`, `0138_worker_schedules.sql` | 11 | 3 | 2 |
+| Users, sessions and teams | `0002_sessions.sql`, `0003_account_profile.sql`, `0017_identity.sql`, `0018_mfa.sql`, `0019_session_jwt_ownership.sql`, `0020_users_catalog.sql`, `0021_teams.sql`, `0025_email_tokens.sql`, `0026_email_login_tokens.sql`, `0027_account_tokens.sql`, `0028_blocked_account_tokens.sql`, `0029_external_identities.sql`, `0030_auth_devices.sql`, `0031_project_settings.sql`, `0032_passkey_ceremonies.sql`, `0059_session_provider_credentials.sql`, `0060_oidc_native.sql`, `0061_oauth2_session_refresh.sql`, `0062_oauth2_browser_flows.sql`, `0063_oauth2_login_proofs.sql`, `0064_oauth2_pkce.sql`, `0065_oauth2_oidc_endpoints.sql`, `0104_identity_email_ownership.sql`, `0105_avatar_photos.sql` | 27 | 4 | 3 |
+| Databases, collections and records | `0006_database_catalog.sql`, `0007_catalog_order.sql`, `0008_collection_catalog.sql`, `0009_data_records.sql`, `0010_record_writes.sql`, `0011_catalog_writes.sql`, `0012_schema_jobs.sql`, `0093_record_relations.sql`, `0099_list_cache.sql`, `0103_record_query_operators.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0134_relation_validation.sql` | 11 | 0 | 1 |
+| Transactions and mutation journals | `0075_record_create_batches.sql`, `0077_record_mutation_batches.sql`, `0078_record_batch_snapshots.sql`, `0079_transactions.sql`, `0080_transaction_validation.sql`, `0081_transaction_mutations.sql`, `0082_transaction_numeric_changes.sql`, `0083_transaction_upserts.sql`, `0084_transaction_bulk_creates.sql`, `0085_transaction_query_mutations.sql`, `0086_transaction_bulk_upserts.sql`, `0087_transaction_operation_batches.sql`, `0088_transaction_unit_upserts.sql`, `0089_transaction_numeric_specs.sql`, `0090_filtered_record_operators.sql`, `0091_transaction_operator_patches.sql`, `0092_transaction_operator_upserts.sql`, `0094_transaction_relations.sql`, `0095_transaction_nested_documents.sql`, `0096_transaction_nested_updates.sql`, `0098_record_delete_plan.sql`, `0133_record_batch_previous.sql` | 16 | 0 | 0 |
+| Outbox and realtime | `0004_account_preferences.sql`, `0005_event_delivery.sql`, `0022_realtime.sql`, `0023_presences.sql`, `0074_typed_record_realtime.sql`, `0076_realtime_upserts.sql`, `0097_realtime_peer_updates.sql`, `0130_outbox_autoincrement.sql` | 5 | 0 | 0 |
+| Storage | `0013_storage.sql`, `0014_storage_multipart.sql`, `0015_file_tokens.sql`, `0016_storage_previews.sql`, `0136_storage_upload_envelope.sql` | 6 | 0 | 0 |
 | Messaging and MQTT | `0066_messaging_topics.sql`, `0067_messaging_target_sessions.sql`, `0068_messaging_providers.sql`, `0069_messaging_messages.sql`, `0070_messaging_message_dispatch.sql`, `0071_messaging_delivery_plans.sql`, `0072_messaging_push_ledger.sql`, `0073_mqtt_sessions.sql`, `0100_messaging_delivery_metrics.sql`, `0101_target_sequences.sql` | 17 | 3 | 4 |
 | Compute, deployments, functions and sites | `0038_compute_deployment_catalog.sql` … `0056_compute_deployment_sequences.sql` (19 files; all numbers 0038–0056) | 22 | 3 | 1 |
-| Console, usage and alerts | `0057_console_project_catalog.sql`, `0110_notifications_usage.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql` | 8 | 2 | 2 |
-| Service modules | `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`, `0109_reviews.sql`, `0112_vcs.sql` | 27 | 6 | 0 |
-| **Total** | 113 files | **145** | **21** | **13** |
+| Console, usage and alerts | `0057_console_project_catalog.sql`, `0110_notifications_usage.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, `0137_worker_cron.sql` | 10 | 2 | 2 |
+| Service modules | `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`, `0109_reviews.sql`, `0112_vcs.sql` | 26 | 6 | 0 |
+| **Total** | 123 files | **151** | **21** | **13** |
 
 `0105_avatar_photos.sql` is assigned to users above because its two tables are keyed by user and
 team. The service-module count in the last row therefore does not include avatars.
-`0111_project_platform.sql` is counted under projects but also creates
-`platform_video_profiles`, which is counted in the service-module table total.
+`0111_project_platform.sql` is counted under projects, and `platform_video_profiles` is
+counted in the projects row. `0135_cleanup_indexes.sql` adds indexes only, across sessions,
+storage, transactions, usage, messaging, compute and notifications, so it is counted in the file
+total but assigned to no domain row: the rows list 122 of the 123 files.
 
 ## 3. Domain details
 
@@ -107,6 +111,9 @@ team. The service-module count in the last row therefore does not include avatar
 - `platform_project_transfers` (`0111_project_platform.sql`) stores a transfer secret and
   expiry; it is project-FKed but has no TTL sweep. `platform_schedules` stores generic
   function/execution/message schedules with a soft `resource_id` and `resource_type`, no FK.
+  `0138_worker_schedules.sql` keeps the consumer's claim state in `platform_schedule_claims`
+  (`next_due_ms`, `lease_token`/`lease_until_ms`, `revision` and the failure fields), cascaded
+  with its schedule; `0135_cleanup_indexes.sql` adds the `platform_schedules_active` lookup.
 - `platform_oidc_jwks` is global, keyed by issuer URL, not project-scoped; it is a shared JWKS
   cache with `expires_at_ms`, `refresh_after_ms` and a lease.
 
@@ -246,18 +253,20 @@ cleanup policy.
   the expiry index drives the sweep. Record writes intentionally leave old cache rows in place,
   so lists may serve stale data until the TTL elapses; schema/permission changes move callers to
   new keys and catalog writes also delete the affected cache rows.
-- `platform_record_search` (`0103_record_query_operators.sql`) is one shared FTS5 table with
-  `project_id`, `database_id`, `collection_id`, `record_id` and `attribute` as UNINDEXED
-  columns. Triggers on `platform_data_records` and `platform_collection_schema` rebuild the
-  terms for fulltext indexes; adding a fulltext index backfills its collection, deleting or
-  renaming one rebuilds the remaining terms.
+- `platform_record_search` (`0103_record_query_operators.sql`, rebuilt by
+  `0132_record_search_index.sql`) is one external-content FTS5 table for all collections. It is
+  keyed by the integer `search_rowid` of `platform_record_search_index`, the mapping table that
+  holds `project_id`, `database_id`, `collection_id`, `record_id`, `attribute`, the terms and an
+  `indexed` flag, unique on the tenant tuple. Triggers on `platform_data_records` look the
+  mapping up through the unique index and delete/insert one FTS row per attribute; adding or
+  deleting a fulltext index is handled by a resumable schema job queued by `0132` instead of a
+  whole-collection rebuild inside a trigger.
 
 **Key triggers:** `platform_database_sequence_on_insert`/`_on_import_update`,
 `platform_collection_sequence_on_insert`/`_on_import_update`,
 `platform_schema_revision_insert`/`_update`/`_delete`,
 `platform_record_sequence_on_insert`/`_on_import_update`,
-`platform_record_search_insert`/`_update`/`_delete`,
-`platform_record_search_index_insert`/`_update`/`_delete`.
+`platform_record_search_insert`/`_update`/`_delete`.
 
 **Lifecycle/cascade:** database → collections → schema/records/import parts/schema jobs is a
 cascade chain. Collection deletion also has explicit cleanup in `src/catalog_writes.rs` for
@@ -771,8 +780,9 @@ explicit `BEGIN`/`COMMIT` from application code.
   applied filename in its internal `d1_migrations` table (`crates/fullboard/worker/wrangler.toml`).
   The Worker never applies migrations at runtime; a missing table is a runtime error (except
   `platform_worker_jobs`, which `workers::load` tolerates until `0119` is applied).
-- There are 113 files and six authoring gaps: **0102, 0104, 0113, 0115, 0116, 0117**. Git
-  history shows no deleted migration file, so these are numbering gaps, not removed history.
+- There are 123 files and fifteen authoring gaps: **0102, 0113, 0115, 0116, 0117 and
+  0120–0129**. Git history shows no deleted migration file, so these are numbering gaps, not
+  removed history.
   Never renumber or rename an applied file: Wrangler tracks names, so a rename looks like a new
   migration and re-runs it.
 - The sequence is not idempotent as a whole. Most files use plain
@@ -793,16 +803,16 @@ explicit `BEGIN`/`COMMIT` from application code.
 - The local `.wrangler` D1 in this workspace had no `d1_migrations` table and zero `platform_*`
   tables at the time of this audit; local state is disposable and must not be used to infer
   production state. `docs/deployment.md` still describes 112 files, a 99-migration local state
-  and gaps including `0103`; those numbers are stale relative to the current 113 files.
+  and gaps including `0103`; those numbers are stale relative to the current 123 files.
 
 ### 5.2 STRICT tables
 
-144 of 145 logical tables are `STRICT`; `platform_record_relations` is the sole exception
-because `0093_record_relations.sql` omits the keyword. `STRICT` gives SQLite type enforcement
-(no implicit string/integer coercion) and is why booleans are explicit
-`INTEGER ... CHECK (col IN (0,1))` columns, timestamps are `INTEGER` milliseconds or `TEXT`,
-and JSON is `TEXT` with `json_valid`/`json_type` checks. `platform_record_relations` relies on
-application discipline and has no FK or type check.
+All 151 logical tables are `STRICT`. `0093_record_relations.sql` created
+`platform_record_relations` without the keyword; `0131_relation_integrity.sql` rebuilt it with
+`STRICT` and five cascading foreign keys. `STRICT` gives SQLite type enforcement (no implicit
+string/integer coercion) and is why booleans are explicit `INTEGER ... CHECK (col IN (0,1))`
+columns, timestamps are `INTEGER` milliseconds or `TEXT`, and JSON is `TEXT` with
+`json_valid`/`json_type` checks.
 
 The model mixes timestamp encodings:
 
@@ -859,10 +869,10 @@ is single-threaded per database). See
 
 ### 6.1 Numbering and documentation drift
 
-- 113 files, latest `0119_worker_jobs.sql`.
-- Missing numbers: `0102`, `0104`, `0113`, `0115`, `0116`, `0117` (six).
+- 123 files, latest `0138_worker_schedules.sql`.
+- Missing numbers: `0102`, `0113`, `0115`, `0116`, `0117` and `0120`–`0129` (fifteen).
 - `docs/deployment.md` says 112 files, lists `0103` among the gaps and says the local database
-  is 99 migrations behind. The current tree has 113 files and `0103` exists. The same document
+  is 99 migrations behind. The current tree has 123 files and `0103` exists. The same document
   says there are no virtual tables; the current tree has 13 FTS5 tables. Treat `data-model.md`
   as the schema count reference and update the deployment snapshot separately.
 - The local `.wrangler` D1 checked during this audit had no `d1_migrations` table and no
@@ -898,21 +908,23 @@ is single-threaded per database). See
    `platform_outbox`, `platform_list_cache`, `platform_usage_events` and the FTS shadow tables.
    There is no sharding or per-tenant database. A hot tenant or an FTS/backfill can consume the
    whole database’s capacity.
-2. **`platform_outbox.id` can be reused after retention pruning.** It is `INTEGER PRIMARY KEY`
-   without `AUTOINCREMENT`; SQLite assigns `max(rowid)+1` from the *current* table. If a quiet
-   installation prunes all outbox rows, a new event can restart at id 1. Realtime clients resume
-   with `e.id > cursor` (`src/realtime/delivery.rs`), and webhook/function ledgers use
-   `outbox_id`, so a reused id can hide events from a client with an old cursor. A monotonic
-   sequence or `AUTOINCREMENT` would remove the risk.
-3. **`platform_record_relations` has no STRICT, no FK and no cascade.** It is the only
-   non-STRICT table. Record/catalog delete paths clean it explicitly, but a direct project
-   delete (or any path that only relies on FKs) can leave dangling edges.
-4. **Seven tables carry `project_id` but no project FK:** `platform_outbox`,
+2. **`platform_outbox` is the realtime resume journal.** `0130_outbox_autoincrement.sql`
+   rebuilt it with `INTEGER PRIMARY KEY AUTOINCREMENT`, so an id is never reused after retention
+   pruning (the earlier `max(rowid)+1` risk is gone). The remaining risk is retention itself: a
+   client whose cursor is older than the seven-day window silently misses every event in
+   between, and webhook/function ledgers key on the same `outbox_id`.
+3. **`platform_record_relations` is a shared junction index.** `0131_relation_integrity.sql`
+   rebuilt it as `STRICT` with five cascading foreign keys (project, both collection ends and
+   both record ends), and `0134_relation_validation.sql` raises `relationship_value_invalid`
+   when an end names a record that does not exist. A project delete now removes the edges; only
+   a writer that disables the triggers and foreign keys can leave a dangling one.
+4. **Seven tables carry `project_id` but no FK at all:** `platform_outbox`,
    `platform_jwt_session_owners`, `platform_proxy_hostnames`, `platform_function_input_gc`,
-   `platform_compute_build_objects`, `platform_record_relations`,
+   `platform_compute_build_objects`, `platform_record_search_index`,
    `platform_record_delete_plan`. Some are intentional (outbox survives project deletion;
-   hostname cleanup is remote), but `function_input_gc`, `compute_build_objects` and
-   `record_relations` can outlive a project delete until a GC/consumer runs.
+   hostname cleanup is remote), but `function_input_gc` and `compute_build_objects` can outlive
+   a project delete until a GC/consumer runs. `record_search_index` is cleaned by the `0132`
+   record delete trigger and `record_delete_plan` is request scratch.
 5. **Audit is the outbox, and the outbox is pruned.** There is no separate audit table; audit
    rows expire after seven days by default, and project deletion blanks them. Any compliance
    requirement beyond the realtime window needs an external audit sink.
@@ -927,7 +939,7 @@ is single-threaded per database). See
    both represent VCS installations (the `0109` comment says VCS should adopt or replace the
    review table); `platform_messaging_messages.schedule_id` is a soft link to
    `platform_schedules`. These can drift.
-8. **FTS5 shadow-table size and rebuild cost.** 13 FTS tables add 65 shadow tables. They are
+8. **FTS5 shadow-table size and rebuild cost.** 13 FTS tables add 64 shadow tables. They are
    trigger-maintained from JSON/schema definitions; a restore that omits virtual-table shadow
    data leaves search stale until the collection/user/project search terms are rebuilt. The
    shared `platform_record_search` is one table for all collections, unlike the reference’s
@@ -989,7 +1001,7 @@ are in [7.1](#71-tables-with-a-direct-scheduled-sweep).
 | Table(s) | Cleanup owner / scheduled task | Notes |
 |---|---|---|
 | `platform_worker_jobs` | None | One row per scheduled task; explicitly never pruned (`0119`). |
-| `platform_record_relations` | Explicit deletes in record/catalog paths | No FK/STRICT; not covered by project cascade. |
+| `platform_record_relations` | Project/collection/record cascade (`0131`) | `STRICT`; `0134` rejects a missing reference on insert. |
 | `platform_function_input_gc` | Function job consumer | No FK; project delete leaves rows. |
 | `platform_record_batch`, `platform_record_delete_plan` | Request/commit/rollback paths | Scratch tables; should be empty, no sweep. |
 | `platform_project_transfers` | API delete on completion/cancel | Has `expires_at`; no TTL sweep. |

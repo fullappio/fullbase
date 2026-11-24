@@ -8,9 +8,10 @@
 //   through the body and through the query string, the idempotent repeat of commit and
 //   rollback, rollback discarding the journal, expiry answering 410 and the scheduled sweep
 //   removing the expired transaction with everything it staged, a permission failure at
-//   commit applying nothing, the operation-count limit, project isolation, and the deferred
-//   encryption contract (the journal holds the envelope, the reader and the event hold the
-//   caller's plaintext).
+//   commit applying nothing, a manyToMany edge that names a record a later operation creates,
+//   a dangling edge failing the commit with the reference relationship error, the
+//   operation-count limit, project isolation, and the deferred encryption contract (the journal
+//   holds the envelope, the reader and the event hold the caller's plaintext).
 //
 // Run after building the Worker and applying the migrations in a fresh local state:
 //
@@ -25,7 +26,7 @@
 //   node crates/fullboard/migration/fixtures/database-transaction-lifecycle-proof.mjs \
 //     crates/fullboard/worker/build /tmp/fullboard-transactions-state/v3
 //
-// The proof seeds two projects, a project key in each, one session user, five collections and
+// The proof seeds two projects, a project key in each, one session user, seven collections and
 // five records. It never talks to a second implementation: every assertion is the reference
 // contract written down as an HTTP status, a D1 row, or an event payload.
 
@@ -144,12 +145,36 @@ const note = attribute("note", {
   encrypt: true,
   filters: ["encrypt"],
 });
+const name = attribute("name", { type: "string", size: 64, array: false, required: true });
+const label = attribute("label", { type: "string", size: 64, array: false, required: true });
+const children = attribute("children", {
+  type: "relationship",
+  array: true,
+  relatedCollection: "txn-children",
+  relationType: "manyToMany",
+  twoWay: true,
+  twoWayKey: "parents",
+  side: "parent",
+  onDelete: "cascade",
+});
+const parents = attribute("parents", {
+  type: "relationship",
+  array: true,
+  relatedCollection: "txn-parents",
+  relationType: "manyToMany",
+  twoWay: true,
+  twoWayKey: "children",
+  side: "child",
+  onDelete: "cascade",
+});
 
 const collections = [
   ["txn-items", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [tag, title, counter]],
   ["txn-archive", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [tag]],
   ["txn-secured", ["create(\"users\")", "read(\"users\")", "update(\"users\")", "delete(\"users\")"], [tag, title]],
   ["txn-sealed", ["read(\"any\")", "create(\"any\")", "update(\"any\")"], [title, note]],
+  ["txn-parents", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [name, children]],
+  ["txn-children", ["read(\"any\")", "create(\"any\")", "update(\"any\")", "delete(\"any\")"], [label, parents]],
 ];
 
 async function seed(db) {
@@ -742,6 +767,115 @@ try {
     .first();
   assert.equal(JSON.parse(sealedEvent.payload).note, plaintext, "the committed event carries the plaintext");
   passed("deferred_encryption");
+
+  // ------------------------------------------------------- relation edges after every record write
+
+  // The edge table's foreign keys only accept rows that already exist. A manyToMany edge staged by
+  // an earlier operation can therefore only name a record created by a later operation if the
+  // commit writes every record before it writes any edge.
+  const forward = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(forward.status, 201);
+  const forwardTxn = forward.body.$id;
+  const forwardStage = await request("/v1/databases/transactions/" + forwardTxn + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-parents",
+          documentId: "forward-parent",
+          data: { name: "forward-parent", children: ["forward-child"] },
+        },
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-children",
+          documentId: "forward-child",
+          data: { label: "forward-child" },
+        },
+      ],
+    },
+  });
+  assert.equal(forwardStage.status, 201);
+  assert.equal((await request("/v1/databases/txn-db/collections/txn-children/documents/forward-child")).status, 404);
+  const forwardCommit = await request("/v1/databases/transactions/" + forwardTxn, { method: "PATCH", body: { commit: true } });
+  assert.equal(forwardCommit.status, 200);
+  assert.equal(forwardCommit.body.status, "committed");
+  assert.equal(
+    (await request("/v1/databases/txn-db/collections/txn-children/documents/forward-child")).status,
+    200,
+    "the later operation created the record the earlier edge names",
+  );
+  const edge = await db
+    .prepare(
+      "SELECT parent_id,child_id FROM platform_record_relations WHERE project_id=? AND database_id='txn-db' " +
+        "AND parent_collection_id='txn-parents' AND parent_key='children' AND parent_id='forward-parent'",
+    )
+    .bind(project)
+    .all();
+  assert.deepEqual(edge.results, [{ parent_id: "forward-parent", child_id: "forward-child" }]);
+  passed("forward_relation_reference");
+
+  // A forward reference that names nothing in the transaction is still refused: the edge trigger
+  // aborts the commit batch, the transaction is marked failed like the reference's relationship
+  // exception, and no record, edge or event is written.
+  const dangling = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  assert.equal(dangling.status, 201);
+  const danglingTxn = dangling.body.$id;
+  const danglingEvents = await count(db, "SELECT coalesce(max(id),0) AS n FROM platform_outbox WHERE project_id=?", project);
+  const danglingStage = await request("/v1/databases/transactions/" + danglingTxn + "/operations", {
+    method: "POST",
+    body: {
+      operations: [
+        {
+          action: "create",
+          databaseId: "txn-db",
+          collectionId: "txn-parents",
+          documentId: "dangling-parent",
+          data: { name: "dangling-parent", children: ["missing-child"] },
+        },
+      ],
+    },
+  });
+  assert.equal(danglingStage.status, 201);
+  const danglingCommit = await request("/v1/databases/transactions/" + danglingTxn, {
+    method: "PATCH",
+    body: { commit: true },
+  });
+  assert.equal(danglingCommit.status, 400);
+  assert.equal(danglingCommit.body.type, "relationship_value_invalid");
+  assert.match(danglingCommit.body.message, /missing-child/);
+  assert.equal(
+    (await request("/v1/databases/txn-db/collections/txn-parents/documents/dangling-parent")).status,
+    404,
+    "the failed commit applies nothing",
+  );
+  assert.equal(
+    await count(
+      db,
+      "SELECT count(*) AS n FROM platform_record_relations WHERE project_id=? AND parent_id='dangling-parent'",
+      project,
+    ),
+    0,
+    "the failed commit writes no edge",
+  );
+  assert.equal(
+    await count(db, "SELECT count(*) AS n FROM platform_outbox WHERE project_id=? AND id>?", project, danglingEvents),
+    0,
+    "the failed commit publishes no event",
+  );
+  const danglingRead = await request("/v1/databases/transactions/" + danglingTxn);
+  assert.equal(danglingRead.status, 200);
+  assert.equal(danglingRead.body.status, "failed");
+  assert.equal(danglingRead.body.operations, 1, "the journal of the failed commit is retained");
+  const danglingRetry = await request("/v1/databases/transactions/" + danglingTxn, {
+    method: "PATCH",
+    body: { commit: true },
+  });
+  assert.equal(danglingRetry.status, 400);
+  assert.equal(danglingRetry.body.type, "transaction_not_ready", "the failed transaction is terminal");
+  passed("failed_commit_relationship");
 
   // ------------------------------------------------------------------- no orphan staged object
 

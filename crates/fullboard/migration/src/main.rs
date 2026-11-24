@@ -280,6 +280,14 @@ fn identity_target(source: &str) -> Option<&'static str> {
             "Tokens/Create.php" => Some("crates/fullboard/worker/src/account/users/token.rs"),
             "MFA/Challenges/Get.php" => Some("crates/fullboard/worker/src/account/mfa/challenges.rs"),
             "MFA/Factors/XList.php" => Some("crates/fullboard/worker/src/account/mfa/factors.rs"),
+            "MFA/Authenticators/Delete.php"
+            | "MFA/Update.php"
+            | "MFA/RecoveryCodes/Create.php"
+            | "MFA/RecoveryCodes/Get.php"
+            | "MFA/RecoveryCodes/Update.php" => Some("crates/fullboard/worker/src/account/users/mfa.rs"),
+            "Passkeys/Delete.php" | "Passkeys/Get.php" | "Passkeys/Update.php" | "Passkeys/XList.php" => {
+                Some("crates/fullboard/worker/src/account/users/passkeys.rs")
+            }
             "Memberships/XList.php" => Some("crates/fullboard/worker/src/teams/memberships.rs"),
             _ => None,
         };
@@ -609,6 +617,7 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Utopia/Response/Model/RuleRecord.php"
         | "src/Appwrite/Utopia/Response/Model/RuleList.php" => Some("crates/fullboard/worker/src/project/proxy.rs"),
         "src/Appwrite/Platform/Modules/Project/Http/Project/Get.php"
+        | "src/Appwrite/Platform/Modules/Project/Http/Project/Delete.php"
         | "src/Appwrite/Platform/Modules/Project/Http/Project/Passwords/Delete.php"
         | "src/Appwrite/Platform/Modules/Project/Http/Project/Sessions/Delete.php" => {
             Some("crates/fullboard/worker/src/project.rs")
@@ -778,6 +787,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Health/Http/Health/Storage/Get.php" => {
             Some("crates/fullboard/worker/src/health.rs")
         }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Health/") => {
+            Some("crates/fullboard/worker/src/health.rs")
+        }
         "src/Appwrite/Platform/Modules/Account/Http/Account/Get.php"
         | "src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Get.php"
         | "src/Appwrite/Platform/Modules/Account/Http/Account/Prefs/Update.php" => {
@@ -877,10 +889,17 @@ fn port_state(source: &str) -> &'static str {
         path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/console")) => {
             "partially_implemented"
         }
-        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/project")) => {
-            "partially_implemented"
-        }
-        path if port_target(path).is_some_and(|target| target.starts_with("crates/fullboard/worker/src/realtime")) => {
+        path if port_target(path).is_some_and(|target| {
+            matches!(
+                target,
+                "crates/fullboard/worker/src/project/compute/duplicates.rs"
+                    | "crates/fullboard/worker/src/project/compute/mutations/fields.rs"
+                    | "crates/fullboard/worker/src/project/compute/remote.rs"
+                    | "crates/fullboard/worker/src/project/directory.rs"
+                    | "crates/fullboard/worker/src/project/directory/write.rs"
+            )
+        }) =>
+        {
             "partially_implemented"
         }
         path if port_target(path)
@@ -896,16 +915,10 @@ fn port_state(source: &str) -> &'static str {
             matches!(
                 target,
                 "crates/fullboard/worker/src/avatars.rs"
-                    | "crates/fullboard/worker/src/webhooks.rs"
                     | "crates/fullboard/worker/src/videos.rs"
                     | "crates/fullboard/worker/src/migrations.rs"
                     | "crates/fullboard/worker/src/reviews.rs"
-                    | "crates/fullboard/worker/src/notifications.rs"
-                    | "crates/fullboard/worker/src/usage.rs"
-                    | "crates/fullboard/worker/src/vcs.rs"
                     | "crates/fullboard/worker/src/s3.rs"
-                    | "crates/fullboard/worker/src/alerts.rs"
-                    | "crates/fullboard/worker/src/mock.rs"
             )
         }) =>
         {
@@ -928,9 +941,7 @@ fn port_state(source: &str) -> &'static str {
             || CATALOG_WRITE_ACTIONS.contains(&path)
             || schema_write_action(path)
             || storage_action(path)
-            || file_token_action(path)
-            || port_target(path) == Some("crates/fullboard/worker/src/account/devices.rs")
-            || identity_target(path).is_some() =>
+            || file_token_action(path) =>
         {
             "partially_implemented"
         }

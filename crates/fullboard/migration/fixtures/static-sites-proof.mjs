@@ -4,8 +4,10 @@
 // Miniflare D1 + R2 state: index and clean-URL resolution, directory redirects,
 // SPA fallback, the documented custom-404 fallback, HEAD, byte ranges,
 // conditional requests, percent-encoding, case sensitivity, `.env` withholding,
-// path-traversal refusal, a missing deployment, a disabled site and
-// cross-project isolation with identical project-visible identifiers.
+// path-traversal refusal, CORS/security headers, branded error pages, the
+// project resource block list, preview internal-key exemptions, a missing
+// deployment, a disabled site and cross-project isolation with identical
+// project-visible identifiers.
 //
 // Run after building the Worker and applying the migrations in a fresh local
 // state (see the RFC "campagne finale"):
@@ -28,7 +30,7 @@
 // reused between runs.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
@@ -62,6 +64,7 @@ const runtime = new Miniflare(
       APP_STORAGE_ANTIVIRUS: "disabled",
       _APP_OPTIONS_FORCE_HTTPS: "disabled",
       _APP_CONSOLE_DOMAIN: "console.preview.test",
+      _APP_OPENSSL_KEY_V1: "synthetic-static-sites-proof-key",
     },
   }),
 );
@@ -74,6 +77,15 @@ const passed = (scenario) => scenarios.push({ id: "static-sites-proof:" + scenar
 const projectA = "static-proof-a";
 const projectB = "static-proof-b";
 const projects = [projectA, projectB];
+const signingKey = "synthetic-static-sites-proof-key";
+const projectMetadata = {
+  [projectA]: { sourceSequence: "271", blocks: [] },
+  [projectB]: { sourceSequence: "272", blocks: [] },
+};
+const platformHosts = {
+  [projectA]: ["platform-static.test"],
+  [projectB]: [],
+};
 // One digest for every asset set: project, site and deployment IDs plus the
 // digest are all identical in A and B, so only the project-scoped R2 prefix can
 // keep the two tenants apart.
@@ -90,6 +102,7 @@ const block = Buffer.from("0123456789abcdefghijklmnopqrstuv");
 const secret = "A secret that must never be served";
 
 async function cleanup() {
+  projectMetadata[projectA].blocks = [];
   for (const project of projects) {
     let cursor;
     for (;;) {
@@ -107,7 +120,10 @@ async function cleanup() {
       cursor = page.cursor;
     }
     await db.prepare("DELETE FROM platform_projects WHERE id=?1").bind(project).run();
-    await db.prepare("INSERT INTO platform_projects(id) VALUES(?1)").bind(project).run();
+    await db
+      .prepare("INSERT INTO platform_projects(id,project_metadata,platform_hosts) VALUES(?1,?2,?3)")
+      .bind(project, JSON.stringify(projectMetadata[project]), JSON.stringify(platformHosts[project]))
+      .run();
   }
 }
 
@@ -118,6 +134,7 @@ async function seedSite({
   deployment,
   fallback = "",
   enabled = 1,
+  status = "ready",
   files,
   directories = true,
 }) {
@@ -142,7 +159,7 @@ async function seedSite({
       "INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence," +
         "source_sequence,created_at_ms,status,adapter,fallback_file) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
     )
-    .bind(project, deployment, "site", site, siteSequence, "972", 0, "ready", "static", fallback)
+    .bind(project, deployment, "site", site, siteSequence, "972", 0, status, "static", fallback)
     .run();
   await db
     .prepare("INSERT INTO platform_site_asset_sets(project_id,deployment_id,site_id,digest,entries) VALUES(?1,?2,?3,?4,?5)")
@@ -201,14 +218,50 @@ async function seedRule({ project, id, domain, deployment, site, trigger = "manu
     .run();
 }
 
-async function request(host, path, init = {}) {
-  const response = await runtime.dispatchFetch(`http://${host}${path}`, { redirect: "manual", ...init });
+async function request(host, path, init = {}, scheme = "http") {
+  const response = await runtime.dispatchFetch(`${scheme}://${host}${path}`, { redirect: "manual", ...init });
   const bytes = Buffer.from(await response.arrayBuffer());
   return { status: response.status, headers: response.headers, body: bytes.toString("utf8"), bytes };
 }
 
 function header(response, name) {
   return response.headers.get(name);
+}
+
+function jwt(claims) {
+  const header = Buffer.from(JSON.stringify({ typ: "JWT", alg: "HS256" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const signature = createHmac("sha256", signingKey).update(`${header}.${payload}`).digest("base64url");
+  return `${header}.${payload}.${signature}`;
+}
+
+function internalKey(overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return (
+    "ephemeral_" +
+    jwt({
+      purpose: "key",
+      projectId: projectA,
+      projectSequence: "271",
+      hostname: "preview-a.test",
+      deploymentId: "static-ready",
+      previewAuthDisabled: true,
+      bannerDisabled: true,
+      deploymentStatusIgnored: true,
+      runtimeEphemeral: true,
+      iat: now,
+      exp: now + 900,
+      ...overrides,
+    })
+  );
+}
+
+async function setBlocks(blocks) {
+  projectMetadata[projectA].blocks = blocks;
+  await db
+    .prepare("UPDATE platform_projects SET project_metadata=?1 WHERE id=?2")
+    .bind(JSON.stringify(projectMetadata[projectA]), projectA)
+    .run();
 }
 
 try {
@@ -296,6 +349,34 @@ try {
     enabled: 0,
     files: [{ path: "index.html", body: "<h1>Disabled index</h1>", type: html }],
   });
+  // A resource named in the project block list responds with the blocked page.
+  await seedSite({
+    project: projectA,
+    site: "static-blocked",
+    siteSequence: "866",
+    deployment: "blocked-ready",
+    files: [{ path: "index.html", body: "<h1>Blocked index</h1>", type: html }],
+  });
+  // A manual rule whose deployment is still building, with no ready active
+  // deployment, keeps the branded build status page.
+  await seedSite({
+    project: projectA,
+    site: "static-building-public",
+    siteSequence: "867",
+    deployment: "building-public-ready",
+    status: "building",
+    files: [{ path: "index.html", body: "<h1>Building site</h1>", type: html }],
+  });
+  // A preview rule on a building deployment: anonymous requests still hit the
+  // Console preview gate, while an internal screenshot key may ignore status.
+  await seedSite({
+    project: projectA,
+    site: "static-building-preview",
+    siteSequence: "868",
+    deployment: "static-building",
+    status: "building",
+    files: [{ path: "index.html", body: "<h1>Building preview</h1>", type: html }],
+  });
 
   await seedRule({
     project: projectA,
@@ -341,6 +422,28 @@ try {
   });
   await seedRule({
     project: projectA,
+    id: "rule-blocked-a",
+    domain: "blocked-a.test",
+    deployment: "blocked-ready",
+    site: "static-blocked",
+  });
+  await seedRule({
+    project: projectA,
+    id: "rule-building-a",
+    domain: "building-a.test",
+    deployment: "building-public-ready",
+    site: "static-building-public",
+  });
+  await seedRule({
+    project: projectA,
+    id: "rule-preview-building-a",
+    domain: "preview-building.test",
+    deployment: "static-building",
+    site: "static-building-preview",
+    trigger: "deployment",
+  });
+  await seedRule({
+    project: projectA,
     id: "rule-missing-a",
     domain: "missing-a.test",
     deployment: "static-absent",
@@ -367,6 +470,8 @@ try {
   assert.match(header(root, "etag"), /^"[0-9a-f]{64}"$/);
   assert.equal(header(root, "accept-ranges"), "bytes");
   assert.equal(header(root, "x-content-type-options"), "nosniff");
+  assert.equal(header(root, "server"), "Appwrite");
+  assert.equal(header(root, "strict-transport-security"), null);
   assert.ok(header(root, "x-appwrite-log-id"));
   const logged = await db
     .prepare("SELECT count(*) AS total FROM platform_site_logs WHERE project_id=?1 AND site_id=?2")
@@ -374,6 +479,35 @@ try {
     .first();
   assert.ok(logged.total > 0, "the static request is recorded in the site log");
   passed("index_and_headers");
+
+  // Baseline CORS/security headers: the rule's own host and the project's
+  // registered platform hosts may be reflected; unknown origins get no ACAO.
+  const siteOrigin = await request("static-a.test", "/", { headers: { origin: "http://static-a.test" } });
+  assert.equal(siteOrigin.status, 200);
+  assert.equal(header(siteOrigin, "access-control-allow-origin"), "http://static-a.test");
+  assert.equal(header(siteOrigin, "access-control-allow-credentials"), "true");
+  assert.match(header(siteOrigin, "access-control-allow-methods"), /GET/);
+  assert.match(header(siteOrigin, "vary"), /Origin/i);
+  const platformOrigin = await request("static-a.test", "/", {
+    headers: { origin: "https://platform-static.test" },
+  });
+  assert.equal(header(platformOrigin, "access-control-allow-origin"), "https://platform-static.test");
+  const unknownOrigin = await request("static-a.test", "/", { headers: { origin: "https://evil.test" } });
+  assert.equal(unknownOrigin.status, 200);
+  assert.equal(header(unknownOrigin, "access-control-allow-origin"), null);
+  assert.equal(header(unknownOrigin, "server"), "Appwrite");
+  const secure = await request("static-a.test", "/", {}, "https");
+  assert.equal(secure.status, 200);
+  assert.equal(header(secure, "strict-transport-security"), "max-age=10886400");
+  assert.equal(header(secure, "server"), "Appwrite");
+  const corsPreflight = await request("static-a.test", "/", {
+    method: "OPTIONS",
+    headers: { origin: "http://static-a.test" },
+  });
+  assert.equal(corsPreflight.status, 204);
+  assert.equal(header(corsPreflight, "access-control-allow-origin"), "http://static-a.test");
+  assert.equal(header(corsPreflight, "server"), "Appwrite");
+  passed("cors_and_security_headers");
 
   // The directory redirect keeps the query string and uses the reference 308.
   const redirect = await request("static-a.test", "/docs?lang=fr");
@@ -425,6 +559,8 @@ try {
   assert.match(branded.body, /404 Not Found/);
   assert.doesNotMatch(branded.body, /Custom A 404/);
   assert.doesNotMatch(branded.body, /B build 404/);
+  assert.equal(header(branded, "server"), "Appwrite");
+  assert.equal(header(branded, "x-content-type-options"), "nosniff");
   passed("branded_404_without_fallback");
 
   // Percent-encoded names and the content types recorded in the manifest.
@@ -565,18 +701,66 @@ try {
   assert.equal(headerIgnored.body, "<h1>A index</h1>");
   passed("cross_project_denial");
 
-  // A rule whose deployment does not exist, a disabled resource and a host
-  // without a rule each keep their reference status and never serve an asset.
+  // A missing deployment, a disabled resource, a blocked resource and a host
+  // without a rule keep their reference status and never serve an asset.
   const missing = await request("missing-a.test", "/");
   assert.equal(missing.status, 404);
-  assert.equal(JSON.parse(missing.body).type, "deployment_not_found");
+  assert.equal(header(missing, "content-type"), html);
+  assert.match(missing.body, /No active deployments/);
+  assert.match(missing.body, /activate a deployment to make it live/);
+  assert.match(missing.body, /deployment_not_found/);
+  assert.match(missing.body, /View deployments/);
+  assert.match(missing.body, /projects\/static-proof-a\/sites\/static-shared/);
+  assert.equal(header(missing, "server"), "Appwrite");
+  assert.equal(header(missing, "x-content-type-options"), "nosniff");
+
   const disabled = await request("disabled-a.test", "/");
   assert.equal(disabled.status, 404);
-  assert.equal(JSON.parse(disabled.body).type, "site_not_found");
+  assert.equal(header(disabled, "content-type"), html);
+  assert.match(disabled.body, /Site with the requested ID could not be found/);
+  assert.match(disabled.body, /Error 404/);
+  assert.match(disabled.body, /site_not_found/);
+  assert.equal(header(disabled, "server"), "Appwrite");
+
+  const building = await request("building-a.test", "/");
+  assert.equal(building.status, 400);
+  assert.equal(header(building, "content-type"), html);
+  assert.match(building.body, /Deployment is still building/);
+  assert.match(building.body, /The page will update after the build completes/);
+  assert.match(building.body, /build_not_ready/);
+  assert.match(building.body, /Reload/);
+
   const unknown = await request("nobody.test", "/not-a-route");
   assert.equal(unknown.status, 404);
   assert.equal(JSON.parse(unknown.body).type, "general_route_not_found");
   passed("missing_deployment_disabled_site_and_unknown_host");
+
+  // The project block list returns the branded 403 for the named site only.
+  await setBlocks(["sites:static-blocked"]);
+  const blocked = await request("blocked-a.test", "/");
+  assert.equal(blocked.status, 403);
+  assert.equal(header(blocked, "content-type"), html);
+  assert.match(blocked.body, /Access to this resource is blocked/);
+  assert.match(blocked.body, /Error 403/);
+  assert.match(blocked.body, /general_resource_blocked/);
+  assert.equal(header(blocked, "server"), "Appwrite");
+  const unaffected = await request("static-a.test", "/");
+  assert.equal(unaffected.status, 200);
+  assert.equal(unaffected.body, "<h1>A index</h1>");
+  await setBlocks(["static-blocked"]);
+  const rawBlocked = await request("blocked-a.test", "/assets/none");
+  assert.equal(rawBlocked.status, 403);
+  assert.match(rawBlocked.body, /general_resource_blocked/);
+  await setBlocks(["sites:another-site"]);
+  const unblocked = await request("blocked-a.test", "/");
+  assert.equal(unblocked.status, 200);
+  assert.equal(unblocked.body, "<h1>Blocked index</h1>");
+  await setBlocks(["sites"]);
+  const serviceBlocked = await request("static-a.test", "/");
+  assert.equal(serviceBlocked.status, 403);
+  assert.match(serviceBlocked.body, /general_resource_blocked/);
+  await setBlocks([]);
+  passed("resource_block_list");
 
   // Preview URLs require a Console session and redirect anonymous requests to
   // the Console preview route without touching the private asset.
@@ -593,6 +777,64 @@ try {
   assert.equal(header(outside, "location"), null);
   assert.equal(header(outside, "set-cookie"), null);
   passed("preview_redirect");
+
+  // The internal Screenshots key is bound to the rule's host and deployment.
+  // It may skip preview auth, ignore deployment status and suppress the banner;
+  // a key for another rule, another project or an expired key is ignored.
+  const screenshotKey = internalKey();
+  const authorizedPreview = await request("preview-a.test", "/", { headers: { "x-appwrite-key": screenshotKey } });
+  assert.equal(authorizedPreview.status, 200);
+  assert.equal(authorizedPreview.body, "<h1>A index</h1>");
+  assert.doesNotMatch(authorizedPreview.body, /Preview by/);
+  const authorizedAsset = await request("preview-a.test", "/assets/block.bin", {
+    headers: { "x-appwrite-key": screenshotKey },
+  });
+  assert.equal(authorizedAsset.status, 200);
+  assert.deepEqual(authorizedAsset.bytes, block);
+  const bannerKey = internalKey({ bannerDisabled: false });
+  const bannerPreview = await request("preview-a.test", "/", { headers: { "x-appwrite-key": bannerKey } });
+  assert.equal(bannerPreview.status, 200);
+  assert.match(bannerPreview.body, /Preview by/);
+  const authStillRequired = internalKey({ previewAuthDisabled: false });
+  const authRequired = await request("preview-a.test", "/", { headers: { "x-appwrite-key": authStillRequired } });
+  assert.equal(authRequired.status, 302);
+  const unboundKey = internalKey({ hostname: "other-site.test" });
+  const unbound = await request("preview-a.test", "/", { headers: { "x-appwrite-key": unboundKey } });
+  assert.equal(unbound.status, 302);
+  const wrongProjectKey = internalKey({ projectId: projectB });
+  const wrongProject = await request("preview-a.test", "/", { headers: { "x-appwrite-key": wrongProjectKey } });
+  assert.equal(wrongProject.status, 302);
+  const now = Math.floor(Date.now() / 1000);
+  const expiredKey = internalKey({ iat: now - 1_000, exp: now - 1 });
+  const expired = await request("preview-a.test", "/", { headers: { "x-appwrite-key": expiredKey } });
+  assert.equal(expired.status, 302);
+  const standardKey = await request("preview-a.test", "/", { headers: { "x-appwrite-key": "standard_synthetic" } });
+  assert.equal(standardKey.status, 302);
+
+  const buildingAnonymous = await request("preview-building.test", "/");
+  assert.equal(buildingAnonymous.status, 302);
+  assert.match(header(buildingAnonymous, "cache-control"), /^no-store/);
+  const buildingKey = internalKey({
+    hostname: "preview-building.test",
+    deploymentId: "static-building",
+  });
+  const buildingIgnored = await request("preview-building.test", "/", {
+    headers: { "x-appwrite-key": buildingKey },
+  });
+  assert.equal(buildingIgnored.status, 200);
+  assert.equal(buildingIgnored.body, "<h1>Building preview</h1>");
+  const buildingStatusKey = internalKey({
+    hostname: "preview-building.test",
+    deploymentId: "static-building",
+    deploymentStatusIgnored: false,
+  });
+  const buildingStatus = await request("preview-building.test", "/", {
+    headers: { "x-appwrite-key": buildingStatusKey },
+  });
+  assert.equal(buildingStatus.status, 400);
+  assert.match(buildingStatus.body, /Deployment is still building/);
+  assert.match(buildingStatus.body, /build_not_ready/);
+  passed("preview_internal_key_exemptions");
 
   process.stdout.write(
     JSON.stringify({ suite: "static-sites-proof", scope: "candidate", status: "passed", scenarios }) + "\n",

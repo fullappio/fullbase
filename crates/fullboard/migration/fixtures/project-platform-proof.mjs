@@ -51,9 +51,9 @@ const cookie = (id) =>
 async function request(
   method,
   path,
-  { json, cookie: session, org, key, mode, status = 200, project = "console" } = {},
+  { json, cookie: session, org, key, mode, headers: extra, status = 200, project = "console" } = {},
 ) {
-  const headers = { "x-appwrite-project": project };
+  const headers = { "x-appwrite-project": project, ...(extra || {}) };
   if (session) headers.cookie = cookie(session);
   if (org) headers["x-appwrite-organization"] = org;
   if (key) headers["x-appwrite-key"] = key;
@@ -72,6 +72,7 @@ async function request(
 }
 
 const projectKey = "standard_synthetic_project_platform_key";
+const orgKey = "standard_synthetic_org_platform_key";
 const keyScopes = [
   "project.read",
   "project.write",
@@ -163,6 +164,20 @@ try {
       JSON.stringify({ $id: "project-platform-key", name: "Platform proof" }),
     ),
     db.prepare(
+      "INSERT INTO platform_project_keys(project_id,id,secret_digest,scopes,profile) VALUES(?,?,?,?,?)",
+    ).bind(
+      "console",
+      "org-api-key",
+      digest(orgKey),
+      JSON.stringify([
+        "projects.read",
+        "projects.write",
+        "organization.projects.keys.read",
+        "organization.projects.keys.write",
+      ]),
+      JSON.stringify({ $id: "org-api-key", name: "Organization key", teamId: "org-a" }),
+    ),
+    db.prepare(
       "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence) VALUES('proj-a','function','fn-a','900')",
     ),
   ]);
@@ -175,7 +190,40 @@ try {
     (body) => assert.equal(body.type, "project_not_found"),
   );
   await request("GET", "/organization/projects", { cookie: "member-a", org: "org-b", status: 401 });
+  const keyed = await request("GET", "/organization/projects", {
+    org: "org-a",
+    key: orgKey,
+  });
+  assert.equal(keyed.total, 1);
+  assert.equal(keyed.projects[0].$id, "proj-a");
+  await request("GET", "/organization/projects", { org: "org-b", key: orgKey, status: 401 });
+  await request("GET", "/organization/projects/proj-b", { org: "org-a", key: orgKey, status: 404 });
+  const keyCreated = await request("POST", "/organization/projects/proj-a/keys", {
+    org: "org-a",
+    key: orgKey,
+    json: { keyId: "key-by-org", name: "By organization key", scopes: ["project.read"] },
+    status: 201,
+  });
+  assert.equal(keyCreated.$id, "key-by-org");
+  await request("DELETE", "/organization/projects/proj-a/keys/key-by-org", {
+    org: "org-a",
+    key: orgKey,
+    status: 204,
+  });
+  const keyMadeProject = await request("POST", "/organization/projects", {
+    org: "org-a",
+    key: orgKey,
+    json: { projectId: "proj-keymade", name: "Made by key" },
+    status: 201,
+  });
+  assert.equal(keyMadeProject.teamId, "org-a");
+  await request("DELETE", "/organization/projects/proj-keymade", {
+    org: "org-a",
+    key: orgKey,
+    status: 204,
+  });
   passed("organization_directory_and_cross_organization_denial");
+  passed("organization_key_authorization");
 
   // 2. Organization key lifecycle and role checks.
   const orgKey = await request("POST", "/organization/projects/proj-a/keys", {
@@ -319,7 +367,8 @@ try {
   });
   assert.equal(duplicate.type, "general_bad_request");
   const numbers = await request("PATCH", "/projects/proj-a/auth/mock-numbers", {
-    cookie: "writer-a",
+    cookie: "owner-a",
+    mode: "admin",
     json: { numbers: [{ phone: "+12025550123", otp: "123456" }] },
   });
   assert.equal(numbers.$id, "proj-a");
@@ -489,16 +538,103 @@ try {
   });
   passed("project_video_profiles");
 
-  // 13. Project deletion: role gate, project-scoped delete, organisation delete.
+  // 13. Legacy <1.9.5 project models keep the flat expansion.
+  const legacy = await request("GET", "/projects/proj-a", {
+    cookie: "owner-a",
+    headers: { "x-appwrite-response-format": "1.9.4" },
+  });
+  assert.equal(legacy.authEmailPassword, true);
+  assert.equal(legacy.serviceStatusForAccount, true);
+  assert.deepEqual(legacy.authMockNumbers, []);
+  assert.equal(legacy.description, "");
+  passed("legacy_project_expansion");
+
+  // 14. List query support: filters, cursor, default order and capped totals.
+  await db.prepare(
+    "WITH RECURSIVE many(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM many WHERE n<250) " +
+      "INSERT INTO platform_schedules(id,project_id,resource_type,resource_id,resource_updated_at,schedule,interval_minutes,active,created_at,updated_at) " +
+      "SELECT 'bulk-'||n,'proj-a','function','fn-a','2026-01-01T00:00:00.000+00:00','5 4 * * *',0,1,'2026-01-01T00:00:00.000+00:00','2026-01-01T00:00:00.000+00:00' FROM many",
+  ).run();
+  const filtered = await request(
+    "GET",
+    "/projects/proj-a/schedules?queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "equal", attribute: "active", values: [true] })) +
+      "&queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "limit", values: [5] })),
+    { cookie: "writer-a" },
+  );
+  assert.equal(filtered.schedules.length, 5);
+  assert.equal(filtered.total <= 5000, true);
+  const ordered = await request(
+    "GET",
+    "/projects/proj-a/schedules?queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "orderDesc", attribute: "$createdAt", values: [] })) +
+      "&queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "limit", values: [2] })),
+    { cookie: "writer-a" },
+  );
+  const cursor = await request(
+    "GET",
+    "/projects/proj-a/schedules?queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "orderDesc", attribute: "$createdAt", values: [] })) +
+      "&queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "cursorAfter", values: [ordered.schedules[0].$id] })) +
+      "&queries%5B%5D=" +
+      encodeURIComponent(JSON.stringify({ method: "limit", values: [2] })),
+    { cookie: "writer-a" },
+  );
+  assert.equal(cursor.schedules.some((item) => item.$id === ordered.schedules[0].$id), false);
+  const searched = await request("GET", "/project/videos/profiles?search=nomatch", {
+    project: "proj-a",
+    key: projectKey,
+  });
+  assert.equal(searched.total, 0);
+  passed("project_list_queries");
+
+  // 15. Bounded, resumable project deletion.
   await request("DELETE", "/projects/proj-a", { cookie: "member-a", status: 404 });
-  await request("DELETE", "/project", { project: "proj-b", key: projectKey, status: 204 });
+  await request("DELETE", "/organization/projects/proj-b", { cookie: "owner-a", org: "org-a", status: 204 });
   const removed = await request("GET", "/organization/projects/proj-b", {
     cookie: "owner-a",
     org: "org-a",
     status: 404,
   });
   assert.equal(removed.type, "project_not_found");
+  const first = await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 204 });
+  assert.equal(first, null);
+  const hidden = await request("GET", "/organization/projects/proj-a", {
+    cookie: "owner-a",
+    org: "org-a",
+    status: 404,
+  });
+  assert.equal(hidden.type, "project_not_found");
+  let job = await db
+    .prepare("SELECT stage,deleted_rows,attempts FROM platform_project_deletions WHERE project_id='proj-a'")
+    .first();
+  assert.ok(job, "deletion job was enqueued");
+  assert.equal(job.stage, "tenant");
+  assert.equal(job.deleted_rows <= 100, true, "one request deletes at most one batch");
+  const before = job.deleted_rows;
   await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 204 });
+  const resumed = await db
+    .prepare("SELECT stage,deleted_rows FROM platform_project_deletions WHERE project_id='proj-a'")
+    .first();
+  assert.equal(resumed.deleted_rows >= before, true);
+  assert.equal(resumed.deleted_rows - before <= 100, true);
+  let ticks = 0;
+  while (ticks < 20) {
+    const row = await db.prepare("SELECT 1 AS present FROM platform_projects WHERE id='proj-a'").first();
+    if (!row) break;
+    await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 204 });
+    ticks += 1;
+  }
+  const deleted = await db.prepare("SELECT 1 AS present FROM platform_projects WHERE id='proj-a'").first();
+  assert.equal(deleted, null, "bounded ticks finish the deletion");
+  const done = await db
+    .prepare("SELECT stage FROM platform_project_deletions WHERE project_id='proj-a'")
+    .first();
+  assert.equal(done.stage, "done");
+  await request("DELETE", "/projects/proj-a", { cookie: "owner-a", status: 404 });
   const audit = await db
     .prepare("SELECT count(*) AS total FROM platform_outbox WHERE audit_event IN ('project.delete','transfer.update','project.smtp.update','project.ldap.update')")
     .first();

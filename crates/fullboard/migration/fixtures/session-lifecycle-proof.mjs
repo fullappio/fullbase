@@ -672,7 +672,7 @@ try {
 
   // --------------------------------------------- OAuth provider-token rotation
   const linked = await oauth("mock");
-  assert.equal(linked.location, success);
+  assert.ok(linked.location.startsWith(success), `OAuth sign-in returned to success: ${linked.location}`);
   const oauthSessions = await request("GET", "/account/sessions", { cookie: linked.cookie });
   const current = oauthSessions.body.sessions.find((entry) => entry.current);
   assert.ok(current, "OAuth session is current");
@@ -723,7 +723,7 @@ try {
   await addUser(foreign, "flow-user", "flow-foreign@proof.test");
   await addSession(foreign, "flow-user", { id: "flow-foreign-session", secret: "flow-foreign-secret" });
   const foreignSession = await addSession(foreign, "foreign-user", { id: "foreign-session", secret: "foreign-secret" });
-  await request("GET", "/account", { cookie: cookie(foreign, foreignSession.credential) });
+  await request("GET", "/account", { projectId: foreign, cookie: cookie(foreign, foreignSession.credential) });
   await request("GET", "/account", { projectId: foreign, headers: { "x-appwrite-session": createdSecret }, status: 401 });
   await request("GET", "/account", { projectId: foreign, jwt: uniqueJwt, status: 401 });
   // The cookie name is project-specific, so project A's cookie is not even read

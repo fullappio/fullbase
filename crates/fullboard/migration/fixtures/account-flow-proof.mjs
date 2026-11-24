@@ -66,6 +66,7 @@ const runtime = new Miniflare(
       _APP_OPENSSL_KEY_V1: opensslKey,
       _APP_OPENSSL_KEY_CURRENT: "1",
       _APP_SMS_PROVIDER: "mock",
+      _APP_PWNED_PASSWORDS_DSN: "mock://localhost",
       AUTH_EMAIL_FROM: "proof@localhost.test",
       _APP_CONSOLE_URL: "http://localhost",
     },
@@ -113,6 +114,7 @@ function profile(
     targets,
     accessedAt: stamp,
     impersonator: false,
+    impersonatorUserId: null,
   };
 }
 
@@ -791,6 +793,47 @@ try {
   assert.equal(ldapTest.body.type, "general_service_unsupported");
   passed("ldap_login_and_test_are_explicitly_unsupported");
 
+  // The mock breach provider enforces the project passwordPwned policy locally.
+  await db
+    .prepare("UPDATE platform_projects SET auth_policy=json_set(auth_policy,'$.passwordStrength',json('{}')) WHERE id=?")
+    .bind(project)
+    .run();
+  await request("POST", "/account", {
+    json: { userId: "unique()", email: "pwned-register@proof.test", password: "pwned-fixture-common" },
+    status: 400,
+  });
+  await addUser("pwned-user", { email: "pwned@proof.test" }, { password: "pwned-fixture-common" });
+  const pwnedLogin = await request("POST", "/account/sessions/email", {
+    json: { email: "pwned@proof.test", password: "pwned-fixture-common" },
+    status: 400,
+  });
+  assert.equal(pwnedLogin.body.type, "user_password_pwned");
+  passed("pwned_policy_uses_local_mock_provider");
+
+  // A successful email proof emits the durable EmailVerified event.
+  await addUser("verify-event-user", { email: "verify-event@proof.test" });
+  const verifySession = await addSession("verify-event-user", "verify-event-secret");
+  const verifyToken = await request("POST", "/account/verifications/email/otp", {
+    cookie: verifySession,
+    status: 201,
+  });
+  await request("PUT", "/account/verifications/email/otp", {
+    json: { userId: "verify-event-user", secret: verifyToken.body.secret },
+    status: 200,
+  });
+  assert.equal(
+    (
+      await db
+        .prepare(
+          "SELECT count(*) AS total FROM platform_outbox WHERE project_id=? AND actor_id=? AND event=?",
+        )
+        .bind(project, "verify-event-user", "users.verify-event-user.email.verified")
+        .first()
+    ).total,
+    1,
+  );
+  passed("email_verified_event_is_dispatched");
+
   // MFA authenticator, recovery-code and challenge lifecycle.
   await addUser("mfa-user", { email: "mfa@proof.test" });
   let mfaCookie = await addSession("mfa-user", "mfa-secret");
@@ -1000,6 +1043,38 @@ try {
   assert.equal(linkOnlyAgain.location, failure);
   assert.equal(linkOnlyAgain.session, undefined);
   passed("oauth_link_only_provider_never_signs_in");
+
+  // Impersonator responses carry the actor id, and targeted account writes stay read-only.
+  await addUser("impersonator-user", { email: "impersonator@proof.test" });
+  const impersonatorSession = await addSession("impersonator-user", "impersonator-secret");
+  await db
+    .prepare("UPDATE platform_users SET account_profile=json_set(account_profile,'$.impersonator',json('true')) WHERE (project_id,id)=(?,?)")
+    .bind(project, "impersonator-user")
+    .run();
+  const plainAccount = await request("GET", "/account", { cookie: impersonatorSession });
+  assert.equal(plainAccount.body.impersonatorUserId, null);
+  const impersonated = await request("GET", "/account", {
+    cookie: impersonatorSession,
+    headers: { "x-appwrite-impersonate-user-id": "target-user" },
+  });
+  assert.equal(impersonated.body.impersonatorUserId, "impersonator-user");
+  for (const [method, path, body] of [
+    ["PATCH", "/account/name", { name: "Nope" }],
+    ["PATCH", "/account/password", { password: "Password#789", oldPassword: "anything" }],
+    ["PATCH", "/account/email", { email: "nope@proof.test", password: "Password#123" }],
+    ["DELETE", "/account", undefined],
+  ]) {
+    const response = await request(method, path, {
+      cookie: impersonatorSession,
+      headers: { "x-appwrite-impersonate-user-id": "target-user" },
+      json: body,
+      status: 403,
+    });
+    assert.equal(response.body.type, "user_impersonation_read_only");
+  }
+  const serverUser = await request("GET", "/users/impersonator-user", { key });
+  assert.equal(serverUser.body.impersonatorUserId, null);
+  passed("impersonator_user_id_and_read_only_account_writes");
 
   // Account status and deletion cascades.
   await addUser("status-user", { email: "status@proof.test" });

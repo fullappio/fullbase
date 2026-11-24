@@ -34,4 +34,6 @@ directory.
 | `device_switch_rotation_and_cross_user_isolation` | Switching rotates the chosen session secret, invalidates its previous copy, refuses a session the device does not hold, and rejects the device in another project |
 | `device_delete_revokes_sessions` | Deleting the device removes every held session and the device credential, and a repeat delete is not found |
 
-All 14 scenarios pass against the worker bundle built from this tree.
+All 14 scenarios pass against a worker bundle built from a clean worktree at `b471b11` with the
+passkey and device fixes in this branch (the shared working tree had unrelated in-progress modules
+at that moment).

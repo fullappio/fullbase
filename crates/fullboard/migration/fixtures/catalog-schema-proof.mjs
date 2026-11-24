@@ -397,7 +397,7 @@ try {
       "GET",
       "/v1/databases?queries%5B%5D=%7B%22method%22%3A%22cursorAfter%22%2C%22values%22%3A%5B%22absent%22%5D%7D",
     ),
-    404,
+    400,
     "database cursor missing",
   );
   assert.equal(missingCursor.type, "general_cursor_not_found");

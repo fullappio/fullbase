@@ -267,20 +267,24 @@ try {
   const adminCookie = consoleCookie(consoleAdmin.user, consoleAdmin.secret);
   const memberCookie = consoleCookie(consoleMember.user, consoleMember.secret);
   for (const path of ["/v1/health/usage", "/v1/health/stats"]) {
+    const endpoint = path.endsWith("/usage") ? "usage" : "stats";
+
     const projectKey = await request(path);
     assert.equal(projectKey.status, 401, path + " project key: " + JSON.stringify(projectKey.body));
     assert.equal(projectKey.body.type, "general_unauthorized_scope");
     assert.match(projectKey.body.message, /root/);
+    passed(endpoint + "_project_key_denied");
 
     const anonymous = await request(path, { keyed: false });
     assert.equal(anonymous.status, 401, path + " anonymous: " + JSON.stringify(anonymous.body));
     assert.equal(anonymous.body.type, "general_unauthorized_scope");
+    passed(endpoint + "_anonymous_denied");
 
     const member = await request(path, { keyed: false, project: "console", cookie: memberCookie });
     assert.equal(member.status, 401, path + " console member: " + JSON.stringify(member.body));
     assert.equal(member.body.type, "general_unauthorized_scope");
+    passed(endpoint + "_console_member_denied");
   }
-  passed("aggregate_auth_matrix");
 
   // Usage: one aggregate read over projects, users, records and stored files.
   const usage = await request("/v1/health/usage", { keyed: false, project: "console", cookie: adminCookie });

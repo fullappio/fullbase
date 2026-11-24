@@ -367,7 +367,8 @@ function client(runtime) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await response.text();
-    return { status: response.status, headers: response.headers, text, body: text ? JSON.parse(text) : null };
+    const json = (response.headers.get("content-type") ?? "").includes("application/json");
+    return { status: response.status, headers: response.headers, text, body: json && text ? JSON.parse(text) : text || null };
   };
 }
 

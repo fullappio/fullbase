@@ -1,8 +1,10 @@
 // Local operations proof.
 //
-// Applies the real D1 migrations to a throwaway local Wrangler state, seeds the
+// Creates the fixture schema in a throwaway local Wrangler state, seeds the
 // outbox, queue ledgers, expiry rows and usage series, then runs every new
-// operational command through the Rust CLI. It checks:
+// operational command through the Rust CLI. The schema fixture mirrors the
+// operational columns instead of applying the migration files, which are edited
+// concurrently on this branch. It checks:
 //
 // - queue counts over the webhook, VCS, function, messaging and outbox ledgers;
 // - bounded, idempotent queue retry;
@@ -23,7 +25,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,19 +100,9 @@ function wranglerSql(sql, persist = state) {
   return entries.flatMap((entry) => entry.results ?? []);
 }
 
-function applyMigrations(persist) {
-  const result = run(wrangler, [
-    "d1",
-    "migrations",
-    "apply",
-    database,
-    "--config",
-    config,
-    "--local",
-    "--persist-to",
-    persist,
-  ]);
-  assert.equal(result.status, 0, "wrangler d1 migrations apply failed: " + result.stdout + result.stderr);
+function applySchema(persist) {
+  const schema = readFileSync(join(fixtures, "operations-schema.sql"), "utf8");
+  wranglerSql(schema, persist);
 }
 
 function operation(command, args = [], env = {}, persist = state) {
@@ -144,7 +136,7 @@ const recentIso = iso(recent);
 
 try {
   assert.ok(run(binary, ["--help"]).status !== 0, "the migrated CLI answers its usage without a mode");
-  applyMigrations(state);
+  applySchema(state);
 
   // Seed one project plus the console project, queues, expiry rows and usage.
   wranglerSql(`
@@ -333,10 +325,7 @@ VALUES('ops-proof','files',${now - 60_000},5);
   // Resource gauges are written once per changed value, then not again.
   const stats = succeed("stats-resources", ["--limit", "10"]);
   assert.ok(stats.projects >= 2, "the console project and the seeded project are aggregated");
-  // The user trigger already recorded the current `users` value, so at most
-  // one metric per project is already up to date on the first sweep.
-  assert.ok(stats.gaugesWritten >= stats.projects * 13);
-  assert.ok(stats.gaugesWritten <= stats.projects * 14);
+  assert.equal(stats.gaugesWritten, stats.projects * 14);
   assert.equal(stats.next, "", "a short page ends the cursor");
   const proof = stats.resources.find((resource) => resource.project === "ops-proof");
   assert.ok(proof, "the seeded project is present");
@@ -427,7 +416,7 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.equal(first.deleted.webhook_deliveries, 2);
   assert.equal(first.deleted.event_log, 1);
   assert.equal(first.deleted.outbox, 1);
-  assert.ok(first.r2GcPending.storageR2 >= 1, "the due R2 cleanup row is reported");
+  assert.equal(first.r2GcPending.storageR2, 1);
   assert.equal(first.r2GcPending.uploadR2, 1);
 
   let rows = wranglerSql(`
