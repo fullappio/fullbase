@@ -48,6 +48,8 @@ const trackingSecret = "synthetic-notification-tracking-secret";
 const owner = "proof-owner";
 const stranger = "proof-stranger";
 const pager = "proof-pager";
+const sorter = "proof-sorter";
+const bulk = "proof-bulk";
 const stamp = "2026-01-01T00:00:00.000+00:00";
 const scenarios = [];
 const passed = (scenario) => scenarios.push({ id: "notifications-usage-proof:" + scenario, status: "passed" });
@@ -98,6 +100,8 @@ async function seed(db) {
   const ownerSession = "owner-session-secret";
   const strangerSession = "stranger-session-secret";
   const pagerSession = "pager-session-secret";
+  const sorterSession = "sorter-session-secret";
+  const bulkSession = "bulk-session-secret";
   const user = (id, session) =>
     db
       .prepare(
@@ -160,9 +164,13 @@ async function seed(db) {
     user(owner, ownerSession),
     user(stranger, strangerSession),
     user(pager, pagerSession),
+    user(sorter, sorterSession),
+    user(bulk, bulkSession),
     sessionRow(owner, ownerSession),
     sessionRow(stranger, strangerSession),
     sessionRow(pager, pagerSession),
+    sessionRow(sorter, sorterSession),
+    sessionRow(bulk, bulkSession),
     db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(project),
     db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(otherProject),
     db
@@ -204,6 +212,22 @@ async function seed(db) {
     title: "Tracked alert",
   }).run();
   await notification("console", "race-alert", owner, { title: "Concurrent alert" }).run();
+  await notification("console", "sort-1", sorter).run();
+  await notification("console", "sort-2", sorter).run();
+  await notification("console", "sort-3", sorter).run();
+  await db
+    .prepare(
+      "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<5001) " +
+        "INSERT INTO platform_notifications(" +
+        "project_id,target_project_id,target_project_sequence,id,message_id,recipient_hash,type,channel," +
+        "resource_type,resource_id,resource_internal_id,parent_resource_type,parent_resource_id," +
+        "parent_resource_internal_id,title,body,read,permissions,created_at,updated_at) " +
+        "SELECT 'console',?, '1', 'bulk-' || printf('%05d',x), '', '', 'info', 'console', " +
+        "'users', ?, '1', 'projects', ?, '1', 'Bulk', 'Bulk', 0, " +
+        "json_array('read(\"user:proof-bulk\")', 'update(\"user:proof-bulk\")'), ?, ? FROM n",
+    )
+    .bind(project, bulk, project, stamp, stamp)
+    .run();
   await notification(otherProject, "foreign-alert", owner, { projectId: otherProject }).run();
 
   // Usage series written by the usage pipeline.
@@ -321,7 +345,7 @@ async function seed(db) {
       .run();
   }
 
-  return { ownerSession, strangerSession, pagerSession };
+  return { ownerSession, strangerSession, pagerSession, sorterSession, bulkSession };
 }
 
 function client(runtime) {
@@ -384,12 +408,14 @@ function trackingToken(claims) {
 
 const base = await boot({});
 let runtime = base.runtime;
-const { ownerSession, strangerSession, pagerSession } = await seed(base.db);
+const { ownerSession, strangerSession, pagerSession, sorterSession, bulkSession } = await seed(base.db);
 try {
   const request = client(runtime);
   const ownerCookie = sessionCookie(owner, ownerSession);
   const strangerCookie = sessionCookie(stranger, strangerSession);
   const pagerCookie = sessionCookie(pager, pagerSession);
+  const sorterCookie = sessionCookie(sorter, sorterSession);
+  const bulkCookie = sessionCookie(bulk, bulkSession);
 
   // 1. List keeps only the caller's console user notifications.
   const list = await request("/v1/notifications", { cookie: ownerCookie });
@@ -522,6 +548,34 @@ try {
   assert.equal(second.status, 200);
   assert.deepEqual(second.body.notifications.map((entry) => entry.$id), ["owner-paged-2"]);
   passed("cursor_pagination");
+
+  // 5b. Totals are capped at the reference count limit.
+  const capped = await request("/v1/notifications", { cookie: bulkCookie });
+  assert.equal(capped.status, 200);
+  assert.equal(capped.body.total, 5000);
+  assert.equal(capped.body.notifications.length, 25);
+  const cappedOff = await request("/v1/notifications?total=false", { cookie: bulkCookie });
+  assert.equal(cappedOff.body.total, 0);
+  passed("pagination_total_cap");
+
+  // 5c. Equal order values fall back to `$sequence` in the leading direction.
+  const tiedDesc = await request(
+    "/v1/notifications?queries=" + encodeURIComponent('{"method":"orderDesc","attribute":"$createdAt"}'),
+    { cookie: sorterCookie },
+  );
+  assert.equal(tiedDesc.status, 200);
+  assert.deepEqual(tiedDesc.body.notifications.map((entry) => entry.$id), ["sort-3", "sort-2", "sort-1"]);
+  const tiedAsc = await request(
+    "/v1/notifications?queries=" + encodeURIComponent('{"method":"orderAsc","attribute":"$createdAt"}'),
+    { cookie: sorterCookie },
+  );
+  assert.deepEqual(tiedAsc.body.notifications.map((entry) => entry.$id), ["sort-1", "sort-2", "sort-3"]);
+  const tiedValue = await request(
+    "/v1/notifications?queries=" + encodeURIComponent('{"method":"orderDesc","attribute":"read"}'),
+    { cookie: sorterCookie },
+  );
+  assert.deepEqual(tiedValue.body.notifications.map((entry) => entry.$id), ["sort-1", "sort-2", "sort-3"]);
+  passed("pagination_tie_break");
 
   // 6. Logo headers and theme, then the tracking token semantics.
   const logo = await request("/v1/notifications/logos/appwrite?theme=dark", { key: null });

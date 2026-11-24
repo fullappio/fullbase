@@ -83,7 +83,7 @@ The admin branch therefore cannot read another tenant's installations: every lat
 .filter(|value| !value.is_empty() && value != "your-secret-key")?;
 ```
 
-`master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:208-209`); the multipart finalize path does the same (`storage/files/multipart.rs:366-367`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
+`master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:208-209`); the multipart finalize path does the same (`storage/files/multipart.rs:428-429`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
 
 **Proof.** `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs:581-593` restarts Miniflare on the same D1/R2 state with `_APP_OPENSSL_KEY_V1=your-secret-key`, creates a bucket that requests encryption, uploads a file, and asserts a `500 general_server_error` with `Encryption key is not configured… _APP_OPENSSL_KEY_V1` and no D1 row. Scenario: `placeholder_key_rejected`. The scenario table and expected output are in `storage-encryption-proof.md:52-57` and `:132`. `docs/release-notes.md:46` records the encryption proof as 12 scenarios verified, including the placeholder case.
 

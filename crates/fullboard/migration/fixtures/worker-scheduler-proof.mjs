@@ -19,6 +19,16 @@ import { join, resolve } from "node:path";
 //   - gauges are aggregated from the seeded rows;
 //   - live sessions, tokens, transactions, referenced objects, pending events,
 //     ready deployments, an active deployment and a future certificate are preserved;
+//   - console schedules fire: a recurring function is bridged and executed, an
+//     execution and a message one-shot are dispatched and deleted, and a future
+//     or inactive row is left alone;
+//   - a replayed one-shot and a rewound recurring cursor do not dispatch twice;
+//   - project A and project B schedules stay isolated;
+//   - a 10 000-row delivered backlog drains over two runs without touching a
+//     pending event, and a rerun finishes it;
+//   - a live `cron.matrix` lease makes an overlapping invocation skip the matrix
+//     while an expired lease is taken over;
+//   - a stale cursor revision cannot move the stats cursor backwards;
 //   - a second run changes nothing (idempotent), and a failing task records its
 //     error without stopping the other tasks in the same Cron.
 
@@ -62,6 +72,7 @@ try {
   const row = (sql, ...values) => statement(sql, ...values).first();
   const count = async (sql, ...values) => (await row(sql, ...values)).total;
   const files = await runtime.getR2Bucket("FILES");
+  const functions = await runtime.getR2Bucket("FUNCTIONS");
   const sites = await runtime.getR2Bucket("SITES");
   const builds = await runtime.getR2Bucket("BUILDS");
   const present = async (bucket, key) => (await bucket.get(key)) !== null;
@@ -110,6 +121,7 @@ try {
   };
   const rerun = async () => {
     await statement("UPDATE platform_worker_jobs SET last_started_ms=0").run();
+    await statement("UPDATE platform_worker_jobs SET lease_token=NULL, lease_until_ms=0 WHERE name='cron.matrix'").run();
     await scheduled();
   };
   const job = (name) => row("SELECT runs,failures,observed,last_error FROM platform_worker_jobs WHERE name=?", name);
@@ -289,6 +301,64 @@ try {
     "UPDATE platform_proxy_hostnames SET lease_id='crashed-lease',lease_until_ms=? WHERE domain='expired.example'",
     now - 3_600_000,
   ).run();
+
+  // Console schedules: two projects, a recurring function, an execution
+  // one-shot, a message one-shot, a future row and an inactive row.
+  const readyFunction = (project, id, sequence) => [
+    statement(
+      "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id) VALUES(?,?,?,?,?)",
+      project, "function", id, sequence, `dep-${id}`,
+    ),
+    statement(
+      `INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status,document)
+       VALUES(?,?,'function',?,?,?,?,'ready','{}')`,
+      project, `dep-${id}`, id, sequence, sequence, now - 86_400_000,
+    ),
+  ];
+  const schedule = (id, project, type, resource, at, options = {}) => statement(
+    `INSERT INTO platform_schedules(id,project_id,resource_type,resource_id,resource_sequence,resource_updated_at,
+       schedule,interval_minutes,active,data,region,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,'default',?,?)`,
+    id, project, type, resource, options.sequence ?? "", iso(now - 600_000),
+    at, options.interval ?? 0, options.active ?? 1, options.data ?? null,
+    iso(now - 600_000), iso(now - 600_000),
+  );
+  await db.batch([
+    ...readyFunction(projectA, "sched-fn-a", "s1"),
+    ...readyFunction(projectB, "sched-fn-b", "s1"),
+    ...readyFunction(projectA, "sched-fn-off", "s3"),
+    schedule("fn-sched-a", projectA, "function", "sched-fn-a", "* * * * *", { sequence: "s1" }),
+    schedule("fn-sched-b", projectB, "function", "sched-fn-b", "0 0 29 2 *", { sequence: "s1" }),
+    schedule("fn-sched-off", projectA, "function", "sched-fn-off", "* * * * *", { sequence: "s3", active: 0 }),
+    statement(
+      `INSERT INTO platform_function_executions(project_id,function_id,function_sequence,id,created_at_ms,source_order,response)
+       VALUES(?,?,?,?,?,?,?)`,
+      projectA, "sched-fn-a", "s1", "sched-exec-a", now - 120_000, (now - 120_000) * 1000,
+      JSON.stringify({
+        $id: "sched-exec-a", $createdAt: iso(now - 120_000), $updatedAt: iso(now - 120_000), $permissions: [],
+        resourceId: "sched-fn-a", resourceType: "functions", trigger: "schedule", status: "scheduled",
+        requestMethod: "POST", requestPath: "/original", requestHeaders: [], responseStatusCode: 0,
+        responseHeaders: [], responseBody: "", errors: "", logs: "", duration: 0, scheduledAt: iso(now - 60_000),
+      }),
+    ),
+    schedule("exec-sched-a", projectA, "execution", "sched-exec-a", iso(now - 60_000), {
+      sequence: "1",
+      data: JSON.stringify({ method: "POST", path: "/scheduled", body: "scheduled body", headers: { "x-proof": "a" }, userId: "owner-a" }),
+    }),
+    schedule("exec-sched-orphan", projectA, "execution", "missing-exec", iso(now - 60_000)),
+    statement(
+      `INSERT INTO platform_messaging_messages(project_id,id,created_at,updated_at,provider_type,status,data,topics,users,targets,scheduled_at,scheduled_at_ms,dispatch_due_at_ms)
+       VALUES(?,?,?,?,'push','scheduled','{}','[]','[]','[]',?,?,NULL)`,
+      projectB, "sched-msg-b", iso(now + 86_400_000), iso(now + 86_400_000), iso(now + 86_400_000), now + 86_400_000,
+    ),
+    statement(
+      `INSERT INTO platform_messaging_messages(project_id,id,created_at,updated_at,provider_type,status,data,topics,users,targets,scheduled_at,scheduled_at_ms,dispatch_due_at_ms)
+       VALUES(?,?,?,?,'push','scheduled','{}','[]','[]','[]',?,?,NULL)`,
+      projectA, "sched-msg-a", iso(now + 7_200_000), iso(now + 7_200_000), iso(now + 7_200_000), now + 7_200_000,
+    ),
+    schedule("msg-sched-b", projectB, "message", "sched-msg-b", iso(now - 60_000)),
+    schedule("msg-sched-a", projectA, "message", "sched-msg-a", iso(now + 3_600_000)),
+  ]);
   passed("seed");
 
   // ---- First Cron: every task is due because the ledger is empty. ----
@@ -357,9 +427,34 @@ try {
   assert.equal(await gauge(projectB, "deployments"), 1);
   passed("resource_gauges_aggregated_from_rows");
 
-  assert.equal(await count("SELECT count(*) AS total FROM platform_worker_jobs"), 13);
+  // Console schedules: functions are bridged into the recurring table, one-shots
+  // are dispatched and deleted, future/inactive rows stay inert.
+  assert.equal(await count("SELECT count(*) AS total FROM platform_function_schedules WHERE function_id='sched-fn-a'"), 1);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_function_schedules WHERE function_id='sched-fn-b'"), 1);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_function_schedules WHERE function_id='sched-fn-off'"), 0);
+  assert.ok(await count("SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", projectA, "sched-fn-a") >= 1);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", projectB, "sched-fn-b"), 0, "a yearly row is bridged but not due");
+  assert.ok(await count("SELECT count(*) AS total FROM platform_function_jobs WHERE project_id=?", projectA) >= 1);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_schedules WHERE id='exec-sched-a'"), 0);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_schedules WHERE id='exec-sched-orphan'"), 0);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_function_jobs WHERE (project_id,execution_id)=(?,?)", projectA, "sched-exec-a"), 1);
+  const inputKey = "function-execution-inputs/" + projectA + "/sched-exec-a.json";
+  assert.equal(await present(functions, inputKey), true, "the schedule data becomes the job input");
+  assert.equal(await count("SELECT count(*) AS total FROM platform_schedules WHERE id='msg-sched-b'"), 0);
+  const messageB = await row("SELECT status,dispatch_due_at_ms FROM platform_messaging_messages WHERE (project_id,id)=(?,?)", projectB, "sched-msg-b");
+  assert.equal(messageB.status, "scheduled");
+  assert.ok(Number(messageB.dispatch_due_at_ms) <= Date.now(), "the message is due after its schedule fires");
+  assert.equal(await count("SELECT count(*) AS total FROM platform_schedules WHERE id='msg-sched-a'"), 1, "a future message schedule stays");
+  const messageA = await row("SELECT dispatch_due_at_ms FROM platform_messaging_messages WHERE (project_id,id)=(?,?)", projectA, "sched-msg-a");
+  assert.equal(messageA.dispatch_due_at_ms, null);
+  assert.ok(await count("SELECT count(*) AS total FROM platform_schedule_claims WHERE schedule_id='msg-sched-a'") === 1);
+  assert.ok(Number((await job("schedules.run")).observed) >= 2);
+  passed("console_schedules_dispatch_and_stay_isolated");
+
+  assert.equal(await count("SELECT count(*) AS total FROM platform_worker_jobs"), 15);
   assert.equal(await count("SELECT count(*) AS total FROM platform_worker_jobs WHERE last_error IS NOT NULL"), 0);
   for (const name of [
+    "schedules.run",
     "deletes.sessions",
     "deletes.file_tokens",
     "deletes.exports",
@@ -384,6 +479,7 @@ try {
   assert.equal(await count("SELECT count(*) AS total FROM platform_transactions WHERE id='expired-transaction'"), 0);
   assert.equal(await count("SELECT count(*) AS total FROM platform_usage_gauges"), 42, "re-running the gauge sweep appends nothing");
   for (const name of [
+    "schedules.run",
     "deletes.sessions",
     "deletes.file_tokens",
     "deletes.exports",
@@ -424,6 +520,119 @@ try {
 
   await statement("DROP TRIGGER proof_block_session_delete").run();
   await statement("DELETE FROM platform_sessions WHERE id='blocked-session'").run();
+
+  // ---- Claim/replay: a lost ack must not dispatch a second time. ----
+  const lastDue = await row(
+    "SELECT recurring_due_at_ms AS due FROM platform_function_executions WHERE (project_id,function_id)=(?,?) AND recurring_due_at_ms IS NOT NULL ORDER BY recurring_due_at_ms DESC LIMIT 1",
+    projectA, "sched-fn-a",
+  );
+  assert.ok(lastDue, "the recurring function produced an occurrence");
+  const executionsBefore = await count(
+    "SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", projectA, "sched-fn-a",
+  );
+  await statement(
+    "UPDATE platform_function_schedules SET cursor_ms=? WHERE (project_id,function_id)=(?,?)",
+    Number(lastDue.due) - 1, projectA, "sched-fn-a",
+  ).run();
+  await rerun();
+  assert.equal(
+    await count("SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", projectA, "sched-fn-a"),
+    executionsBefore,
+    "a rewound recurring cursor re-runs the occurrence without duplicating it",
+  );
+  await db.batch([
+    statement(
+      `INSERT INTO platform_schedules(id,project_id,resource_type,resource_id,resource_sequence,resource_updated_at,
+         schedule,interval_minutes,active,data,region,created_at,updated_at)
+       VALUES('exec-sched-a',?,'execution','sched-exec-a','1',?,?,0,1,?,'default',?,?)`,
+      projectA, iso(now - 60_000), iso(now - 60_000),
+      JSON.stringify({ method: "POST", path: "/scheduled", body: "scheduled body", headers: { "x-proof": "a" } }),
+      iso(now - 60_000), iso(now - 60_000),
+    ),
+  ]);
+  const jobsBefore = await count(
+    "SELECT count(*) AS total FROM platform_function_jobs WHERE (project_id,execution_id)=(?,?)", projectA, "sched-exec-a",
+  );
+  await rerun();
+  assert.equal(await count("SELECT count(*) AS total FROM platform_schedules WHERE id='exec-sched-a'"), 0, "the replayed one-shot is deleted again");
+  assert.equal(
+    await count("SELECT count(*) AS total FROM platform_function_jobs WHERE (project_id,execution_id)=(?,?)", projectA, "sched-exec-a"),
+    jobsBefore,
+    "a lost ack does not queue the execution twice",
+  );
+  passed("schedule_claim_replay_is_idempotent");
+
+  // ---- 10 000 delivered events drain over two runs. ----
+  await statement("DELETE FROM platform_event_log").run();
+  await statement("DELETE FROM platform_outbox").run();
+  const old = iso(now - 30 * 86_400_000);
+  await statement(
+    `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+     INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
+     SELECT 100000+n,?,'','proof.backlog','','','{}',?,? FROM seq`,
+    projectA, old, old,
+  ).run();
+  await statement(
+    "INSERT INTO platform_event_log(outbox_id,received_at) SELECT id,? FROM platform_outbox WHERE id BETWEEN 100001 AND 110000",
+    old,
+  ).run();
+  await db.batch([
+    statement(
+      `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+       VALUES(200000,?,'','proof.pending','','','{}',?)`,
+      projectB, iso(now - 60_000),
+    ),
+    statement(
+      `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
+       VALUES(200001,?,'','proof.recent','','','{}',?,?)`,
+      projectB, iso(now - 2 * 86_400_000), iso(now - 2 * 86_400_000),
+    ),
+  ]);
+  await rerun();
+  assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id BETWEEN 100001 AND 110000"), 5000);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_event_log WHERE outbox_id BETWEEN 100001 AND 110000"), 5000);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id IN (200000,200001)"), 2, "pending and recent events survive the backlog sweep");
+  await rerun();
+  assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id BETWEEN 100001 AND 110000"), 0);
+  assert.equal(await count("SELECT count(*) AS total FROM platform_outbox WHERE id IN (200000,200001)"), 2);
+  passed("outbox_10k_backlog_drains_and_reruns");
+
+  // ---- Overlapping Cron: a live lease skips, an expired lease is taken over. ----
+  const outboxRuns = Number((await job("maintenance.outbox")).runs);
+  const matrixRuns = Number((await row("SELECT runs FROM platform_worker_jobs WHERE name='cron.matrix'")).runs);
+  await statement(
+    "UPDATE platform_worker_jobs SET lease_token='other-run', lease_until_ms=? WHERE name='cron.matrix'",
+    Date.now() + 300_000,
+  ).run();
+  await scheduled();
+  assert.equal(Number((await job("maintenance.outbox")).runs), outboxRuns, "an overlapping invocation skips the matrix");
+  assert.equal(Number((await row("SELECT runs FROM platform_worker_jobs WHERE name='cron.matrix'")).runs), matrixRuns);
+  await statement(
+    "UPDATE platform_worker_jobs SET lease_until_ms=? WHERE name='cron.matrix'",
+    Date.now() - 1_000,
+  ).run();
+  await statement("UPDATE platform_worker_jobs SET last_started_ms=0").run();
+  await scheduled();
+  assert.ok(Number((await job("maintenance.outbox")).runs) > outboxRuns, "an expired lease is taken over");
+  assert.ok(Number((await row("SELECT runs FROM platform_worker_jobs WHERE name='cron.matrix'")).runs) > matrixRuns);
+  passed("cron_matrix_lease_blocks_overlap_and_expires");
+
+  // ---- A stale cursor revision cannot move the stats cursor backwards. ----
+  await statement(
+    "UPDATE platform_worker_jobs SET cursor='parity-worker-b', revision=7 WHERE name='stats.resources'",
+  ).run();
+  const stale = await statement(
+    "UPDATE platform_worker_jobs SET cursor=?, revision=revision+1 WHERE name=? AND cursor=? AND revision=? RETURNING cursor",
+  ).bind("parity-worker-a", "stats.resources", "parity-worker-a", 6).first();
+  assert.equal(stale, null, "an old read cannot overwrite a newer cursor");
+  const fresh = await statement(
+    "UPDATE platform_worker_jobs SET cursor=?, revision=revision+1 WHERE name=? AND cursor=? AND revision=? RETURNING cursor",
+  ).bind("", "stats.resources", "parity-worker-b", 7).first();
+  assert.ok(fresh, "the current revision advances the cursor");
+  const position = await row("SELECT cursor,revision FROM platform_worker_jobs WHERE name='stats.resources'");
+  assert.equal(position.cursor, "");
+  assert.equal(Number(position.revision), 8);
+  passed("stale_cursor_cannot_regress");
 
   process.stdout.write(JSON.stringify({
     suite: "worker-scheduler-proof",

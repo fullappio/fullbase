@@ -110,6 +110,9 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   queueConsumers: { "graphql-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
   durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
   r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
+  outboundService() {
+    return new Response("Outbound traffic disabled", { status: 503 });
+  },
   bindings: {
     APP_LOCALE: "en",
     _APP_GRAPHQL_MAX_DEPTH: "20",

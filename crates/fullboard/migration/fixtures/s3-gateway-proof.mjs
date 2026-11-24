@@ -606,6 +606,14 @@ try {
   // version in the cleanup ledger, with the total decremented in the trigger.
   const copyTotalBeforeDelete = await totalSize(bucket);
   const deletesBefore = await outboxCount(copyAfter.entry.id, "delete");
+  await signed({ method: "DELETE", path: `/v1/s3/${bucket}/docs/copy.txt`, status: 204 });
+  assert.equal(await row("docs/copy.txt"), null);
+  assert.ok(await gcEntry(copyAfter.entry.object_key), "the deleted version is queued");
+  assert.ok(await gcEntry(copyBefore.entry.object_key), "the older copied version is still queued");
+  assert.equal(await totalSize(bucket), copyTotalBeforeDelete - third.length);
+  assert.equal(await outboxCount(copyAfter.entry.id, "delete"), deletesBefore + 1);
+  passed("delete_with_old_object");
+
   const gone = await signed({
     method: "GET",
     path: `/v1/s3/${bucket}/docs/copy.txt`,

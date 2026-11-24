@@ -16,8 +16,9 @@
 //
 // The proof applies every D1 migration to the persistence directory, seeds two
 // projects, their platforms and proxy rules, then asserts the exact
-// `Access-Control-Allow-Origin` echo or its absence. It needs no account, key
-// or external service; only `GET /v1/health/version`, which is public, is used.
+// `Access-Control-Allow-Origin` echo or its absence. It needs no session and no
+// external service: it drives the public `GET /v1/health/version`, plus one
+// request carrying a seeded standard key to prove the key path.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";

@@ -511,6 +511,13 @@ try {
   assert.equal(noTotal.migrations.length, 5);
   const filtered = await listMigrations([query("equal", "source", ["JSON"])]);
   assert.equal(filtered.total, 2);
+  const missingCursor = await call(
+    "GET",
+    "/migrations?" +
+      new URLSearchParams([["queries[]", query("cursorAfter", undefined, [{ $id: "missing-cursor" }])]]).toString(),
+    { status: 400 },
+  );
+  assert.equal(missingCursor.type, "general_cursor_not_found");
   passed("pagination");
 
   // 6. Internal-file ownership: a key cannot import a console user's upload.
@@ -931,8 +938,169 @@ try {
   assert.equal(mappedDatabase.type, "general_argument_invalid");
   passed("mapped_address_rejected");
 
-  const afterSecurity = await listMigrations([query("limit", undefined, [50])]);
-  assert.equal(afterSecurity.total, 14);
+  // 14. SQL safety: a file row that belongs to another project cannot be used as a migration
+  // source, and imported rows always land in the authorized target project.
+  const foreignTable = "migration-foreign-target";
+  await createTable(foreignTable);
+  const foreignBucket = await db
+    .prepare("SELECT generation FROM platform_storage_buckets WHERE project_id = ?1 AND id = ?2")
+    .bind(project, bucket)
+    .first();
+  assert.ok(foreignBucket);
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO platform_storage_buckets(project_id,id,generation,policy_revision,response) VALUES(?, 'default', ?, 0, ?)",
+      )
+      .bind(other, "other-default-generation", JSON.stringify({ $id: "default", enabled: true, encryption: false })),
+    db
+      .prepare(
+        "INSERT INTO platform_storage_files(project_id,bucket_id,bucket_generation,id,object_key,state,reserved_until_ms,revision,actor_id,response) VALUES(?, 'default', ?, 'foreign-file', ?, 'ready', 0, 0, '', ?)",
+      )
+      .bind(
+        other,
+        "other-default-generation",
+        "fullboard/migrations/foreign-file",
+        JSON.stringify({ $id: "foreign-file", sizeActual: 2, sizeOriginal: 2 }),
+      ),
+  ]);
+  const foreign = await call("POST", "/migrations/json/imports", {
+    status: 404,
+    json: {
+      bucketId: "default",
+      fileId: "foreign-file",
+      databaseId: database,
+      collectionId: foreignTable,
+      internalFile: true,
+    },
+  });
+  assert.equal(foreign.type, "storage_file_not_found");
+  assert.equal((await rows(database, foreignTable, [query("limit", undefined, [10])])).total, 0);
+  assert.equal(
+    (await db.prepare("SELECT count(*) AS total FROM platform_data_records WHERE project_id = ?1").bind("console").first())
+      .total,
+    0,
+    "an import never writes rows under the source file's project",
+  );
+  passed("foreign_source_rejected");
+
+  // 15. A6: POST returns 202 before the transfer; the Cron claims one bounded batch at a time.
+  const batchTable = "migration-batch";
+  await createTable(batchTable);
+  const batchRows = Array.from({ length: 250 }, (_, index) => ({
+    $id: "batch-" + String(index).padStart(3, "0"),
+    name: "Row " + index,
+    age: index % 100,
+  }));
+  const batchUpload = await upload("batch.json", Buffer.from(JSON.stringify(batchRows)));
+  const started = Date.now();
+  const createdBatch = await call("POST", "/migrations/json/imports", {
+    status: 202,
+    defer: true,
+    json: {
+      bucketId: bucket,
+      fileId: batchUpload.fileId,
+      databaseId: database,
+      collectionId: batchTable,
+      onDuplicate: "skip",
+    },
+  });
+  const latency = Date.now() - started;
+  assert.ok(latency < 2000, "the 202 response took " + latency + "ms");
+  assert.equal(createdBatch.status, "pending");
+  assert.equal(createdBatch.stage, "init");
+  assert.equal((await rows(database, batchTable, [query("limit", undefined, [300])])).total, 0);
+
+  await tick();
+  let batchJob = await call("GET", `/migrations/${createdBatch.$id}`);
+  assert.equal(batchJob.status, "pending");
+  assert.equal(batchJob.stage, "migrating");
+  assert.equal((await rows(database, batchTable, [query("limit", undefined, [300])])).total, 100);
+
+  // Simulate the acknowledgement of the first batch being lost: the progress update committed,
+  // but the claim still says processing. The next Cron reclaims it and resumes after row 100.
+  await db
+    .prepare(
+      "UPDATE platform_migrations SET status = 'processing', stage = 'processing', claim_token = 'lost-ack', claim_until_ms = 0 WHERE project_id = ?1 AND id = ?2",
+    )
+    .bind(project, createdBatch.$id)
+    .run();
+  await tick();
+  batchJob = await call("GET", `/migrations/${createdBatch.$id}`);
+  assert.equal(batchJob.status, "pending");
+  assert.equal((await rows(database, batchTable, [query("limit", undefined, [300])])).total, 200);
+
+  await tick();
+  batchJob = await call("GET", `/migrations/${createdBatch.$id}`);
+  assert.equal(batchJob.status, "completed");
+  assert.equal(batchJob.stage, "finished");
+  assert.equal(batchJob.statusCounters.row.success, 250);
+  assert.equal(batchJob.statusCounters.row.pending, 0);
+  assert.equal((await rows(database, batchTable, [query("limit", undefined, [300])])).total, 250);
+
+  const replayedCounters = JSON.stringify(batchJob.statusCounters);
+  const replayedUpdatedAt = batchJob.$updatedAt;
+  await tick();
+  const replayed = await call("GET", `/migrations/${createdBatch.$id}`);
+  assert.equal(replayed.status, "completed");
+  assert.equal(replayed.$updatedAt, replayedUpdatedAt, "a completed job is not claimed again");
+  assert.equal(JSON.stringify(replayed.statusCounters), replayedCounters);
+  assert.equal((await rows(database, batchTable, [query("limit", undefined, [300])])).total, 250);
+  passed("scheduler_claim_batches");
+
+  // 16. R6: an admin console session still needs the project REST/service gate.
+  const adminSecret = "synthetic-admin-secret";
+  const adminCookie = encodeURIComponent(
+    Buffer.from(JSON.stringify({ id: "admin-user", secret: adminSecret })).toString("base64"),
+  );
+  const nowMs = Date.now();
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) VALUES('console','admin-user',1,0,1,'{}',?)",
+      )
+      .bind(JSON.stringify({ name: "Admin" })),
+    db
+      .prepare(
+        "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES('console','admin-user','admin-session',?,?,?,1)",
+      )
+      .bind(digest(adminSecret), nowMs, nowMs + 3_600_000),
+    db
+      .prepare("INSERT INTO platform_teams(project_id,id,name,created_at,updated_at) VALUES('console','migration-team','Migration Team',?,?)")
+      .bind(timestamp, timestamp),
+    db
+      .prepare(
+        "INSERT INTO platform_memberships(project_id,id,team_id,user_id,roles,confirmed,created_at,updated_at,invited_at,joined_at) VALUES('console','migration-admin','migration-team','admin-user','[\"owner\"]',1,?,?,?,?)",
+      )
+      .bind(timestamp, timestamp, timestamp, timestamp),
+    db
+      .prepare(
+        "UPDATE platform_projects SET project_metadata = json_set(coalesce(project_metadata, '{}'), '$.teamId', 'migration-team'), services = '{}', rest_enabled = 1 WHERE id = ?1",
+      )
+      .bind(project),
+  ]);
+  const adminRequest = (query = "") =>
+    runtime.dispatchFetch(`http://127.0.0.1/v1/migrations?project=${project}&mode=admin${query}`, {
+      headers: { cookie: "a_session_console=" + adminCookie },
+    });
+  await db.prepare("UPDATE platform_projects SET services = ?1 WHERE id = ?2").bind('{"migrations":false}', project).run();
+  const serviceDisabled = await adminRequest();
+  assert.equal(serviceDisabled.status, 403);
+  assert.equal((await serviceDisabled.json()).type, "general_service_disabled");
+  await db
+    .prepare("UPDATE platform_projects SET services = '{}', rest_enabled = 0 WHERE id = ?1")
+    .bind(project)
+    .run();
+  const restDisabled = await adminRequest();
+  assert.equal(restDisabled.status, 403);
+  assert.equal((await restDisabled.json()).type, "general_api_disabled");
+  await db.prepare("UPDATE platform_projects SET services = '{}', rest_enabled = 1 WHERE id = ?1").bind(project).run();
+  const adminAllowed = await adminRequest();
+  assert.equal(adminAllowed.status, 200, await adminAllowed.text());
+  passed("admin_flag_gate");
+
+  const afterAll = await listMigrations([query("limit", undefined, [50])]);
+  assert.equal(afterAll.total, 15);
   console.log(JSON.stringify({ scenarios }, null, 2));
 } finally {
   await runtime.dispose();

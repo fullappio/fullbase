@@ -6,9 +6,9 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24 (refreshed 23:01 UTC) |
+| Audited on | 2026-11-24 (refreshed 23:02 UTC) |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `67bbbc08bf`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:01 UTC |
+| Commit | `2db9504eee`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:02 UTC |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
 | Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`) + `cargo check -p fullboard-worker`. No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |

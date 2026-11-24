@@ -58,6 +58,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     if (path.includes("/transport")) {
       const stream = new ReadableStream({
         start(controller) {
+          controller.enqueue(new TextEncoder().encode("partial"));
           controller.error(new Error("internal detail with transport-secret-token"));
         },
       });
@@ -238,6 +239,38 @@ try {
   assert.equal(withoutTotal.total, 0);
   assert.equal(withoutTotal.webhooks.length, 1);
   passed("list_get_and_query");
+
+  // ── Cursor status and stable `$sequence` tie-break ─────────────────────
+  const queryUrl = (queries) => "?" + queries
+    .map((query) => "queries%5B%5D=" + encodeURIComponent(JSON.stringify(query)))
+    .join("&");
+  const sequenceHook = async (id) => api(tenant, "POST", "", webhook(
+    id, "Sequenced", ["rules.*.create"], "http://request-catcher-webhook:5000/sequence", "sequence-secret-key",
+  ), 201);
+  await sequenceHook("hook-seq-a");
+  await sequenceHook("hook-seq-b");
+  await stmt(
+    "UPDATE platform_webhooks SET created_at=? WHERE project_id=? AND id IN ('hook-seq-a','hook-seq-b')",
+    stamp, tenant,
+  ).run();
+  const sequenceName = { method: "equal", attribute: "name", values: ["Sequenced"] };
+  const ascending = await api(tenant, "GET", queryUrl([sequenceName, { method: "orderAsc", attribute: "name" }]), undefined, 200);
+  assert.deepEqual(ascending.webhooks.map((item) => item.$id), ["hook-seq-a", "hook-seq-b"]);
+  const descending = await api(tenant, "GET", queryUrl([
+    sequenceName, { method: "orderDesc", attribute: "$createdAt" },
+  ]), undefined, 200);
+  assert.deepEqual(descending.webhooks.map((item) => item.$id), ["hook-seq-b", "hook-seq-a"], "the $createdAt tie-break direction is wrong");
+  const afterFirst = await api(tenant, "GET", queryUrl([
+    sequenceName, { method: "orderAsc", attribute: "name" }, { method: "cursorAfter", values: ["hook-seq-a"] },
+  ]), undefined, 200);
+  assert.deepEqual(afterFirst.webhooks.map((item) => item.$id), ["hook-seq-b"]);
+  const missingCursor = await api(tenant, "GET", queryUrl([
+    sequenceName, { method: "orderAsc", attribute: "name" }, { method: "cursorAfter", values: ["missing-cursor"] },
+  ]), undefined, 400);
+  assert.equal(missingCursor.type, "general_cursor_not_found");
+  assert.equal(await api(tenant, "DELETE", "/hook-seq-a", undefined, 204), null);
+  assert.equal(await api(tenant, "DELETE", "/hook-seq-b", undefined, 204), null);
+  passed("cursor_status_and_sequence_tiebreak");
 
   const updated = await api(tenant, "PATCH", "/hook-a", {
     name: "Delivery renamed", events: ["users.*.create", "users.*.delete"],
@@ -698,6 +731,26 @@ try {
     tenant, "hook-rot",
   ).then((result) => result.total), 0);
   passed("delete_cascades_deliveries");
+
+  // ── The total is capped at 5000 like the reference count ────────────────
+  for (let offset = 0; offset < 5005; offset += 1000) {
+    const count = Math.min(1000, 5005 - offset);
+    await stmt(
+      `INSERT INTO platform_webhooks
+       (project_id,id,sequence,name,description,url,events,enabled,tls,http_user,http_pass,secret,logs,attempts,created_at,created_at_ms,updated_at,revision)
+       WITH RECURSIVE bulk(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM bulk WHERE n < ${count})
+       SELECT ?, 'bulk-' || printf('%05d', ? + n),
+              (SELECT coalesce(max(sequence),0) FROM platform_webhooks WHERE project_id=?) + n,
+              'Bulk', '', 'https://appwrite.io', '[]', 1, 0, '', '', 'sealed', '', 0, ?, ?, ?, 0
+       FROM bulk`,
+      tenant, offset, tenant, stamp, Date.now(), stamp,
+    ).run();
+  }
+  const capped = await api(tenant, "GET", "", undefined, 200);
+  assert.equal(capped.total, 5000, "the total is not capped at 5000");
+  assert.equal(capped.webhooks.length, 25);
+  assert.equal((await api(tenant, "GET", "?total=false", undefined, 200)).total, 0);
+  passed("total_capped_at_5000");
 } finally {
   await runtime.dispose();
 }

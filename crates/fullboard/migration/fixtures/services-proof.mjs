@@ -212,8 +212,12 @@ pass("notifications import with tenant and target isolation");
 // 6. Usage events and gauges keep values and dimensions.
 assert.equal(count("platform_usage_events", project), 1);
 assert.equal(count("platform_usage_events", other), 1);
-assert.equal(count("platform_usage_gauges", project), 1);
-assert.equal(count("platform_usage_gauges", other), 1);
+// Users inserts also feed the `users` gauge through the 0110 producer trigger.
+assert.equal(
+  db.prepare("SELECT count(*) AS total FROM platform_usage_gauges WHERE project_id=? AND metric='storage'").get(project).total,
+  1,
+);
+assert.equal(db.prepare("SELECT value FROM platform_usage_gauges WHERE sequence=?").get(304).value, 3);
 const event = db.prepare("SELECT * FROM platform_usage_events WHERE sequence=?").get(302);
 assert.equal(event.value, 2.5);
 assert.equal(event.time_ms, Date.parse("2026-04-01T01:00:00.000+00:00"));
@@ -344,6 +348,7 @@ pass("audit command aliases");
 
 // 13. Re-import is idempotent: row counts, outbox and delivery candidates stay put.
 const tables = [
+  "platform_users",
   "platform_webhooks",
   "platform_video_profiles",
   "platform_videos",
@@ -381,6 +386,7 @@ const tables = [
 const snapshot = () => Object.fromEntries(tables.map((table) => [table, count(table)]));
 const before = snapshot();
 for (const [mode, file] of [
+  ["users-sql", "services-users.jsonl"],
   ["webhooks-sql", "services-webhooks.jsonl"],
   ["videos-sql", "services-videos.jsonl"],
   ["migrations-sql", "services-migrations.jsonl"],
@@ -395,6 +401,10 @@ for (const [mode, file] of [
   db.exec(importFile(mode, file));
 }
 assert.deepEqual(snapshot(), before);
+assert.deepEqual(
+  JSON.parse(row("platform_users", project, "services-user-profile").alerts_unsubscribed),
+  ["type:usage", "monitor-a"],
+);
 assert.equal(row("platform_videos", project, "video-a").sequence, 21);
 assert.equal(row("platform_notifications", "console", "notification-a").sequence, 201);
 pass("re-import is idempotent");
