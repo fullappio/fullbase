@@ -653,7 +653,7 @@ try {
   const fresh = await statement(
     "UPDATE platform_worker_jobs SET cursor=?, revision=revision+1 WHERE name=? AND cursor=? AND revision=? RETURNING cursor",
   ).bind("", "stats.resources", "parity-worker-b", 7).first();
-  assert.ok(fresh, "the current revision advances the cursor");
+  assert.notEqual(fresh, null, "the current revision advances the cursor");
   const position = await row("SELECT cursor,revision FROM platform_worker_jobs WHERE name='stats.resources'");
   assert.equal(position.cursor, "");
   assert.equal(Number(position.revision), 8);

@@ -128,18 +128,18 @@ function digest(key) {
 
 async function seed(db) {
   await db.batch([
-    db.prepare("INSERT INTO platform_projects(id, graphql_enabled) VALUES(?, 1),(?, 1)").bind(project, other),
+    db.prepare("INSERT OR REPLACE INTO platform_projects(id, graphql_enabled) VALUES(?, 1),(?, 1)").bind(project, other),
     db
-      .prepare("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?),(?,?,?)")
+      .prepare("INSERT OR REPLACE INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?),(?,?,?)")
       .bind(
         project, digest(readKey), JSON.stringify(["tables.read", "rows.read", "buckets.read", "files.read", "teams.write"]),
         other, digest(readKey), "[]",
       ),
     db
-      .prepare("INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
+      .prepare("INSERT OR REPLACE INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
       .bind(project, digest(broadKey), JSON.stringify(["tables.read", "rows.read", "buckets.read", "files.read", "teams.write"])),
     db
-      .prepare("INSERT INTO platform_storage_buckets(project_id,id,generation,response) VALUES(?,?,?,?)")
+      .prepare("INSERT OR REPLACE INTO platform_storage_buckets(project_id,id,generation,response) VALUES(?,?,?,?)")
       .bind(project, bucket, generation, JSON.stringify({
         $id: bucket,
         name: "GraphQL proof",
@@ -153,7 +153,7 @@ async function seed(db) {
       })),
     db
       .prepare(
-        "INSERT INTO platform_storage_files(project_id,bucket_id,bucket_generation,id,object_key,state,reserved_until_ms,response) " +
+        "INSERT OR REPLACE INTO platform_storage_files(project_id,bucket_id,bucket_generation,id,object_key,state,reserved_until_ms,response) " +
           "VALUES(?,?,?,?,?,'ready',0,?)",
       )
       .bind(project, bucket, generation, file, fileObject, JSON.stringify({
@@ -165,7 +165,7 @@ async function seed(db) {
         $permissions: ['read("any")'],
       })),
     db
-      .prepare("INSERT INTO platform_teams(project_id,id,name,prefs,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .prepare("INSERT OR REPLACE INTO platform_teams(project_id,id,name,prefs,created_at,updated_at) VALUES(?,?,?,?,?,?)")
       .bind(project, team, "GraphQL proof", "{}", stamp, stamp),
   ]);
   await (await runtime.getR2Bucket("FILES")).put(fileObject, fileBytes);
@@ -326,7 +326,7 @@ try {
     storage: __type(name: "Mutation") { fields { name args { name type { kind name ofType { kind name } } } } }
   }`);
   const storageFile = shape.json.data.storage.fields.find((field) => field.name === "storageCreateFile");
-  assert.equal(storageFile.args.find((arg) => arg.name === "file").type.name, "NON_NULL");
+  assert.equal(storageFile.args.find((arg) => arg.name === "file").type.kind, "NON_NULL");
   assert.equal(storageFile.args.find((arg) => arg.name === "file").type.ofType.name, "InputFile");
   passed("argument_shapes");
 

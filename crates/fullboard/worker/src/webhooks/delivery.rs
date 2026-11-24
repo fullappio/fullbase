@@ -32,7 +32,7 @@ const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 const LOG_LIMIT: usize = 10_000;
 const CLAIM_LEASE_MS: i64 = 120_000;
 const BATCH: usize = 5;
-const BUDGET_MS: i64 = 20_000;
+const BUDGET_MS: i64 = 10_000;
 const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const PENDING_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 

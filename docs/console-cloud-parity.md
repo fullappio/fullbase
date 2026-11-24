@@ -145,8 +145,8 @@ would require.
 
 ### C1. Dedicated PostgreSQL/MySQL (49 sources)
 
-**Routes.** `projects.$projectId.databases.postgres.*` (24) and
-`...databases.mysql.*` (25), plus `...databases.index` entry points.
+**Routes.** `projects.$projectId.databases.postgres.*` (26) and
+`...databases.mysql.*` (23), plus `...databases.index` entry points.
 
 **Current behavior on self-hosted.** The two layouts
 `routes/_public/projects.$projectId.databases.postgres.$databaseId.tsx` and
@@ -364,29 +364,29 @@ analytics stack.
 `...tables.$tableId.backups.tsx`,
 `...settings.replication.tsx`, `...settings.specification.tsx`.
 
-**Current behavior on self-hosted.** Inconsistent:
+**Current behavior on self-hosted.** Mostly guarded, with one real hole:
 
 - `backups.tsx` checks `features.databaseBackups` in `beforeLoad` and redirects
   to the database root. Correct.
 - `settings.specification.tsx` checks `features.databaseSpecifications` in its
   loader and redirects to settings. The check runs before the specification
   query, so no Cloud call. Correct.
+- The table/collection `backups.tsx` routes call
+  `throwRedirectCollectionsDbFromTablesChild` /
+  `throwRedirectTablesDbFromCollectionsChild`. For `backups` the helper treats
+  it as a database-level tab and redirects to
+  `.../$databaseId/backups`, which is the guarded route above. These two are
+  safe.
 - `settings.replication.tsx` has **no** profile or feature check. Its loader
   calls `databaseQueryOptions`, then `dedicatedDatabaseByIdQueryOptions`, then
   `canConfigureDedicatedReplication`. On self-hosted the second call is a
   Cloud API and 404s before the redirect can happen.
-- The table/collection `backups.tsx` routes do not check the feature at all.
-  They call `throwRedirectCollectionsDbFromTablesChild` /
-  `throwRedirectTablesDbFromCollectionsChild`, which send the user to the
-  collection or table backup route. That route then has no guard if the
-  `$dbKind` path is used directly.
 
 **Correct gate.** For `replication`, add a `beforeLoad`:
 `if (!isCloudProfile() || !features.databaseSpecifications) redirect(settings)`.
-Do not fetch `dedicatedDatabaseByIdQueryOptions` before the profile check. For
-the two cross-kind backup redirects, check `features.databaseBackups` before
-calling the redirect helper; send disallowed users to the database root, not to
-another backup URL.
+Do not fetch `dedicatedDatabaseByIdQueryOptions` before the profile check. The
+backup routes need no change; they already converge on the guarded
+database-level route.
 
 **Worker capability.** No. There is no backup/archive/PITR module in the
 Worker. `backups` is 16 frontend-only call sites.
@@ -862,7 +862,7 @@ or leaves the deployment.
 | 10 | Affiliate short link leaves the deployment | `routes/i.$linkId.tsx`; `lib/affiliates/invite-url.ts` | Server 302 to the Cloud affiliate API with no profile check | Check `isCloudProfile()` in both the server handler and `beforeLoad`; return 404 or `/sign-up` |
 | 11 | Marketplace share hop prefetches a Cloud app | `routes/_public/marketplace.$appId.tsx`; `lib/react-query/hooks/apps.ts` (`organizationAppQueryOptions`) | `beforeLoad` prefetches the app before any profile check; query is enabled by `appId` only | Make `isCloudProfile()` the first statement; skip the prefetch and redirect to the organization |
 | 12 | Database replication tab calls the Cloud dedicated-DB API | `routes/_public/projects.$projectId.databases.$dbKind.$databaseId.settings.replication.tsx`; `...mysql.$databaseId.settings.replication.tsx`; `...postgres.$databaseId.settings.replication.tsx`; `lib/databases/database-compute.ts` | No guard; `dedicatedDatabaseByIdQueryOptions` runs before `canConfigureDedicatedReplication` | `beforeLoad`: `isCloudProfile() && features.databaseSpecifications`, else redirect to settings |
-| 13 | Table/collection backup links bypass the backups feature gate | `routes/_public/projects.$projectId.databases.$dbKind.$databaseId.tables.$tableId.backups.tsx`; `...collections.$collectionId.backups.tsx`; `lib/database-route-redirects.ts`; `...$databaseId.settings.tsx` | Redirect helpers do not check `features.databaseBackups`; the destination can be another Cloud tab | Check the feature before redirecting; send disallowed users to the database root |
+| 13 | Dedicated database types appear as "coming soon" on self-hosted | `components/pages/projects/$projectId/databases/create/CreateDatabaseWizardView.tsx`; `lib/databases/dedicated-engine.ts`; `lib/database-routes.ts` | `resolveDedicatedType` marks Postgres, MySQL, DocumentsDB and VectorsDB `comingSoon: true` when `!isCloudProfile()`, implying they will ship on self-hosted | Hide the Cloud-only type cards on self-hosted, or label them "Available on Appwrite Cloud" with no disabled create path |
 | 14 | Self-hosted profile can render Cloud HTML on first paint | `lib/console-profiles.ts` (`getEnvProfileId`, `getProfileFromEnv`, `detectProfileFromEndpoint`); `lib/runtime-config.ts`; `lib/runtime-config-shared.ts`; `server.ts` | Server defaults to `cloud` when `VITE_CONSOLE_PROFILE` is unset; client infers from endpoint | Use one resolver on server and client; warn or fail fast when the profile is ambiguous |
 
 Additional guard-now items below the top 14:

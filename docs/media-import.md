@@ -470,10 +470,12 @@ Families and how the key is derived:
 | `timeline` | `projectId`, `videoId`, `rowId` (timeline ID), `blob` | `timeline.path` is the full file; `name` decides image vs VTT | `size == timelines.size` |
 | `manifest` | `projectId`, `videoId`, `output`, `objectPath` | canonical `{videoId}/outputs/{output}/...` | none; optional |
 
-`rowId` must resolve to a row in `<videos-jsonl>`; the command cross-checks
-`videoId` and, for segments, the parent rendition/caption and its `videoId`.
-An artifact line that resolves to no row is a rejection, not an extra upload —
-this is how the command prevents unbounded/off-project writes.
+`rowId` must resolve to a row in `<videos-jsonl>` for every family except
+`manifest`; the command cross-checks `videoId` and, for segments, the parent
+rendition/caption and its `videoId`. A non-manifest artifact line that resolves
+to no row is a rejection, not an extra upload — this is how the command prevents
+unbounded/off-project writes. A `manifest` line is validated against the video
+and output enums instead.
 
 Key derivation, applied to the row's path (not to the blob path):
 
@@ -495,8 +497,8 @@ must have normalized those away.
 Validation per artifact:
 
 1. `blob` relative to `<blob-root>`; regular file; size in
-   `1..=5*1024*1024*1024` (R2 single-object ceiling; a 6-second segment is far
-   below it). Reject a size mismatch with the optional `size` field.
+   `1..=5*1024*1024*1024` (the R2 single-`PUT` ceiling; a 6-second segment is
+   far below it). Reject a size mismatch with the optional `size` field.
 2. Compute SHA-256; if `sha256` is supplied, it must match. Never trust a
    supplied digest without recomputing.
 3. `mimeType` must be in the allowed set for the family: `video/mp2t`,
@@ -518,6 +520,8 @@ Required-coverage rules (all fail the command):
   are required when any `is_init = 1` row exists.
 * Every `platform_video_captions` row with `status = 'ready'` and non-empty
   `path` has a `caption` artifact whose size equals `captions.size`.
+* Every `platform_video_captions` row with `status = 'ready'` and empty `path`
+  has at least one `captionSegment` artifact, otherwise it has no servable body.
 * Every `platform_video_caption_segments` row has a `captionSegment` artifact.
 * Every `platform_video_timelines` row with non-empty `path` has a `timeline`
   artifact; `size` is exact. A video whose only timeline row is `timeline.vtt`
@@ -800,11 +804,11 @@ jq -s '{objects:length, bytes:(map(.size)|add), digests:(map(.sha256)|unique|len
 # every blob still matches its recorded digest
 jq -r '[.sha256, .path] | @tsv' out/avatars/objects.jsonl |
   while IFS=$'\t' read -r digest path; do
-    printf '%s  %s\n' "$digest" "$BLOSSOM_ROOT/$path"
+    printf '%s  %s\n' "$digest" "$BLOB_ROOT/$path"
   done | sha256sum -c -
 ```
 
-(`$BLOSSOM_ROOT` is the staged `<blob-root>`; use the real path.) The bundle
+(`$BLOB_ROOT` is the staged `<blob-root>`; use the real path.) The bundle
 must satisfy `objects == coverage.objects`, `bytes == coverage.bytes`, and
 `bundle.json`'s two file hashes must match `sha256sum objects.jsonl
 coverage.json`.
@@ -829,11 +833,9 @@ bucket names.
 
 Counts must match: avatar objects = `platform_user_photos` +
 `platform_team_photos` rows; video objects = the sum of the required families in
-`coverage.json`. R2 has no portable "list objects" step in the pinned Wrangler
-CLI, so absence checks use the manifest key set, not a bucket listing? (Check:
-`wrangler r2 object` exposes get/put/delete only in the version used by
-`LocalWrangler`.) Orphan detection therefore uses the old-row set (§5.5), not a
-bucket scan.
+`coverage.json`. The appliers in this tree only use `wrangler r2 object get/put`;
+absence and orphan checks therefore use the manifest key set and the old-row set
+(§5.5), not a bucket scan.
 
 ### 7.3 D1 row linkage
 
@@ -974,7 +976,7 @@ Each row is a hard stop or an explicit warning; none is silently ignored.
 | Packaged masters/playlists not in the export | No D1 row references them; the routes synthesize from `metadata` + segments when absent. | Optional. If present, import only at the canonical `outputs/...` keys; otherwise they would never be served. |
 | Timeline image sheet without a `videosTimelines` row; or a `timeline.vtt` without any image row | The thumbnail route resolves rows, not filenames; the timeline route 404s with zero image sheets (`playback.rs:99-112`). | **Reject** an unaddressed sheet; **warn** on a VTT-only timeline. |
 | Thumbnail resize / format conversion (`?width=`, `?output=`) | Not ported; returns 501 (`playback.rs:239-249`). | Serve the stored sheet as-is; do not promise derived sizes. |
-| `platform_video_sequences` rows | Allocator state, not source data; writing it desynchronizes `next_sequence` (`videos/api.rs:143`). | **Never import.** `videos-sql` seeds it with `max()`. |
+| `platform_video_sequences` rows | Allocator state, not source data; writing it desynchronizes `next_sequence` (`videos/api.rs:next_sequence`). | **Never import.** `videos-sql` seeds it with `max()`. |
 | Reference custom metadata, cache headers, content-disposition | No destination in the port's model; only HTTP content type is written. | Drop with a report entry; reject a manifest that tries to smuggle them. |
 | File-token JWT secrets / presigned URL credentials | Signed with the target instance's keys; historical signatures do not verify after migration. | Not media data; storage tokens are imported with `legacy = 1` by `storage-sql`. Do not attempt to import reference signatures. |
 
@@ -1049,7 +1051,7 @@ for either.
 | Key normalization and cross-project rejection | `crates/fullboard/worker/src/videos/storage.rs:137-147`; `storage/keys.rs:18-38` |
 | Optional masters / synthesized playlists | `crates/fullboard/worker/src/videos/playback.rs:301,605,783`; `videos.rs:120-155` |
 | Thumbnail resize 501 and timeline 404 | `crates/fullboard/worker/src/videos/playback.rs:99-112,239-249` |
-| Imported storage files are plaintext; envelope fields | `crates/fullboard/worker/src/storage/files/encryption.rs:14-21,42-49` |
+| Imported storage files are plaintext; envelope fields | `crates/fullboard/worker/src/storage/files/encryption.rs:14-21,45,58-60` |
 | `storage-objects` manifest, signature check, content-addressed key | `crates/fullboard/migration/src/storage.rs:100-234,344-385` |
 | Site-asset bundle, conflict-to-NULL, put/get/verify | `crates/fullboard/migration/src/site_assets.rs:46-121,264-330` |
 | Compute archive parts and SQL | `crates/fullboard/migration/src/compute_archives.rs:17-18,77-132,135-236` |
