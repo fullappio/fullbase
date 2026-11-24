@@ -288,7 +288,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | `platform_migrations` | migrations API | none | History grows (M-19) |
 | `platform_project_transfers` | console transfers | claim/delete only | Expired rows remain (M-16) |
 | `platform_identity_email_conflicts` | `0104` conflict scan | none | Plaintext conflict emails persist forever; no PK/FK/project cascade |
-| `platform_project_deletions` | `project/deletions.rs` (currently uncalled) | none | Completed jobs are never pruned; table has no project FK by design |
+| `platform_project_deletions` | `project/deletions.rs` (called by delete route/scheduler) | none | Completed jobs are never pruned; table has no project FK by design; loop bug in M-03 |
 | `platform_review_events/findings/usage/learnings` | reviews | none | Review history grows; missing review FK indexes (M-13) |
 | `platform_record_batch`, `platform_record_delete_plan` | record writes/deletes | inline only | Crash leftovers have no timestamp (M-20) |
 | `platform_record_relations` | relation writes | project/collection/record cascade after `0131` | Bounded by its parents; the `0131` migration drops old orphans (M-10) |

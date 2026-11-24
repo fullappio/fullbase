@@ -1514,7 +1514,7 @@ present them as production remediation. For production, use the equivalent
 
 | Topic | Repository evidence |
 |---|---|
-| Bindings, cron, queue, DO tags | `crates/fullboard/worker/wrangler.toml:1-95` |
+| Bindings, cron, queue, DO tags | `crates/fullboard/worker/wrangler.toml:1-96` |
 | Deployment audit and production ordering | `docs/deployment.md` §1-16 |
 | Binding matrix and blockers | `docs/deployment.md` §2, §13 |
 | D1 migrations and rollback statement | `docs/deployment.md` §4, §15.5, §15.8 |

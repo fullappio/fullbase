@@ -499,6 +499,7 @@ struct WebhookRow {
     project: String,
     id: String,
     sequence: i64,
+    revision: i64,
     name: String,
     description: String,
     url: String,
@@ -572,6 +573,10 @@ pub fn write_webhooks_sql(input: impl BufRead, mut output: impl Write) -> Result
         if attempts < 0 {
             return fail(KIND, line, "attempts must not be negative");
         }
+        let revision = integer_field(&document, &["revision", "$revision"], KIND, line, "revision")?.unwrap_or(0);
+        if revision < 0 {
+            return fail(KIND, line, "revision must not be negative");
+        }
         let (created_at, created_at_ms) =
             timestamp_value(&document, &["$createdAt", "createdAt"], KIND, line, "creation", true)?
                 .expect("required creation timestamp");
@@ -583,6 +588,7 @@ pub fn write_webhooks_sql(input: impl BufRead, mut output: impl Write) -> Result
             project,
             id,
             sequence,
+            revision,
             name,
             description,
             url,
@@ -616,6 +622,7 @@ pub fn write_webhooks_sql(input: impl BufRead, mut output: impl Write) -> Result
         let secret = text_sql(&row.secret);
         let logs = text_sql(&row.logs);
         let sequence = row.sequence;
+        let revision = row.revision;
         let attempts = row.attempts;
         let created_at = text_sql(&row.created_at);
         let created_at_ms = row.created_at_ms;
@@ -624,15 +631,17 @@ pub fn write_webhooks_sql(input: impl BufRead, mut output: impl Write) -> Result
             output,
             "INSERT INTO platform_webhooks
                (project_id,id,sequence,name,description,url,events,enabled,tls,http_user,http_pass,
-                secret,logs,attempts,created_at,created_at_ms,updated_at)
+                secret,logs,attempts,created_at,created_at_ms,updated_at,revision)
              VALUES ({project},{id},{sequence},{name},{description},{url},{events},{enabled},{tls},
-                     {http_user},{http_pass},{secret},{logs},{attempts},{created_at},{created_at_ms},{updated_at})
+                     {http_user},{http_pass},{secret},{logs},{attempts},{created_at},{created_at_ms},
+                     {updated_at},{revision})
              ON CONFLICT(project_id,id) DO UPDATE SET
                sequence=excluded.sequence,name=excluded.name,description=excluded.description,
                url=excluded.url,events=excluded.events,enabled=excluded.enabled,tls=excluded.tls,
                http_user=excluded.http_user,http_pass=excluded.http_pass,secret=excluded.secret,
                logs=excluded.logs,attempts=excluded.attempts,created_at=excluded.created_at,
-               created_at_ms=excluded.created_at_ms,updated_at=excluded.updated_at;"
+               created_at_ms=excluded.created_at_ms,updated_at=excluded.updated_at,
+               revision=excluded.revision;"
         )?;
     }
     output.flush()?;
@@ -1349,6 +1358,14 @@ fn suppress_video_outbox(
     let resource = text_sql(resource);
     let events = events.iter().map(|event| text_sql(event)).collect::<Vec<_>>().join(",");
     let stamps = stamps.iter().map(|stamp| text_sql(stamp)).collect::<Vec<_>>().join(",");
+    // The delivery ledger no longer references the outbox, so remove the
+    // candidates it queued for these exact outbox rows before deleting them.
+    writeln!(
+        output,
+        "DELETE FROM platform_webhook_deliveries WHERE project_id={project} AND outbox_id IN (\
+         SELECT id FROM platform_outbox WHERE project_id={project} AND audit_resource={resource} \
+         AND event IN ({events}) AND created_at IN ({stamps}));"
+    )?;
     writeln!(
         output,
         "DELETE FROM platform_outbox WHERE project_id={project} AND audit_resource={resource} \
@@ -1410,6 +1427,7 @@ struct MigrationRow {
     destination: String,
     resource_id: String,
     parent_resource_id: String,
+    idempotency_key: String,
     created_at: String,
     updated_at: String,
     response: String,
@@ -1420,6 +1438,7 @@ pub fn write_migrations_sql(input: impl BufRead, mut output: impl Write) -> Resu
     let mut rows = Vec::new();
     let mut identities = BTreeSet::new();
     let mut sequences = BTreeSet::new();
+    let mut idempotency_keys = BTreeSet::new();
     for (index, raw) in input.lines().enumerate() {
         let line = index + 1;
         let raw = raw?;
@@ -1443,6 +1462,12 @@ pub fn write_migrations_sql(input: impl BufRead, mut output: impl Write) -> Resu
         let sequence = required_sequence(&document, &["$sequence", "sequence"], KIND, line)?;
         if !sequences.insert((project.clone(), sequence)) {
             return fail(KIND, line, "duplicate migration sequence in project");
+        }
+        let idempotency_key = text_field(&document, &["idempotencyKey"], KIND, line, "idempotencyKey")?
+            .filter(|key| !key.is_empty())
+            .unwrap_or_else(|| format!("import:{id}"));
+        if !idempotency_keys.insert((project.clone(), idempotency_key.clone())) {
+            return fail(KIND, line, "duplicate migration idempotencyKey in project");
         }
         let status = enum_field(
             &document,
@@ -1473,6 +1498,7 @@ pub fn write_migrations_sql(input: impl BufRead, mut output: impl Write) -> Resu
             destination,
             resource_id,
             parent_resource_id,
+            idempotency_key,
             created_at,
             updated_at,
             response,
@@ -1491,6 +1517,7 @@ pub fn write_migrations_sql(input: impl BufRead, mut output: impl Write) -> Resu
         let destination = text_sql(&row.destination);
         let resource_id = text_sql(&row.resource_id);
         let parent_resource_id = text_sql(&row.parent_resource_id);
+        let idempotency_key = text_sql(&row.idempotency_key);
         let created_at = text_sql(&row.created_at);
         let updated_at = text_sql(&row.updated_at);
         let response = text_sql(&row.response);
@@ -1498,13 +1525,14 @@ pub fn write_migrations_sql(input: impl BufRead, mut output: impl Write) -> Resu
             output,
             "INSERT INTO platform_migrations
                (project_id,id,sequence,status,stage,source,destination,resource_id,parent_resource_id,
-                created_at,updated_at,response)
+                idempotency_key,created_at,updated_at,response)
              VALUES ({project},{id},{sequence},{status},{stage},{source},{destination},{resource_id},
-                     {parent_resource_id},{created_at},{updated_at},{response})
+                     {parent_resource_id},{idempotency_key},{created_at},{updated_at},{response})
              ON CONFLICT(project_id,id) DO UPDATE SET sequence=excluded.sequence,status=excluded.status,
                stage=excluded.stage,source=excluded.source,destination=excluded.destination,
                resource_id=excluded.resource_id,parent_resource_id=excluded.parent_resource_id,
-               created_at=excluded.created_at,updated_at=excluded.updated_at,response=excluded.response;"
+               idempotency_key=excluded.idempotency_key,created_at=excluded.created_at,
+               updated_at=excluded.updated_at,response=excluded.response;"
         )?;
     }
     output.flush()?;

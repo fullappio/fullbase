@@ -23,7 +23,7 @@ Status legend:
 | 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:187-190`, `133-145`, AWS vectors at `:526-577`; `s3-gateway-proof.mjs` |
 | 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:713-722`, `867-917`, `786`, `178-223` |
 | 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:192-219`, `events.rs:54-56`, `webhooks.rs:220` |
-| 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1372-1448`; `migrations-api-proof.mjs` encrypted round trip |
+| 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1538-1616`; `migrations-api-proof.mjs` encrypted round trip |
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:99-110`, `139-157`, `408-412` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
@@ -36,10 +36,10 @@ Status legend:
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
 | 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
 | 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
-| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:824-833`, `919-921` |
-| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:843-880` |
+| 19 | Low | Screenshot error detail | **Fixed** | `avatars/generated.rs:821-837`, `921-923` |
+| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:893-921`; `migrations-api-proof.mjs:843-880` |
 
-**Counts:** 15 Fixed, 2 Partially fixed, 3 Open, 0 Not reproducible.
+**Counts:** 16 Fixed, 2 Partially fixed, 2 Open, 0 Not reproducible.
 
 ---
 
@@ -157,11 +157,11 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **Status: Fixed.**
 
-**Code path.** `migrations/transfer.rs:1372-1448` now prepares the export through the storage envelope:
+**Code path.** `migrations/transfer.rs:1538-1616` now prepares the export through the storage envelope:
 
-- `ensure_default_bucket` (`:1450-1480`) creates the default bucket with `encryption` reflecting whether an instance key is available, using `ON CONFLICT DO NOTHING`.
-- `create_export_file` creates a per-file `Envelope` when `encryption::master_key(env)` is present (`:1389-1394`), encrypts the CSV/JSON bytes (`:1391-1394`), writes the object with `open-ssl-*` custom metadata (`:1395-1401`), records `sizeActual` as the stored (encrypted) length and `encryption: envelope.is_some()` (`:1421-1426`).
-- `read_object` (`:729-757`) opens the envelope from R2 custom metadata and decrypts before parsing, so an encrypted upload created by the normal storage path can now be imported. It also checks `head.size()` against `stored_limit()` **before** `bucket.get`, then checks the streamed length and the plaintext length.
+- `ensure_default_bucket` (`:1618-1648`) creates the default bucket with `encryption` reflecting whether an instance key is available, using `ON CONFLICT DO NOTHING`.
+- `create_export_file` creates a per-file `Envelope` when `encryption::master_key(env)` is present (`:1556-1561`), encrypts the CSV/JSON bytes (`:1558-1561`), writes the object with `open-ssl-*` custom metadata (`:1563-1568`), records `sizeActual` as the stored (encrypted) length and `encryption: envelope.is_some()` (`:1588-1593`).
+- `read_object` (`:893-921`) opens the envelope from R2 custom metadata and decrypts before parsing, so an encrypted upload created by the normal storage path can now be imported. It also checks `head.size()` against `stored_limit()` **before** `bucket.get`, then checks the streamed length and the plaintext length.
 
 **Proof.** `crates/fullboard/migration/fixtures/migrations-api-proof.mjs:750-805` uploads an encrypted JSON file, asserts the R2 custom metadata contains `open-ssl-cipher`/`open-ssl-key`, asserts the stored bytes do not contain the plaintext marker, downloads and imports it. `:807-840` exports the collection, asserts `encryption:true`, `sizeActual > sizeOriginal`, the same custom metadata, non-plaintext bytes, a successful download, and a re-import of the encrypted export. Scenarios: `encrypted_import` and `encrypted_export_round_trip`.
 
@@ -222,12 +222,12 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 No DNS resolution or address pinning was added.
 
 - Webhooks validate labels and a public suffix at creation and again at delivery (`webhooks/url.rs:44-84`); no address is resolved, and `deliverable` is syntactic.
-- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:970-991`), but the comment at `:973-975` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
+- Avatars use `public_url` / `Domain::is_known` and reject literal private ranges (`avatars/generated.rs:975-993`), but the comment at `:975-977` still says the Workers runtime resolves and connects in one step and the answer cannot be pinned.
 - Migrations `public_host` parses IP literals and rejects private ranges (`migrations/providers.rs:336-356`), but does not resolve hostnames. Provider outbound access is disabled (`providers.rs:288-291` returns 501), so this one is dormant.
 
 **Impact:** a public-looking hostname whose DNS answer becomes loopback/RFC1918/link-local at connect time passes validation. On Cloudflare Workers private-IP fetch destinations are generally blocked, but self-hosted/Workers-for-Platforms and the browser service may differ. The screenshot path is covered in Finding 4; the webhook path is project-admin controlled; the avatar image/favicon paths are public.
 
-**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:970-991`, `crates/fullboard/worker/src/migrations/providers.rs:336-356`.
+**Owner/file:** `crates/fullboard/worker/src/webhooks/url.rs:44-84`, `crates/fullboard/worker/src/avatars/generated.rs:975-993`, `crates/fullboard/worker/src/migrations/providers.rs:336-356`.
 
 ---
 
@@ -356,17 +356,13 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 ## 19. Low — screenshot errors return internal detail
 
-**Status: Open.**
+**Status: Fixed.**
 
-`avatars/generated.rs:824-833` still returns raw fetch/browser error text to the caller:
+`avatars/generated.rs:821-837` no longer formats `error.to_string()` or the upstream status into the response; every branch passes a fixed category (`the screenshot service is unavailable`, `… rejected the request`, `… returned no image`). `screenshot_failed` (`:921-923`) documents that transport errors and upstream bodies are never echoed, and emits only `Screenshot generation failed: {category}.` The redirect-chain and unreachable-page messages were already fixed.
 
-```rust
-Err(error) => return screenshot_failed(&error.to_string()),
-```
+**Proof.** `avatars-proof.mjs:548-571` asserts the browser-redirect failure is `404 avatar_remote_url_failed`; the fixture does not yet assert the exact message for a transport failure, so this is code-verified.
 
-`screenshot_failed` (`:919-921`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:867-917`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
-
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:824-833`, `:919-921`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:821-837`, `:921-923`.
 
 ---
 
@@ -374,12 +370,12 @@ Err(error) => return screenshot_failed(&error.to_string()),
 
 **Status: Fixed.**
 
-**Code path.** `migrations/transfer.rs:729-757` `read_object` now:
+**Code path.** `migrations/transfer.rs:893-921` `read_object` now:
 
-- `bucket.head(key)` and checks `head.size()` against `stored_limit()` **before** `bucket.get` (`:731-736`);
-- checks the streamed length again after `body.bytes()` (`:746-748`);
-- opens/decrypts the envelope if present (`:737-752`);
-- rejects plaintext above `IMPORT_LIMIT = 20_000_000` (`:753-755`).
+- `bucket.head(key)` and checks `head.size()` against `stored_limit()` **before** `bucket.get` (`:895-900`);
+- checks the streamed length again after `body.bytes()` (`:910-912`);
+- opens/decrypts the envelope if present (`:901-916`);
+- rejects plaintext above `IMPORT_LIMIT = 20_000_000` (`:917-919`).
 
 `stored_limit` (`:29-31`) adds the envelope overhead for the maximum plaintext, so an encrypted 20 MB import is accepted while a larger object is rejected before materialization.
 
@@ -424,11 +420,10 @@ Operational note: rejecting the placeholder key also makes objects already encry
 | # | Status | Severity | Owner / file | Why it is open |
 |---|--------|----------|--------------|----------------|
 | 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:765-834`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
-| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:970-991`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
+| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:975-993`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
 | 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:178-223` | No concurrency cap or cache; requests without `cf-connecting-ip` share one quota bucket |
 | 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-292` | Provider credentials are still read from GET query strings (reports return 501) |
-| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:824-833` | Raw browser/fetch error text is returned to the caller |
-| 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1389-1394`, `:1453` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
+| 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1556-1561`, `:1621` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
 | 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:84-94` | Inline session predicate omits the `teamInternalId` / project-team binding |
 | 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1903-1908` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
 | 5 | Residual | Low | `crates/fullboard/worker/src/events.rs:54`; `crates/fullboard/worker/src/webhooks/delivery.rs:34-35` | Delivery requires the Cron Trigger; budget can overshoot by one 15 s delivery |

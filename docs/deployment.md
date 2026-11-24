@@ -51,7 +51,7 @@ unchanged cannot work.
 
 | Area | State | Evidence |
 |---|---|---|
-| Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-95` |
+| Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-96` |
 | D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
 | D1 migrations content | Pass — 122 files counted at 23:02 UTC, 59 use triggers, 88 use `STRICT` (both D1-supported) | `migrations/` |
 | Local D1 state | **Stale** — 99 of 122 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
@@ -577,7 +577,7 @@ removing an old version makes those objects unreadable.
 | F4 | Five R2 bucket names are local-only. | `crates/fullboard/worker/wrangler.toml:42,46,50,54,58` | Blocker |
 | F5 | **Resolved** — `AVATARS` is declared; `/v1/health/storage` still probes only the four original buckets, so an avatar-bucket failure is invisible on that route. | `crates/fullboard/worker/wrangler.toml:56-58`, `crates/fullboard/worker/src/health.rs:36` | Ops |
 | F6 | Only 3 of 115 read variables are declared. No `[env.production]`, so a plain `wrangler deploy` ships the local vars and queue names. | `crates/fullboard/worker/wrangler.toml:11-14` | Blocker |
-| F7 | No secret is referenced in the repository; nothing tells an operator that `_APP_OPENSSL_KEY_V1` is mandatory. | `crates/fullboard/worker/wrangler.toml:1-95` | Blocker |
+| F7 | No secret is referenced in the repository; nothing tells an operator that `_APP_OPENSSL_KEY_V1` is mandatory. | `crates/fullboard/worker/wrangler.toml:1-96` | Blocker |
 | F8 | `AUTH_EMAIL_FROM` missing; send-email binding declared but unusable. | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:10` | Blocker |
 | F9 | Compatibility date is duplicated in Rust for Dynamic Workers. | `crates/fullboard/worker/wrangler.toml:3` vs `crates/fullboard/worker/src/compute_runtime.rs:325` | Correctness |
 | F10 | `_APP_ENV`/`APP_ENV` split: mocks read `_APP_ENV`, webhook URL rules read `APP_ENV`. Setting only one gives inconsistent dev detection. | `crates/fullboard/worker/src/mock.rs:100`, `crates/fullboard/worker/src/webhooks/url.rs:16` | Correctness |

@@ -347,7 +347,18 @@ fn prepare(mut record: UserRecord, line: usize) -> Result<UserRows> {
     let account_profile = serde_json::to_string(&profile(&record.user, prefs, line)?)?;
     let alerts_unsubscribed = match record.user.fields.get("alertsUnsubscribed") {
         None | Some(Value::Null) => "[]".to_owned(),
-        Some(Value::Array(items)) if items.iter().all(Value::is_string) => serde_json::to_string(items)?,
+        Some(Value::Array(items)) => {
+            for (index, item) in items.iter().enumerate() {
+                let entry =
+                    item.as_str().filter(|entry| !entry.is_empty() && !entry.contains('\0')).ok_or_else(|| {
+                        format!("user record {line}: alertsUnsubscribed[{index}] must be a non-empty string")
+                    })?;
+                if entry.chars().count() > 255 {
+                    return Err(format!("user record {line}: alertsUnsubscribed[{index}] is too long").into());
+                }
+            }
+            serde_json::to_string(items)?
+        }
         Some(_) => return Err(format!("user record {line}: alertsUnsubscribed must be a string array").into()),
     };
     let target_sessions = target_sessions(&record.user, line)?;

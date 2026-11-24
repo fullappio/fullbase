@@ -110,7 +110,7 @@ route-level audit because the route exists and, for A2/A3, the request succeeds.
   only" and `data-model.md:925` notes the duplicate models, but no report states that the
   runtime never dispatches these rows.
 
-### A4 — General abuse/throughput limits are not enforced outside auth, avatars, GraphQL and videos
+### A4 — Residual abuse limits: 22 review/proxy/usage/organization/console/advisor routes have no counter
 
 - **Reference:** 134 actions declare `label('abuse', ...)`, e.g.
   `Storage/Http/Buckets/Files/Create.php:100`,
@@ -191,7 +191,10 @@ all 851 declarations now have an arm, so it is reported in §9 instead of here.*
 These have no HTTP action under `src/Appwrite/Platform/Modules/**` in this fork. They
 are Appwrite Cloud control-plane APIs (or newer APIs absent from this reference), not
 gaps in the Rust port. Counts are Console call sites from
-[`console-api-coverage.md`](console-api-coverage.md); the total is 554.
+[`console-api-coverage.md`](console-api-coverage.md). The 15 surfaces below account for
+484 of the audit's 554 frontend-only call sites; the remaining ~70 are Cloud-only calls
+inside otherwise served services (account billing 34, projects 21, console 8,
+tablesDB 4, sites 2, and similar).
 
 | Surface | Call sites | Why it cannot be ported |
 |---|---:|---|
