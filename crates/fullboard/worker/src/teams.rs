@@ -348,12 +348,19 @@ async fn change(
     let team = D1Type::Text(id);
     let now = stamp()?;
     let audit = if column.is_empty() { "team.delete" } else { "team.update" };
+    // The reference publishes the response payload with the event: the prefs
+    // object for `update.prefs`, and the team model for create/name/delete.
+    let source = if column == "prefs" {
+        format!("SELECT json(t.prefs) AS response FROM platform_teams t WHERE {where_clause}")
+    } else {
+        format!("{TEAM_MODELS} WHERE {where_clause}")
+    };
     let log = db
         .prepare(format!(
-        "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+            "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
          SELECT ?1, ?2, 'teams.' || ?8 || '.' || ?9, ?10, 'team/' || ?8, response, ?11
-         FROM ({TEAM_MODELS} WHERE {where_clause})",
-    ))
+         FROM ({source})",
+        ))
         .bind_refs(fixed.iter().chain([&team, &D1Type::Text(event), &D1Type::Text(audit), &D1Type::Text(&now)]))?;
     let mut writes = Vec::new();
     if column.is_empty() {

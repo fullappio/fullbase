@@ -121,6 +121,45 @@ impl Refresh {
         Ok(Ok(Self { config, adapter, nonce }))
     }
 
+    /// Re-checks the lease, session snapshot and project/provider settings immediately
+    /// before the one-use refresh token is sent to the provider. A lease that expired or
+    /// a row rewritten by another caller must not spend the token.
+    pub(super) async fn verify(
+        &self,
+        db: &D1Database,
+        user: &SessionUser,
+        id: &str,
+        old: &RenewalSnapshot,
+    ) -> Result<bool> {
+        let now = Date::now().as_millis();
+        let provider = same_provider_config(15, 16);
+        Ok(db
+            .prepare(format!(
+                r#"SELECT 1 AS current FROM platform_sessions
+                   WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
+                     AND response=?10 AND provider_credentials IS ?11
+                     AND EXISTS (
+                       SELECT 1 FROM platform_session_refresh r
+                       WHERE (r.project_id,r.user_id,r.session_id)=(?1,?2,?7)
+                         AND r.nonce=?12 AND r.expires_at_ms>{CLOCK_MS}
+                     )
+                     AND EXISTS (SELECT 1 FROM platform_projects p
+                       WHERE p.id=?1 AND p.auth_policy=?13 AND {provider})"#,
+            ))
+            .bind_refs(user.active_bindings(now).iter().chain([
+                &D1Type::Text(id),
+                &D1Type::Text(&old.response),
+                &old.provider_credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
+                &D1Type::Text(&self.nonce),
+                &D1Type::Text(&self.config.auth_policy),
+                &D1Type::Text(&self.config.sequence),
+                &self.config.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text),
+            ]))?
+            .first::<u8>(Some("current"))
+            .await?
+            .is_some())
+    }
+
     pub(super) async fn exchange(
         &self,
         env: &Env,

@@ -6,6 +6,41 @@ use worker::{
 };
 
 const WINDOW_MS: i64 = 3_600_000;
+/// The widest window and highest count the shared route limiter will accept.
+const ROUTE_WINDOW_MAX: u32 = 3_600;
+const ROUTE_LIMIT_MAX: u32 = 1_000;
+
+/// A refused reservation, carrying the reference headers for the 429 response.
+pub(crate) struct RateLimit {
+    pub(crate) limit: u32,
+    pub(crate) reset: i64,
+    pub(crate) retry_after: u32,
+}
+
+impl RateLimit {
+    pub(crate) fn response(&self) -> Result<Response> {
+        let mut response = crate::http::error(
+            429,
+            "general_rate_limit_exceeded",
+            "Rate limit for the current endpoint has been exceeded. Please try again after some time.",
+        )?;
+        let headers = response.headers_mut();
+        headers.set("Retry-After", &self.retry_after.to_string())?;
+        headers.set("X-RateLimit-Limit", &self.limit.to_string())?;
+        headers.set("X-RateLimit-Remaining", "0")?;
+        headers.set("X-RateLimit-Reset", &self.reset.to_string())?;
+        Ok(response)
+    }
+}
+
+fn limited(expiry: f64, now: i64, limit: u32) -> Result<Response> {
+    RateLimit {
+        limit,
+        reset: expiry as i64 / 1000,
+        retry_after: u32::try_from((expiry as i64 - now + 999).max(1000) / 1000).unwrap_or(ROUTE_WINDOW_MAX),
+    }
+    .response()
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind<'a> {
@@ -115,7 +150,10 @@ impl Reservation {
             Kind::NativeOidc => vec![(subject("id-token-session", ip), 10 * multiplier)],
             Kind::SessionRenewal(path) => vec![(subject("session-renewal", &format!("{path}/{ip}")), 10 * multiplier)],
         };
-        if matches!(kind, Kind::Registration | Kind::Anonymous | Kind::PasskeyLogin(_)) {
+        if matches!(kind, Kind::Registration | Kind::Anonymous | Kind::PasskeyLogin(_) | Kind::Graphql(_)) {
+            // The reference keeps these counters per URL and IP, without a
+            // project: signing up or querying GraphQL on one project must not
+            // buy a fresh budget on another.
             reservation.project = "console".to_owned();
         }
         reservation.limits = serde_json::to_string(&limits)?;
@@ -137,16 +175,80 @@ impl Reservation {
             .await?
             .results::<Count>()?;
         if rows.len() != limits.len() {
-            let mut response = crate::http::error(
-                429,
-                "general_rate_limit_exceeded",
-                "Rate limit for the current endpoint has been exceeded. Please try again after some time.",
-            )?;
-            let seconds = (expiry - now + 999) / 1000;
-            response.headers_mut().set("Retry-After", &seconds.to_string())?;
-            response.headers_mut().set("X-RateLimit-Remaining", "0")?;
-            response.headers_mut().set("X-RateLimit-Reset", &(expiry / 1000).to_string())?;
-            return Ok(Err(response));
+            // The reference reports the closest limit on a refusal. The tightest
+            // maximum is the limit that blocks first, and is exact for every
+            // counter kept per the same request.
+            let limit = limits.iter().map(|(_, maximum)| *maximum).min().unwrap_or(0);
+            return Ok(Err(limited(expiry, now, limit)?));
+        }
+        reservation.closest = rows
+            .into_iter()
+            .filter_map(|row| {
+                let (_, maximum) = limits.iter().find(|(subject, _)| *subject == row.subject)?;
+                Some((*maximum, maximum.saturating_sub(row.attempts)))
+            })
+            .min_by_key(|(_, remaining)| *remaining);
+        Ok(Ok(reservation))
+    }
+
+    /// A bounded throughput counter for a non-account route.
+    ///
+    /// The reference keys these limits by project, method, URL, IP and user;
+    /// project keys and privileged console callers are trusted with throughput
+    /// and do not consume the counter. `class` is the shared route class the
+    /// caller derived (for example `db-create`), so a family of concrete paths
+    /// shares one budget instead of opening a counter per resource ID.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn route(
+        env: &Env,
+        db: &D1Database,
+        project: &str,
+        ip: &str,
+        actor: &str,
+        key: &str,
+        class: &str,
+        method: &str,
+        maximum: u32,
+        seconds: u32,
+        trusted: bool,
+    ) -> Result<std::result::Result<Self, RateLimit>> {
+        let now = Date::now().as_millis() as i64;
+        let maximum = maximum.clamp(1, ROUTE_LIMIT_MAX);
+        let seconds = seconds.clamp(1, ROUTE_WINDOW_MAX);
+        let window = i64::from(seconds) * 1000;
+        let expiry = (now / window + 1) * window;
+        let mut reservation =
+            Self { project: project.to_owned(), limits: "[]".to_owned(), expiry: expiry as f64, closest: None };
+        if trusted || env.var("_APP_OPTIONS_ABUSE").ok().is_some_and(|value| value.to_string() == "disabled") {
+            return Ok(Ok(reservation));
+        }
+        let subject =
+            format!("route:{:x}", Sha256::digest(format!("{class}\0{method}\0{actor}\0{key}\0{ip}").as_bytes()));
+        let limits = vec![(subject, maximum)];
+        reservation.limits = serde_json::to_string(&limits)?;
+        let rows = db
+            .prepare(
+                "WITH limits(subject, maximum) AS MATERIALIZED (
+                    SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?3)
+                 ), accepted(ok) AS MATERIALIZED (
+                    SELECT NOT EXISTS (SELECT 1 FROM limits l JOIN platform_auth_attempts a USING(subject)
+                       WHERE a.project_id = ?1 AND a.expires_at_ms = ?2 AND a.attempts >= l.maximum)
+                 )
+             INSERT INTO platform_auth_attempts (project_id, subject, expires_at_ms, attempts)
+             SELECT ?1, l.subject, ?2, 1 FROM limits l CROSS JOIN accepted WHERE ok
+             ON CONFLICT(project_id, subject, expires_at_ms) DO UPDATE SET attempts = attempts + 1
+             RETURNING subject, attempts",
+            )
+            .bind_refs(reservation.bindings().iter())?
+            .all()
+            .await?
+            .results::<Count>()?;
+        if rows.len() != limits.len() {
+            return Ok(Err(RateLimit {
+                limit: maximum,
+                reset: expiry / 1000,
+                retry_after: u32::try_from((expiry - now + 999).max(1000) / 1000).unwrap_or(seconds),
+            }));
         }
         reservation.closest = rows
             .into_iter()

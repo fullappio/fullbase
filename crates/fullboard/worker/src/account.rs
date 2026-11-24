@@ -23,12 +23,14 @@ mod devices;
 pub(crate) mod email_tokens;
 pub(crate) mod identities;
 pub(crate) mod jwts;
+mod ldap;
 mod lifecycle;
 pub(crate) mod mfa;
 pub(crate) mod oauth2;
 mod passkeys;
 mod password;
 mod password_change;
+mod phone;
 pub(crate) mod policy;
 mod sessions;
 mod tokens;
@@ -56,9 +58,11 @@ pub fn matches_route(method: Method, path: &str) -> bool {
             )
     ) || authenticate::Operation::lookup(&method, path).is_some()
         || email_tokens::Route::lookup(&method, path).is_some()
+        || phone::lookup(&method, path).is_some()
         || devices::Route::lookup(&method, path).is_some()
         || passkeys::Route::lookup(&method, path).is_some()
         || authenticate::login_tokens::Route::lookup(&method, path).is_some()
+        || ldap::matches(&method, path)
         || authenticate::native_oidc::matches(&method, path)
         || oauth2::Callback::lookup(&method, path).is_some()
         || oauth2::start::Start::lookup(&method, path).is_some()
@@ -75,6 +79,9 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
     if let Some(operation) = email_tokens::Route::lookup(&request.method(), path) {
         return operation.respond(request, env).await;
     }
+    if let Some(operation) = phone::lookup(&request.method(), path) {
+        return operation.respond(request, env).await;
+    }
     if let Some(operation) = devices::Route::lookup(&request.method(), path) {
         return operation.respond(request, env).await;
     }
@@ -83,6 +90,9 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
     }
     if let Some(operation) = authenticate::login_tokens::Route::lookup(&request.method(), path) {
         return operation.respond(request, env).await;
+    }
+    if ldap::matches(&request.method(), path) {
+        return ldap::respond(request, env).await;
     }
     if authenticate::native_oidc::matches(&request.method(), path) {
         return authenticate::native_oidc::respond(request, env).await;

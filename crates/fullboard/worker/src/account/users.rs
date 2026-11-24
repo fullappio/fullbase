@@ -1,4 +1,6 @@
 mod create;
+mod mfa;
+mod passkeys;
 mod security;
 mod token;
 mod update;
@@ -36,6 +38,8 @@ pub(crate) enum Route<'a> {
     CreateToken(&'a str),
     Update(&'a str, update::Property),
     Security(&'a str, security::Property),
+    Mfa(&'a str, mfa::Operation<'a>),
+    Passkey(&'a str, passkeys::Operation<'a>),
 }
 
 struct Grant {
@@ -80,6 +84,12 @@ impl<'a> Route<'a> {
             if *method == Method::Post && property == "tokens" {
                 return Some(Self::CreateToken(id));
             }
+            if let Some(operation) = mfa::Operation::lookup(method, property) {
+                return Some(Self::Mfa(id, operation));
+            }
+            if let Some(operation) = passkeys::Operation::lookup(method, property) {
+                return Some(Self::Passkey(id, operation));
+            }
             return update::Property::lookup(method, property)
                 .map(|property| Self::Update(id, property))
                 .or_else(|| security::Property::lookup(method, property).map(|property| Self::Security(id, property)));
@@ -99,13 +109,21 @@ impl<'a> Route<'a> {
         let scope = match self {
             Self::Get(_) | Self::List => Scope::UserDiscovery,
             Self::Preferences(_) => Scope::UsersRead,
+            Self::Passkey(_, passkeys::Operation::List | passkeys::Operation::Get(_)) => Scope::UsersRead,
             _ => Scope::UsersWrite,
         };
         let (project, key) = match access::require(request, env, scope).await? {
             Access::Granted { project, key_digest, .. } => (project, key_digest.unwrap_or_default()),
             Access::Denied(denial) => return denial.response(),
         };
-        let impersonating = request.headers().get("x-appwrite-impersonate-user-id")?.is_some_and(|id| !id.is_empty());
+        let mut impersonating = false;
+        for header in
+            ["x-appwrite-impersonate-user-id", "x-appwrite-impersonate-user-email", "x-appwrite-impersonate-user-phone"]
+        {
+            if request.headers().get(header)?.is_some_and(|id| !id.is_empty()) {
+                impersonating = true;
+            }
+        }
         let show_credentials = !key.is_empty() && !impersonating;
         let grant =
             Grant { project, key, scope: scope.names()[0], now: Date::now().as_millis().to_string(), show_credentials };
@@ -130,6 +148,18 @@ impl<'a> Route<'a> {
                     Self::Security(_, property) => property.respond(request, env, &db, &grant, &id).await,
                     _ => get(&db, &grant, &id, grant.read_model()).await,
                 }
+            }
+            Self::Mfa(raw, operation) => {
+                let Some(id) = decode_id(raw) else {
+                    return invalid_parameter("userId", "Value is not a valid identifier");
+                };
+                operation.respond(request, env, &db, &grant, &id).await
+            }
+            Self::Passkey(raw, operation) => {
+                let Some(id) = decode_id(raw) else {
+                    return invalid_parameter("userId", "Value is not a valid identifier");
+                };
+                operation.respond(request, &db, &grant, &id).await
             }
         }
     }

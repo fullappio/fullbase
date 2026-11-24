@@ -137,10 +137,14 @@ pub(super) async fn start(
             &D1Type::Text(&settings.party.id),
         ]))?;
     let config = settings.party.fingerprint();
+    // The options, the stored challenge and the verified record must carry one user handle. An abandoned
+    // registration leaves its handle behind, so the row is replaced with the handle this ceremony hands out
+    // instead of keeping a value the credential will not report back at sign-in.
     let persist_handle = db
         .prepare(
             "INSERT INTO platform_passkey_handles(project_id,user_id,handle)
-         SELECT ?1,?2,?3 WHERE changes()=1 ON CONFLICT DO NOTHING",
+         SELECT ?1,?2,?3 WHERE changes()=1
+         ON CONFLICT(project_id,user_id) DO UPDATE SET handle=excluded.handle",
         )
         .bind_refs([user.project_id.as_str(), &user.user_id, &user_handle].map(D1Type::Text).iter())?;
     let issue = db

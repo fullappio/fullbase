@@ -153,8 +153,15 @@ impl<'a> Mutation<'a> {
             let options: Value = serde_json::from_str(&self.snapshot.password_options)?;
             if history_limit != 0
                 && history.iter().any(|saved| {
-                    let algorithm =
-                        if saved.starts_with("$argon2") { "argon2" } else { &self.snapshot.password_algorithm };
+                    let algorithm = if saved.starts_with("$argon2") {
+                        "argon2"
+                    } else if saved.starts_with("$2") {
+                        "bcrypt"
+                    } else if saved.starts_with("$P$") || saved.starts_with("$H$") {
+                        "phpass"
+                    } else {
+                        &self.snapshot.password_algorithm
+                    };
                     password::check(value, algorithm, saved, &options).is_some()
                 })
             {
@@ -201,16 +208,21 @@ impl<'a> Mutation<'a> {
                 &D1Type::Text(&self.snapshot.profile),
                 &D1Type::Text(&self.snapshot.policy),
             ]))?;
-        let effects = if self.settings.invalidate_sessions.unwrap_or(true) {
-            vec![
+        let mut effects = Vec::new();
+        if self.settings.invalidate_sessions.unwrap_or(true) {
+            effects.push(
                 db.prepare(format!(
                     "DELETE FROM platform_sessions WHERE project_id = ?1 AND user_id = ?2 AND EXISTS ({CLAIMED})",
                 ))
                 .bind_refs(self.claim().iter())?,
-            ]
-        } else {
-            Vec::new()
-        };
+            );
+            effects.push(
+                db.prepare(format!(
+                    "DELETE FROM platform_mfa_challenges WHERE project_id = ?1 AND user_id = ?2 AND EXISTS ({CLAIMED})",
+                ))
+                .bind_refs(self.claim().iter())?,
+            );
+        }
         self.commit(db, change, effects, "password").await
     }
 
@@ -300,7 +312,18 @@ impl<'a> Mutation<'a> {
                 &D1Type::Text(&previous),
                 &D1Type::Text(address),
             ]))?;
-        let result = self.commit(db, change, vec![invalidate], field).await?;
+        let mut effects = vec![invalidate];
+        if !is_email && previous != address {
+            effects.push(
+                db.prepare(format!(
+                    "DELETE FROM platform_account_tokens
+                     WHERE project_id = ?1 AND user_id = ?2 AND destination = ?4 AND kind <> 'generic'
+                       AND EXISTS ({CLAIMED})",
+                ))
+                .bind_refs(self.claim().iter().chain([&D1Type::Text(&previous)]))?,
+            );
+        }
+        let result = self.commit(db, change, effects, field).await?;
         if result.status_code() != 409 || address.is_empty() {
             return Ok(result);
         }

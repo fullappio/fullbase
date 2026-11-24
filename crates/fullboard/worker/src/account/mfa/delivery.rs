@@ -41,8 +41,10 @@ pub async fn send_pending(env: &Env) -> Result<()> {
     let jobs = db.prepare("SELECT c.project_id, c.user_id, c.id FROM platform_mfa_challenges c
         JOIN platform_users u ON (u.project_id, u.id) = (c.project_id, c.user_id)
         JOIN platform_projects p ON p.id = c.project_id
-        WHERE c.delivery_state = 'pending' AND c.expires_at_ms >= ?1
-          AND (c.delivery_attempt_at_ms IS NULL OR c.delivery_attempt_at_ms < ?1 - 60000)
+        WHERE c.delivery_state IN ('pending','uncertain') AND c.expires_at_ms >= ?1
+          AND c.delivery_attempts < 3
+          AND (c.delivery_attempt_at_ms IS NULL
+               OR c.delivery_attempt_at_ms < ?1 - iif(c.delivery_state = 'uncertain', 300000, 60000))
           AND json_extract(u.account_profile, '$.email') = c.destination
           AND json_extract(u.account_profile, '$.emailVerification') = 1 AND u.enabled = 1 AND u.password_reset_required = 0
           AND p.account_enabled = 1 AND p.rest_enabled = 1 AND coalesce(json_extract(p.auth_policy, '$.mfaFactors.email'), 1)
@@ -59,9 +61,12 @@ pub async fn send_pending(env: &Env) -> Result<()> {
 async fn dispatch(env: &Env, db: &D1Database, mailer: &Mailer, job: &Job) -> Result<()> {
     let time = Date::now().as_millis() as f64;
     let args = [&D1Type::Text(&job.project_id), &D1Type::Text(&job.user_id), &D1Type::Text(&job.id)];
-    let projected = db.prepare(r#"UPDATE platform_mfa_challenges AS c SET delivery_state = 'sending', delivery_attempt_at_ms = ?4
-        WHERE c.project_id = ?1 AND c.user_id = ?2 AND c.id = ?3 AND c.delivery_state = 'pending'
-          AND c.expires_at_ms >= ?4 AND (c.delivery_attempt_at_ms IS NULL OR c.delivery_attempt_at_ms < ?4 - 60000)
+    let projected = db.prepare(r#"UPDATE platform_mfa_challenges AS c SET delivery_state = 'sending', delivery_attempt_at_ms = ?4,
+            delivery_attempts = delivery_attempts + 1
+        WHERE c.project_id = ?1 AND c.user_id = ?2 AND c.id = ?3 AND c.delivery_state IN ('pending','uncertain')
+          AND c.expires_at_ms >= ?4 AND c.delivery_attempts < 3
+          AND (c.delivery_attempt_at_ms IS NULL
+               OR c.delivery_attempt_at_ms < ?4 - iif(c.delivery_state = 'uncertain', 300000, 60000))
           AND EXISTS (SELECT 1 FROM platform_users u JOIN platform_projects p ON p.id = u.project_id
               WHERE u.project_id = ?1 AND u.id = ?2 AND u.enabled = 1 AND u.password_reset_required = 0
                 AND p.account_enabled = 1 AND p.rest_enabled = 1 AND coalesce(json_extract(p.auth_policy, '$.mfaFactors.email'), 1)

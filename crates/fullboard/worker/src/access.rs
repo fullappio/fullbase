@@ -6,10 +6,16 @@ use worker::{
 };
 
 use crate::{
+    account::abuse::{RateLimit, Reservation},
     http,
     jwt::Keys,
     session::{self, SessionUser},
 };
+
+/// The longest life the platform ever mints into a JWT, in seconds.
+const JWT_MAX_AGE: u64 = 3600;
+/// A token dated slightly ahead of this instance is not forged, just early.
+const JWT_CLOCK_SKEW: u64 = 60;
 
 #[derive(Clone, Copy)]
 pub enum Scope {
@@ -66,6 +72,9 @@ pub enum Scope {
     DocumentsDbCollectionsRead,
     DocumentsDbCollectionsWrite,
     DocumentsDbIndexesRead,
+    /// `documentsdb.indexes.write`: create, update and delete document
+    /// database collection indexes.
+    DocumentsDbIndexesWrite,
     DocumentsDbDocumentsRead,
     DocumentsDbDocumentsWrite,
     VectorsDbRead,
@@ -73,6 +82,9 @@ pub enum Scope {
     VectorsDbCollectionsRead,
     VectorsDbCollectionsWrite,
     VectorsDbIndexesRead,
+    /// `vectorsdb.indexes.write`: create, update and delete vector database
+    /// collection indexes.
+    VectorsDbIndexesWrite,
     VectorsDbDocumentsRead,
     VectorsDbDocumentsWrite,
     CollectionsRead,
@@ -149,6 +161,7 @@ impl Scope {
             Self::DocumentsDbCollectionsRead => &["documentsdb.collections.read"],
             Self::DocumentsDbCollectionsWrite => &["documentsdb.collections.write"],
             Self::DocumentsDbIndexesRead => &["documentsdb.indexes.read"],
+            Self::DocumentsDbIndexesWrite => &["documentsdb.indexes.write"],
             Self::DocumentsDbDocumentsRead => &["documentsdb.documents.read"],
             Self::DocumentsDbDocumentsWrite => &["documentsdb.documents.write"],
             Self::VectorsDbRead => &["vectorsdb.read"],
@@ -156,6 +169,7 @@ impl Scope {
             Self::VectorsDbCollectionsRead => &["vectorsdb.collections.read"],
             Self::VectorsDbCollectionsWrite => &["vectorsdb.collections.write"],
             Self::VectorsDbIndexesRead => &["vectorsdb.indexes.read"],
+            Self::VectorsDbIndexesWrite => &["vectorsdb.indexes.write"],
             Self::VectorsDbDocumentsRead => &["vectorsdb.documents.read"],
             Self::VectorsDbDocumentsWrite => &["vectorsdb.documents.write"],
             Self::CollectionsRead => &["collections.read"],
@@ -214,7 +228,12 @@ pub enum Denial {
     Blocked,
     PasswordResetRequired,
     MoreFactorsRequired,
-    Scope { names: &'static [&'static str], role: &'static str },
+    Scope {
+        names: &'static [&'static str],
+        role: &'static str,
+    },
+    /// The shared route throughput counter refused this request.
+    RateLimited(RateLimit),
 }
 
 impl Denial {
@@ -279,6 +298,7 @@ impl Denial {
                 "general_unauthorized_scope",
                 &format!("User (role: {role}) missing scopes ({})", serde_json::to_string(names)?),
             ),
+            Self::RateLimited(limit) => limit.response(),
         }
     }
 }
@@ -321,11 +341,8 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
     else {
         return Ok(Access::Denied(Denial::ProjectNotFound));
     };
-    if matches!(scope, Scope::PresencesRead | Scope::PresencesWrite)
-        && serde_json::from_str::<serde_json::Value>(&settings.services)?["presences"] == false
-    {
-        return Ok(Access::Denied(Denial::ServiceDisabled));
-    }
+    let path = request.path();
+    let service = path.split('/').nth(2).unwrap_or_default();
 
     if admin_mode(request, project)? || headers.get("authorization")?.is_some_and(|value| !value.is_empty()) {
         return Ok(Access::Denied(Denial::UnsupportedCredentials));
@@ -359,6 +376,18 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
             crate::project::keys::record_access(&db, project, &digest, &sdk).await?;
         }
 
+        // A standard key is a server credential for this project, not a switch
+        // that reopens a service or protocol the project turned off. Ephemeral
+        // and dynamic keys stay exempt: they are the short-lived runtime grants
+        // a function or site receives, and the reference keeps them outside the
+        // control plane. The console/admin paths never reach this branch.
+        let standard = secret.split_once('_').is_none_or(|(kind, _)| kind == "standard");
+        if standard {
+            if let Some(denial) = project_enabled(&settings, scope, service)? {
+                return Ok(Access::Denied(denial));
+            }
+        }
+
         let scopes: Vec<String> = serde_json::from_str(&key.scopes)?;
         let permitted = match scope {
             Scope::Account | Scope::AccountMfa | Scope::TargetsWrite => false,
@@ -372,20 +401,8 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         });
     }
 
-    if (matches!(scope, Scope::LocaleRead) && settings.locale_enabled == 0)
-        || (matches!(scope, Scope::Account | Scope::AccountMfa | Scope::SessionsWrite) && settings.account_enabled == 0)
-    {
-        return Ok(Access::Denied(Denial::ServiceDisabled));
-    }
-    let path = request.path();
-    let service = path.split('/').nth(2).unwrap_or_default();
-    if !service_enabled(&settings, scope, service)? {
-        return Ok(Access::Denied(Denial::ServiceDisabled));
-    }
-    let protocol_enabled =
-        if matches!(scope, Scope::Graphql) { settings.graphql_enabled } else { settings.rest_enabled };
-    if protocol_enabled == 0 {
-        return Ok(Access::Denied(Denial::ApiDisabled));
+    if let Some(denial) = project_enabled(&settings, scope, service)? {
+        return Ok(Access::Denied(denial));
     }
     let session = match jwt_user {
         Some(user) => user,
@@ -438,7 +455,52 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
             return Ok(Access::Denied(Denial::MoreFactorsRequired));
         }
     }
+    // The shared write counter. Standard keys returned above and stay trusted
+    // with throughput, like the reference; sessions and guests are paced per
+    // project, user and IP. Modules that own a route can still call the same
+    // helper with their own class and apply its success headers.
+    if let Some((class, limit, seconds)) = write_class(&path, request.method()) {
+        let ip = crate::account::policy::client_ip(request)?;
+        let actor = session.as_ref().map_or("", |user| user.user_id.as_str());
+        match Reservation::route(
+            env,
+            &db,
+            project,
+            &ip,
+            actor,
+            "",
+            class,
+            request.method().as_ref(),
+            limit,
+            seconds,
+            false,
+        )
+        .await?
+        {
+            Ok(_) => (),
+            Err(limit) => return Ok(Access::Denied(Denial::RateLimited(limit))),
+        }
+    }
     Ok(Access::Granted { project: project.to_owned(), session, key_digest: None })
+}
+
+/// The write classes the shared counter guards, with the reference's defaults:
+/// database creates and updates are 120/min, deletes 60/min, storage file and
+/// token writes 60/min. Teams memberships already use `Kind::TeamInvitation`.
+fn write_class(path: &str, method: worker::Method) -> Option<(&'static str, u32, u32)> {
+    use worker::Method;
+    let namespace = path.strip_prefix("/v1/")?.split('/').next()?;
+    match (namespace, method) {
+        ("databases" | "tablesdb" | "documentsdb" | "vectorsdb", Method::Post | Method::Put | Method::Patch) => {
+            Some(("db-write", 120, 60))
+        }
+        ("databases" | "tablesdb" | "documentsdb" | "vectorsdb", Method::Delete) => Some(("db-write", 60, 60)),
+        ("storage", Method::Post | Method::Put | Method::Patch | Method::Delete) if path.contains("/files") => {
+            Some(("storage-write", 60, 60))
+        }
+        ("tokens", Method::Post | Method::Put | Method::Patch | Method::Delete) => Some(("token-write", 60, 60)),
+        _ => None,
+    }
 }
 
 pub(crate) async fn valid_origin_key(request: &Request, env: &Env, db: &D1Database, project: &str) -> Result<bool> {
@@ -492,18 +554,23 @@ async fn resolve_key(
     sdk: &str,
 ) -> Result<std::result::Result<(String, ProjectKey), Denial>> {
     let project_header = headers.get("x-appwrite-project")?.unwrap_or_default();
-    match secret.split_once('_') {
+    let ephemeral = match secret.split_once('_') {
         Some(("ephemeral" | "dynamic", token)) => {
+            // The signed grant is the credential: verify it before anything about
+            // the request can change the answer. A forged or expired token is
+            // unauthorized even when the project header is absent, like the
+            // reference, and only a grant that verified is checked for a header.
+            if token.is_empty() || !crate::project::keys::accept(env, db, project, secret, token).await? {
+                return Ok(Err(Denial::Unauthorized));
+            }
             if project_header != project {
                 return Ok(Err(Denial::ProjectHeaderRequired));
             }
-            if !crate::project::keys::accept(env, db, project, secret, token).await? {
-                return Ok(Err(Denial::Unauthorized));
-            }
+            true
         }
-        Some(("standard", _)) | None => (),
+        Some(("standard", _)) | None => false,
         _ => return Ok(Err(Denial::UnsupportedCredentials)),
-    }
+    };
     let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
     let key = db
         .prepare(
@@ -511,9 +578,10 @@ async fn resolve_key(
          iif(id IS NOT NULL AND ephemeral=0 AND (
             coalesce(unixepoch(json_extract(profile,'$.accessedAt')),0)<unixepoch()-86400
             OR (?3<>'' AND NOT EXISTS (SELECT 1 FROM json_each(profile,'$.sdks') WHERE value=?3))
-         ),1,0) AS track FROM platform_project_keys WHERE project_id=?1 AND secret_digest=?2",
+         ),1,0) AS track FROM platform_project_keys
+         WHERE project_id=?1 AND secret_digest=?2 AND (?4='1' OR ephemeral=0)",
         )
-        .bind_refs([project, &digest, sdk].map(D1Type::Text).iter())?
+        .bind_refs([project, &digest, sdk, if ephemeral { "1" } else { "0" }].map(D1Type::Text).iter())?
         .first::<ProjectKey>(None)
         .await?;
     let Some(key) = key else { return Ok(Err(Denial::Unauthorized)) };
@@ -526,13 +594,31 @@ async fn resolve_key(
     Ok(Ok((digest, key)))
 }
 
+/// The project switches a route must have enabled before a caller is admitted.
+/// The reference checks the account/locale service, the route's service and
+/// then its protocol, before the caller's scopes. Standard project keys go
+/// through the same gate: a server credential is not a way to reopen a service
+/// the project turned off. Console/admin paths resolve their own grant earlier.
+fn project_enabled(settings: &Project, scope: Scope, service: &str) -> Result<Option<Denial>> {
+    if (matches!(scope, Scope::LocaleRead) && settings.locale_enabled == 0)
+        || (matches!(scope, Scope::Account | Scope::AccountMfa | Scope::SessionsWrite) && settings.account_enabled == 0)
+    {
+        return Ok(Some(Denial::ServiceDisabled));
+    }
+    if !service_enabled(settings, scope, service)? {
+        return Ok(Some(Denial::ServiceDisabled));
+    }
+    let protocol = if matches!(scope, Scope::Graphql) { settings.graphql_enabled } else { settings.rest_enabled };
+    Ok((protocol == 0).then_some(Denial::ApiDisabled))
+}
+
 fn service_enabled(settings: &Project, scope: Scope, service: &str) -> Result<bool> {
     match service {
         "account" => Ok(settings.account_enabled != 0),
         "locale" => Ok(settings.locale_enabled != 0),
         "health" if matches!(scope, Scope::Public) => Ok(true),
         "databases" | "tablesdb" | "storage" | "teams" | "users" | "health" | "project" | "avatars" | "vcs"
-        | "sites" | "functions" | "proxy" | "migrations" | "messaging" | "advisor" => {
+        | "sites" | "functions" | "proxy" | "migrations" | "messaging" | "advisor" | "presences" | "videos" => {
             let flags: serde_json::Value = serde_json::from_str(&settings.services)?;
             Ok(flags[service] != false)
         }
@@ -592,7 +678,20 @@ fn jwt_claims(env: &Env, token: &str) -> Option<JwtClaims> {
     let payload = Keys::accepted(env).verify(token, 2048)?;
     let claims: JwtClaims = serde_json::from_slice(&payload).ok()?;
     let now = Date::now().as_millis() / 1000;
-    if claims.expiry().is_none_or(|expiry| expiry <= now) || claims.nbf.is_some_and(|start| now as i64 <= start) {
+    // The server mints `iat` on every token it signs. One dated ahead of this
+    // instance is not a clock difference worth accepting: it would let a token
+    // in before it is valid, which the reference refuses for its own ID tokens.
+    if claims.iat.is_some_and(|issued| issued > now.saturating_add(JWT_CLOCK_SKEW)) {
+        return None;
+    }
+    let expiry = claims.expiry()?;
+    // Without `iat` a token carries no age of its own; hold it to the same
+    // one-hour ceiling the platform puts on every JWT it mints.
+    if expiry <= now || (claims.iat.is_none() && expiry > now.saturating_add(JWT_MAX_AGE)) {
+        return None;
+    }
+    // `nbf` is inclusive in the reference decoder: the token is valid at that second.
+    if claims.nbf.is_some_and(|start| (now as i64) < start) {
         return None;
     }
     Some(claims)

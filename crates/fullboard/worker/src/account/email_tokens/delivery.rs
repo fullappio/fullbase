@@ -44,7 +44,7 @@ pub async fn maintain(env: &Env) -> Result<()> {
         )
         .bind_refs([&D1Type::Real(now)])?;
     let abandoned = db.prepare(
-        "UPDATE platform_account_tokens SET delivery_state='uncertain',envelope=NULL WHERE rowid IN (
+        "UPDATE platform_account_tokens SET delivery_state='uncertain' WHERE rowid IN (
            SELECT rowid FROM platform_account_tokens WHERE delivery_state='sending' AND delivery_attempt_at_ms<?1-120000 LIMIT 500
         )"
     ).bind_refs([&D1Type::Real(now)])?;
@@ -54,8 +54,10 @@ pub async fn maintain(env: &Env) -> Result<()> {
     let jobs = db
         .prepare(format!(
             "SELECT project_id,user_id,id FROM platform_account_tokens t
-         WHERE t.delivery_state='pending' AND t.expires_at_ms>=?1 AND t.envelope IS NOT NULL
-           AND (t.delivery_attempt_at_ms IS NULL OR t.delivery_attempt_at_ms<?1-60000)
+         WHERE t.delivery_state IN ('pending','uncertain') AND t.expires_at_ms>=?1 AND t.envelope IS NOT NULL
+           AND t.delivery_attempts < 3
+           AND (t.delivery_attempt_at_ms IS NULL
+                OR t.delivery_attempt_at_ms < ?1 - iif(t.delivery_state='uncertain',300000,60000))
            AND {DELIVERABLE} ORDER BY expires_at_ms,id LIMIT 16"
         ))
         .bind_refs([&D1Type::Real(now)])?
@@ -74,10 +76,13 @@ async fn send(env: &Env, db: &D1Database, mailer: &Mailer, job: Job) -> Result<(
     let now = Date::now().as_millis() as f64;
     let args = [D1Type::Text(&job.project_id), D1Type::Text(&job.user_id), D1Type::Text(&job.id), D1Type::Real(now)];
     let mail = db.prepare(format!(
-        "UPDATE platform_account_tokens AS t SET delivery_state='sending',delivery_attempt_at_ms=?4
-         WHERE (t.project_id,t.user_id,t.id)=(?1,?2,?3) AND t.delivery_state='pending'
-           AND t.envelope IS NOT NULL AND t.expires_at_ms>=?4
-           AND (t.delivery_attempt_at_ms IS NULL OR t.delivery_attempt_at_ms<?4-60000) AND {DELIVERABLE}
+        "UPDATE platform_account_tokens AS t SET delivery_state='sending',delivery_attempt_at_ms=?4,
+             delivery_attempts=delivery_attempts+1
+         WHERE (t.project_id,t.user_id,t.id)=(?1,?2,?3) AND t.delivery_state IN ('pending','uncertain')
+           AND t.envelope IS NOT NULL AND t.expires_at_ms>=?4 AND t.delivery_attempts < 3
+           AND (t.delivery_attempt_at_ms IS NULL
+                OR t.delivery_attempt_at_ms < ?4 - iif(t.delivery_state='uncertain',300000,60000))
+           AND {DELIVERABLE}
          RETURNING kind,envelope,locale,code_origin,coalesce(json_extract(response,'$.phrase'),'') AS phrase,
          (SELECT coalesce(nullif(display_name,''),id) FROM platform_projects WHERE id=?1) AS project_name,
          (SELECT platform_hosts FROM platform_projects WHERE id=?1) AS hosts,
@@ -107,7 +112,7 @@ async fn send(env: &Env, db: &D1Database, mailer: &Mailer, job: Job) -> Result<(
     };
     db.prepare(
         "UPDATE platform_account_tokens SET delivery_state=?5,delivery_message_id=?6,
-                    envelope=CASE WHEN ?5='pending' THEN envelope ELSE NULL END
+                    envelope=CASE WHEN ?5 IN ('pending','uncertain') THEN envelope ELSE NULL END
                 WHERE (project_id,user_id,id)=(?1,?2,?3) AND delivery_attempt_at_ms=?4
                   AND delivery_state IN ('sending','uncertain')",
     )

@@ -244,6 +244,12 @@ async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser
         Ok(lease) => lease,
         Err(response) => return Ok(response),
     };
+    if !lease.verify(db, user, id, &snapshot).await? {
+        if let Ok(release) = lease.release(db, user, id) {
+            let _ = release.run().await;
+        }
+        return refresh::conflict();
+    }
     let result = async {
         let renewal = match lease.exchange(env, user, id, previous).await? {
             Ok(renewal) => renewal,
@@ -352,8 +358,25 @@ async fn save_renewal(
     let results = db.batch(statements).await?;
     let updated =
         results.first().ok_or_else(|| worker::Error::RustError("incomplete session renewal result".into()))?;
-    let Some(record) = updated.results::<StoredSession>()?.into_iter().next() else {
-        return if renewed.is_some() { refresh::conflict() } else { missing() };
+    let record = match updated.results::<StoredSession>()?.into_iter().next() {
+        Some(record) => record,
+        // A concurrent extension or unrelated session update changed the response
+        // snapshot. The session still exists: read the renewed row and return it.
+        None if renewed.is_none() => {
+            let current = db
+                .prepare(format!(
+                    "SELECT id, created_at_ms, expires_at_ms, response, provider_credentials, device_id,
+                       (SELECT coalesce(json_extract(account_profile, '$.name'), '') FROM platform_users
+                        WHERE project_id = ?1 AND id = ?2) AS user_name
+                     FROM platform_sessions WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})"
+                ))
+                .bind_refs(user.active_bindings(now).iter().chain([&D1Type::Text(id)]))?
+                .first::<StoredSession>(None)
+                .await?;
+            let Some(current) = current else { return missing() };
+            current
+        }
+        None => return refresh::conflict(),
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));

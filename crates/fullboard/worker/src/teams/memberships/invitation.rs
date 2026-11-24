@@ -14,7 +14,7 @@ use crate::{
     auth_secrets,
     collections::decode_id,
     databases::valid_id,
-    email::{self, Mailer},
+    email::Mailer,
     http::{self, registered_redirect as valid_redirect},
     identifiers, session,
 };
@@ -24,7 +24,6 @@ const PURPOSE: &str = "team-invitation";
 #[derive(Deserialize)]
 struct Project {
     hosts: String,
-    invites: u8,
     name: String,
 }
 
@@ -38,16 +37,13 @@ pub(super) async fn create(
     roles: &[String],
     redirect: &str,
 ) -> Result<Response> {
-    if email::sender(env).is_none() {
-        return http::error(503, "general_smtp_disabled", "SMTP disabled");
-    }
     if invitee.email.is_empty() {
         return http::error(503, "general_phone_disabled", "Phone provider not configured");
     }
     let settings = db
         .prepare(
-            "SELECT p.platform_hosts AS hosts, coalesce(json_extract(p.auth_policy,'$.invites'),1) AS invites,
-                t.name FROM platform_projects p JOIN platform_teams t ON t.project_id = p.id
+            "SELECT p.platform_hosts AS hosts, t.name FROM platform_projects p
+         JOIN platform_teams t ON t.project_id = p.id
          WHERE p.id = ?1 AND t.id = ?2",
         )
         .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(team)])?
@@ -56,9 +52,6 @@ pub(super) async fn create(
     let Some(settings) = settings else {
         return team_missing();
     };
-    if settings.invites == 0 {
-        return http::error(501, "user_auth_method_unsupported", "Invites authentication is disabled for this project");
-    }
     let source: Vec<String> = serde_json::from_str(&settings.hosts)?;
     let Some(url) = valid_redirect(redirect, &source) else {
         return invalid_parameter("url", "Redirect URL must use a hostname registered for the project.");
@@ -116,7 +109,8 @@ pub(super) async fn create(
     let log = db.prepare(format!(
         "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
          SELECT ?1, ?2, 'teams.' || ?8 || '.memberships.' || ?9 || '.create',
-               'membership.create', 'team/' || ?8, response, ?10
+               'membership.create', 'team/' || ?8,
+               json_set(response, '$.userPhone', '', '$.userAccessedAt', '', '$.mfa', json('false')), ?10
          FROM ({MODELS} WHERE m.project_id = ?1 AND m.team_id = ?8 AND m.id = ?9 AND m.mutation_id = ?11 AND {AUTHORIZED})",
     )).bind_refs(grant.bindings().iter().chain([
         &D1Type::Text(team), &D1Type::Text(id), &D1Type::Text(&date), &D1Type::Text(&nonce),
@@ -149,6 +143,7 @@ pub(super) async fn create(
         .await?
         .ok_or_else(|| worker::Error::RustError("invited membership disappeared".into()))?;
     clear_profile_fields(&mut member);
+    member["userId"] = json!(invitee.id);
     private_json(&member, 201)
 }
 
@@ -320,6 +315,15 @@ pub(super) async fn accept(
     let Some(row) = row else {
         return http::error(404, "membership_not_found", "Membership with the requested ID could not be found.");
     };
+    let team_exists = db
+        .prepare("SELECT 1 AS present FROM platform_teams WHERE project_id = ?1 AND id = ?2")
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&team)])?
+        .first::<u8>(Some("present"))
+        .await?
+        .is_some();
+    if !team_exists {
+        return team_missing();
+    }
     if row.team_id != team {
         return http::error(404, "team_membership_mismatch", "The membership ID does not belong to the team ID.");
     }
@@ -390,12 +394,27 @@ pub(super) async fn accept(
             if let Some(targets) = profile["targets"].as_array_mut() {
                 targets.retain(|target| target["providerType"] == *kind);
             }
+            // Accepting from a link proves one address; the other belongs to
+            // whoever registered the account and is dropped with the rest.
+            if *kind == "email" {
+                profile["phone"] = json!("");
+                profile["phoneVerification"] = Value::Bool(false);
+            } else {
+                profile["email"] = json!("");
+                profile["emailVerification"] = Value::Bool(false);
+                for name in
+                    ["emailCanonical", "emailIsCanonical", "emailIsCorporate", "emailIsDisposable", "emailIsFree"]
+                {
+                    profile[name] = Value::Null;
+                }
+            }
             remove_credentials(db, &mut writes, &identity)?;
         }
         let profile = profile.to_string();
         writes.push(
             db.prepare(format!(
                 "UPDATE platform_users SET account_profile = ?5,
+                email = CASE WHEN ?6 = 1 AND ?8 = 'sms' THEN NULL ELSE email END,
                 password_hash = CASE WHEN ?6 = 1 THEN NULL ELSE password_hash END,
                 password_history = CASE WHEN ?6 = 1 THEN '[]' ELSE password_history END,
                 password_changed_at_ms = CASE WHEN ?6 = 1 THEN NULL ELSE password_changed_at_ms END,
@@ -408,6 +427,7 @@ pub(super) async fn accept(
                 &D1Type::Text(&profile),
                 &D1Type::Integer(i32::from(reset_credentials)),
                 &D1Type::Text(r#"{"memory_cost":65536,"time_cost":4,"threads":3}"#),
+                &D1Type::Text(*kind),
             ]))?,
         );
     }
@@ -424,7 +444,7 @@ pub(super) async fn accept(
             "factors": [provider], "ip": request.headers().get("CF-Connecting-IP")?.unwrap_or_default()});
         writes.push(db.prepare(format!(
             "INSERT INTO platform_sessions (project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors,response,native_session)
-             SELECT ?1,?3,?5,?6,?7,?8,1,?9,1 WHERE {ACCEPTED}",
+             SELECT ?1,?3,?5,?6,?7,?8,1,?9,0 WHERE {ACCEPTED}",
         )).bind_refs(identity.iter().chain([
             &D1Type::Text(&new_id), &D1Type::Text(&digest), &D1Type::Real(now as f64),
             &D1Type::Real(expires as f64), &D1Type::Text(&session.to_string()),
@@ -437,11 +457,13 @@ pub(super) async fn accept(
         .prepare(format!(
         "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
          SELECT ?1, ?2, 'teams.' || ?5 || '.memberships.' || ?3 || '.update.status',
-                'membership.update', 'team/' || ?5, response, ?6 FROM ({select})",
+                'membership.update', 'team/' || ?5,
+                json_set(response, '$.userPhone', '', '$.userAccessedAt', '', '$.mfa', json('false')), ?6
+         FROM ({select})",
     ))
         .bind_refs([
             &D1Type::Text(&grant.project),
-            &D1Type::Text(&row.user_id),
+            &D1Type::Text(&grant.actor),
             &D1Type::Text(&id),
             &D1Type::Text(&nonce),
             &D1Type::Text(&team),
@@ -478,6 +500,7 @@ pub(super) async fn accept(
         .ok_or_else(|| worker::Error::RustError("confirmed membership disappeared".into()))?;
     let mut member: Value = serde_json::from_str(&model.response)?;
     clear_profile_fields(&mut member);
+    member["userId"] = json!(row.user_id);
     let mut response = private_json(&member, 200)?;
     if let Some((secret, expires)) = cookie {
         session::headers(&mut response, request, &grant.project, Some(&secret), expires)?;
@@ -490,8 +513,18 @@ fn remove_credentials<'a>(
     writes: &mut Vec<D1PreparedStatement>,
     bindings: &[D1Type<'a>; 4],
 ) -> Result<()> {
-    for table in
-        ["platform_sessions", "platform_mfa_challenges"].into_iter().chain(crate::account::identities::OWNED_TABLES)
+    for table in [
+        "platform_sessions",
+        "platform_mfa_challenges",
+        "platform_email_tokens",
+        "platform_account_tokens",
+        "platform_passkeys",
+        "platform_passkey_challenges",
+        "platform_passkey_tokens",
+        "platform_passkey_handles",
+    ]
+    .into_iter()
+    .chain(crate::account::identities::OWNED_TABLES)
     {
         writes.push(
             db.prepare(format!("DELETE FROM {table} WHERE project_id = ?1 AND user_id = ?3 AND {ACCEPTED}",))

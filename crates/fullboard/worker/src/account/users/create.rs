@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use argon2::{Params, PasswordHash};
 use base64::{Engine, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use worker::{
     Date, Env, Request, Response, Result,
     d1::{D1Database, D1Type},
@@ -134,6 +134,10 @@ pub(super) async fn respond(
     let stamp = iso(now)?;
     let mut profile = account_profile(&user, name, email_text.as_deref(), now)?;
     profile["passwordUpdate"] = if pass.is_some() { json!(stamp) } else { json!("") };
+    profile["passwordPwned"] = Value::Null;
+    for key in ["emailCanonical", "emailIsCanonical", "emailIsCorporate", "emailIsDisposable", "emailIsFree"] {
+        profile[key] = Value::Null;
+    }
     if let Some(phone) = phone {
         profile["phone"] = json!(phone);
         let target = contact_target(&user, "sms", phone, &stamp)?;
@@ -251,18 +255,11 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
     let options = match format {
         Format::Plain => return Ok(password::current_options().to_owned()),
         Format::Argon2 => {
-            let parsed = PasswordHash::new(hash).map_err(|_| invalid_hash)?;
-            let params = Params::try_from(&parsed).map_err(|_| invalid_hash)?;
-            if !matches!(parsed.algorithm.as_str(), "argon2id" | "argon2i")
-                || !matches!(parsed.version, Some(16 | 19))
-                || params.m_cost() > 262_144
-                || params.t_cost() > 10
-                || params.p_cost() > 16
-                || parsed.hash.is_none_or(|hash| hash.len() < 4)
-                || parsed.salt.is_none_or(|salt| salt.as_str().len() * 3 / 4 < 8)
-            {
+            if !valid_argon2(hash) {
                 return Err(invalid_hash);
             }
+            let parsed = PasswordHash::new(hash).map_err(|_| invalid_hash)?;
+            Params::try_from(&parsed).map_err(|_| invalid_hash)?;
             json!({"memory_cost":65536,"time_cost":4,"threads":3})
         }
         Format::Bcrypt => {
@@ -339,7 +336,9 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
                 Ok(())
             };
             let salt = body.password_salt.as_deref().unwrap_or_default();
-            let separator = body.password_salt_separator.as_deref().unwrap_or_default();
+            let Some(separator) = body.password_salt_separator.as_deref() else {
+                return Err(("passwordSaltSeparator", "Value is required"));
+            };
             let signer = body.password_signer_key.as_deref().unwrap_or_default();
             decode(salt, true, "passwordSalt")?;
             decode(separator, false, "passwordSaltSeparator")?;
@@ -348,6 +347,47 @@ fn hash_options(format: Format, body: &Input, hash: &str) -> std::result::Result
         }
     };
     Ok(options.to_string())
+}
+
+fn valid_argon2(hash: &str) -> bool {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let parts: Vec<&str> = hash.split('$').collect();
+    if parts.len() != 6
+        || !parts[0].is_empty()
+        || !matches!(parts[1], "argon2i" | "argon2id")
+        || !matches!(parts[2], "v=16" | "v=19")
+    {
+        return false;
+    }
+    let valid_part = |value: &str, minimum: usize| {
+        let bytes = value.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() % 4 != 1
+            && bytes.iter().all(|byte| ALPHABET.contains(byte))
+            && bytes.len() * 3 / 4 >= minimum
+    };
+    if !valid_part(parts[4], 8) || !valid_part(parts[5], 4) {
+        return false;
+    }
+    let costs: Vec<&str> = parts[3].split(',').collect();
+    if costs.len() != 3 {
+        return false;
+    }
+    let mut values = [0_u32; 3];
+    for (index, (cost, prefix)) in costs.iter().zip(["m=", "t=", "p="]).enumerate() {
+        let Some(value) = cost
+            .strip_prefix(prefix)
+            .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        else {
+            return false;
+        };
+        let Ok(value) = value.parse::<u32>() else {
+            return false;
+        };
+        values[index] = value;
+    }
+    let [memory, time, threads] = values;
+    (1..=262_144).contains(&memory) && (1..=10).contains(&time) && (1..=16).contains(&threads) && memory >= 8 * threads
 }
 
 fn valid_bcrypt(hash: &str) -> bool {

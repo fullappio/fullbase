@@ -1,5 +1,6 @@
 use chrono::DateTime;
 use serde::Deserialize;
+use utopia_auth::password::{self, PersonalData, Strength as PasswordStrength};
 use worker::{
     Env, Request, Response, Result,
     d1::{D1Database, D1Type},
@@ -107,7 +108,7 @@ impl Policy {
     }
 
     pub fn password_format(&self, password: &str) -> bool {
-        valid_password_length(password)
+        password::valid(password, false)
             && self.password_strength.as_ref().is_none_or(|strength| strength.accepts(password))
             && !self.blocked_password(password)
     }
@@ -116,19 +117,7 @@ impl Policy {
         if let Some(strength) = &self.password_strength
             && !strength.accepts(value)
         {
-            let mut message = format!("Password must be between {} and 256 characters long", strength.min.unwrap_or(8));
-            for (required, description) in [
-                (strength.uppercase, ", include an uppercase letter"),
-                (strength.lowercase, ", include a lowercase letter"),
-                (strength.number, ", include a number"),
-                (strength.symbols, ", include a symbol"),
-            ] {
-                if required {
-                    message.push_str(description);
-                }
-            }
-            message.push('.');
-            return Some(message);
+            return Some(strength.spec().description());
         }
         self.blocked_password(value).then(|| {
             "Password must be between 8 and 256 characters long, and must not be a common or custom blocked password.".to_owned()
@@ -161,13 +150,17 @@ impl Policy {
         if !self.personal_data_check {
             return false;
         }
-        let password = password.to_ascii_lowercase();
-        let local = email.split('@').next().unwrap_or_default();
-        let extra = if plaintext { self.personal_data_deny_list.as_slice() } else { &[] };
-        [user, email, local, name, phone, phone.trim_start_matches('+')]
-            .into_iter()
-            .chain(extra.iter().map(String::as_str))
-            .any(|term| !term.is_empty() && password.contains(&term.to_ascii_lowercase()))
+        let deny_list = if plaintext { self.personal_data_deny_list.as_slice() } else { &[] };
+        !PersonalData {
+            user,
+            email,
+            name,
+            phone,
+            strict: false,
+            allow_empty: false,
+            deny_list,
+        }
+        .is_valid(password)
     }
 
     pub fn breach_result(&self, env: &Env) -> std::result::Result<Option<bool>, &'static str> {
@@ -184,17 +177,17 @@ impl Policy {
 }
 
 impl Strength {
+    fn spec(&self) -> PasswordStrength {
+        PasswordStrength::new(self.min.unwrap_or(8), self.uppercase, self.lowercase, self.number, self.symbols)
+    }
+
     fn accepts(&self, value: &str) -> bool {
-        value.len() >= self.min.unwrap_or(8)
-            && (!self.uppercase || value.bytes().any(|byte| byte.is_ascii_uppercase()))
-            && (!self.lowercase || value.bytes().any(|byte| byte.is_ascii_lowercase()))
-            && (!self.number || value.bytes().any(|byte| byte.is_ascii_digit()))
-            && (!self.symbols || value.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()))
+        self.spec().is_valid(value, false)
     }
 }
 
 pub(super) fn valid_password_length(password: &str) -> bool {
-    (8..=256).contains(&password.len())
+    password::valid(password, false)
 }
 
 pub(super) fn read_breach(policy: &Policy, env: &Env) -> Result<std::result::Result<Option<bool>, Response>> {

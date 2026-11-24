@@ -18,7 +18,6 @@ const MEMORY_COST: u32 = 7168;
 const TIME_COST: u32 = 5;
 const THREADS: u32 = 1;
 const MAX_VERIFY_MEMORY: i64 = 64 * 1024 * 1024;
-const PHPASS_DIGITS: &[u8] = b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 #[derive(Deserialize)]
 pub(super) struct State {
@@ -162,6 +161,8 @@ pub(super) fn check(password: &str, algorithm: &str, saved: &str, options: &Valu
 
 fn verify_bcrypt(bytes: &[u8], hash: &str) -> Option<()> {
     let cost: u32 = hash.split('$').nth(2)?.parse().ok()?;
+    // Deliberate port cap: PHP's crypt() accepts costs 4..=31, but the Worker
+    // refuses anything above 16 so a stored hash cannot pin a request for minutes.
     if !(4..=16).contains(&cost) || bytes.contains(&0) {
         return None;
     }
@@ -173,16 +174,7 @@ fn verify_phpass(bytes: &[u8], hash: &str) -> Option<()> {
     if !saved.starts_with(b"$P$") && !saved.starts_with(b"$H$") {
         return verify_bcrypt(bytes, hash);
     }
-    if saved.len() != 34 {
-        return None;
-    }
-    let log_cost = PHPASS_DIGITS.iter().position(|digit| *digit == saved[3])?;
-    if !(7..=20).contains(&log_cost) {
-        return None;
-    }
-    let computed = phpass::md5_rounds(&saved[4..12], bytes, 1 << log_cost);
-    let encoded = phpass::encode64(PHPASS_DIGITS, &computed, computed.len(), &mut |_| {}, &mut |_| {});
-    hash_equals(&saved[12..], &encoded).then_some(())
+    phpass::verify(bytes, saved)?.then_some(())
 }
 
 fn verify_sha(bytes: &[u8], hash: &str, version: &str) -> Option<()> {

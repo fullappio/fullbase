@@ -60,7 +60,7 @@ impl Property {
                 if labels.len() > 100
                     || labels.iter().any(|label| {
                         !label.as_str().is_some_and(|text| {
-                            (1..=36).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                            text.len() <= 36 && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
                         })
                     })
                 {
@@ -79,13 +79,22 @@ impl Property {
                 Value::Array(values) if values.is_empty() => Ok(Value::Object(Map::new())),
                 _ => Err("Value must be a preferences object up to 65535 bytes"),
             },
-            _ if value.is_boolean() => Ok(value),
-            Self::Status | Self::Impersonator => match value.as_str() {
-                Some("true" | "1") => Ok(Value::Bool(true)),
-                Some("false" | "0") => Ok(Value::Bool(false)),
+            Self::Status | Self::Impersonator => match value {
+                Value::Bool(_) => Ok(value),
                 _ => Err("Value must be a valid boolean"),
             },
-            _ => Err("Value must be a valid boolean"),
+            Self::EmailVerification | Self::PhoneVerification => match value {
+                Value::Bool(_) => Ok(value),
+                Value::Number(number) if number.as_i64().is_some_and(|value| matches!(value, 0 | 1)) => {
+                    Ok(Value::Bool(number.as_i64() == Some(1)))
+                }
+                Value::String(text) => match text.as_str() {
+                    "true" | "1" => Ok(Value::Bool(true)),
+                    "false" | "0" => Ok(Value::Bool(false)),
+                    _ => Err("Value must be a valid boolean"),
+                },
+                _ => Err("Value must be a valid boolean"),
+            },
         }
     }
 

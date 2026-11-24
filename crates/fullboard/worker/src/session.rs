@@ -6,6 +6,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use utopia_auth::hash_equals;
 use worker::{
     Date, Request, Response, Result,
     d1::{D1Database, D1Type},
@@ -80,22 +81,35 @@ pub async fn resolve_encoded(encoded: &str, db: &D1Database, project: &str) -> R
 }
 
 async fn resolve_credential(credential: Credential, db: &D1Database, project: &str) -> Result<Option<SessionUser>> {
-    let digest = digest(&credential.secret);
+    let expected = digest(&credential.secret);
     let now = Date::now().as_millis() as f64;
-    db.prepare(
-        "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile, s.factors,
-                (SELECT json_group_array(role) FROM platform_team_role_grants g
-                 WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
-         FROM platform_sessions s
-         JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
-         JOIN platform_projects p ON p.id = s.project_id
-         WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.secret_digest = ?3
-           AND s.expires_at_ms >= ?4
-           AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)",
-    )
-    .bind_refs([&D1Type::Text(project), &D1Type::Text(&credential.id), &D1Type::Text(&digest), &D1Type::Real(now)])?
-    .first::<SessionUser>(None)
-    .await
+    // The reference verifies every stored digest with `hash_equals` rather than
+    // looking the secret up by equality. Read the user's sessions and compare in
+    // constant time, without returning at the first match: a position-dependent
+    // early return would leak which session matched.
+    let sessions = db
+        .prepare(
+            "SELECT s.project_id, s.user_id, s.id AS session_id, s.secret_digest AS digest, u.enabled, u.password_reset_required, u.minimum_factors, u.prefs, u.account_profile, s.factors,
+                    (SELECT json_group_array(role) FROM platform_team_role_grants g
+                     WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+             FROM platform_sessions s
+             JOIN platform_users u ON u.project_id = s.project_id AND u.id = s.user_id
+             JOIN platform_projects p ON p.id = s.project_id
+             WHERE s.project_id = ?1 AND s.user_id = ?2
+               AND s.expires_at_ms >= ?3
+               AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Text(&credential.id), &D1Type::Real(now)])?
+        .all()
+        .await?
+        .results::<SessionUser>()?;
+    let mut matched = None;
+    for session in sessions {
+        if hash_equals(session.digest.as_bytes(), expected.as_bytes()) {
+            matched = Some(session);
+        }
+    }
+    Ok(matched)
 }
 
 pub async fn resolve_user(db: &D1Database, project: &str, user_id: &str) -> Result<Option<SessionUser>> {
@@ -136,6 +150,16 @@ pub async fn resolve_jwt(
              JOIN platform_projects p ON p.id = s.project_id
              WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?3 AND s.expires_at_ms >= ?4
                AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)
+               -- A session ID held by more than one project is ambiguous, and an id
+               -- whose owner row names another project cannot be used here. The
+               -- owner table outlives deleted sessions, so an id that was ever
+               -- shared stays refused even when one of the rows is gone.
+               AND NOT EXISTS (
+                   SELECT 1 FROM platform_jwt_session_owners owner
+                   WHERE owner.session_id = ?3 AND (owner.ambiguous = 1 OR owner.project_id <> ?1)
+               )
+               -- Tokens minted before the project claim existed have nothing but
+               -- the session ID to establish their project; require that owner.
                AND (?5 = 0 OR EXISTS (
                    SELECT 1 FROM platform_jwt_session_owners owner
                    WHERE owner.session_id = ?3 AND owner.project_id = ?1 AND owner.ambiguous = 0
@@ -191,17 +215,36 @@ pub(crate) fn append_cookie_pair(
 ) -> Result<()> {
     let secure = request.url()?.scheme() == "https";
     let transport = if secure { "; Secure" } else { "" };
-    let same_site = if secure { "; SameSite=None" } else { "; SameSite=Lax" };
+    // The reference configures every session cookie `SameSite=None`
+    // (`Config::setParam('cookieSamesite', COOKIE_SAMESITE_NONE)`), including on
+    // plain HTTP where `Secure` is omitted. Only the primary cookie carries it;
+    // the legacy cookie is sent without a SameSite attribute.
+    let domain = cookie_domain(request);
+    // Clearing a cookie uses the reference's one-hour-ago expiry, alongside
+    // `Max-Age=0`, so clock-skewed clients still drop it.
+    let expires_at_ms = if credential.is_none() { Date::now().as_millis() as i64 - 3_600_000 } else { expires_at_ms };
     let expiry = chrono::DateTime::from_timestamp_millis(expires_at_ms)
         .ok_or_else(|| worker::Error::RustError("invalid cookie expiration".into()))?
         .format("%a, %d %b %Y %H:%M:%S GMT")
         .to_string();
-    let value = utf8_percent_encode(credential.unwrap_or("deleted"), NON_ALPHANUMERIC);
+    let value = utf8_percent_encode(credential.unwrap_or(""), NON_ALPHANUMERIC);
     let max_age = if credential.is_none() { "; Max-Age=0" } else { "" };
-    let attributes = format!("; Path=/; Expires={expiry}{max_age}; HttpOnly{transport}");
+    let attributes = format!("; Path=/{domain}; Expires={expiry}{max_age}; HttpOnly{transport}");
     let headers = response.headers_mut();
     headers.append("Set-Cookie", &format!("{name}_legacy={value}{attributes}"))?;
-    headers.append("Set-Cookie", &format!("{name}={value}{attributes}{same_site}"))
+    headers.append("Set-Cookie", &format!("{name}={value}{attributes}; SameSite=None"))
+}
+
+/// The `Domain` attribute of the reference session cookies: the request hostname
+/// prefixed with a dot, except on localhost and IP addresses where the reference
+/// leaves the cookie host-only.
+fn cookie_domain(request: &Request) -> String {
+    let Ok(url) = request.url() else { return String::new() };
+    let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok() {
+        return String::new();
+    }
+    format!("; Domain=.{host}")
 }
 
 pub(crate) fn cookie_name(project: &str) -> String {
@@ -218,39 +261,94 @@ pub(crate) fn named_credential(request: &Request, name: &str, header: &str) -> R
     let cookies = headers.get("cookie")?.unwrap_or_default();
     let mut primary = None;
     let mut secondary = None;
+    // PHP's cookie parser keeps the last value for a repeated name.
     for (key, value) in cookies.split(';').filter_map(|cookie| cookie.trim().split_once('=')) {
-        if key == name && primary.is_none() {
+        if key == name {
             primary = Some(value);
-        } else if key == legacy && secondary.is_none() {
+        } else if key == legacy {
             secondary = Some(value);
         }
     }
-    let from_cookie = primary.or(secondary).and_then(|value| {
-        let decoded = percent_decode_str(value.trim_matches('"')).decode_utf8().ok()?;
-        decode(&decoded)
-    });
-    if from_cookie.is_some() {
-        return Ok(from_cookie);
+
+    // The reference decodes one cookie (primary, else legacy), then only falls
+    // back to the header when the cookie left both `id` and `secret` empty. A
+    // cookie that carries one of them but not the other is not a reason to try
+    // another credential.
+    let mut partial = false;
+    if let Some(value) = primary.or(secondary) {
+        match decode_cookie(value) {
+            Decoded::Credential(credential) => return Ok(Some(credential)),
+            Decoded::Partial => partial = true,
+            Decoded::Empty => {}
+        }
     }
 
-    if let Some(from_header) = headers.get(header)?.as_deref().and_then(decode) {
-        return Ok(Some(from_header));
+    if !partial && let Some(value) = headers.get(header)?.filter(|value| !value.is_empty()) {
+        match decode_value(value.trim()) {
+            Decoded::Credential(credential) => return Ok(Some(credential)),
+            Decoded::Partial => partial = true,
+            Decoded::Empty => {}
+        }
+    }
+    if partial {
+        return Ok(None);
     }
 
     let Some(fallback) = headers.get("x-fallback-cookies")? else {
         return Ok(None);
     };
-    let from_fallback = serde_json::from_str::<serde_json::Value>(&fallback)
+    let Some(value) = serde_json::from_str::<serde_json::Value>(&fallback)
         .ok()
-        .and_then(|fallback| fallback.get(name)?.as_str().and_then(decode));
-    Ok(from_fallback)
+        .and_then(|fallback| fallback.get(name)?.as_str().map(str::to_owned))
+    else {
+        return Ok(None);
+    };
+    Ok(match decode_value(&value) {
+        Decoded::Credential(credential) => Some(credential),
+        Decoded::Partial | Decoded::Empty => None,
+    })
+}
+
+enum Decoded {
+    Credential(Credential),
+    /// `id` or `secret` is present while the other is empty.
+    Partial,
+    /// The value is not base64 JSON, or both fields are empty.
+    Empty,
+}
+
+#[derive(Default, Deserialize)]
+struct PartialCredential {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    secret: String,
+}
+
+fn decode_cookie(value: &str) -> Decoded {
+    let Ok(decoded) = percent_decode_str(value.trim().trim_matches('"')).decode_utf8() else {
+        return Decoded::Empty;
+    };
+    decode_value(&decoded)
+}
+
+fn decode_value(value: &str) -> Decoded {
+    let Ok(bytes) = STANDARD_PAD_INDIFFERENT.decode(value) else {
+        return Decoded::Empty;
+    };
+    let Ok(credential) = serde_json::from_slice::<PartialCredential>(&bytes) else {
+        return Decoded::Empty;
+    };
+    match (credential.id.is_empty(), credential.secret.is_empty()) {
+        (false, false) => Decoded::Credential(Credential { id: credential.id, secret: credential.secret }),
+        (true, true) => Decoded::Empty,
+        _ => Decoded::Partial,
+    }
 }
 
 fn decode(value: &str) -> Option<Credential> {
-    let bytes = STANDARD_PAD_INDIFFERENT.decode(value).ok()?;
-    let credential: Credential = serde_json::from_slice(&bytes).ok()?;
-    if credential.id.is_empty() || credential.secret.is_empty() {
-        return None;
+    match decode_value(value) {
+        Decoded::Credential(credential) => Some(credential),
+        Decoded::Partial | Decoded::Empty => None,
     }
-    Some(credential)
 }

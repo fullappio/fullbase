@@ -99,6 +99,12 @@ impl<'a> Mutation<'a> {
             statements.push(db.prepare(format!(
                 "DELETE FROM platform_mfa_challenges WHERE project_id=?1 AND user_id=?2 AND factor=?4 AND EXISTS ({CLAIM})",
             )).bind_refs(bindings.iter().chain([&D1Type::Text(field)]))?);
+            if field == "phone" {
+                statements.push(db.prepare(format!(
+                    "DELETE FROM platform_account_tokens WHERE project_id=?1 AND user_id=?2
+                     AND kind <> 'generic' AND substr(destination,1,1)='+' AND EXISTS ({CLAIM})",
+                )).bind_refs(bindings.iter())?);
+            }
         }
         let results = db.batch(statements).await?;
         let row = results.first().ok_or_else(|| worker::Error::RustError("missing account write result".into()))?;

@@ -73,7 +73,7 @@ impl<'a> Route<'a> {
     }
 
     pub(super) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
-        let (project, user, trusted) = match access::require(request, env, Scope::SessionsWrite).await? {
+        let (project, mut user, trusted) = match access::require(request, env, Scope::SessionsWrite).await? {
             Access::Granted { project, session, key_digest } => (project, session, key_digest.is_some()),
             Access::Denied(denial) => return denial.response(),
         };
@@ -85,6 +85,12 @@ impl<'a> Route<'a> {
             },
         };
         let db = env.d1("PLATFORM")?;
+        // A project key does not authenticate the session cookie beside it, but the cookie still proves that
+        // session's secret. Reference adoption follows that proof, so a key request that carries a session
+        // joins it to the new device instead of coming back empty.
+        if matches!(&self, Self::Create) && user.is_none() && trusted {
+            user = session::resolve(request, &db, &project).await?;
+        }
         let device = resolve(request, &db, &project).await?;
         if let Self::Get(_) = self {
             let Some(device) = matching(device.as_ref(), target.as_deref()) else {
