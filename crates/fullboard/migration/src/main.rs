@@ -13,6 +13,7 @@ mod loopback_http;
 mod messaging;
 mod oauth2_provider_proof;
 mod oidc_mock;
+mod ops;
 mod parity_http;
 mod parity_realtime;
 mod passkey_challenges;
@@ -1289,6 +1290,9 @@ fn write_record(output: &mut impl Write, record: &impl Serialize) -> Result<()> 
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|mode| ops::handles(mode)) {
+        return ops::run(&args);
+    }
     if args.first().is_some_and(|mode| mode == "parity-http") {
         return parity_http::run(&args[1..], BufWriter::new(io::stdout().lock()));
     }
@@ -1345,7 +1349,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|storage-sql|storage-objects|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
