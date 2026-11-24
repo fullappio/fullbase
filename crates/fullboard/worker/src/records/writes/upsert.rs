@@ -6,7 +6,7 @@ use crate::{
     access::Denial,
     http,
     permissions::format as permission,
-    transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite, UnitUpsertSpec},
 };
 
 impl Target<'_> {
@@ -82,6 +82,7 @@ impl Target<'_> {
         id: &str,
         data: &Map<String, Value>,
         permissions: Option<&[String]>,
+        inherit_permissions_at_commit: bool,
         schema: &Schema,
     ) -> Result<Response> {
         if data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value)) {
@@ -93,6 +94,7 @@ impl Target<'_> {
         args[4] = &proof;
         let create_grants =
             serde_json::to_string(&self.roles.iter().map(|role| permission("create", role)).collect::<Vec<_>>())?;
+        let (required, defaults) = schema::upsert_fields(&schema.attributes);
         for attempt in 1..=4 {
             let previous =
                 transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, SnapshotAccess::Upsert)
@@ -154,6 +156,19 @@ impl Target<'_> {
                 }
                 Err(problem) => return problem.response(self.item()),
             };
+            // A dependent upsert is rebuilt from the earlier commit effect, not the pending document.
+            let mut input = view.clone();
+            let field_error =
+                match schema::validate_fields(self.family, &schema.attributes, &mut input, None, self.privileged) {
+                    Ok(()) => None,
+                    Err(schema::Problem::Invalid(message)) => Some(message),
+                    Err(problem) => return problem.response(self.item()),
+                };
+            for key in ["$id", "$databaseId", "$collectionId", "$permissions"] {
+                if key != "$permissions" || !inherit_permissions_at_commit {
+                    input.insert(key.to_owned(), view[key].clone());
+                }
+            }
             if let Some(rejected) = transactions::stage_write(
                 self.db,
                 StagedWrite {
@@ -167,9 +182,17 @@ impl Target<'_> {
                     previous: previous.as_ref(),
                     validation_error: validation_error.as_deref(),
                     preview_patch: None,
-                    patch: None,
+                    patch: (input != view).then_some(&input),
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
-                    special: StagedAction::Upsert { unchanged },
+                    special: StagedAction::Upsert {
+                        unchanged,
+                        spec: UnitUpsertSpec {
+                            required: &required,
+                            defaults: &defaults,
+                            hidden: &schema.hidden,
+                            validation_error: field_error.as_deref(),
+                        },
+                    },
                 },
             )
             .await?

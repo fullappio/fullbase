@@ -147,8 +147,9 @@ pub(crate) async fn stage_operation(
                     return Denial::Unauthorized.response();
                 }
             }
+            let inherit_permissions = permissions.is_none();
             let permissions = permissions.as_deref().or_else(|| snapshot.is_none().then_some(&[][..]));
-            target.staged_upsert(scope.transaction, id, &data, permissions, &schema).await
+            target.staged_upsert(scope.transaction, id, &data, permissions, inherit_permissions, &schema).await
         }
         Action::Increment | Action::Decrement => {
             let field_key = if tables { "column" } else { "attribute" };

@@ -6,7 +6,7 @@ use worker::{
 };
 
 use super::{
-    NOW,
+    EFFECTIVE_ENTRY, NOW,
     bulk::chunks,
     overlay,
     query::{DeferredStage, Expansion, stage_deferred},
@@ -29,6 +29,15 @@ pub(crate) struct BulkUpsertRow {
     pub id: String,
     pub payload: Map<String, Value>,
     pub validation_error: Option<String>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct UnitUpsertSpec<'a> {
+    pub required: &'a [String],
+    pub defaults: &'a Map<String, Value>,
+    pub hidden: &'a [String],
+    #[serde(skip)]
+    pub validation_error: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -86,9 +95,23 @@ pub(crate) async fn stage_bulk_upsert(db: &D1Database, stage: BulkUpsert<'_>) ->
     .await
 }
 
-// Gives each input row the state immediately before the logical bulk operation.
-fn state_source(preview: bool) -> String {
-    let resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { "o.resolution<>1" };
+// Gives each input row the state immediately before its logical operation.
+fn state_source(preview: bool, unit: bool) -> String {
+    let resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { EFFECTIVE_ENTRY };
+    let supplied = if unit {
+        r#"SELECT m.*,spec.definition,1 AS ordinal,coalesce(raw.patch,v.patch) AS supplied,
+                  spec.validation_error AS input_error,m.position AS replaces
+            FROM marker m JOIN platform_transaction_upsert_specs spec USING(project_id,transaction_id,position)
+            JOIN platform_transaction_views v USING(project_id,transaction_id,position)
+            LEFT JOIN platform_transaction_patches raw USING(project_id,transaction_id,position)"#
+    } else {
+        r#"SELECT m.project_id,m.transaction_id,m.operation_index,m.database_id,m.collection_id,
+                  m.database_type,m.schema_revision,m.queued_at_ms,m.payload AS definition,
+                  i.ordinal,i.record_id,i.payload AS supplied,i.validation_error AS input_error,NULL AS replaces
+            FROM marker m JOIN platform_transaction_upsert_inputs i
+              ON (i.project_id,i.transaction_id,i.operation_position)=(m.project_id,m.transaction_id,m.position)"#
+    };
+    let affected = if unit { "WHERE p.resolution=2" } else { "" };
     format!(
         r#"
         earlier AS MATERIALIZED (
@@ -99,27 +122,27 @@ fn state_source(preview: bool) -> String {
             WHERE coalesce(o.operation_index,o.position)<m.operation_index
               AND o.action IN ('create','update','delete') AND {resolution}
               AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
-        ), inputs AS MATERIALIZED (
-            SELECT m.project_id,m.transaction_id,m.operation_index,m.database_id,m.collection_id,
-                m.database_type,m.schema_revision,m.queued_at_ms,m.payload AS definition,i.ordinal,i.record_id,
-                i.payload AS supplied,i.validation_error,
+        ), supplied AS MATERIALIZED ({supplied}), inputs AS MATERIALIZED (
+            SELECT i.project_id,i.transaction_id,i.operation_index,i.database_id,i.collection_id,
+                i.database_type,i.schema_revision,i.queued_at_ms,i.definition,i.ordinal,i.record_id,
+                i.supplied,i.input_error,i.replaces,
                 CASE WHEN p.action='delete' THEN NULL WHEN p.position IS NULL THEN r.response ELSE p.payload END AS original,
                 p.position AS predecessor,p.action AS predecessor_action,
                 EXISTS(SELECT 1 FROM earlier born WHERE born.record_id=i.record_id AND born.action='create'
                   AND NOT EXISTS(SELECT 1 FROM earlier removed WHERE removed.record_id=born.record_id
                     AND removed.action='delete' AND removed.latest<born.latest)) AS created_here
-            FROM marker m JOIN platform_transaction_upsert_inputs i
-              ON (i.project_id,i.transaction_id,i.operation_position)=(m.project_id,m.transaction_id,m.position)
+            FROM supplied i
             LEFT JOIN earlier p ON p.latest=1 AND p.record_id=i.record_id
             LEFT JOIN platform_data_records r
-              ON (r.project_id,r.database_id,r.collection_id,r.id)=(m.project_id,m.database_id,m.collection_id,i.record_id)
+              ON (r.project_id,r.database_id,r.collection_id,r.id)=(i.project_id,i.database_id,i.collection_id,i.record_id)
+            {affected}
         )
     "#
     )
 }
 
 fn preview_records(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStatement> {
-    let state = state_source(true);
+    let state = state_source(true, false);
     let payload = overlay("i.original", "i.supplied");
     db.prepare(format!(
         r#"
@@ -141,7 +164,7 @@ fn preview_records(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedSt
 }
 
 fn preview_views(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStatement> {
-    let state = state_source(true);
+    let state = state_source(true, false);
     let base = r#"CASE WHEN i.created_here THEN coalesce(v.patch,p.payload)
         WHEN i.predecessor_action='update' THEN coalesce(v.patch,change.patch,'{}') ELSE '{}' END"#;
     let view = overlay(base, "i.supplied");
@@ -161,9 +184,12 @@ fn preview_views(db: &D1Database, scope: &[D1Type<'_>]) -> Result<D1PreparedStat
     "#)).bind_refs(scope.iter())
 }
 
-pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<D1PreparedStatement> {
+pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32, unit: bool) -> Result<D1PreparedStatement> {
     let gate = request.selection;
-    let state = state_source(false);
+    let state = state_source(false, unit);
+    let marker = if unit { "o.upsert=1 AND o.resolution=0" } else { "o.action='bulk_upsert'" };
+    let bulk = u8::from(!unit);
+    let unit = u8::from(unit);
     let dependent = overlay("i.original", "i.supplied");
     let filled = overlay("m.defaults", "m.requested");
     // Optional and hidden fields are retained from the current record if omitted.
@@ -185,7 +211,7 @@ pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32) -> R
               ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
             JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
             WHERE {gate} AND t.id=?3 AND t.status='pending' AND t.operations=?6 AND t.expires_at_ms>={NOW}
-              AND o.operation_index=?5 AND o.action='bulk_upsert'
+              AND coalesce(o.operation_index,o.position)=?5 AND {marker}
               AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
         ),{state}, requested AS MATERIALIZED (
             SELECT i.*,CASE WHEN i.predecessor IS NOT NULL AND i.original IS NOT NULL THEN {dependent} ELSE i.supplied END AS requested
@@ -216,15 +242,16 @@ pub(super) fn resolve(db: &D1Database, request: &Expansion<'_>, index: u32) -> R
         )
         INSERT INTO platform_transaction_operations
           (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,
-           schema_revision,action,payload,resolution,queued_at_ms,skip_write,bulk_upsert,validation_error)
+           schema_revision,action,payload,resolution,queued_at_ms,skip_write,bulk_upsert,upsert,validation_error,replaces_position)
         SELECT m.project_id,m.transaction_id,tail.position+m.ordinal,m.operation_index,?4,m.database_id,m.collection_id,
-            m.record_id,m.database_type,m.schema_revision,CASE WHEN m.original IS NULL THEN 'create' ELSE 'update' END,
-            CASE WHEN m.changed THEN {wire} ELSE m.original END,2,m.queued_at_ms,NOT m.changed,1,
-            CASE WHEN m.changed THEN coalesce(m.validation_error,(
+            m.record_id,m.database_type,m.schema_revision,
+            CASE WHEN m.original IS NOT NULL THEN 'update' WHEN m.changed THEN 'create' ELSE 'noop' END,
+            CASE WHEN m.changed THEN {wire} ELSE coalesce(m.original,'{{}}') END,2,m.queued_at_ms,NOT m.changed,{bulk},{unit},
+            CASE WHEN m.changed THEN coalesce(m.input_error,(
                 SELECT 'Missing required attribute "' || f.value || '"' FROM json_each(m.definition,'$.required') f
                 WHERE coalesce(json_type(m.requested,'$.' || json_quote(f.value)),'null')='null' ORDER BY f.key LIMIT 1
-            )) END
-        FROM assessed m CROSS JOIN tail WHERE m.changed OR m.original IS NOT NULL ORDER BY m.ordinal
+            )) END,m.replaces
+        FROM assessed m CROSS JOIN tail WHERE m.changed OR m.original IS NOT NULL OR m.replaces IS NOT NULL ORDER BY m.ordinal
     "#)).bind_refs(request.args.into_iter().chain([request.token]).map(D1Type::Text).collect::<Vec<_>>().iter().chain([
         &D1Type::Integer(index as i32), &D1Type::Integer(request.count as i32),
     ]))

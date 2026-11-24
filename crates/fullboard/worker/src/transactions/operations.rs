@@ -369,6 +369,7 @@ fn copy_journal(db: &D1Database, scope: [&str; 4], after: u32, gate: &str) -> Re
         ("platform_transaction_baselines", "position,response,mutation_token", "position"),
         ("platform_transaction_views", "position,patch,merge_committed", "position"),
         ("platform_transaction_patches", "position,patch", "position"),
+        ("platform_transaction_upsert_specs", "position,definition,validation_error", "position"),
         (
             "platform_transaction_upsert_inputs",
             "operation_position,ordinal,record_id,payload,validation_error",

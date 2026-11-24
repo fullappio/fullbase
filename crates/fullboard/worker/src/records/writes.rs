@@ -276,7 +276,7 @@ impl Target<'_> {
 
         if let Some(transaction) = transaction {
             if request.method() == Method::Put {
-                return self.staged_upsert(&transaction, id, &data, permissions.as_deref(), &schema).await;
+                return self.staged_upsert(&transaction, id, &data, permissions.as_deref(), false, &schema).await;
             }
             return self.staged_update(&transaction, id, data, permissions, &schema).await;
         }

@@ -22,7 +22,7 @@ pub(crate) use effects::stage_empty_operation;
 pub(crate) use effects::{
     BulkCreateRow, SnapshotAccess, StagedAction, StagedView, StagedWrite, snapshot, stage_bulk_create, stage_write,
 };
-pub(crate) use effects::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
+pub(crate) use effects::{BulkUpsert, BulkUpsertRow, UnitUpsertSpec, stage_bulk_upsert};
 pub(crate) use effects::{QUERY_PARAMETERS, QueryMutation, stage_query};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";

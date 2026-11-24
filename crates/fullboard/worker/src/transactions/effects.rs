@@ -23,7 +23,7 @@ use crate::{
 pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
 pub(crate) use query::stage_empty_operation;
 pub(crate) use query::{QUERY_PARAMETERS, QueryMutation, stage_query};
-pub(crate) use upsert::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
+pub(crate) use upsert::{BulkUpsert, BulkUpsertRow, UnitUpsertSpec, stage_bulk_upsert};
 
 const JOURNAL_END: &str = "SELECT coalesce(max(position),0) FROM platform_transaction_operations
     WHERE (project_id,transaction_id)=(?1,?6)";
@@ -137,7 +137,7 @@ pub(crate) struct StagedView<'a> {
 pub(crate) enum StagedAction<'a> {
     Write,
     Numeric { error: Option<&'a numbers::Failure>, unchanged: bool },
-    Upsert { unchanged: bool },
+    Upsert { unchanged: bool, spec: UnitUpsertSpec<'a> },
 }
 
 pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Result<Option<Response>> {
@@ -149,14 +149,20 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     let (error, unchanged) = match stage.special {
         StagedAction::Write => (None, false),
         StagedAction::Numeric { error, unchanged } => (error, unchanged),
-        StagedAction::Upsert { unchanged } => (None, unchanged),
+        StagedAction::Upsert { unchanged, .. } => (None, unchanged),
     };
     let numeric_error = error.map(serde_json::to_string).transpose()?;
     let patch = stage.patch.map(serde_json::to_string).transpose()?;
     let view_patch = stage.view_patch.as_ref().map(|view| serde_json::to_string(view.patch)).transpose()?;
+    let upsert_spec = if let StagedAction::Upsert { spec, .. } = stage.special {
+        Some((serde_json::to_string(&spec)?, spec.validation_error))
+    } else {
+        None
+    };
     if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
         || patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
         || view_patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
+        || upsert_spec.as_ref().is_some_and(|(definition, _)| definition.len() + 512 > 2_000_000)
     {
         return http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some);
     }
@@ -237,6 +243,14 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         ))
         .bind_refs(args[..10].iter())?;
     let mut statements = vec![state, insert, baseline, increment];
+    if let Some((definition, error)) = &upsert_spec {
+        statements.push(db.prepare(
+            "INSERT INTO platform_transaction_upsert_specs(project_id,transaction_id,position,definition,validation_error)
+             SELECT project_id,transaction_id,position,?4,?5 FROM platform_transaction_operations
+             WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
+        ).bind_refs([stage.args[0],stage.transaction,&token,definition].map(D1Type::Text).iter()
+            .chain([&error.map_or(D1Type::Null,D1Type::Text)]))?);
+    }
     if let Some(patch) = &patch {
         statements.push(
             db.prepare(

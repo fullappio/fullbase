@@ -6,8 +6,8 @@ use worker::{
 };
 
 use super::{
-    JOURNAL_END, MAX_OPERATIONS, NOW, TIMESTAMP, TransactionStatus, conflict, overlay, owned, privileged, stage_limit,
-    state_error,
+    EFFECTIVE_ENTRY, JOURNAL_END, MAX_OPERATIONS, NOW, TIMESTAMP, TransactionStatus, conflict, overlay, owned,
+    privileged, stage_limit, state_error,
 };
 use crate::{
     database_queries::{Catalog, QueryPlan, STORED_FIELDS},
@@ -202,10 +202,15 @@ pub(super) async fn prepare(
     let gate = request.selection;
     let jobs = db
         .prepare(format!(
-            "SELECT o.database_id,o.collection_id,o.database_type,o.operation_index AS logical_index,o.action,o.payload
+            "SELECT o.database_id,o.collection_id,o.database_type,coalesce(o.operation_index,o.position) AS logical_index,
+                CASE WHEN o.upsert=1 THEN 'unit_upsert' ELSE o.action END AS action,o.payload
          FROM platform_transaction_operations o JOIN platform_transactions t
            ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
-         WHERE {gate} AND t.id=?3 AND o.action IN ('query_update','query_delete','bulk_upsert') ORDER BY o.operation_index"
+         WHERE {gate} AND t.id=?3 AND (o.action IN ('query_update','query_delete','bulk_upsert')
+           OR (o.upsert=1 AND o.resolution=0 AND EXISTS(
+             SELECT 1 FROM platform_transaction_upsert_specs s
+             WHERE (s.project_id,s.transaction_id,s.position)=(o.project_id,o.transaction_id,o.position))))
+         ORDER BY logical_index"
         ))
         .bind_refs(request.args.map(D1Type::Text).iter())?
         .all()
@@ -218,10 +223,16 @@ pub(super) async fn prepare(
     let mut after_query = false;
     for index in 1..=request.count {
         if jobs.peek().is_some_and(|job| job.logical_index == index) {
-            after_query = true;
             let job = jobs.next().ok_or_else(|| Error::RustError("missing deferred query".into()))?;
+            if job.action == "unit_upsert" {
+                if after_query {
+                    batch.push(super::upsert::resolve(db, &request, index, true)?);
+                }
+                continue;
+            }
+            after_query = true;
             if job.action == "bulk_upsert" {
-                batch.push(super::upsert::resolve(db, &request, index)?);
+                batch.push(super::upsert::resolve(db, &request, index, false)?);
                 continue;
             }
             let family = if job.database_type == "legacy" {
@@ -316,7 +327,7 @@ fn bind_selection(db: &D1Database, selection: Selection<'_>, plan: &QueryPlan<'_
           AND NOT EXISTS(SELECT 1 FROM previous p WHERE p.record_id=r.id AND p.latest=1)"#
             .to_owned()
     };
-    let previous_resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { "o.resolution<>1" };
+    let previous_resolution = if preview { "o.resolution<>2 AND o.preview_hidden=0" } else { EFFECTIVE_ENTRY };
     let wire = overlay("r.response", "v.patch");
     let response = if preview {
         format!(
@@ -421,11 +432,11 @@ fn rebase_patch(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<
         WITH tail AS MATERIALIZED (
           SELECT coalesce(max(position),0) AS position FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3
         ), earlier AS MATERIALIZED (
-          SELECT o.*,row_number() OVER (PARTITION BY database_id,collection_id,record_id
-            ORDER BY coalesce(operation_index,position) DESC,position DESC) AS latest
+          SELECT o.*,row_number() OVER (PARTITION BY o.database_id,o.collection_id,o.record_id
+            ORDER BY coalesce(o.operation_index,o.position) DESC,o.position DESC) AS latest
           FROM platform_transaction_operations o
-          WHERE project_id=?1 AND transaction_id=?3 AND resolution<>1
-            AND coalesce(operation_index,position)<?5 AND action IN ('create','update','delete')
+          WHERE o.project_id=?1 AND o.transaction_id=?3 AND {EFFECTIVE_ENTRY}
+            AND coalesce(o.operation_index,o.position)<?5 AND o.action IN ('create','update','delete')
         )
         INSERT INTO platform_transaction_operations
           (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,
@@ -437,7 +448,8 @@ fn rebase_patch(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<
         JOIN earlier prior ON (prior.database_id,prior.collection_id,prior.record_id)=(o.database_id,o.collection_id,o.record_id)
         CROSS JOIN tail
         WHERE o.project_id=?1 AND o.transaction_id=?3 AND coalesce(o.operation_index,o.position)=?5
-          AND o.action='update' AND o.resolution=0 AND prior.latest=1 AND prior.resolution=2 AND prior.action<>'delete'
+          AND o.action='update' AND o.resolution=0 AND o.upsert=0
+          AND prior.latest=1 AND prior.resolution=2 AND prior.action<>'delete'
           AND EXISTS(SELECT 1 FROM platform_transactions t WHERE {gate} AND t.id=?3 AND t.status='pending'
             AND t.operations=?6 AND t.expires_at_ms>={NOW})
     "#)).bind_refs(request.args.into_iter().chain([request.token]).map(D1Type::Text).collect::<Vec<_>>().iter().chain([
