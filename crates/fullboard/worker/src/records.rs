@@ -23,6 +23,10 @@ mod writes;
 pub(crate) use writes::stage_operation;
 pub(crate) use writes::{create_target, same_schema, same_unique_values};
 
+pub(crate) async fn prune_filtered_operators(db: &worker::d1::D1Database) -> Result<()> {
+    writes::prune_filtered_operators(db).await
+}
+
 pub struct Route<'a> {
     database: &'a str,
     collection: &'a str,

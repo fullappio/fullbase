@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate, url::Url};
 
 use super::{
-    ColumnResponse, Target, UNIQUE_INDEXES, bulk, create_target, invalid_data, object_data, record_event_namespace,
-    records, same_schema, same_unique_values, schema, unsupported,
+    ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, create_target, invalid_data, object_data,
+    record_event_namespace, records, same_schema, same_unique_values, schema, unsupported,
 };
 use crate::{
     access::Denial,
@@ -15,6 +15,9 @@ use crate::{
     transactions::{self, QueryMutation},
 };
 
+mod filtered_operators;
+pub(in crate::records) use filtered_operators::prune as prune_filtered_operators;
+
 #[derive(Deserialize)]
 struct State {
     authorized: u8,
@@ -24,6 +27,21 @@ struct State {
 
 const READY: &str = "EXISTS (SELECT 1 FROM platform_record_batch WHERE token=?4 AND position=0 AND rejection IS NULL)";
 const RECORD_SCOPE: &str = "(stored.project_id,stored.database_id,stored.collection_id)=(?1,?2,?3)";
+
+struct FilteredWrite<'a, 'catalog> {
+    schema: &'a Schema,
+    plan: &'a QueryPlan<'catalog>,
+    updates: &'a Map<String, Value>,
+    now: &'a str,
+    action: &'a str,
+    cap: i64,
+    operators: bool,
+}
+
+struct Selection<'a> {
+    sql: String,
+    args: Vec<D1Type<'a>>,
+}
 
 impl Target<'_> {
     pub(in crate::records) async fn bulk_mutate(
@@ -55,7 +73,7 @@ impl Target<'_> {
     ) -> Result<Response> {
         let updating = action == "update";
         let item = self.item();
-        let [project, database, collection, _, _] = self.args;
+        let [_, _, collection, _, _] = self.args;
         let transaction = if let Some(transaction) = body.get("transactionId").filter(|value| !value.is_null()) {
             let Some(transaction) = transaction.as_str() else { return invalid_id("transactionId") };
             Some(std::borrow::Cow::Borrowed(transaction))
@@ -99,6 +117,7 @@ impl Target<'_> {
         let now = String::from(JsDate::from(Date::now()).to_iso_string());
         let mut updates = Map::new();
         let mut validation_error = None;
+        let mut operators = false;
         if updating {
             let Some(mut data) = object_data(body.get("data")) else { return invalid_data() };
             if data.is_empty() && !allow_empty {
@@ -110,14 +129,22 @@ impl Target<'_> {
                     ),
                 );
             }
-            if data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
-                return unsupported("Attribute mutation operators have not been ported.");
-            }
+            let has_operators = data.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value));
             let permissions = data.remove("$permissions");
-            match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
-                Err(schema::Problem::Invalid(message)) if transaction.is_some() => validation_error = Some(message),
-                Err(problem) => return problem.response(item),
-                Ok(()) => {}
+            if has_operators {
+                if transaction.is_some() {
+                    return unsupported("Deferred attribute mutation operators have not been ported.");
+                }
+                operators = match schema::prepare_bulk_operators(self.family, &schema.attributes, &mut data, &now) {
+                    Ok(operators) => operators,
+                    Err(problem) => return problem.response(item),
+                };
+            } else {
+                match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
+                    Err(schema::Problem::Invalid(message)) if transaction.is_some() => validation_error = Some(message),
+                    Err(problem) => return problem.response(item),
+                    Ok(()) => {}
+                }
             }
             if let Some(permissions) = permissions.filter(|value| !value.is_null()) {
                 match bulk::batch_permissions(Some(permissions), false) {
@@ -127,7 +154,7 @@ impl Target<'_> {
                     Err(message) => return http::error(400, "general_bad_request", message),
                 }
             }
-            if transaction.is_none() {
+            if transaction.is_none() && (!has_operators || !data.is_empty()) {
                 data.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(now.as_str()));
             }
             updates = data;
@@ -169,15 +196,36 @@ impl Target<'_> {
         if !plan.selections.is_empty() && !plan.selections.iter().any(|key| key == "*") {
             plan.selections.extend(updates.keys().cloned());
         }
+        let write = FilteredWrite {
+            schema: &schema,
+            plan: &plan,
+            updates: &updates,
+            action,
+            now: &now,
+            operators,
+            cap: i64::try_from(bulk::batch_size(env)).unwrap_or(i64::MAX),
+        };
+        for _ in 0..4 {
+            if let Some(response) = self.persist_filtered(&write).await? {
+                return Ok(response);
+            }
+        }
+        self.update_conflict()
+    }
 
+    async fn persist_filtered(&self, write: &FilteredWrite<'_, '_>) -> Result<Option<Response>> {
+        let [project, database, collection, _, _] = self.args;
+        let FilteredWrite { schema, plan, updates, now, action, cap, operators } = *write;
+        let item = self.item();
+        let updating = action == "update";
         let source = records(self.family);
         let gate = create_target(self.family);
         let check_schema = same_schema("?7");
         let relationships = if updating { "0".to_owned() } else { format!("EXISTS({})", super::super::RELATIONSHIPS) };
 
         let token = identifiers::mutation_token()?;
-        let patch = if updating { serde_json::to_string(&updates)? } else { String::new() };
-        let args: Vec<_> =
+        let patch = if updating && !operators { serde_json::to_string(updates)? } else { String::new() };
+        let mut args: Vec<_> =
             self.args.into_iter().chain([token.as_str(), &schema.revision, &patch]).map(D1Type::Text).collect();
         let check = self
             .db
@@ -202,23 +250,42 @@ impl Target<'_> {
             .join(", ");
         let limit = plan.limit;
         let offset = plan.offset;
-        let patch_record = transactions::overlay("records.response", "?8");
-        let values: Vec<_> = plan.values.iter().map(|value| D1Type::Text(value)).collect();
-        let stage = self
-            .db
-            .prepare(format!(
-                "INSERT INTO platform_record_batch (token,position,id,response)
-             SELECT ?6,row_number() OVER (ORDER BY {order})-{offset}-1,cursor_key,
-                    CASE WHEN ?8='' THEN records.response ELSE {patch_record} END
+        args.extend(plan.values.iter().map(|value| D1Type::Text(value)));
+        let writes = i32::from(!updating || !updates.is_empty());
+        let selection = Selection {
+            sql: format!(
+                "SELECT row_number() OVER (ORDER BY {order})-{offset}-1 AS position,
+                    cursor_key AS id,records.response
              FROM ({source}) records
-             WHERE {conditions} AND EXISTS({gate}) AND EXISTS({check_schema}) AND NOT ({relationships})
+             WHERE {writes}=1 AND ?8 IS NOT NULL AND {conditions} AND EXISTS({gate})
+                AND EXISTS({check_schema}) AND NOT ({relationships})
              ORDER BY {order} LIMIT {limit} OFFSET {offset}"
-            ))
-            .bind_refs(args.iter().chain(values.iter()))?;
-
-        let mut statements = vec![check, stage];
+            ),
+            args,
+        };
+        let mut statements = vec![check];
+        let verification_index = if operators {
+            let index = statements.len();
+            statements.push(filtered_operators::verify(self.db, &selection)?);
+            statements.push(filtered_operators::publish_rows(self.db, project, &token)?);
+            Some(index)
+        } else {
+            let patch_record = transactions::overlay("chosen.response", "?8");
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "WITH chosen AS MATERIALIZED ({})
+                 INSERT INTO platform_record_batch (token,position,id,response)
+                 SELECT ?6,position,id,CASE WHEN ?8='' THEN response ELSE {patch_record} END FROM chosen",
+                        selection.sql
+                    ))
+                    .bind_refs(selection.args.iter())?,
+            );
+            None
+        };
         let scope = [project, database, collection, &token].map(D1Type::Text);
-        if updating {
+        let unique_check_index = if updating {
+            let index = statements.len();
             let match_current = same_unique_values("candidate.response", "stored.response");
             let match_batch = same_unique_values("candidate.response", "other.response");
             statements.push(self.db.prepare(format!(
@@ -239,7 +306,10 @@ impl Target<'_> {
                     response=(SELECT item.response FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id)
                  WHERE {RECORD_SCOPE} AND {READY} AND EXISTS(SELECT 1 FROM platform_record_batch item WHERE item.token=?4 AND item.id=stored.id)"
             )).bind_refs(scope.iter())?);
-        }
+            Some(index)
+        } else {
+            None
+        };
 
         let group = if self.tables() { "rows" } else { "documents" };
         let (parents, parent) = if self.tables() { ("tables", "table") } else { ("collections", "collection") };
@@ -247,7 +317,6 @@ impl Target<'_> {
         let prefix = format!("{namespace}.{database}.{parents}.{collection}.{group}.");
         let resource = format!("database/{database}/{parent}/{collection}/{item}/");
         let audit = format!("{item}.{action}");
-        let cap = i64::try_from(bulk::batch_size(env)).unwrap_or(i64::MAX);
         let selections = if plan.selections.is_empty() || plan.selections.iter().any(|key| key == "*") {
             "[]".to_owned()
         } else {
@@ -275,7 +344,7 @@ impl Target<'_> {
                 ))
                 .bind_refs(
                     scope.iter().chain(
-                        [self.actor.unwrap_or(""), &prefix, &audit, &resource, item, &now, action, &selections]
+                        [self.actor.unwrap_or(""), &prefix, &audit, &resource, item, now, action, &selections]
                             .map(D1Type::Text)
                             .iter(),
                     ),
@@ -309,8 +378,20 @@ impl Target<'_> {
                 .prepare("DELETE FROM platform_record_batch WHERE token=?1")
                 .bind_refs([D1Type::Text(&token)].iter())?,
         );
-        let results = self.db.batch(statements).await?;
-        let ([check, _, ..], Some([rows, total, _])) = (results.as_slice(), results.get(result_index..)) else {
+        if operators {
+            statements.push(filtered_operators::cleanup(self.db, project, &token)?);
+        }
+        if operators && let Some(rejected) = self.prepare_operator_run(&selection, write, &token).await? {
+            return Ok(Some(rejected));
+        }
+        let results = self.db.batch(statements).await;
+        if operators && results.is_err() {
+            filtered_operators::forget(self.db, project, &token).await;
+        }
+        let results = results?;
+        let (Some(check), Some(rows), Some(total)) =
+            (results.first(), results.get(result_index), results.get(result_index + 1))
+        else {
             return Err(Error::RustError("unexpected bulk mutation result count".to_owned()));
         };
         let state = check
@@ -318,22 +399,29 @@ impl Target<'_> {
             .pop()
             .ok_or_else(|| Error::RustError("missing bulk mutation state".to_owned()))?;
         if state.authorized == 0 {
-            return Denial::Unauthorized.response();
+            return Denial::Unauthorized.response().map(Some);
         }
         if state.schema_current == 0 {
-            return self.update_conflict();
+            return self.update_conflict().map(Some);
         }
         if state.has_relationships != 0 {
-            return unsupported("Deletion with relationships has not been ported.");
+            return unsupported("Deletion with relationships has not been ported.").map(Some);
         }
-        if updating && !results[2].results::<Value>()?.is_empty() {
-            return self.unique_conflict();
+        if let Some(index) = verification_index
+            && results[index].results::<Value>()?.is_empty()
+        {
+            return Ok(None);
+        }
+        if let Some(index) = unique_check_index
+            && !results[index].results::<Value>()?.is_empty()
+        {
+            return self.unique_conflict().map(Some);
         }
         let rows = rows
             .results::<ColumnResponse>()?
             .into_iter()
             .map(|row| {
-                let mut document = self.public_record(&row.response, &schema)?;
+                let mut document = self.public_record(&row.response, schema)?;
                 plan.project(&mut document);
                 Ok(document)
             })
@@ -343,6 +431,6 @@ impl Target<'_> {
             .pop()
             .and_then(|value| value["total"].as_u64())
             .ok_or_else(|| Error::RustError("missing bulk mutation total".to_owned()))?;
-        http::json_response(&json!({"total": total, group: rows}))
+        http::json_response(&json!({"total": total, group: rows})).map(Some)
     }
 }

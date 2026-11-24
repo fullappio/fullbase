@@ -4,7 +4,7 @@ use chrono::{SecondsFormat, TimeDelta};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::{Attribute, Problem, parse_timestamp};
+use super::{Attribute, Problem, parse_timestamp, validate_fields};
 use crate::{databases::Family, records::numbers::Domain};
 
 #[derive(Clone, Copy, Deserialize)]
@@ -59,7 +59,47 @@ pub(in crate::records) fn apply_operators(
     previous: Option<&Map<String, Value>>,
     now: &str,
 ) -> Result<bool, Problem> {
+    evaluate_patch(family, attributes, changes, previous, now, Use::Unit)
+}
+
+pub(in crate::records) fn prepare_bulk_operators(
+    family: Family,
+    attributes: &[Attribute],
+    changes: &mut Map<String, Value>,
+    now: &str,
+) -> Result<bool, Problem> {
+    evaluate_patch(family, attributes, changes, None, now, Use::ValidateBulk)
+}
+
+pub(in crate::records) fn apply_bulk_operators(
+    family: Family,
+    attributes: &[Attribute],
+    changes: &mut Map<String, Value>,
+    previous: &Map<String, Value>,
+    now: &str,
+) -> Result<(), Problem> {
+    evaluate_patch(family, attributes, changes, Some(previous), now, Use::Bulk)?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Unit,
+    Bulk,
+    ValidateBulk,
+}
+
+fn evaluate_patch(
+    family: Family,
+    attributes: &[Attribute],
+    changes: &mut Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+    now: &str,
+    usage: Use,
+) -> Result<bool, Problem> {
     let mut write = false;
+    let mut operators = Map::new();
+    let mut operator_fields = Vec::new();
     for (field, value) in changes.iter_mut().filter(|(field, _)| !field.starts_with('$')) {
         let attribute = attributes.iter().find(|attribute| attribute.key == *field);
         if attribute.is_some_and(|attribute| attribute.kind == "relationship") {
@@ -93,14 +133,32 @@ pub(in crate::records) fn apply_operators(
                 operation.name
             )));
         }
-        let current = match previous {
-            Some(document) => document.get(field),
-            None => Some(&attribute.default),
-        }
-        .unwrap_or(&Value::Null);
-        let result = operation.evaluate(values, attribute, current, now)?;
+        let current = if usage == Use::ValidateBulk {
+            &Value::Null
+        } else {
+            match previous {
+                Some(document) => document.get(field),
+                None => Some(&attribute.default),
+            }
+            .unwrap_or(&Value::Null)
+        };
+        let result = operation.evaluate(values, attribute, current, now, usage)?;
         write |= result.is_some();
-        *value = result.unwrap_or_else(|| current.clone());
+        if usage == Use::ValidateBulk {
+            operator_fields.push(field.clone());
+            if result.is_some() {
+                operators.insert(field.clone(), std::mem::take(value));
+            }
+        } else {
+            *value = result.unwrap_or_else(|| current.clone());
+        }
+    }
+    if usage == Use::ValidateBulk {
+        for field in operator_fields {
+            changes.remove(&field);
+        }
+        validate_fields(family, attributes, changes, None, true)?;
+        changes.extend(operators);
     }
     Ok(write)
 }
@@ -134,18 +192,19 @@ impl Operator<'_> {
         attribute: &Attribute,
         current: &Value,
         now: &str,
+        usage: Use,
     ) -> Result<Option<Value>, Problem> {
         use Method::*;
         let result = match self.method {
             Increment | Decrement | Multiply | Divide | Modulo | Power => {
-                return self.numeric(values, attribute, current);
+                return self.numeric(values, attribute, current, usage);
             }
             ArrayAppend | ArrayPrepend | ArrayInsert | ArrayRemove | ArrayUnique | ArrayIntersect | ArrayDiff
             | ArrayFilter => {
                 if !attribute.array || !(current.is_array() || current.is_null()) {
                     return Err(self.wrong_target("array"));
                 }
-                Value::Array(self.array(values, current.as_array().map(Vec::as_slice).unwrap_or_default())?)
+                Value::Array(self.array(values, current.as_array().map(Vec::as_slice).unwrap_or_default(), usage)?)
             }
             StringConcat | StringReplace => {
                 if attribute.array
@@ -160,7 +219,8 @@ impl Operator<'_> {
                         .first()
                         .and_then(Value::as_str)
                         .ok_or_else(|| self.invalid("requires a string value"))?;
-                    if let Some(maximum) = attribute.size.filter(|size| *size > 0)
+                    if usage == Use::Unit
+                        && let Some(maximum) = attribute.size.filter(|size| *size > 0)
                         && text.len() + suffix.len() > maximum
                     {
                         return Err(self.invalid(format!("result would exceed maximum length of {maximum} characters")));
@@ -223,7 +283,13 @@ impl Operator<'_> {
         Ok(Some(result))
     }
 
-    fn numeric(&self, values: &[Value], attribute: &Attribute, current: &Value) -> Result<Option<Value>, Problem> {
+    fn numeric(
+        &self,
+        values: &[Value],
+        attribute: &Attribute,
+        current: &Value,
+        usage: Use,
+    ) -> Result<Option<Value>, Problem> {
         use Method::*;
         let domain = attribute.number_domain().ok_or_else(|| self.wrong_target("numeric"))?;
         let amount = values
@@ -261,9 +327,6 @@ impl Operator<'_> {
                     })
                 })
                 .transpose()?;
-            let stored = exact_integer(current)
-                .filter(|value| i64::try_from(*value).is_ok())
-                .ok_or_else(|| self.invalid("current value is outside the attribute range"))?;
             if delta == 0 && matches!(self.method, Divide | Modulo) {
                 return Err(self.invalid(if matches!(self.method, Divide) {
                     "division by zero"
@@ -271,6 +334,12 @@ impl Operator<'_> {
                     "modulo by zero"
                 }));
             }
+            if usage == Use::ValidateBulk {
+                return Ok(Some(Value::Null));
+            }
+            let stored = exact_integer(current)
+                .filter(|value| i64::try_from(*value).is_ok())
+                .ok_or_else(|| self.invalid("current value is outside the attribute range"))?;
             if matches!(self.method, Divide)
                 && threshold.is_some_and(|bound| {
                     let scaled = delta * bound;
@@ -324,6 +393,9 @@ impl Operator<'_> {
                 "modulo by zero"
             }));
         }
+        if usage == Use::ValidateBulk {
+            return Ok(Some(Value::Null));
+        }
         let result = match self.method {
             Increment => current_number + amount_number,
             Decrement => current_number - amount_number,
@@ -339,7 +411,7 @@ impl Operator<'_> {
         Ok(Some(Value::Number(serde_json::Number::from_f64(result).ok_or_else(valid_result)?)))
     }
 
-    fn array(&self, values: &[Value], current: &[Value]) -> Result<Vec<Value>, Problem> {
+    fn array(&self, values: &[Value], current: &[Value], usage: Use) -> Result<Vec<Value>, Problem> {
         use Method::*;
         const LIMIT: usize = 10_000;
         if matches!(self.method, ArrayAppend | ArrayPrepend | ArrayRemove | ArrayIntersect | ArrayDiff) {
@@ -359,13 +431,13 @@ impl Operator<'_> {
                     return Err(self.invalid("requires exactly 2 values (index and value)"));
                 };
                 let index = index.as_u64().ok_or_else(|| self.invalid("index must be a non-negative integer"))?;
-                if index > current.len() as u64 {
+                if usage == Use::Unit && index > current.len() as u64 {
                     return Err(
                         self.invalid(format!("index {index} is out of bounds for array of length {}", current.len()))
                     );
                 }
                 let mut array = current.to_vec();
-                array.insert(index as usize, value.clone());
+                array.insert(index.min(current.len() as u64) as usize, value.clone());
                 array
             }
             ArrayRemove => {

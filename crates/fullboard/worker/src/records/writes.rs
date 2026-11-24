@@ -15,6 +15,7 @@ mod numeric;
 mod operations;
 mod staged;
 mod upsert;
+pub(super) use mutations::prune_filtered_operators;
 pub(crate) use operations::stage_operation;
 
 use super::{privileged_gate, record_event_namespace, records, schema};

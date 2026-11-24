@@ -9,7 +9,7 @@ use super::{numbers, store_relation_ids};
 use crate::{databases::Family, http};
 
 mod operators;
-pub(super) use operators::{apply_operators, has_mutation};
+pub(super) use operators::{apply_bulk_operators, apply_operators, has_mutation, prepare_bulk_operators};
 
 #[derive(Deserialize)]
 pub(super) struct Attribute {
