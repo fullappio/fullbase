@@ -8,6 +8,10 @@ use super::{NOW_MS, STAMP, Wake};
 
 const PAGE: usize = 64;
 
+// The reference walks targets with `Query::orderAsc('$sequence')`, so a page follows the project-wide
+// target order across users; the user and target IDs only break ties an import left in the data.
+const TARGET_ORDER: &str = "printf('%020d',t.sequence) || ':' || t.user_id || ':' || t.id";
+
 const INSTANCE: &str = "(project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))";
 const CURRENT: &str = "EXISTS (
     SELECT 1 FROM platform_messaging_delivery_plans
@@ -160,13 +164,13 @@ async fn page(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<Vec<Row>> {
             "1",
         ),
         Phase::Users => target_source(
-            "t.user_id || ':' || t.id",
+            TARGET_ORDER,
             "''",
             "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
             "t.user_id IN (SELECT value FROM json_each(j.users))",
         ),
         Phase::Targets => target_source(
-            "t.user_id || ':' || t.id",
+            TARGET_ORDER,
             "''",
             "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
             "t.id IN (SELECT value FROM json_each(j.targets))",
@@ -189,7 +193,7 @@ async fn page(db: &D1Database, wake: &Wake, plan: &Plan) -> Result<Vec<Row>> {
             )"
         .into(),
         Phase::Wakes => target_source(
-            "t.user_id || ':' || t.id",
+            TARGET_ORDER,
             "''",
             "JOIN platform_messaging_targets t ON t.project_id=j.project_id",
             "j.provider_type='push' AND coalesce(p.provider,j.default_provider)='apns' AND EXISTS (

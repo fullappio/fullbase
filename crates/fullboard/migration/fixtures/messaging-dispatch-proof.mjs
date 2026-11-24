@@ -371,6 +371,72 @@ try {
   )).total, 0);
   assert.equal((await topic("expired-topic")).delivery_sequence, 2);
 
+  // Recipients follow the project-wide target order of the reference, across users and pages.
+  // Creation is interleaved so grouping by user would produce a different list.
+  const profile = (id, targets) => stmt(
+    "UPDATE platform_users SET account_profile=? WHERE (project_id,id)=(?,?)",
+    JSON.stringify({ name: id, targets }), tenant, id,
+  ).run();
+  const apns = (id) => target(id, "apple");
+  await user("order-a", [apns("order-a-1")]).run();
+  await user("order-b", [apns("order-b-1")]).run();
+  await profile("order-a", [apns("order-a-1"), apns("order-a-2")]);
+  await profile("order-b", [apns("order-b-1"), apns("order-b-2")]);
+  await profile("order-a", [apns("order-a-1"), apns("order-a-2"), apns("order-a-3")]);
+  // An expired target keeps its place in the order but is not delivered.
+  await profile("order-b", [apns("order-b-1"), apns("order-b-2"), target("order-b-expired", "apple", true)]);
+  const recipientsOf = (id) => stmt(
+    "SELECT destination FROM platform_messaging_delivery_recipients WHERE (project_id,message_id)=(?,?) AND kind='target' ORDER BY rowid",
+    tenant, id,
+  ).all().then((page) => page.results.map((entry) => entry.destination));
+
+  await api(tenant, "POST", "/push", { messageId: "sequence-order", title: "Sequence order",
+    users: ["order-a", "order-b"] }, 201);
+  assert.equal((await terminal(tenant, "sequence-order")).phase, "ready");
+  assert.deepEqual(await recipientsOf("sequence-order"), [
+    "synthetic-order-a-1", "synthetic-order-b-1", "synthetic-order-a-2", "synthetic-order-b-2",
+    "synthetic-order-a-3",
+  ]);
+
+  const paged = Array.from({ length: 64 }, (_, index) => apns("page-a-" + String(index).padStart(3, "0")));
+  await user("page-a", paged).run();
+  await user("page-b", [apns("page-b-000")]).run();
+  assert.equal((await get(
+    "SELECT count(DISTINCT id) AS total FROM platform_messaging_targets WHERE project_id=? AND user_id='page-a'",
+    tenant,
+  )).total, 64);
+
+  // The first page holds the 64 targets of page-a; the second page starts with page-b's target.
+  await api(tenant, "POST", "/push", { messageId: "sequence-pages", title: "Sequence pages",
+    users: ["page-a", "page-b"] }, 201);
+  assert.equal((await terminal(tenant, "sequence-pages")).phase, "ready");
+  const pages = await recipientsOf("sequence-pages");
+  assert.equal(pages.length, 65);
+  assert.deepEqual(pages.slice(0, 64), paged.map((entry) => "synthetic-" + entry.$id));
+  assert.deepEqual(pages.slice(64), ["synthetic-page-b-000"]);
+
+  // Resuming from the last target of the first page must skip it and its 63 siblings.
+  const boundary = (await get(
+    "SELECT printf('%020d',sequence)||':'||user_id||':'||id AS cursor FROM platform_messaging_targets WHERE (project_id,user_id,id)=(?,?,?)",
+    tenant, "page-a", "page-a-063",
+  )).cursor;
+  await stmt("DELETE FROM platform_messaging_delivery_recipients WHERE (project_id,message_id)=(?,?)",
+    tenant, "sequence-pages").run();
+  const seeded = (await stmt(
+    "UPDATE platform_messaging_delivery_plans SET phase='users',cursor=?,revision=revision+1 WHERE (project_id,message_id)=(?,?) RETURNING revision",
+    boundary, tenant, "sequence-pages",
+  ).all()).results[0].revision;
+  await queue.send(wake(tenant, "sequence-pages", (await row(tenant, "sequence-pages")).sequence));
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const state = await row(tenant, "sequence-pages");
+    if (state.phase === "ready" && state.revision > seeded) break;
+    await wait(100);
+  }
+  assert.equal((await row(tenant, "sequence-pages")).phase, "ready");
+  assert.deepEqual(await recipientsOf("sequence-pages"), ["synthetic-page-b-000"]);
+  passed("recipient_sequence_order");
+
 
   await stmt("UPDATE platform_messaging_provider_catalog SET options=json_object('qos',1) WHERE (project_id,id)=(?,?)",
     tenant, "native").run();

@@ -708,6 +708,19 @@ fn target(value: &Value, line: usize) -> Result<Value> {
     for name in ["$id", "$createdAt", "$updatedAt", "name", "userId", "providerType", "identifier"] {
         public.insert(name.to_owned(), Value::from(string_field(fields, name, line)?));
     }
+    // The reference orders recipients by this project-wide sequence; the target triggers record it.
+    if let Some(sequence) = fields.get("$sequence").filter(|value| !value.is_null()) {
+        let sequence: Sequence = serde_json::from_value(sequence.clone())
+            .map_err(|_| format!("user record {line}: invalid target sequence"))?;
+        let sequence =
+            parse_sequence(&Some(sequence)).map_err(|_| format!("user record {line}: invalid target sequence"))?;
+        match sequence {
+            Some(sequence) if sequence > 0 => {
+                public.insert("$sequence".to_owned(), Value::from(sequence));
+            }
+            _ => return Err(format!("user record {line}: target sequence must be positive").into()),
+        }
+    }
     if fields.contains_key("providerId") {
         public.insert("providerId".to_owned(), Value::from(string_field(fields, "providerId", line)?));
     }
