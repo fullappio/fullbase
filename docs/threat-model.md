@@ -84,7 +84,7 @@ This is a release-integrity gap in its own right (G4, §8.2).
 - Cloudflare's own control plane, D1/R2/DO implementation, TLS termination and WAF. Their
   behaviour is treated as a deployment assumption, not a proven control.
 - Physical access, insider operators and account takeover of the Cloudflare account.
-  These are represented as the operator actor and R29; they are not modelled further.
+  These are represented as the operator actor and R32; they are not modelled further.
 - The browser service behind `_APP_BROWSER_HOST`. It is an external trust boundary
   (R9).
 
@@ -125,7 +125,7 @@ invariants in §9 no longer imply isolation.
 
 **Classification:** A1, A2, A3, A5 and A6 are confidential; A4 is a bearer credential;
 A10 is integrity-critical; A11 is availability-critical. A6 compromise is equivalent to
-compromise of every tenant (R29).
+compromise of every tenant (R32).
 
 ---
 
@@ -153,7 +153,7 @@ compromise of every tenant (R29).
 - P8 is not one trust level. A webhook receiver is attacker-chosen; a VCS provider is a
   registered integration; a migration source is operator-supplied but tenant-controlled.
 - P9 can read every tenant. No application control changes that; only operator hardening
-  and audit (R29) do.
+  and audit (R32) do.
 
 ---
 
@@ -240,7 +240,7 @@ tree.
 | **R** | Repudiate an admin action. | Mutations write audit fields into `platform_outbox`, but retention is seven days and there is no immutable audit table. | R19 |
 | **I** | Read secrets from error bodies, headers or stack traces. | `http::error` emits a fixed JSON shape and clamps status (`http.rs:56-72`); reviewed handlers do not format backtraces. The screenshot route is the exception (R20). Static-host, proxy-redirect and WebSocket responses return before `cors.apply`, so they do not get the global header baseline (`http-security.md` #1). | R20, R31 |
 | **D** | Flood cheap public routes or send expensive bodies. | Per-route body limits (account 16 KiB, records queries 512 KiB, reviews/embeddings 1–8 MiB, VCS webhook 1 MiB), image/range caps and MQTT quotas. No global edge rate limit; guest writes are not throttled (R24). | R24, R27 |
-| **E** | Reach a service the project disabled, or use a key to reopen it. | `project_enabled` checks account/locale, the route's service and the REST/GraphQL protocol; standard keys now pass the same gate (`access.rs:550-562`). Admin modules must re-check; migrations does not (R6). | R6 |
+| **E** | Reach a service the project disabled, or use a key to reopen it. | `project_enabled` checks account/locale, the route's service and the REST/GraphQL protocol; standard keys now pass the same gate (`access.rs:550-562`). Admin modules must re-check; admin-mode migrations does not (R6). | R6 |
 
 ### B2 — Credential and session lifecycle
 
@@ -302,7 +302,7 @@ tree.
 | STRIDE | Threat and realistic path | Mitigation (evidence) | Risk |
 |---|---|---|---|
 | **S** | Read a file with no ACL or a leaked token. | Delivery requires bucket/file permissions or a valid file token; tokens are project/bucket/file/object-bound, expiring and revocable; the token secret is sealed and never persisted in clear (`storage/tokens.rs`; `storage-acl-proof.mjs`, `storage-tokens-proof.mjs`). | — |
-| **T** | Traverse out of the object namespace or overwrite another object. | Logical keys reject empty/`.`/`..` segments; R2 keys are random; file IDs are validated; multipart part numbers/ranges are bounded (`storage/files/*`, `upload_range.rs`). | R13 |
+| **T** | Traverse out of the object namespace or overwrite another object. | R2 is a flat namespace and object keys are random; logical keys reject empty segments; file IDs are validated; multipart part numbers/ranges are bounded (`storage/files/*`, `upload_range.rs`). Display names can still contain `/`, `..` and bidi controls (`upload-security.md` #14), which is a naming/UX issue rather than filesystem traversal. | R13 |
 | **I** | Recover plaintext from R2, a backup or a leaked object. | Per-file random 32-byte key, AES-256-GCM segments with AAD (version, index, last), key wrapped with `SHA-256(_APP_OPENSSL_KEY_V*)`; placeholder key is rejected and the upload fails closed (`storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs`). **Caveat:** multipart chunks are written as they arrive and the assembled object is encrypted at finalize, so a failed finalize can leave plaintext chunks (`upload-security.md` #3). | R32, R34 |
 | **D** | Upload a huge object or a decompression bomb. | Hard-coded 30 MB bucket/S3 default; `_APP_STORAGE_LIMIT` is only quoted in error text and is not read (`upload-security.md` #11); single-upload/multipart caps, range caps, image pixel/memory limits. Whole objects are still buffered in several paths (R27). | R27, R34 |
 | **E** | Upload executable content (SVG/HTML) or malware. | Extension/MIME checks, optional metadata strip, optional gzip, SVG allowlist sanitizer + `default-src 'none'; sandbox` on SVG responses; antivirus is **disabled** in `wrangler.toml` (`APP_STORAGE_ANTIVIRUS = "disabled"`). The S3 path skips the sanitizer and SVG detection only inspects the first 2 KB (`upload-security.md` #2, #9). | R14, R31, R34 |
@@ -334,7 +334,7 @@ tree.
 |---|---|---|---|
 | **S** | Reach D1/R2/DO directly from the Internet. | They are Worker bindings; `wrangler.toml` exposes no public D1/R2 endpoint. Compromise requires the Worker or the Cloudflare account. | R32 |
 | **T** | One tenant's row is read/written by another tenant's statement, or a cascade deletes the wrong rows. | `project_id` is the first key column and part of composite FKs; project deletion is one `DELETE FROM platform_projects`; R2 object keys are opaque. The boundary is procedural SQL, not RLS. | R2 |
-| **I** | Read another tenant's event, presence or MQTT cursor. | DOs are per project (realtime) or sharded with project-scoped D1 rows (MQTT); event payloads come from D1 with project predicates. | R3 |
+| **I** | Read another tenant's event, presence or MQTT cursor. | DOs are per project (realtime) or sharded with project-scoped D1 rows (MQTT); event payloads come from D1 with project predicates. | R2 |
 | **D** | A hot tenant fills D1, the outbox, the queue or a DO shard. | Bounded batches, cron recovery, seven-day outbox retention, queue DLQ (`max_retries=5`, `dead_letter_queue`), DO connection limits. There is no per-tenant D1 quota. | R27 |
 | **R** | Event loss or duplicate delivery is invisible. | `platform_event_log(outbox_id)` with `ON CONFLICT DO NOTHING`; delivery IDs are stable; the outbox is the recovery path. | — |
 | **E** | Change a DO class/storage kind or apply a migration out of order. | Append-only DO migration tags (`realtime-v1`, `mqtt-v1`); numbered D1 migrations with no down migrations; apply before code. | R27 |
@@ -416,7 +416,7 @@ Status legend:
 | ID | Risk | Status | Evidence and reasoning |
 |---|---|---|---|
 | R13 | SQL injection through a dynamic identifier, `ORDER BY`, cursor or query operator. | **Mitigated / residual** | Values are bound (`D1Type`); identifiers are schema-validated (`valid_key`, `valid_id`); unsupported query features are rejected (`database_queries.rs`). Dynamic SQL still exists (`format!` with constants/`GRANTED`), so any new interpolation of a request value is a regression. No SQL-injection proof script exists. |
-| R14 | Path traversal in static sites, storage keys, migration filenames or build artifacts. | **Mitigated** | `site_paths.rs`/`static_sites.rs` reject `..` and normalize segments; storage rejects empty/`.`/`..`; migration filenames are sanitized; build keys are random. `static-sites-proof.mjs` `path_traversal_refused`. |
+| R14 | Path traversal in static sites, storage keys, migration export names or build artifacts. | **Mitigated / residual** | `site_paths.rs`/`static_sites.rs` reject `..` and normalize segments; R2 is flat and keys are random; migration export names are sanitized; build keys are random. Storage display names can contain `/`, `..` and bidi controls but cannot traverse a flat R2 namespace (`upload-security.md` #14). `static-sites-proof.mjs` `path_traversal_refused`. |
 | R15 | Script execution through an uploaded/sanitized SVG or an avatar content-type confusion. | **Mitigated / unverified** | SVG allowlist sanitizer strips script/style/event/`href`/external `url(...)`; responses carry `Content-Security-Policy: default-src 'none'; sandbox` and `nosniff` (`avatars/generated.rs:485-490`). A parser differential is still possible. Review Finding 16. |
 | R16 | CSV formula injection in a migration export. | **Mitigated** | Cells beginning with formula triggers are escaped; export is JSON/CSV only, no archive extraction (`migrations/transfer.rs`). Covered by `migrations-api-proof.mjs` export scenarios. |
 
@@ -426,7 +426,7 @@ Status legend:
 |---|---|---|---|
 | R17 | Webhook logs expose a query-string token or a raw transport error. | **Fixed / unverified** | `printable_url` strips userinfo, query and fragment; transport failures are logged as `Transport error` (`webhooks/delivery.rs:98-160`, `:406`). The receiver's response body is still retained (bounded) in the log — a minor residual. Review Finding 8. |
 | R18 | A response model returns a webhook secret, key secret, VCS token, file key or session secret. | **Mitigated** | Webhook `secret` is empty except create/rotate and `authPassword` is always empty (`webhooks.rs:80-81`, `:559`); VCS `installation_model` omits both tokens; project key secret is revealed only through the authorized path; file keys never enter the model. Covered by `webhooks-proof.mjs` and `storage-encryption-proof.mjs`. |
-| R19 | Secrets or credentials reach Workers Logs, audit rows or error text. | **Residual** | `wrangler.toml` enables observability with `redact_query_string = true`; handlers avoid request bodies. Webhook response bodies and migration error strings can still carry third-party data; there is no immutable, redacted audit log. Console XSS could read the console session if HttpOnly were bypassed (it is not). |
+| R19 | Secrets or credentials reach Workers Logs, audit rows or error text. | **Residual** | `wrangler.toml` enables observability with `redact_query_string = true`; handlers avoid request bodies. Webhook response bodies and migration error strings can still carry third-party data; there is no immutable, redacted audit log. A console XSS would act with the console session: HttpOnly blocks direct cookie theft, not same-origin requests from the console app. The console app is out of scope, but its session is the admin credential. |
 | R20 | The screenshot route returns internal hostnames/DNS/service detail in an error. | **Open (low)** | `screenshot_failed(&error.to_string())` and `the browser service answered <status>` are returned to the caller (`avatars/generated.rs:822-825`). Review Finding 19. Fix: fixed `avatar_remote_url_failed` message, log the detail server-side. |
 
 ### 6.6 Replay
@@ -567,7 +567,7 @@ proof runs against the exact commit:
 | R23 | JWT replay. | One-hour cap, session invalidation |
 | R27 | Single D1 / shared Worker / body buffering. | Capacity planning, edge limits |
 | R28 | MQTT/Realtime shard saturation. | Per-project usage, shard count |
-| R29 | Key management: one instance key, no KMS, no escrow. | Operator key custody |
+| R32 | Key management: one instance key, no KMS, no escrow. | Operator key custody |
 | R30 | Supply-chain/build provenance. | Lockfiles, pins, review, bundle signing |
 | R31 | Deployment defaults: antivirus off, local config, MQTT TCP TLS, provider outbound. | `wrangler.toml` and the deployment runbook |
 | R32 | Operator compromise is platform-wide. | Cloudflare IAM, audit, least privilege |

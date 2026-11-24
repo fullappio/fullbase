@@ -291,6 +291,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | `platform_project_transfers` | console transfers | claim/delete only | Expired rows remain (M-16) |
 | `platform_review_events/findings/usage/learnings` | reviews | none | Review history grows; missing review FK indexes (M-13) |
 | `platform_record_batch`, `platform_record_delete_plan` | record writes/deletes | inline only | Crash leftovers have no timestamp (M-20) |
+| `platform_record_relations` | relation writes | project/collection/record cascade after `0131` | Bounded by its parents; the `0131` migration drops old orphans (M-10) |
 | `platform_record_import_parts` | importer (none in tree) | cascade only | No producer; no retention |
 | `platform_function_event_payloads` | function events | `event_dispatch.rs:132-145` | Bounded while jobs make progress; a stuck job retains payload and blocks outbox cleanup via `RESTRICT` |
 | `platform_oidc_jwks` | OIDC | none | Stale URL entries (L-06) |

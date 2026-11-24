@@ -192,7 +192,7 @@ that already records the gap.
 | **B18** | **Project transfer rows have no expiry sweep**: `platform_project_transfers` stores a secret and expiry but no scheduled cleanup. | `data-model.md:103-104`; no transfer sweep in `workers/` | `data-model.md` §3.2 |
 | **B19** | **No DLQ consumer**: the queue has retry configuration but no dead-letter consumer; recovery relies on the outbox/Cron. | `observability.md` §5.3 | `observability.md` |
 | **B20** | **`POST /v1/jobs/event` is a signed no-op**: it verifies HMAC and returns 204 but never enqueues or applies a jobs event, because the build pipeline is native. | `project/compute/jobs.rs:10-38` | module note only |
-| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 32 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:340-341`; `project/smtp.rs:148`; `notifications.rs:147-151`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
+| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 32 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:340-341`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
 
 ---
 
@@ -255,10 +255,10 @@ here because they are client-visible and were re-verified in source.
 | Finding | Verified site | Mismatch |
 |---|---|---|
 | F-01 | `access.rs:340-341` | Any non-empty `Authorization` header (or `mode=admin` on a non-admin route) returns **501 `user_auth_method_unsupported`** instead of being ignored/401 |
-| F-08 | 32 sites, e.g. `project/smtp.rs:148` | **409 `general_conflict`** is not a reference type |
-| F-09 | `notifications.rs:147-151`, `catalog_page.rs:119-122` | `general_cursor_not_found` is **404** in 9 sites while the reference declares 400 and other Worker sites use 400 |
+| F-08 | 32 sites, e.g. `project/smtp.rs:145` | **409 `general_conflict`** is not a reference type |
+| F-09 | `notifications.rs:149-153`, `catalog_page.rs:119-122` | `general_cursor_not_found` is **404** in 9 sites while the reference declares 400 and other Worker sites use 400 |
 | F-10 | `storage/files/upload.rs:440`, `avatars/photo.rs:347` | `storage_invalid_file` is **400**; reference is **403** |
-| F-12 | `account/abuse.rs:141-149` | 429 lacks `X-RateLimit-Limit` (present on success only) |
+| F-12 | `account/abuse.rs:143-151` | 429 lacks `X-RateLimit-Limit` (present on success only) |
 | F-20 | S3 contention paths | **500 `InternalError`** instead of 503 `SlowDown` |
 
 The full list and fixes are in `error-consistency.md` §4 and §6. They are scope/contract
@@ -404,10 +404,10 @@ sed -n '/Missing declarations by service/,/Total/p' docs/api-mapping.md
 
 # the six new findings
 nl -ba crates/fullboard/worker/src/account/ldap.rs | sed -n '33,43p'
-nl -ba crates/fullboard/worker/src/project/smtp.rs | sed -n '304,321p'
+nl -ba crates/fullboard/worker/src/project/smtp.rs | sed -n '282,300p'
 grep -rn "platform_schedules" crates/fullboard/worker/src
 nl -ba crates/fullboard/worker/src/project/compute/remote.rs | sed -n '196,201p'
-nl -ba crates/fullboard/worker/src/migrations/transfer.rs | sed -n '157,159p;273,275p'
+nl -ba crates/fullboard/worker/src/migrations/transfer.rs | sed -n '158p;274p'
 
 # importers registered
 sed -n '1353p;1378,1388p' crates/fullboard/migration/src/main.rs

@@ -21,23 +21,23 @@ Status legend:
 | 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:42-72`; `vcs-proof.mjs` foreign-console scenario |
 | 2 | High | Storage encryption placeholder key | **Fixed** | `storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs` placeholder scenario |
 | 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:168-170`, `468-493`, AWS vectors at `:517-567`; `s3-gateway-proof.mjs` |
-| 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:704-713`, `855-905`, `773-777`, `167-222` |
+| 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:708-717`, `859-909`, `777-781`, `176-226` |
 | 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:190-217`, `events.rs:54-56`, `webhooks.rs:220` |
-| 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1365-1441`; `migrations-api-proof.mjs` encrypted round trip |
+| 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1372-1448`; `migrations-api-proof.mjs` encrypted round trip |
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:95-109`, `138-156`, `406-410` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2358-2363`; `vcs-proof.mjs` provider-redirect scenario |
-| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:962-983`, `migrations/providers.rs:343-359` |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:962-983`, `migrations/providers.rs:336-356` |
 | 11 | Low | S3 signed-header rules | **Partially fixed** | `s3/auth.rs:127-138`, `266-282`; `s3.rs:1601-1617` |
-| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:343-391`; `migrations-api-proof.mjs:884-916` |
+| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:884-916` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:775-814` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4235-4256`, call at `:4201`; `vcs-proof.mjs:856-861` |
 | 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:513-526` |
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:477-485`; `avatars-proof.mjs:414-418` |
-| 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-41`, `111-121`, `167-222`; `avatars-proof.mjs:706-732` |
-| 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-290` |
-| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:816-825`, `907-909` |
-| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:726-753`; `migrations-api-proof.mjs:844-882` |
+| 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-41`, `111-121`, `176-226`; `avatars-proof.mjs:706-732` |
+| 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
+| 19 | Low | Screenshot error detail | **Open** | `avatars/generated.rs:820-829`, `911-913` |
+| 20 | Low | Migration import read limit | **Fixed** | `migrations/transfer.rs:729-757`; `migrations-api-proof.mjs:844-882` |
 
 **Counts:** 14 Fixed, 3 Partially fixed, 3 Open, 0 Not reproducible.
 
@@ -117,21 +117,21 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **What changed.**
 
-- `avatars/generated.rs:704-713` validates the caller URL with `public_url` and then resolves the **entire top-level redirect chain in the worker** before contacting the browser service.
-- `screenshot_destination` (`:855-905`) uses `RequestRedirect::Manual`, re-runs `public_url` on every hop, caps the chain at `MAX_REDIRECTS`, and returns fixed `avatar_remote_url_failed` messages for non-public hops and too many redirects.
-- The browser request is built with the final URL and `allowRedirects: false` (`:773-777`), so a compliant browser service does not follow a second redirect chain.
-- The route is rate-limited: `throttle` (`:167-222`) is applied to `image`, `favicon` and `screenshot` (`:111-121`), 60 requests per 60 s per project + caller address.
+- `avatars/generated.rs:708-717` validates the caller URL with `public_url` and then resolves the **entire top-level redirect chain in the worker** before contacting the browser service.
+- `screenshot_destination` (`:859-909`) uses `RequestRedirect::Manual`, re-runs `public_url` on every hop, caps the chain at `MAX_REDIRECTS`, and returns fixed `avatar_remote_url_failed` messages for non-public hops and too many redirects.
+- The browser request is built with the final URL and `allowRedirects: false` (`:777-781`), so a compliant browser service does not follow a second redirect chain.
+- The route is rate-limited: `throttle` (`:176-226`) is applied to `image`, `favicon` and `screenshot` (`:111-121`), 60 requests per 60 s per project + caller address.
 
 **Proof.** `crates/fullboard/migration/fixtures/avatars-proof.mjs` blocks `10.0.0.5`, `169.254.169.254`, `127.0.0.1` and `localhost` in its outbound stub (`:94-110`). It asserts private destinations for all three routes (`:428-449`), that the browser receives `allowRedirects:false` and the validated final URL (`:452-510`), and that the 61st screenshot request returns 429 (`:706-732`).
 
 **Residual bypass (flagged).**
 
-- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:756-776` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
+- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:760-780` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
 - The browser request still uses `RequestRedirect::Follow` for the worker→browser call (`:810`). That is to the configured trusted `_APP_BROWSER_HOST`, but a compromised/misconfigured browser host or a proxy in front of it could redirect.
 - DNS rebinding is still possible: the worker resolves the hostname for its pre-flight GET, and the browser resolves it again when rendering. A hostname that answers public for the worker and private for the browser is not detected.
 - `allowRedirects` is a request field with no in-repo browser contract. If the deployed browser service ignores it, the top-level redirect mitigation is advisory.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:756-812` plus the browser-service deployment (`_APP_BROWSER_HOST`).
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:760-816` plus the browser-service deployment (`_APP_BROWSER_HOST`).
 
 ---
 
@@ -330,7 +330,7 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Partially fixed.**
 
-**What changed.** `avatars/generated.rs:167-222` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:40-41`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:111-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:211-220`).
+**What changed.** `avatars/generated.rs:176-226` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:40-41`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:111-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:215-224`).
 
 **Proof.** `avatars-proof.mjs:706-732` sends 61 screenshot requests from the same `cf-connecting-ip`, asserts the first 60 are 200 and the 61st is 429 with `X-RateLimit-Limit: 60`.
 
@@ -340,7 +340,7 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 - `_APP_OPTIONS_ABUSE=disabled` turns the throttle off entirely (`:173-175`).
 - There is still no cap on concurrent decode work and no caching/allowlisting; the 10 MB fetch limit and 32 MiB image memory limit remain (`:38`, `:256`). A distributed attacker can still consume substantial CPU/memory within the quota.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:172-221`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:176-226`.
 
 ---
 
@@ -358,15 +358,15 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Open.**
 
-`avatars/generated.rs:816-825` still returns raw fetch/browser error text to the caller:
+`avatars/generated.rs:820-829` still returns raw fetch/browser error text to the caller:
 
 ```rust
 Err(error) => return screenshot_failed(&error.to_string()),
 ```
 
-`screenshot_failed` (`:907-909`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:855-905`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
+`screenshot_failed` (`:911-913`) embeds that string in the public `404 avatar_remote_url_failed` response. The redirect-chain and unreachable-page paths now use fixed messages (`screenshot_destination` `:859-909`), but the browser-service transport error does not. A caller can probe internal DNS/service names by observing whether the browser endpoint resolves and what error text comes back. The review asked for a fixed message plus server-side logging.
 
-**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:816-825`, `:907-909`.
+**Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:820-829`, `:911-913`.
 
 ---
 
@@ -424,12 +424,12 @@ Operational note: rejecting the placeholder key also makes objects already encry
 
 | # | Status | Severity | Owner / file | Why it is open |
 |---|--------|----------|--------------|----------------|
-| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:756-812`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
+| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:760-816`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
 | 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:962-983`; `crates/fullboard/worker/src/migrations/providers.rs:343-359` | No DNS resolution or address pinning for outbound destinations |
 | 11 | Partially fixed | Low | `crates/fullboard/worker/src/s3/auth.rs:266-282`; `crates/fullboard/worker/src/s3.rs:1601-1617` | `STREAMING-*` unsigned payloads are accepted; no keyed chunk-signature verification |
-| 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:172-221` | `X-Forwarded-For` fallback is spoofable; no concurrency cap; abuse kill switch disables the quota |
+| 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:176-226` | `X-Forwarded-For` fallback is spoofable; no concurrency cap; abuse kill switch disables the quota |
 | 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-290` | Provider credentials are still read from GET query strings (reports return 501) |
-| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:816-825` | Raw browser/fetch error text is returned to the caller |
+| 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:820-829` | Raw browser/fetch error text is returned to the caller |
 | 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1382-1387`, `:1446` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
 | 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:51-61` | Inline session predicate omits the `teamInternalId` / project-team binding |
 | 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1827` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |

@@ -57,6 +57,11 @@ a raw message would otherwise be logged.
 `redact_token`, `redact_email` and `redact_phone` deliberately do not preserve a
 prefix, a suffix, a domain or a digit: the placeholder is the whole output.
 
+While the free-text helpers have no production caller yet, the module carries a
+module-level `allow(dead_code)` with an explanatory comment. Remove it when the
+last call site lands; the fetch path already uses the id, timer and error-line
+functions.
+
 ---
 
 ## 2. Log contract
