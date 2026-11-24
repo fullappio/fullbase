@@ -222,7 +222,7 @@ a PHP implementation, the classes removed from `packages/`:
 | Emails | 1 | 17 | 7 | 5 protected | method/constant match; one property type (3.3.4) |
 | Locale | 1 | 8 | 1 typed | 2 public + 1 public static | match |
 | User-Agent | 1 | 9 | 0 | 6 private (stub omits them) | match |
-| Validators | 32 | 174 | 14 | typed protected/promoted, 2 private/readonly | match |
+| Validators | 32 | 174 | 17 | typed protected/promoted, 2 private/readonly | match |
 | Auth | 9 | 61 | 10 (9 public, 1 private) | 2 protected | match except one parameter (3.3.3) |
 | **Total** | **48** | **299** | **35** | — | — |
 
@@ -482,7 +482,7 @@ stubs, tests and the README; they are not measurements.
 | Rank | Risk | Impact | Evidence |
 |---:|---|---|---|
 | 1 | No runtime parity run on this machine | All parity claims, including the README's known-difference lists, are unverified here | §6; `docs/unit-test-coverage.md:349-354` |
-| 2 | DSN has no corpus/package test and likely misses `Stringable` | `instanceof Stringable`/reflection differences; regressions in a class used by queue, storage and messaging DSN parsing go untested in the extension job | §2.2, §3.3.1; [`tests/run.sh:16-30`](../crates/extension/tests/run.sh) |
+| 2 | DSN has no corpus/package test and likely misses `Stringable` | `instanceof Stringable`/reflection differences; regressions in a class used by queue, storage and messaging DSN parsing go untested in the extension job | §2.2, §3.3.1; [`tests/run.sh:16-30,39-43`](../crates/extension/tests/run.sh) |
 | 3 | Domain/Email serialization and getter-only properties | `serialize()`/`unserialize()` and subclass writes differ from the removed PHP classes; documented only for DSN/Canvas | §3.3.2, §3.3.5 |
 | 4 | Hand-built methods are internal functions | Caller `strict_types` and reflection (`isInternal`, file/line) can differ for all 43 hand-built classes; only partly compensated | §3.3.8; [`engine.rs:516-591`](../crates/extension/src/classes/engine.rs) |
 | 5 | `ScryptModified::generateDerivedKey` untyped parameter | Reflective misuse is accepted instead of raising the stub's `TypeError` | §3.3.3 |

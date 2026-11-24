@@ -369,8 +369,6 @@ observe, not about internal code quality.
   “file rejected” (and SDKs that type `storage_invalid_file` as a 403) mis-handle it.
 - **Fix:** return 403 with the catalogue message for both sites.
 
-### 4.4 Conflict, uniqueness and policy rejections
-
 #### F-11 — Two password types do not exist under those names
 
 - **Reference:** `password_personal_data` and `password_recently_used` (constants
@@ -386,9 +384,9 @@ observe, not about internal code quality.
 - **Fix:** use `password_personal_data` / `password_recently_used` everywhere; add a test
   that every emitted type exists in the catalogue.
 
-### 4.5 Rate limit
+### 4.3 Not found and conflict
 
-#### F-12 — Rate-limit headers differ on 429
+#### F-08 — `general_conflict` (409) is not in the reference catalogue (32 sites)
 
 - **Reference:** `app/controllers/shared/api.php:631-633` sets `X-RateLimit-Limit`,
   `X-RateLimit-Remaining`, `X-RateLimit-Reset` (no `Retry-After`).

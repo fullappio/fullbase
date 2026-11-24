@@ -332,7 +332,7 @@ query/invocation limit but still executes every statement.
 | Console/admin read | 4–6 | 20–100 | 0 | 0–1 | 0 | `project::GRANTED` joins console team/membership |
 | Record create | 5–13 | 5–20 | 4–12 | 0 | 1 | One batch: guard, write, outbox, relations (`records/writes.rs:760-835`); triggers add FTS/sequence/ACL |
 | Record list, 25 + total | 4 | up to 5,025 | 0–2 | 0 | 0 | `count(*)` is capped at 5,000 (`catalog_page.rs:93-99`); cache writes only if `ttl > 0` |
-| Record list, 25 + total + 3 many-to-many | ~79 | up to 5,100 | 0–2 | 0 | 0 | One extra query per record per many-to-many relationship (`records.rs:656-694`) |
+| Record list, 25 + total + 3 many-to-many | ~79 | 5,025 + edges | 0–2 | 0 | 0 | One extra query per record per many-to-many relationship (`records.rs:656-694`) |
 | File upload ≤20 MB | 4–6 | 3–10 | 2–3 | 1 put | 1 | Single request; larger files use multipart parts |
 | File download | 3–4 | 3–6 | 0 | 1–2 get | 0 | Range requests may issue multiple gets (`storage/files/delivery.rs`) |
 | Static site GET | 3 | 3–6 | 1 | 1 get | 0 | Domain rule + asset lookup + `platform_site_logs` insert (`compute_runtime.rs:64-97`, `static_sites.rs:70-86`, `site_logs.rs:178-225`) |
