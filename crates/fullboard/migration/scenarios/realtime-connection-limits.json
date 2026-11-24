@@ -1,0 +1,626 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_connection_limit_per_user_and_slot_reuse",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "limit-01",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-01",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-02",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-02",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-03",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-03",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-04",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-04",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-05",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-05",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-06",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-06",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-07",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-07",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-08",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-08",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-09",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-09",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-10",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-10",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-11",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-11",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-12",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-12",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-13",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-13",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-14",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-14",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-15",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-15",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-16",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-16",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-17",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-17",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-18",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-18",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-19",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-19",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-20",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-20",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-21",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-21",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-22",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-22",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-23",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-23",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-24",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-24",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-25",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-25",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-26",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-26",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-27",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-27",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-28",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-28",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-29",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-29",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-30",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-30",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-31",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-31",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "limit-32",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "limit-32",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "overflow",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "overflow",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Too many open connections. Close an existing connection and try again."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "overflow",
+          "code": 1008,
+          "timeout_ms": 10000
+        },
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        },
+        {
+          "op": "disconnect",
+          "socket": "limit-32"
+        },
+        {
+          "op": "quiet",
+          "socket": "limit-01",
+          "timeout_ms": 3000
+        },
+        {
+          "op": "open",
+          "socket": "reused",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbGltaXQiLCJzZWNyZXQiOiJlZGdlLWxpbWl0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "reused",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-limit"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "reused"
+        }
+      ]
+    }
+  ]
+}

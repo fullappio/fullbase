@@ -1,0 +1,243 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_presence_released_on_disconnect",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Presence.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "owner",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtcHJlc2VuY2UiLCJzZWNyZXQiOiJlZGdlLXByZXNlbmNlLXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "edge-presence"
+          }
+        },
+        {
+          "op": "open",
+          "socket": "reader",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "reader",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "presence-gone",
+                "channels": [
+                  "presences.edge-presence-socket.delete"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "presence-gone"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "owner",
+          "frame": {
+            "type": "presence",
+            "data": {
+              "presenceId": "edge-presence-socket",
+              "status": "online",
+              "permissions": [
+                "read(\"any\")"
+              ],
+              "metadata": {}
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "response",
+            "/data/to": "presence",
+            "/data/presence/$id": "edge-presence-socket",
+            "/data/presence/userId": "edge-presence",
+            "/data/presence/status": "online",
+            "/data/presence/source": "realtime"
+          },
+          "normalize": [
+            "/data/presence/$createdAt",
+            "/data/presence/$updatedAt",
+            "/data/presence/expiresAt"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/edge-presence-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-edges",
+            "x-appwrite-key": "standard_parity_realtime_edges"
+          },
+          "status": 200
+        },
+        {
+          "op": "disconnect",
+          "socket": "owner"
+        },
+        {
+          "op": "read",
+          "socket": "reader",
+          "fields": {
+            "/type": "event",
+            "/data/subscriptions": [
+              "presence-gone"
+            ],
+            "/data/payload/$id": "edge-presence-socket",
+            "/data/payload/userId": "edge-presence",
+            "/data/payload/status": "online"
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/payload/expiresAt"
+          ],
+          "timeout_ms": 20000
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/edge-presence-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-edges",
+            "x-appwrite-key": "standard_parity_realtime_edges"
+          },
+          "status": 404
+        },
+        {
+          "op": "disconnect",
+          "socket": "reader"
+        }
+      ]
+    },
+    {
+      "id": "realtime_presence_released_on_session_revocation",
+      "contract_id": "websocket_event:src/Appwrite/Realtime/Event/Handler.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "owner",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtcmV2b2tlIiwic2VjcmV0IjoiZWRnZS1yZXZva2Utc2VjcmV0In0="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "connected",
+            "/data/user/$id": "edge-revoke"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "owner",
+          "frame": {
+            "type": "presence",
+            "data": {
+              "presenceId": "edge-revoke-socket",
+              "status": "online",
+              "permissions": [
+                "read(\"any\")"
+              ],
+              "metadata": {}
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "response",
+            "/data/to": "presence",
+            "/data/presence/$id": "edge-revoke-socket",
+            "/data/presence/userId": "edge-revoke"
+          },
+          "normalize": [
+            "/data/presence/$createdAt",
+            "/data/presence/$updatedAt",
+            "/data/presence/expiresAt"
+          ]
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/edge-revoke-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-edges",
+            "x-appwrite-key": "standard_parity_realtime_edges"
+          },
+          "status": 200
+        },
+        {
+          "op": "http",
+          "method": "DELETE",
+          "path": "/v1/users/edge-revoke/sessions/edge-revoke-session",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-edges",
+            "x-appwrite-key": "standard_parity_realtime_edges"
+          },
+          "status": 204
+        },
+        {
+          "op": "read",
+          "socket": "owner",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "op": "read_close",
+          "socket": "owner",
+          "code": 1008,
+          "timeout_ms": 10000
+        },
+        {
+          "op": "http",
+          "method": "GET",
+          "path": "/v1/presences/edge-revoke-socket",
+          "headers": {
+            "x-appwrite-project": "parity-realtime-edges",
+            "x-appwrite-key": "standard_parity_realtime_edges"
+          },
+          "status": 404
+        }
+      ]
+    }
+  ]
+}

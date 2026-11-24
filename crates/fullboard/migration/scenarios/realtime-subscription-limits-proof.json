@@ -1,0 +1,1409 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_connection_subscription_limit",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "sub-1",
+                "channels": [
+                  "documents.1"
+                ]
+              },
+              {
+                "subscriptionId": "sub-2",
+                "channels": [
+                  "documents.2"
+                ]
+              },
+              {
+                "subscriptionId": "sub-3",
+                "channels": [
+                  "documents.3"
+                ]
+              },
+              {
+                "subscriptionId": "sub-4",
+                "channels": [
+                  "documents.4"
+                ]
+              },
+              {
+                "subscriptionId": "sub-5",
+                "channels": [
+                  "documents.5"
+                ]
+              },
+              {
+                "subscriptionId": "sub-6",
+                "channels": [
+                  "documents.6"
+                ]
+              },
+              {
+                "subscriptionId": "sub-7",
+                "channels": [
+                  "documents.7"
+                ]
+              },
+              {
+                "subscriptionId": "sub-8",
+                "channels": [
+                  "documents.8"
+                ]
+              },
+              {
+                "subscriptionId": "sub-9",
+                "channels": [
+                  "documents.9"
+                ]
+              },
+              {
+                "subscriptionId": "sub-10",
+                "channels": [
+                  "documents.10"
+                ]
+              },
+              {
+                "subscriptionId": "sub-11",
+                "channels": [
+                  "documents.11"
+                ]
+              },
+              {
+                "subscriptionId": "sub-12",
+                "channels": [
+                  "documents.12"
+                ]
+              },
+              {
+                "subscriptionId": "sub-13",
+                "channels": [
+                  "documents.13"
+                ]
+              },
+              {
+                "subscriptionId": "sub-14",
+                "channels": [
+                  "documents.14"
+                ]
+              },
+              {
+                "subscriptionId": "sub-15",
+                "channels": [
+                  "documents.15"
+                ]
+              },
+              {
+                "subscriptionId": "sub-16",
+                "channels": [
+                  "documents.16"
+                ]
+              },
+              {
+                "subscriptionId": "sub-17",
+                "channels": [
+                  "documents.17"
+                ]
+              },
+              {
+                "subscriptionId": "sub-18",
+                "channels": [
+                  "documents.18"
+                ]
+              },
+              {
+                "subscriptionId": "sub-19",
+                "channels": [
+                  "documents.19"
+                ]
+              },
+              {
+                "subscriptionId": "sub-20",
+                "channels": [
+                  "documents.20"
+                ]
+              },
+              {
+                "subscriptionId": "sub-21",
+                "channels": [
+                  "documents.21"
+                ]
+              },
+              {
+                "subscriptionId": "sub-22",
+                "channels": [
+                  "documents.22"
+                ]
+              },
+              {
+                "subscriptionId": "sub-23",
+                "channels": [
+                  "documents.23"
+                ]
+              },
+              {
+                "subscriptionId": "sub-24",
+                "channels": [
+                  "documents.24"
+                ]
+              },
+              {
+                "subscriptionId": "sub-25",
+                "channels": [
+                  "documents.25"
+                ]
+              },
+              {
+                "subscriptionId": "sub-26",
+                "channels": [
+                  "documents.26"
+                ]
+              },
+              {
+                "subscriptionId": "sub-27",
+                "channels": [
+                  "documents.27"
+                ]
+              },
+              {
+                "subscriptionId": "sub-28",
+                "channels": [
+                  "documents.28"
+                ]
+              },
+              {
+                "subscriptionId": "sub-29",
+                "channels": [
+                  "documents.29"
+                ]
+              },
+              {
+                "subscriptionId": "sub-30",
+                "channels": [
+                  "documents.30"
+                ]
+              },
+              {
+                "subscriptionId": "sub-31",
+                "channels": [
+                  "documents.31"
+                ]
+              },
+              {
+                "subscriptionId": "sub-32",
+                "channels": [
+                  "documents.32"
+                ]
+              },
+              {
+                "subscriptionId": "sub-33",
+                "channels": [
+                  "documents.33"
+                ]
+              },
+              {
+                "subscriptionId": "sub-34",
+                "channels": [
+                  "documents.34"
+                ]
+              },
+              {
+                "subscriptionId": "sub-35",
+                "channels": [
+                  "documents.35"
+                ]
+              },
+              {
+                "subscriptionId": "sub-36",
+                "channels": [
+                  "documents.36"
+                ]
+              },
+              {
+                "subscriptionId": "sub-37",
+                "channels": [
+                  "documents.37"
+                ]
+              },
+              {
+                "subscriptionId": "sub-38",
+                "channels": [
+                  "documents.38"
+                ]
+              },
+              {
+                "subscriptionId": "sub-39",
+                "channels": [
+                  "documents.39"
+                ]
+              },
+              {
+                "subscriptionId": "sub-40",
+                "channels": [
+                  "documents.40"
+                ]
+              },
+              {
+                "subscriptionId": "sub-41",
+                "channels": [
+                  "documents.41"
+                ]
+              },
+              {
+                "subscriptionId": "sub-42",
+                "channels": [
+                  "documents.42"
+                ]
+              },
+              {
+                "subscriptionId": "sub-43",
+                "channels": [
+                  "documents.43"
+                ]
+              },
+              {
+                "subscriptionId": "sub-44",
+                "channels": [
+                  "documents.44"
+                ]
+              },
+              {
+                "subscriptionId": "sub-45",
+                "channels": [
+                  "documents.45"
+                ]
+              },
+              {
+                "subscriptionId": "sub-46",
+                "channels": [
+                  "documents.46"
+                ]
+              },
+              {
+                "subscriptionId": "sub-47",
+                "channels": [
+                  "documents.47"
+                ]
+              },
+              {
+                "subscriptionId": "sub-48",
+                "channels": [
+                  "documents.48"
+                ]
+              },
+              {
+                "subscriptionId": "sub-49",
+                "channels": [
+                  "documents.49"
+                ]
+              },
+              {
+                "subscriptionId": "sub-50",
+                "channels": [
+                  "documents.50"
+                ]
+              },
+              {
+                "subscriptionId": "sub-51",
+                "channels": [
+                  "documents.51"
+                ]
+              },
+              {
+                "subscriptionId": "sub-52",
+                "channels": [
+                  "documents.52"
+                ]
+              },
+              {
+                "subscriptionId": "sub-53",
+                "channels": [
+                  "documents.53"
+                ]
+              },
+              {
+                "subscriptionId": "sub-54",
+                "channels": [
+                  "documents.54"
+                ]
+              },
+              {
+                "subscriptionId": "sub-55",
+                "channels": [
+                  "documents.55"
+                ]
+              },
+              {
+                "subscriptionId": "sub-56",
+                "channels": [
+                  "documents.56"
+                ]
+              },
+              {
+                "subscriptionId": "sub-57",
+                "channels": [
+                  "documents.57"
+                ]
+              },
+              {
+                "subscriptionId": "sub-58",
+                "channels": [
+                  "documents.58"
+                ]
+              },
+              {
+                "subscriptionId": "sub-59",
+                "channels": [
+                  "documents.59"
+                ]
+              },
+              {
+                "subscriptionId": "sub-60",
+                "channels": [
+                  "documents.60"
+                ]
+              },
+              {
+                "subscriptionId": "sub-61",
+                "channels": [
+                  "documents.61"
+                ]
+              },
+              {
+                "subscriptionId": "sub-62",
+                "channels": [
+                  "documents.62"
+                ]
+              },
+              {
+                "subscriptionId": "sub-63",
+                "channels": [
+                  "documents.63"
+                ]
+              },
+              {
+                "subscriptionId": "sub-64",
+                "channels": [
+                  "documents.64"
+                ]
+              },
+              {
+                "subscriptionId": "sub-65",
+                "channels": [
+                  "documents.65"
+                ]
+              },
+              {
+                "subscriptionId": "sub-66",
+                "channels": [
+                  "documents.66"
+                ]
+              },
+              {
+                "subscriptionId": "sub-67",
+                "channels": [
+                  "documents.67"
+                ]
+              },
+              {
+                "subscriptionId": "sub-68",
+                "channels": [
+                  "documents.68"
+                ]
+              },
+              {
+                "subscriptionId": "sub-69",
+                "channels": [
+                  "documents.69"
+                ]
+              },
+              {
+                "subscriptionId": "sub-70",
+                "channels": [
+                  "documents.70"
+                ]
+              },
+              {
+                "subscriptionId": "sub-71",
+                "channels": [
+                  "documents.71"
+                ]
+              },
+              {
+                "subscriptionId": "sub-72",
+                "channels": [
+                  "documents.72"
+                ]
+              },
+              {
+                "subscriptionId": "sub-73",
+                "channels": [
+                  "documents.73"
+                ]
+              },
+              {
+                "subscriptionId": "sub-74",
+                "channels": [
+                  "documents.74"
+                ]
+              },
+              {
+                "subscriptionId": "sub-75",
+                "channels": [
+                  "documents.75"
+                ]
+              },
+              {
+                "subscriptionId": "sub-76",
+                "channels": [
+                  "documents.76"
+                ]
+              },
+              {
+                "subscriptionId": "sub-77",
+                "channels": [
+                  "documents.77"
+                ]
+              },
+              {
+                "subscriptionId": "sub-78",
+                "channels": [
+                  "documents.78"
+                ]
+              },
+              {
+                "subscriptionId": "sub-79",
+                "channels": [
+                  "documents.79"
+                ]
+              },
+              {
+                "subscriptionId": "sub-80",
+                "channels": [
+                  "documents.80"
+                ]
+              },
+              {
+                "subscriptionId": "sub-81",
+                "channels": [
+                  "documents.81"
+                ]
+              },
+              {
+                "subscriptionId": "sub-82",
+                "channels": [
+                  "documents.82"
+                ]
+              },
+              {
+                "subscriptionId": "sub-83",
+                "channels": [
+                  "documents.83"
+                ]
+              },
+              {
+                "subscriptionId": "sub-84",
+                "channels": [
+                  "documents.84"
+                ]
+              },
+              {
+                "subscriptionId": "sub-85",
+                "channels": [
+                  "documents.85"
+                ]
+              },
+              {
+                "subscriptionId": "sub-86",
+                "channels": [
+                  "documents.86"
+                ]
+              },
+              {
+                "subscriptionId": "sub-87",
+                "channels": [
+                  "documents.87"
+                ]
+              },
+              {
+                "subscriptionId": "sub-88",
+                "channels": [
+                  "documents.88"
+                ]
+              },
+              {
+                "subscriptionId": "sub-89",
+                "channels": [
+                  "documents.89"
+                ]
+              },
+              {
+                "subscriptionId": "sub-90",
+                "channels": [
+                  "documents.90"
+                ]
+              },
+              {
+                "subscriptionId": "sub-91",
+                "channels": [
+                  "documents.91"
+                ]
+              },
+              {
+                "subscriptionId": "sub-92",
+                "channels": [
+                  "documents.92"
+                ]
+              },
+              {
+                "subscriptionId": "sub-93",
+                "channels": [
+                  "documents.93"
+                ]
+              },
+              {
+                "subscriptionId": "sub-94",
+                "channels": [
+                  "documents.94"
+                ]
+              },
+              {
+                "subscriptionId": "sub-95",
+                "channels": [
+                  "documents.95"
+                ]
+              },
+              {
+                "subscriptionId": "sub-96",
+                "channels": [
+                  "documents.96"
+                ]
+              },
+              {
+                "subscriptionId": "sub-97",
+                "channels": [
+                  "documents.97"
+                ]
+              },
+              {
+                "subscriptionId": "sub-98",
+                "channels": [
+                  "documents.98"
+                ]
+              },
+              {
+                "subscriptionId": "sub-99",
+                "channels": [
+                  "documents.99"
+                ]
+              },
+              {
+                "subscriptionId": "sub-100",
+                "channels": [
+                  "documents.100"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "sub-1",
+            "/data/subscriptions/99/subscriptionId": "sub-100"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "sub-101",
+                "channels": [
+                  "documents.101"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Connection subscription, channel or query limit exceeded."
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 250
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_connection_channel_limit",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "a",
+                "channels": [
+                  "channel.a0",
+                  "channel.a1",
+                  "channel.a2",
+                  "channel.a3",
+                  "channel.a4",
+                  "channel.a5",
+                  "channel.a6",
+                  "channel.a7",
+                  "channel.a8",
+                  "channel.a9",
+                  "channel.a10",
+                  "channel.a11",
+                  "channel.a12",
+                  "channel.a13",
+                  "channel.a14",
+                  "channel.a15",
+                  "channel.a16",
+                  "channel.a17",
+                  "channel.a18",
+                  "channel.a19",
+                  "channel.a20",
+                  "channel.a21",
+                  "channel.a22",
+                  "channel.a23",
+                  "channel.a24",
+                  "channel.a25",
+                  "channel.a26",
+                  "channel.a27",
+                  "channel.a28",
+                  "channel.a29",
+                  "channel.a30",
+                  "channel.a31",
+                  "channel.a32",
+                  "channel.a33",
+                  "channel.a34",
+                  "channel.a35",
+                  "channel.a36",
+                  "channel.a37",
+                  "channel.a38",
+                  "channel.a39",
+                  "channel.a40",
+                  "channel.a41",
+                  "channel.a42",
+                  "channel.a43",
+                  "channel.a44",
+                  "channel.a45",
+                  "channel.a46",
+                  "channel.a47",
+                  "channel.a48",
+                  "channel.a49",
+                  "channel.a50",
+                  "channel.a51",
+                  "channel.a52",
+                  "channel.a53",
+                  "channel.a54",
+                  "channel.a55",
+                  "channel.a56",
+                  "channel.a57",
+                  "channel.a58",
+                  "channel.a59"
+                ]
+              },
+              {
+                "subscriptionId": "b",
+                "channels": [
+                  "channel.b0",
+                  "channel.b1",
+                  "channel.b2",
+                  "channel.b3",
+                  "channel.b4",
+                  "channel.b5",
+                  "channel.b6",
+                  "channel.b7",
+                  "channel.b8",
+                  "channel.b9",
+                  "channel.b10",
+                  "channel.b11",
+                  "channel.b12",
+                  "channel.b13",
+                  "channel.b14",
+                  "channel.b15",
+                  "channel.b16",
+                  "channel.b17",
+                  "channel.b18",
+                  "channel.b19",
+                  "channel.b20",
+                  "channel.b21",
+                  "channel.b22",
+                  "channel.b23",
+                  "channel.b24",
+                  "channel.b25",
+                  "channel.b26",
+                  "channel.b27",
+                  "channel.b28",
+                  "channel.b29",
+                  "channel.b30",
+                  "channel.b31",
+                  "channel.b32",
+                  "channel.b33",
+                  "channel.b34",
+                  "channel.b35",
+                  "channel.b36",
+                  "channel.b37",
+                  "channel.b38",
+                  "channel.b39",
+                  "channel.b40"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Connection subscription, channel or query limit exceeded."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_connection_query_limit",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "a",
+                "channels": [
+                  "queries.a"
+                ],
+                "queries": [
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a0\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a1\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a2\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a3\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a4\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a5\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a6\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a7\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a8\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a9\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a10\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a11\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a12\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a13\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a14\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a15\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a16\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a17\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a18\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a19\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a20\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a21\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a22\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a23\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a24\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a25\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a26\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a27\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a28\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a29\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a30\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a31\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a32\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a33\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a34\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a35\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a36\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a37\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a38\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a39\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a40\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a41\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a42\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a43\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a44\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a45\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a46\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a47\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a48\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a49\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"a50\"]}"
+                ]
+              },
+              {
+                "subscriptionId": "b",
+                "channels": [
+                  "queries.b"
+                ],
+                "queries": [
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b0\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b1\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b2\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b3\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b4\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b5\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b6\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b7\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b8\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b9\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b10\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b11\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b12\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b13\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b14\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b15\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b16\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b17\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b18\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b19\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b20\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b21\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b22\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b23\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b24\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b25\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b26\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b27\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b28\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b29\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b30\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b31\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b32\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b33\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b34\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b35\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b36\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b37\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b38\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b39\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b40\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b41\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b42\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b43\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b44\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b45\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b46\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b47\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b48\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b49\"]}",
+                  "{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"b50\"]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Connection subscription, channel or query limit exceeded."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_query_method",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "bad",
+                "channels": [
+                  "rows"
+                ],
+                "queries": [
+                  "{\"method\":\"contains\",\"attribute\":\"tag\",\"values\":[\"keep\"]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Invalid query: method or values are not supported."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "good",
+                "channels": [
+                  "rows"
+                ],
+                "queries": [
+                  "{\"method\":\"select\",\"values\":[\"*\"]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "good"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_select_query",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "bad",
+                "channels": [
+                  "rows"
+                ],
+                "queries": [
+                  "{\"method\":\"select\",\"values\":[\"id\"]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Invalid query: invalid attribute or values."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_logical_query",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "bad",
+                "channels": [
+                  "rows"
+                ],
+                "queries": [
+                  "{\"method\":\"and\",\"values\":[]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Invalid query: a logical query must contain at least two queries."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_deep_query",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "bad",
+                "channels": [
+                  "rows"
+                ],
+                "queries": [
+                  "{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"and\",\"values\":[{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]},{\"method\":\"equal\",\"attribute\":\"tag\",\"values\":[\"x\"]}]}"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Invalid query: subscription query limit exceeded."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_subscription_id",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "subscriptionId is not a valid id."
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_invalid_url_query",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "invalid",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=rows&rows%5B0%5D%5B%5D=%7B%22method%22%3A%22contains%22%2C%22attribute%22%3A%22tag%22%2C%22values%22%3A%5B%22x%22%5D%7D"
+        },
+        {
+          "op": "read",
+          "socket": "invalid",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Invalid query: method or values are not supported."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "invalid",
+          "code": 1003,
+          "timeout_ms": 10000
+        }
+      ]
+    }
+  ]
+}

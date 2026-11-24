@@ -1,0 +1,148 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_pending_cookie_session_is_refused",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "pending",
+          "path": "/v1/realtime?project=parity-realtime-edges",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbWZhIiwic2VjcmV0IjoiZWRnZS1tZmEtc2VjcmV0In0="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "pending",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401,
+            "/data/message": "More factors are required to complete the sign in process."
+          }
+        }
+      ]
+    },
+    {
+      "id": "realtime_pending_session_cannot_authenticate",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Authentication.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6ImVkZ2UtbWZhIiwic2VjcmV0IjoiZWRnZS1tZmEtc2VjcmV0In0="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401,
+            "/data/message": "More factors are required to complete the sign in process."
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 250
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6ImVkZ2UtbWZhLW9rIiwic2VjcmV0IjoiZWRnZS1tZmEtb2stc2VjcmV0In0="
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "edge-mfa-ok"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/emailVerification"
+          ]
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_full_factor_session_connects",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "complete",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=account",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtbWZhLW9rIiwic2VjcmV0IjoiZWRnZS1tZmEtb2stc2VjcmV0In0="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "complete",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "account",
+              "account.edge-mfa-ok"
+            ],
+            "/data/user/$id": "edge-mfa-ok"
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "disconnect",
+          "socket": "complete"
+        }
+      ]
+    }
+  ]
+}

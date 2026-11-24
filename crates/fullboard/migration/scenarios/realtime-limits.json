@@ -1,0 +1,820 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_url_channel_limit",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "full",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=documents.1&channels%5B%5D=documents.2&channels%5B%5D=documents.3&channels%5B%5D=documents.4&channels%5B%5D=documents.5&channels%5B%5D=documents.6&channels%5B%5D=documents.7&channels%5B%5D=documents.8&channels%5B%5D=documents.9&channels%5B%5D=documents.10&channels%5B%5D=documents.11&channels%5B%5D=documents.12&channels%5B%5D=documents.13&channels%5B%5D=documents.14&channels%5B%5D=documents.15&channels%5B%5D=documents.16&channels%5B%5D=documents.17&channels%5B%5D=documents.18&channels%5B%5D=documents.19&channels%5B%5D=documents.20&channels%5B%5D=documents.21&channels%5B%5D=documents.22&channels%5B%5D=documents.23&channels%5B%5D=documents.24&channels%5B%5D=documents.25&channels%5B%5D=documents.26&channels%5B%5D=documents.27&channels%5B%5D=documents.28&channels%5B%5D=documents.29&channels%5B%5D=documents.30&channels%5B%5D=documents.31&channels%5B%5D=documents.32&channels%5B%5D=documents.33&channels%5B%5D=documents.34&channels%5B%5D=documents.35&channels%5B%5D=documents.36&channels%5B%5D=documents.37&channels%5B%5D=documents.38&channels%5B%5D=documents.39&channels%5B%5D=documents.40&channels%5B%5D=documents.41&channels%5B%5D=documents.42&channels%5B%5D=documents.43&channels%5B%5D=documents.44&channels%5B%5D=documents.45&channels%5B%5D=documents.46&channels%5B%5D=documents.47&channels%5B%5D=documents.48&channels%5B%5D=documents.49&channels%5B%5D=documents.50&channels%5B%5D=documents.51&channels%5B%5D=documents.52&channels%5B%5D=documents.53&channels%5B%5D=documents.54&channels%5B%5D=documents.55&channels%5B%5D=documents.56&channels%5B%5D=documents.57&channels%5B%5D=documents.58&channels%5B%5D=documents.59&channels%5B%5D=documents.60&channels%5B%5D=documents.61&channels%5B%5D=documents.62&channels%5B%5D=documents.63&channels%5B%5D=documents.64&channels%5B%5D=documents.65&channels%5B%5D=documents.66&channels%5B%5D=documents.67&channels%5B%5D=documents.68&channels%5B%5D=documents.69&channels%5B%5D=documents.70&channels%5B%5D=documents.71&channels%5B%5D=documents.72&channels%5B%5D=documents.73&channels%5B%5D=documents.74&channels%5B%5D=documents.75&channels%5B%5D=documents.76&channels%5B%5D=documents.77&channels%5B%5D=documents.78&channels%5B%5D=documents.79&channels%5B%5D=documents.80&channels%5B%5D=documents.81&channels%5B%5D=documents.82&channels%5B%5D=documents.83&channels%5B%5D=documents.84&channels%5B%5D=documents.85&channels%5B%5D=documents.86&channels%5B%5D=documents.87&channels%5B%5D=documents.88&channels%5B%5D=documents.89&channels%5B%5D=documents.90&channels%5B%5D=documents.91&channels%5B%5D=documents.92&channels%5B%5D=documents.93&channels%5B%5D=documents.94&channels%5B%5D=documents.95&channels%5B%5D=documents.96&channels%5B%5D=documents.97&channels%5B%5D=documents.98&channels%5B%5D=documents.99&channels%5B%5D=documents.100"
+        },
+        {
+          "op": "read",
+          "socket": "full",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "documents.1",
+              "documents.2",
+              "documents.3",
+              "documents.4",
+              "documents.5",
+              "documents.6",
+              "documents.7",
+              "documents.8",
+              "documents.9",
+              "documents.10",
+              "documents.11",
+              "documents.12",
+              "documents.13",
+              "documents.14",
+              "documents.15",
+              "documents.16",
+              "documents.17",
+              "documents.18",
+              "documents.19",
+              "documents.20",
+              "documents.21",
+              "documents.22",
+              "documents.23",
+              "documents.24",
+              "documents.25",
+              "documents.26",
+              "documents.27",
+              "documents.28",
+              "documents.29",
+              "documents.30",
+              "documents.31",
+              "documents.32",
+              "documents.33",
+              "documents.34",
+              "documents.35",
+              "documents.36",
+              "documents.37",
+              "documents.38",
+              "documents.39",
+              "documents.40",
+              "documents.41",
+              "documents.42",
+              "documents.43",
+              "documents.44",
+              "documents.45",
+              "documents.46",
+              "documents.47",
+              "documents.48",
+              "documents.49",
+              "documents.50",
+              "documents.51",
+              "documents.52",
+              "documents.53",
+              "documents.54",
+              "documents.55",
+              "documents.56",
+              "documents.57",
+              "documents.58",
+              "documents.59",
+              "documents.60",
+              "documents.61",
+              "documents.62",
+              "documents.63",
+              "documents.64",
+              "documents.65",
+              "documents.66",
+              "documents.67",
+              "documents.68",
+              "documents.69",
+              "documents.70",
+              "documents.71",
+              "documents.72",
+              "documents.73",
+              "documents.74",
+              "documents.75",
+              "documents.76",
+              "documents.77",
+              "documents.78",
+              "documents.79",
+              "documents.80",
+              "documents.81",
+              "documents.82",
+              "documents.83",
+              "documents.84",
+              "documents.85",
+              "documents.86",
+              "documents.87",
+              "documents.88",
+              "documents.89",
+              "documents.90",
+              "documents.91",
+              "documents.92",
+              "documents.93",
+              "documents.94",
+              "documents.95",
+              "documents.96",
+              "documents.97",
+              "documents.98",
+              "documents.99",
+              "documents.100"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "disconnect",
+          "socket": "full"
+        },
+        {
+          "op": "open",
+          "socket": "overflow",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=documents.1&channels%5B%5D=documents.2&channels%5B%5D=documents.3&channels%5B%5D=documents.4&channels%5B%5D=documents.5&channels%5B%5D=documents.6&channels%5B%5D=documents.7&channels%5B%5D=documents.8&channels%5B%5D=documents.9&channels%5B%5D=documents.10&channels%5B%5D=documents.11&channels%5B%5D=documents.12&channels%5B%5D=documents.13&channels%5B%5D=documents.14&channels%5B%5D=documents.15&channels%5B%5D=documents.16&channels%5B%5D=documents.17&channels%5B%5D=documents.18&channels%5B%5D=documents.19&channels%5B%5D=documents.20&channels%5B%5D=documents.21&channels%5B%5D=documents.22&channels%5B%5D=documents.23&channels%5B%5D=documents.24&channels%5B%5D=documents.25&channels%5B%5D=documents.26&channels%5B%5D=documents.27&channels%5B%5D=documents.28&channels%5B%5D=documents.29&channels%5B%5D=documents.30&channels%5B%5D=documents.31&channels%5B%5D=documents.32&channels%5B%5D=documents.33&channels%5B%5D=documents.34&channels%5B%5D=documents.35&channels%5B%5D=documents.36&channels%5B%5D=documents.37&channels%5B%5D=documents.38&channels%5B%5D=documents.39&channels%5B%5D=documents.40&channels%5B%5D=documents.41&channels%5B%5D=documents.42&channels%5B%5D=documents.43&channels%5B%5D=documents.44&channels%5B%5D=documents.45&channels%5B%5D=documents.46&channels%5B%5D=documents.47&channels%5B%5D=documents.48&channels%5B%5D=documents.49&channels%5B%5D=documents.50&channels%5B%5D=documents.51&channels%5B%5D=documents.52&channels%5B%5D=documents.53&channels%5B%5D=documents.54&channels%5B%5D=documents.55&channels%5B%5D=documents.56&channels%5B%5D=documents.57&channels%5B%5D=documents.58&channels%5B%5D=documents.59&channels%5B%5D=documents.60&channels%5B%5D=documents.61&channels%5B%5D=documents.62&channels%5B%5D=documents.63&channels%5B%5D=documents.64&channels%5B%5D=documents.65&channels%5B%5D=documents.66&channels%5B%5D=documents.67&channels%5B%5D=documents.68&channels%5B%5D=documents.69&channels%5B%5D=documents.70&channels%5B%5D=documents.71&channels%5B%5D=documents.72&channels%5B%5D=documents.73&channels%5B%5D=documents.74&channels%5B%5D=documents.75&channels%5B%5D=documents.76&channels%5B%5D=documents.77&channels%5B%5D=documents.78&channels%5B%5D=documents.79&channels%5B%5D=documents.80&channels%5B%5D=documents.81&channels%5B%5D=documents.82&channels%5B%5D=documents.83&channels%5B%5D=documents.84&channels%5B%5D=documents.85&channels%5B%5D=documents.86&channels%5B%5D=documents.87&channels%5B%5D=documents.88&channels%5B%5D=documents.89&channels%5B%5D=documents.90&channels%5B%5D=documents.91&channels%5B%5D=documents.92&channels%5B%5D=documents.93&channels%5B%5D=documents.94&channels%5B%5D=documents.95&channels%5B%5D=documents.96&channels%5B%5D=documents.97&channels%5B%5D=documents.98&channels%5B%5D=documents.99&channels%5B%5D=documents.100&channels%5B%5D=documents.101"
+        },
+        {
+          "op": "read",
+          "socket": "overflow",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "channels must contain at most 100 channels."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "overflow",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    },
+    {
+      "id": "realtime_subscribe_batch_limit",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "batch-1",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-2",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-3",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-4",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-5",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-6",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-7",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-8",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-9",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-10",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-11",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-12",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-13",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-14",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-15",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-16",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-17",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-18",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-19",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-20",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-21",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-22",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-23",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-24",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-25",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-26",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-27",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-28",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-29",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-30",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-31",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-32",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-33",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-34",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-35",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-36",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-37",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-38",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-39",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-40",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-41",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-42",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-43",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-44",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-45",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-46",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-47",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-48",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-49",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-50",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-51",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-52",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-53",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-54",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-55",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-56",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-57",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-58",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-59",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-60",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-61",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-62",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-63",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-64",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-65",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-66",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-67",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-68",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-69",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-70",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-71",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-72",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-73",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-74",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-75",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-76",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-77",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-78",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-79",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-80",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-81",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-82",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-83",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-84",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-85",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-86",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-87",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-88",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-89",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-90",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-91",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-92",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-93",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-94",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-95",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-96",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-97",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-98",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-99",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-100",
+                "channels": [
+                  "documents"
+                ]
+              },
+              {
+                "subscriptionId": "batch-101",
+                "channels": [
+                  "documents"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1003,
+            "/data/message": "Payload must contain at most 100 subscriptions."
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 250
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "ping"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "pong"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    }
+  ]
+}

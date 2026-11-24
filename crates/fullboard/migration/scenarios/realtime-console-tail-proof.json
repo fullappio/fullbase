@@ -1,0 +1,134 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_console_tail_refused_on_project_connection",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "project",
+          "path": "/v1/realtime?project=parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "project",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "project",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "tail",
+                "channels": [
+                  "console.tail.parity-realtime-edges"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "project",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Console live tail is only available on an authorized console connection."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "project",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    },
+    {
+      "id": "realtime_console_tail_refused_on_url_subscription",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "project",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=console.tail.parity-realtime-edges"
+        },
+        {
+          "op": "read",
+          "socket": "project",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Console live tail is only available on an authorized console connection."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "project",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    },
+    {
+      "id": "realtime_console_tail_refused_on_console_connection",
+      "contract_id": "websocket_channel:src/Appwrite/Realtime/EventTailRegistry.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "console",
+          "path": "/v1/realtime?project=console",
+          "headers": {
+            "cookie": "a_session_console=eyJpZCI6ImVkZ2UtY29uc29sZSIsInNlY3JldCI6ImVkZ2UtY29uc29sZS1zZWNyZXQifQ=="
+          }
+        },
+        {
+          "op": "read",
+          "socket": "console",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user/$id": "edge-console"
+          }
+        },
+        {
+          "op": "send",
+          "socket": "console",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "tail",
+                "channels": [
+                  "console.tail.parity-realtime-edges"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "console",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "Console live tail is only available on an authorized console connection."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "console",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    }
+  ]
+}

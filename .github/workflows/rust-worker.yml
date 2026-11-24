@@ -1,0 +1,223 @@
+name: Rust Worker
+
+# Builds the Rust Worker and tests the foundation crates. Local only: no
+# Cloudflare credentials are read and nothing is deployed. See docs/ci.md.
+
+concurrency:
+  group: rust-worker-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      # Inputs parsed by crates/fullboard/worker/build.rs.
+      - 'app/config/**'
+      - 'app/controllers/**'
+      - 'app/init/models.php'
+      - 'packages/auth/**'
+      - 'src/Appwrite/Platform/Modules/**'
+      - 'src/Appwrite/Utopia/Response.php'
+      - 'src/Appwrite/Utopia/Response/**'
+      - '.github/workflows/rust-worker.yml'
+  push:
+    branches:
+      - main
+      - '*.x'
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'app/config/**'
+      - 'app/controllers/**'
+      - 'app/init/models.php'
+      - 'packages/auth/**'
+      - 'src/Appwrite/Platform/Modules/**'
+      - 'src/Appwrite/Utopia/Response.php'
+      - 'src/Appwrite/Utopia/Response/**'
+      - '.github/workflows/rust-worker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: '1.99.1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  foundation:
+    name: Foundation crates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup run "$RUST_TOOLCHAIN" rustc --version
+
+      # Outside the workspace and distinct from the Extension job's `target`, so
+      # the two Cargo caches never collide.
+      - name: Set the Cargo target directory
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target/foundation" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/cargo-target/foundation
+          key: rust-worker-foundation-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('crates/**') }}
+          restore-keys: |
+            rust-worker-foundation-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+
+      # --offline below needs the registry on a cold cache, so fetch first.
+      - name: Warm the Cargo cache
+        run: cargo fetch --locked
+
+      - name: Test the foundation crates
+        run: |
+          cargo test --locked --offline \
+            -p utopia-auth \
+            -p utopia-validators \
+            -p utopia-image \
+            -p utopia-locale \
+            -p utopia-emails \
+            -p utopia-domains \
+            -p utopia-dsn \
+            -p utopia-user-agent \
+            -p php-std
+
+      - name: Check the Worker on the host
+        run: cargo check --locked --offline -p fullboard-worker
+
+  worker:
+    name: Worker bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup run "$RUST_TOOLCHAIN" rustc --version
+
+      # Distinct from `foundation` and from the Extension job's `target`.
+      - name: Set the Cargo target directory
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/cargo-target/wasm" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/cargo-target/wasm
+          key: rust-worker-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('crates/**') }}
+          restore-keys: |
+            rust-worker-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Cache worker-build
+        id: worker-build
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: rust-worker-build-${{ runner.os }}-0.8.7
+
+      - name: Install worker-build
+        if: steps.worker-build.outputs.cache-hit != 'true'
+        run: cargo install worker-build --version 0.8.7 --locked
+
+      # worker-build downloads wasm-bindgen, wasm-opt and esbuild on first use.
+      - name: Cache worker-build binaries
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/worker-build
+          key: rust-worker-build-binaries-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rust-worker-build-binaries-${{ runner.os }}-
+
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+
+      - name: Cache node_modules
+        id: node-modules
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: crates/fullboard/worker/node_modules
+          key: rust-worker-node-${{ runner.os }}-${{ hashFiles('crates/fullboard/worker/package-lock.json') }}
+
+      - name: Install Wrangler
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        working-directory: crates/fullboard/worker
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the pinned Wrangler
+        working-directory: crates/fullboard/worker
+        run: test "$(./node_modules/.bin/wrangler --version)" = "$(node -p 'require("./package.json").devDependencies.wrangler')"
+
+      # `cargo fetch` without a target covers the host target set; the explicit
+      # wasm32 pass covers the worker's target-specific dependencies.
+      - name: Warm the Cargo cache
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --target wasm32-unknown-unknown
+
+      - name: Build the Worker bundle
+        working-directory: crates/fullboard/worker
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: worker-build --profile worker --out-dir build -- --locked
+
+      - name: Apply the D1 migrations to a temporary local state
+        working-directory: crates/fullboard/worker
+        env:
+          CI: '1'
+          NO_COLOR: '1'
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/worker-proof"
+          ./node_modules/.bin/wrangler d1 migrations apply fullboard-platform-local \
+            --local --persist-to "$RUNNER_TEMP/fullboard-state" --config wrangler.toml \
+            2>&1 | tee "$RUNNER_TEMP/worker-proof/migrations.log"
+
+      - name: Smoke the built bundle (health)
+        run: |
+          node crates/fullboard/migration/fixtures/health-proof.mjs \
+            crates/fullboard/worker/build \
+            "$RUNNER_TEMP/fullboard-state/v3" \
+            2>&1 | tee "$RUNNER_TEMP/worker-proof/health-proof.log"
+
+      - name: Upload the proof output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rust-worker-proof
+          path: ${{ runner.temp }}/worker-proof/
+          retention-days: 7
+          if-no-files-found: warn

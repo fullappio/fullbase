@@ -9,8 +9,8 @@ artifact.
   `app/controllers/general.php`, `app/controllers/shared/api.php`, the response model and
   the per-module `throw` sites under `src/Appwrite/Platform/Modules/**` at the working
   tree of `b471b11cb4` (2026-11-24T22:06Z).
-- **Candidate:** `crates/fullboard/worker/src/**` in the same working tree (251 in-flight
-  modifications, mostly migration fixtures and `crates/fullboard/migration/`).
+- **Candidate:** `crates/fullboard/worker/src/**` in the same working tree (uncommitted,
+  in-flight migration changes are present; the Worker sources themselves were read as-is).
 - **Method:** static analysis only; no route was executed and no build was used as
   evidence. Counts are produced by matching `throw new (Exception|AppwriteException)(…)`
   in PHP and `http::error(`/`error(` call sites in Rust, then normalising the error
@@ -31,9 +31,9 @@ Related documents: `docs/api-mapping.md` (endpoint inventory), `docs/architectur
 ### 1.1 Catalogue
 
 `app/config/errors.php` declares one entry per `Appwrite\Extend\Exception` constant:
-`name`, `description`, `code`, and optionally `publish`. 348 types are declared and all
-348 are referenced somewhere in `src/` or `app/` (2,100 `throw` sites across 269 distinct
-types).
+`name`, `description`, `code`, and optionally `publish`. 348 types are declared; 326 are
+referenced outside the catalogue and 22 are declared but never used (2,100 `throw` sites
+across 269 distinct types).
 
 | Status | Declared types | Examples |
 |--------|---------------|----------|
@@ -88,7 +88,7 @@ types).
 |---|---|
 | Authentication | `user_unauthorized` 401, `user_jwt_invalid` 401, `project_key_expired` 401, `user_invalid_credentials` 401 |
 | Authorization | `general_unauthorized_scope` 401, `general_access_forbidden` 401, `user_blocked` 403, `project_id_missing` 403, `user_jwt_and_cookie_set` 403 |
-| Validation | `general_argument_invalid` 400 (`Invalid \`x\` param: …`), `general_query_invalid` 400, `database_query_order_null` 400 |
+| Validation | `general_argument_invalid` 400 (`Invalid <field> param: …`), `general_query_invalid` 400, `database_query_order_null` 400 |
 | Not found | `*_not_found` 404, `general_route_not_found` 404, `general_cursor_not_found` **400** |
 | Conflict | `*_already_exists` / `*_in_progress` 409, `general_resource_locked` 409 |
 | Rate limit | `general_rate_limit_exceeded` 429 + `X-RateLimit-*` |
@@ -145,7 +145,8 @@ http::error(400, "general_argument_invalid", "Invalid `{field}` param: {descript
 
 Same status, type and format as `packages/http/src/Http.php:912`, including the echoed
 field name in backticks. 46 literal call sites use this canonical shape; 59 sites use
-`Param "…"` phrasings (most of them the reference's own `Param "x" is not optional.`).
+`Param "…"` phrasings, 24 of them the reference's own `Param "x" is not optional.` (the
+rest are module-specific, see F-07).
 
 ### 2.4 Other surfaces
 
@@ -235,7 +236,8 @@ observe, not about internal code quality.
 #### F-02 — `mode=admin` / `X-Appwrite-Mode: admin` returns 501 on non-admin routes
 
 - **Reference:** admin mode is a supported credential mode on the full API
-  (`app/controllers/shared/api.php:117-170`, project keys with admin mode).
+  (`app/controllers/shared/api.php:301,404,423,460` branch on `APP_MODE_ADMIN` throughout
+  the authorization path).
 - **Worker:** the same guard at `access.rs:330` returns 501 for `admin_mode == true`,
   i.e. for `mode=admin` and for a project named in the query that differs from the
   target. Admin-capable modules bypass it through `admin_mode` + `console_proof`
@@ -259,7 +261,7 @@ observe, not about internal code quality.
 - **Fix:** keep the redaction but state it as an intentional divergence, or reproduce the
   reference prefix for parity. Do not mix both across modules.
 
-### 4.2 Validation and echoed parameters
+### 4.2 Validation, request limits and server error text
 
 #### F-04 — 500 responses leak internal messages the reference masks
 
@@ -310,8 +312,8 @@ observe, not about internal code quality.
 #### F-07 — Non-canonical validation messages
 
 - **Reference:** the HTTP layer produces exactly two shapes:
-  `Invalid \`{field}\` param: {validator description}` and
-  `Param "{field}" is not optional.` (`packages/http/src/Http.php:762,912`).
+  `Invalid <field> param: <validator description>` and
+  `Param "<field>" is not optional.` (`packages/http/src/Http.php:762,912`).
 - **Worker:** mostly canonical, with outliers: `project/platforms.rs:199`
   `Param "hostname" is invalid: …`, `project/proxy.rs:146` and `proxy/mutation.rs:277`
   `Missing required parameter: "domain"` (type `general_bad_request`),
@@ -532,7 +534,7 @@ observe, not about internal code quality.
 | `code` | JSON number (model says string, no filter) | JSON number | Identical on the wire; spec mismatch is §8 |
 | `code` vs status | equal except allowlist coercion (500/502) | equal except `http::error` clamp to 500 | F-04, §8 |
 | `message` | catalogue description or custom | catalogue description or custom | 44 types have at least one literal message that differs from the catalogue; 5 notable ones in F-21 |
-| Echoed parameter | ``Invalid `x` param: …`` | Same in 46 sites; outliers in F-07 | Mostly aligned |
+| Echoed parameter | ``Invalid `x` param: …`` | Same in 46 call sites; outliers in F-07 | Mostly aligned |
 | Body keys | `message, code, version, type` | `message, code, type, version` | Same set (order differs) |
 | Dev fields | `file`, `line`, `trace` when development | never | Not reachable on the Worker |
 | `Content-Type` | `application/json; charset=UTF-8` | same | **Identical** |

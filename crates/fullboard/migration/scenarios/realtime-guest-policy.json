@@ -1,0 +1,223 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_guests_allowed_by_default",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges&channels%5B%5D=rows"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "rows"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "files",
+                "channels": [
+                  "files"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "files",
+            "/data/subscriptions/0/channels": [
+              "files"
+            ]
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_guests_denied_on_handshake",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "denied",
+          "path": "/v1/realtime?project=parity-realtime-edges-deny&channels%5B%5D=rows"
+        },
+        {
+          "op": "read",
+          "socket": "denied",
+          "fields": {
+            "/type": "error",
+            "/data/code": 1008,
+            "/data/message": "This project does not allow guests to subscribe. Sign in first."
+          }
+        },
+        {
+          "op": "read_close",
+          "socket": "denied",
+          "code": 1008,
+          "timeout_ms": 10000
+        }
+      ]
+    },
+    {
+      "id": "realtime_guests_denied_on_subscribe_and_allowed_after_authentication",
+      "contract_id": "websocket_message:src/Appwrite/Realtime/Message/Handlers/Subscribe.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "guest",
+          "path": "/v1/realtime?project=parity-realtime-edges-deny"
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [],
+            "/data/user": null
+          }
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "denied",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "error",
+            "/data/code": 401,
+            "/data/message": "This project does not allow guests to subscribe. Sign in first."
+          }
+        },
+        {
+          "op": "quiet",
+          "socket": "guest",
+          "timeout_ms": 250
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "authentication",
+            "data": {
+              "session": "eyJpZCI6ImVkZ2UtZ3Vlc3QiLCJzZWNyZXQiOiJlZGdlLWd1ZXN0LXNlY3JldCJ9"
+            }
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "authentication",
+            "/data/success": true,
+            "/data/user/$id": "edge-guest"
+          },
+          "normalize": [
+            "/data/user/$createdAt",
+            "/data/user/$updatedAt",
+            "/data/user/emailVerification"
+          ]
+        },
+        {
+          "op": "send",
+          "socket": "guest",
+          "frame": {
+            "type": "subscribe",
+            "data": [
+              {
+                "subscriptionId": "allowed",
+                "channels": [
+                  "rows"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "read",
+          "socket": "guest",
+          "fields": {
+            "/type": "response",
+            "/data/to": "subscribe",
+            "/data/success": true,
+            "/data/subscriptions/0/subscriptionId": "allowed"
+          }
+        },
+        {
+          "op": "disconnect",
+          "socket": "guest"
+        }
+      ]
+    },
+    {
+      "id": "realtime_signed_in_connection_bypasses_guest_policy",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "signed_in",
+          "path": "/v1/realtime?project=parity-realtime-edges-deny&channels%5B%5D=rows",
+          "headers": {
+            "x-appwrite-session": "eyJpZCI6ImVkZ2UtZ3Vlc3QiLCJzZWNyZXQiOiJlZGdlLWd1ZXN0LXNlY3JldCJ9"
+          }
+        },
+        {
+          "op": "read",
+          "socket": "signed_in",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "rows"
+            ],
+            "/data/user/$id": "edge-guest"
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "disconnect",
+          "socket": "signed_in"
+        }
+      ]
+    }
+  ]
+}

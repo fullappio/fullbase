@@ -21,6 +21,11 @@ use crate::{REFERENCE, Result, parity_http::loopback_origin};
 type Socket = WebSocket<TcpStream>;
 type Fields = BTreeMap<String, Value>;
 
+/// A connection-limit scenario holds one socket per allowed connection before
+/// opening the refused one: 32 per user plus the refusal, replacement and
+/// probes. The map only holds client handles; the worker owns the real limit.
+const MAX_SCENARIO_SOCKETS: usize = 64;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -32,6 +37,9 @@ pub fn scenario_ids() -> Result<BTreeMap<String, Vec<String>>> {
     let mut tests = BTreeMap::<String, Vec<String>>::new();
     for source in [
         include_str!("../scenarios/realtime.json"),
+        include_str!("../scenarios/realtime-connection-limits.json"),
+        include_str!("../scenarios/realtime-guest-policy.json"),
+        include_str!("../scenarios/realtime-limits.json"),
         include_str!("../scenarios/realtime-identities.json"),
         include_str!("../scenarios/realtime-admin-impersonation.json"),
         include_str!("../scenarios/realtime-project-controls.json"),
@@ -150,7 +158,7 @@ impl Scenario {
         for step in &self.steps {
             match step {
                 Step::Open { socket, path, headers } => {
-                    if socket.is_empty() || sockets.len() >= 32 || !sockets.insert(socket) {
+                    if socket.is_empty() || sockets.len() >= MAX_SCENARIO_SOCKETS || !sockets.insert(socket) {
                         return Err("scenario exceeds the socket limit or reuses an open socket name".into());
                     }
                     validate_path(path)?;
