@@ -1,0 +1,341 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use worker::{
+    Error, Response, Result,
+    d1::{D1Database, D1PreparedStatement, D1Type},
+};
+
+use super::{
+    JOURNAL_END, MAX_OPERATIONS, NOW, TIMESTAMP, TransactionStatus, conflict, overlay, owned, stage_limit, state_error,
+};
+use crate::{
+    database_queries::{Catalog, QueryPlan},
+    databases::Family,
+    http, identifiers,
+    records::{columns, create_target, same_schema},
+};
+
+pub(crate) const QUERY_PARAMETERS: usize = 10;
+
+pub(crate) struct QueryMutation<'a> {
+    pub args: [&'a str; 5],
+    pub family: Family,
+    pub transaction: &'a str,
+    pub revision: &'a str,
+    pub updating: bool,
+    pub filters: &'a [String],
+    pub changes: &'a Map<String, Value>,
+    pub validation_error: Option<&'a str>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct QuerySpec {
+    filters: Vec<String>,
+    changes: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct QueryEntry {
+    database_id: String,
+    collection_id: String,
+    database_type: String,
+    logical_index: u32,
+    action: String,
+    payload: String,
+}
+
+pub(crate) async fn stage_query(
+    db: &D1Database,
+    request: QueryMutation<'_>,
+    plan: &QueryPlan<'_>,
+) -> Result<Option<Response>> {
+    let token = identifiers::mutation_token()?;
+    let action = if request.updating { "update" } else { "delete" };
+    let spec =
+        serde_json::to_string(&QuerySpec { filters: request.filters.to_vec(), changes: request.changes.clone() })?;
+    if spec.len() + 512 > 2_000_000 {
+        return http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some);
+    }
+    let scope = request
+        .args
+        .into_iter()
+        .chain([request.transaction, request.revision, request.family.name(), &token, action, &spec])
+        .map(D1Type::Text)
+        .collect::<Vec<_>>();
+    let families = request.family.allowed_types();
+    let owner = owned("?5", "t");
+    let gate = format!("t.project_id=?1 AND t.id=?6 AND {owner}");
+    let matches_family = format!("coalesce(nullif(t.database_type,''),'legacy') IN {families}");
+    let eligible = create_target(request.family);
+    let schema = same_schema("?7");
+    let state = db
+        .prepare(format!(
+            "SELECT status,operations,expires_at_ms<{NOW} AS expired,
+            ({matches_family}) AS matches_family FROM platform_transactions t WHERE {gate}"
+        ))
+        .bind_refs(scope[..6].iter())?;
+    let insert = db
+        .prepare(format!(
+            r#"
+        INSERT INTO platform_transaction_operations
+            (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,
+            database_type,schema_revision,action,payload,validation_error,queued_at_ms)
+        SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?9,?2,?3,'',?8,?7,'query_' || ?10,?11,?12,{NOW}
+        FROM platform_transactions t WHERE {gate} AND {matches_family} AND t.status='pending'
+          AND t.operations<{MAX_OPERATIONS} AND t.expires_at_ms>={NOW} AND EXISTS({eligible}) AND EXISTS({schema})
+    "#
+        ))
+        .bind_refs(scope.iter().chain([&request.validation_error.map_or(D1Type::Null, D1Type::Text)]))?;
+    let patch = serde_json::to_string(request.changes)?;
+    let selection = bind_selection(
+        db,
+        [request.args[0], request.args[1], request.args[2], request.transaction, &token],
+        0,
+        action,
+        &patch,
+        0,
+        request.args[4],
+        plan,
+    )?;
+    let advance = db
+        .prepare(format!(
+            "UPDATE platform_transactions SET operations=operations+1,updated_at={TIMESTAMP}
+         WHERE project_id=?1 AND id=?6 AND EXISTS(SELECT 1 FROM platform_transaction_operations
+           WHERE project_id=?1 AND transaction_id=?6 AND token=?9 AND action IN ('query_update','query_delete'))
+         RETURNING operations"
+        ))
+        .bind_refs(scope[..9].iter())?;
+    let results = db.batch(vec![state, insert, selection, advance]).await?;
+    let [state, _, _, advance] = results.as_slice() else {
+        return Err(Error::RustError("invalid transaction query staging result".into()));
+    };
+    let row = state.results::<StagingStatus>()?.pop();
+    if row.as_ref().is_none_or(|row| row.status.status != "pending" && row.matches_family != 0) {
+        return http::error(400, "general_bad_request", "Invalid or non‑pending transaction").map(Some);
+    }
+    let matching = row.as_ref().filter(|row| row.matches_family != 0).map(|row| &row.status);
+    if let Some(error) = state_error(matching, request.transaction)? {
+        return Ok(Some(error));
+    }
+    if let Some(error) = stage_limit(matching)? {
+        return Ok(Some(error));
+    }
+    if advance.results::<Value>()?.is_empty() { conflict().map(Some) } else { Ok(None) }
+}
+
+#[derive(Deserialize)]
+struct StagingStatus {
+    #[serde(flatten)]
+    status: TransactionStatus,
+    matches_family: u8,
+}
+
+pub(super) struct Expansion<'a> {
+    pub args: [&'a str; 3],
+    pub selection: &'a str,
+    pub token: &'a str,
+    pub count: u32,
+}
+
+pub(super) async fn prepare(
+    db: &D1Database,
+    request: Expansion<'_>,
+    batch: &mut Vec<D1PreparedStatement>,
+) -> Result<()> {
+    let [project, owner, transaction] = request.args;
+    let gate = request.selection;
+    let jobs = db
+        .prepare(format!(
+            "SELECT o.database_id,o.collection_id,o.database_type,o.operation_index AS logical_index,o.action,o.payload
+         FROM platform_transaction_operations o JOIN platform_transactions t
+           ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+         WHERE {gate} AND t.id=?3 AND o.action IN ('query_update','query_delete') ORDER BY o.operation_index"
+        ))
+        .bind_refs(request.args.map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<QueryEntry>()?;
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    let mut jobs = jobs.into_iter().peekable();
+    let mut after_query = false;
+    for index in 1..=request.count {
+        if jobs.peek().is_some_and(|job| job.logical_index == index) {
+            after_query = true;
+            let job = jobs.next().ok_or_else(|| Error::RustError("missing deferred query".into()))?;
+            let family = if job.database_type == "legacy" {
+                Some(Family::Legacy)
+            } else {
+                Family::from_namespace(&job.database_type)
+            };
+            let family = family.ok_or_else(|| Error::RustError("invalid deferred query database family".into()))?;
+            let mut spec: QuerySpec = serde_json::from_str(&job.payload)?;
+            let fields = columns(db, &[project, &job.database_id, &job.collection_id]).await?;
+            let plan = match QueryPlan::mutation(&spec.filters, Catalog::Records(&fields, family), QUERY_PARAMETERS) {
+                Ok(plan) if plan.cursor.is_none() => plan,
+                // A new schema revision is checked before any writes. An invalid stored plan also fails closed.
+                _ => {
+                    batch.push(query_error(db, &request, index)?);
+                    continue;
+                }
+            };
+            spec.changes.remove("$createdAt");
+            spec.changes.remove("$updatedAt");
+            let patch = serde_json::to_string(&spec.changes)?;
+            let action = if job.action == "query_update" { "update" } else { "delete" };
+            batch.push(bind_selection(
+                db,
+                [project, &job.database_id, &job.collection_id, transaction, request.token],
+                index,
+                action,
+                &patch,
+                request.count,
+                owner,
+                &plan,
+            )?);
+        } else if after_query {
+            batch.push(rebase_patch(db, &request, index)?);
+        }
+    }
+    Ok(())
+}
+
+fn bind_selection(
+    db: &D1Database,
+    target: [&str; 5],
+    index: u32,
+    action: &str,
+    patch: &str,
+    count: u32,
+    proof: &str,
+    plan: &QueryPlan<'_>,
+) -> Result<D1PreparedStatement> {
+    let owner = owned("?10", "t");
+    let preview = index == 0;
+    let role = if preview { 1 } else { 2 };
+    let predicate =
+        std::iter::once("1").chain(plan.predicates.iter().map(String::as_str)).collect::<Vec<_>>().join(" AND ");
+    let order = plan
+        .order
+        .iter()
+        .map(|sort| {
+            let direction = if sort.descending { "DESC" } else { "ASC" };
+            format!("{} {direction}", sort.field.sql())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let range = if preview { String::new() } else { format!("LIMIT {} OFFSET {}", plan.limit, plan.offset) };
+    let committed = if preview {
+        String::new()
+    } else {
+        r#"UNION ALL
+        SELECT r.id,r.response,coalesce(r.source_sequence,r.rowid)
+        FROM platform_data_records r
+        WHERE (r.project_id,r.database_id,r.collection_id)=(?1,?2,?3)
+          AND NOT EXISTS(SELECT 1 FROM previous p WHERE p.record_id=r.id AND p.latest=1)"#
+            .to_owned()
+    };
+    let previous_resolution = if preview { "o.resolution<>2" } else { "o.resolution<>1" };
+    let patched = overlay("records.response", "?8");
+    let sql = format!(
+        r#"
+        WITH marker AS MATERIALIZED (
+            SELECT o.* FROM platform_transaction_operations o JOIN platform_transactions t
+              ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
+            WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?4)
+              AND o.action='query_' || ?7 AND {owner}
+              AND ((?6=0 AND o.token=?5) OR (?6>0 AND o.operation_index=?6 AND t.operations=?9
+                AND t.status='pending' AND t.expires_at_ms>={NOW}))
+        ), previous AS MATERIALIZED (
+            SELECT o.*,row_number() OVER(PARTITION BY o.record_id ORDER BY
+                coalesce(o.operation_index,o.position) DESC,o.position DESC) AS latest
+            FROM platform_transaction_operations o CROSS JOIN marker
+            WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?4)
+              AND coalesce(o.operation_index,o.position)<marker.operation_index
+              AND o.action IN ('create','update','delete') AND {previous_resolution}
+              AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
+        ), records(cursor_key,response,sequence) AS (
+            SELECT p.record_id,p.payload,coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+p.position)
+            FROM previous p LEFT JOIN platform_data_records r
+              ON (r.project_id,r.database_id,r.collection_id,r.id)=(p.project_id,p.database_id,p.collection_id,p.record_id)
+            LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(p.project_id,p.database_id,p.collection_id)
+            WHERE p.latest=1 AND p.action<>'delete'
+            {committed}
+        ), chosen AS MATERIALIZED (
+            SELECT cursor_key,response,row_number() OVER(ORDER BY {order}) AS ordinal
+            FROM records WHERE {predicate} AND (?7='delete' OR ?8<>'{{}}')
+            ORDER BY {order} {range}
+        ), tail AS MATERIALIZED (
+            SELECT coalesce(max(position),0) AS position FROM platform_transaction_operations
+            WHERE project_id=?1 AND transaction_id=?4
+        )
+        INSERT INTO platform_transaction_operations
+          (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,
+           schema_revision,action,payload,resolution,queued_at_ms)
+        SELECT ?1,?4,tail.position+records.ordinal,marker.operation_index,?5,?2,?3,records.cursor_key,marker.database_type,
+            marker.schema_revision,?7,CASE WHEN ?7='update' THEN {patched} ELSE records.response END,{role},marker.queued_at_ms
+        FROM marker CROSS JOIN tail CROSS JOIN chosen records
+    "#
+    );
+    let args = target.map(D1Type::Text);
+    db.prepare(sql).bind_refs(
+        args.iter()
+            .chain([
+                &D1Type::Integer(index as i32),
+                &D1Type::Text(action),
+                &D1Type::Text(patch),
+                &D1Type::Integer(count as i32),
+                &D1Type::Text(proof),
+            ])
+            .chain(plan.values.iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>().iter()),
+    )
+}
+
+fn query_error(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<D1PreparedStatement> {
+    let [project, owner, transaction] = request.args;
+    let gate = request.selection;
+    db.prepare(format!(
+        "UPDATE platform_transaction_operations SET validation_error='query_invalid'
+         WHERE project_id=?1 AND transaction_id=?3 AND operation_index=?4 AND action IN ('query_update','query_delete')
+           AND EXISTS(SELECT 1 FROM platform_transactions t WHERE {gate} AND t.id=?3
+               AND t.status='pending' AND t.operations=?5 AND t.expires_at_ms>={NOW})"
+    ))
+    .bind_refs(
+        [project, owner, transaction]
+            .map(D1Type::Text)
+            .iter()
+            .chain([&D1Type::Integer(index as i32), &D1Type::Integer(request.count as i32)]),
+    )
+}
+
+fn rebase_patch(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<D1PreparedStatement> {
+    let patch = overlay("prior.payload", "change.patch");
+    let gate = request.selection;
+    db.prepare(format!(r#"
+        WITH tail AS MATERIALIZED (
+          SELECT coalesce(max(position),0) AS position FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3
+        ), earlier AS MATERIALIZED (
+          SELECT o.*,row_number() OVER (PARTITION BY database_id,collection_id,record_id
+            ORDER BY coalesce(operation_index,position) DESC,position DESC) AS latest
+          FROM platform_transaction_operations o
+          WHERE project_id=?1 AND transaction_id=?3 AND resolution<>1
+            AND coalesce(operation_index,position)<?5 AND action IN ('create','update','delete')
+        )
+        INSERT INTO platform_transaction_operations
+          (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,
+           schema_revision,action,payload,validation_error,resolution,replaces_position)
+        SELECT ?1,?3,tail.position+1,?5,?4,o.database_id,o.collection_id,o.record_id,o.database_type,
+           o.schema_revision,'update',{patch},o.validation_error,2,o.position
+        FROM platform_transaction_operations o JOIN platform_transaction_patches change
+          ON (change.project_id,change.transaction_id,change.position)=(o.project_id,o.transaction_id,o.position)
+        JOIN earlier prior ON (prior.database_id,prior.collection_id,prior.record_id)=(o.database_id,o.collection_id,o.record_id)
+        CROSS JOIN tail
+        WHERE o.project_id=?1 AND o.transaction_id=?3 AND coalesce(o.operation_index,o.position)=?5
+          AND o.action='update' AND o.resolution=0 AND prior.latest=1 AND prior.resolution=2 AND prior.action<>'delete'
+          AND EXISTS(SELECT 1 FROM platform_transactions t WHERE {gate} AND t.id=?3 AND t.status='pending'
+            AND t.operations=?6 AND t.expires_at_ms>={NOW})
+    "#)).bind_refs(request.args.into_iter().chain([request.token]).map(D1Type::Text).collect::<Vec<_>>().iter().chain([
+        &D1Type::Integer(index as i32),&D1Type::Integer(request.count as i32),
+    ]))
+}

@@ -189,6 +189,7 @@ impl Target<'_> {
                 action: "update",
                 previous: previous.as_ref(),
                 preview_patch: Some(&preview),
+                patch: None,
                 view_patch: view_patch
                     .as_ref()
                     .zip(previous.as_ref())

@@ -167,6 +167,7 @@ impl Target<'_> {
                     previous: previous.as_ref(),
                     validation_error: validation_error.as_deref(),
                     preview_patch: None,
+                    patch: None,
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
                     special: StagedAction::Upsert { unchanged },
                 },

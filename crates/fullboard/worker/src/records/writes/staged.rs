@@ -65,7 +65,7 @@ impl Target<'_> {
         } else {
             None
         };
-        current.extend(changes);
+        current.extend(changes.clone());
         if let Some(rejected) = transactions::stage_write(
             self.db,
             StagedWrite {
@@ -79,6 +79,7 @@ impl Target<'_> {
                 action: "update",
                 previous: Some(&previous),
                 preview_patch: Some(&preview),
+                patch: Some(&changes),
                 view_patch: view_patch
                     .as_ref()
                     .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
@@ -136,6 +137,7 @@ impl Target<'_> {
                 action: "delete",
                 previous: Some(&previous),
                 preview_patch: None,
+                patch: None,
                 view_patch: None,
                 special: StagedAction::Write,
             },

@@ -250,6 +250,7 @@ impl Target<'_> {
                         action: "create",
                         previous: None,
                         preview_patch: None,
+                        patch: None,
                         view_patch: None,
                         special: StagedAction::Write,
                     },

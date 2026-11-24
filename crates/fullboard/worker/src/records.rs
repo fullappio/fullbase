@@ -475,7 +475,7 @@ async fn parent(db: &D1Database, args: &[&str], family: Family) -> Result<Option
     .await
 }
 
-async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<RecordColumn>> {
+pub(crate) async fn columns(db: &D1Database, args: &[&str]) -> Result<Vec<RecordColumn>> {
     let rows = db
         .prepare(
             "SELECT definition FROM platform_collection_schema

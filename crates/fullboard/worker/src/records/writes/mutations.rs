@@ -12,6 +12,7 @@ use crate::{
     database_queries::{Catalog, QueryError, QueryPlan, STORED_FIELDS},
     databases::valid_id,
     http, identifiers,
+    transactions::{self, QueryMutation},
 };
 
 #[derive(Deserialize)]
@@ -23,14 +24,6 @@ struct State {
 
 const READY: &str = "EXISTS (SELECT 1 FROM platform_record_batch WHERE token=?4 AND position=0 AND rejection IS NULL)";
 const RECORD_SCOPE: &str = "(stored.project_id,stored.database_id,stored.collection_id)=(?1,?2,?3)";
-
-// Replace fields at the root, including explicit JSON nulls. Nested objects and arrays are indivisible values.
-const PATCH_RECORD: &str = r#"(SELECT json_group_object(name,json(encoded)) FROM (
-    SELECT old.key AS name, records.response -> old.fullkey AS encoded
-    FROM json_each(records.response) old WHERE NOT EXISTS (SELECT 1 FROM json_each(?8) patch WHERE patch.key=old.key)
-    UNION ALL
-    SELECT patch.key, ?8 -> patch.fullkey FROM json_each(?8) patch
-))"#;
 
 impl Target<'_> {
     pub(in crate::records) async fn bulk_mutate(
@@ -52,18 +45,14 @@ impl Target<'_> {
                 Err(_) => return http::error(400, "general_argument_invalid", "Invalid JSON object"),
             }
         };
-        if let Some(transaction) = body.get("transactionId").filter(|value| !value.is_null()) {
-            if !transaction.as_str().is_some_and(valid_id) {
-                return invalid_id("transactionId");
-            }
-            return unsupported("Transactional writes have not been ported.");
-        }
-        if let Some((_, transaction)) = url.query_pairs().find(|(key, _)| key == "transactionId") {
-            return if valid_id(&transaction) {
-                unsupported("Transactional writes have not been ported.")
-            } else {
-                invalid_id("transactionId")
-            };
+        let transaction = if let Some(transaction) = body.get("transactionId").filter(|value| !value.is_null()) {
+            let Some(transaction) = transaction.as_str() else { return invalid_id("transactionId") };
+            Some(std::borrow::Cow::Borrowed(transaction))
+        } else {
+            url.query_pairs().find(|(key, _)| key == "transactionId").map(|(_, value)| value)
+        };
+        if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
+            return invalid_id("transactionId");
         }
         let filters: Vec<String> = if let Some(queries) = body.get("queries").filter(|value| !value.is_null()) {
             match serde_json::from_value(queries.clone()) {
@@ -97,6 +86,7 @@ impl Target<'_> {
 
         let now = String::from(JsDate::from(Date::now()).to_iso_string());
         let mut updates = Map::new();
+        let mut validation_error = None;
         if updating {
             let Some(mut data) = object_data(body.get("data")) else { return invalid_data() };
             if data.is_empty() {
@@ -112,8 +102,10 @@ impl Target<'_> {
                 return unsupported("Attribute mutation operators have not been ported.");
             }
             let permissions = data.remove("$permissions");
-            if let Err(problem) = schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
-                return problem.response(item);
+            match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true) {
+                Err(schema::Problem::Invalid(message)) if transaction.is_some() => validation_error = Some(message),
+                Err(problem) => return problem.response(item),
+                Ok(()) => {}
             }
             if let Some(permissions) = permissions.filter(|value| !value.is_null()) {
                 match bulk::batch_permissions(Some(permissions), false) {
@@ -123,11 +115,14 @@ impl Target<'_> {
                     Err(message) => return http::error(400, "general_bad_request", message),
                 }
             }
-            data.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(now.as_str()));
+            if transaction.is_none() {
+                data.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(now.as_str()));
+            }
             updates = data;
         }
         let fields = super::super::columns(self.db, &self.args[..3]).await?;
-        let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), 8) {
+        let fixed_parameters = if transaction.is_some() { transactions::QUERY_PARAMETERS } else { 8 };
+        let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), fixed_parameters) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
             Err(QueryError::Unsupported) => return unsupported("This catalog query method has not been ported to D1."),
@@ -138,6 +133,26 @@ impl Target<'_> {
                 "general_query_invalid",
                 "Invalid query: Invalid cursor: a cursor must be a document, string given",
             );
+        }
+        if let Some(transaction) = transaction {
+            let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+            let mut args = self.args;
+            args[4] = &proof;
+            let request = QueryMutation {
+                args,
+                family: self.family,
+                transaction: &transaction,
+                revision: &schema.revision,
+                updating,
+                filters: &filters,
+                changes: &updates,
+                validation_error: validation_error.as_deref(),
+            };
+            if let Some(rejected) = transactions::stage_query(self.db, request, &plan).await? {
+                return Ok(rejected);
+            }
+            let group = if self.tables() { "rows" } else { "documents" };
+            return http::json_response(&json!({"total":0,(group):[]}));
         }
         if !plan.selections.is_empty() && !plan.selections.iter().any(|key| key == "*") {
             plan.selections.extend(updates.keys().cloned());
@@ -175,13 +190,14 @@ impl Target<'_> {
             .join(", ");
         let limit = plan.limit;
         let offset = plan.offset;
+        let patch_record = transactions::overlay("records.response", "?8");
         let values: Vec<_> = plan.values.iter().map(|value| D1Type::Text(value)).collect();
         let stage = self
             .db
             .prepare(format!(
                 "INSERT INTO platform_record_batch (token,position,id,response)
              SELECT ?6,row_number() OVER (ORDER BY {order})-{offset}-1,cursor_key,
-                    CASE WHEN ?8='' THEN records.response ELSE {PATCH_RECORD} END
+                    CASE WHEN ?8='' THEN records.response ELSE {patch_record} END
              FROM ({source}) records
              WHERE {conditions} AND EXISTS({gate}) AND EXISTS({check_schema}) AND NOT ({relationships})
              ORDER BY {order} LIMIT {limit} OFFSET {offset}"

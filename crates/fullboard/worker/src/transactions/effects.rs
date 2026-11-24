@@ -9,6 +9,7 @@ use super::{MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged
 use crate::records::numbers;
 
 mod bulk;
+mod query;
 use crate::{
     access::Denial,
     databases::Family,
@@ -16,6 +17,7 @@ use crate::{
     records::{RELATIONSHIPS, create_target, records, same_schema, same_unique_values},
 };
 pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
+pub(crate) use query::{QUERY_PARAMETERS, QueryMutation, stage_query};
 
 const MAX_OPERATIONS: u32 = 100;
 const JOURNAL_END: &str = "SELECT coalesce(max(position),0) FROM platform_transaction_operations
@@ -42,7 +44,7 @@ pub(crate) enum SnapshotAccess {
 
 const LAST_OPERATION: &str =
     "SELECT position,action,payload,preview_patch,numeric_error FROM platform_transaction_operations
-    WHERE (project_id,database_id,collection_id,transaction_id,record_id)=(?1,?2,?3,?6,?7)
+    WHERE (project_id,database_id,collection_id,transaction_id,record_id)=(?1,?2,?3,?6,?7) AND resolution<>2
     ORDER BY position DESC LIMIT 1";
 
 pub(crate) async fn snapshot(
@@ -115,6 +117,7 @@ pub(crate) struct StagedWrite<'a> {
     pub action: &'a str,
     pub previous: Option<&'a Snapshot>,
     pub preview_patch: Option<&'a Map<String, Value>>,
+    pub patch: Option<&'a Map<String, Value>>,
     pub view_patch: Option<StagedView<'a>>,
     pub special: StagedAction<'a>,
 }
@@ -143,8 +146,10 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         StagedAction::Upsert { unchanged } => (None, unchanged),
     };
     let numeric_error = error.map(serde_json::to_string).transpose()?;
+    let patch = stage.patch.map(serde_json::to_string).transpose()?;
     let view_patch = stage.view_patch.as_ref().map(|view| serde_json::to_string(view.patch)).transpose()?;
     if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
+        || patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
         || view_patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
     {
         return http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some);
@@ -226,6 +231,16 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         ))
         .bind_refs(args[..10].iter())?;
     let mut statements = vec![state, insert, baseline, increment];
+    if let Some(patch) = &patch {
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_transaction_patches(project_id,transaction_id,position,patch)
+             SELECT project_id,transaction_id,position,?4 FROM platform_transaction_operations
+             WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
+            )
+            .bind_refs([stage.args[0], stage.transaction, &token, patch].map(D1Type::Text).iter())?,
+        );
+    }
     if let Some((patch, view)) = view_patch.as_ref().zip(stage.view_patch.as_ref()) {
         statements.push(
             db.prepare(
@@ -336,6 +351,8 @@ fn conflict() -> Result<Response> {
 
 const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
     WHERE project_id=?1 AND id=?3 AND finalization_token=?4 AND status='committed')";
+const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+    WHERE (replacement.project_id,replacement.transaction_id,replacement.replaces_position)=(o.project_id,o.transaction_id,o.position))";
 
 async fn commit_batch(
     db: &D1Database,
@@ -352,23 +369,30 @@ async fn commit_batch(
     let unique_pending = same_unique_values("operation.payload", "past.payload");
     let bindings = [args[0], args[1], args[2], &token, grants, actor].map(D1Type::Text);
     let transition = db.prepare(format!(r#"
-        WITH ops AS MATERIALIZED (
-            SELECT *,coalesce(operation_index,position) AS logical_index,
-                lag(action) OVER history AS previous_action,lag(payload) OVER history AS previous_payload
-            FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3
-            WINDOW history AS (PARTITION BY database_id,collection_id,record_id ORDER BY position)
+        WITH journal AS MATERIALIZED (
+            SELECT o.*,coalesce(o.operation_index,o.position) AS logical_index
+            FROM platform_transaction_operations o WHERE o.project_id=?1 AND o.transaction_id=?3 AND {EFFECTIVE_ENTRY}
+        ), ops AS MATERIALIZED (
+            SELECT *,lag(action) OVER history AS previous_action,lag(payload) OVER history AS previous_payload,
+                lag(resolution) OVER history AS previous_resolution
+            FROM journal WHERE action IN ('create','update','delete')
+            WINDOW history AS (PARTITION BY database_id,collection_id,record_id ORDER BY logical_index,position)
         ), reason AS MATERIALIZED (
             SELECT CASE
-              WHEN (SELECT count(DISTINCT logical_index) FROM ops)<>?7
-                OR EXISTS(SELECT 1 FROM ops WHERE logical_index>?7 OR action NOT IN ('create','update','delete'))
-                OR EXISTS(SELECT 1 FROM ops GROUP BY logical_index HAVING count(*)>1 AND min(bulk_create)=0)
+              WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
+                OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7 OR action NOT IN ('create','update','delete','query_update','query_delete'))
                 THEN 'unsupported'
-              WHEN EXISTS(SELECT 1 FROM ops operation
+              WHEN EXISTS(SELECT 1 FROM journal operation
                    LEFT JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,operation.database_id,operation.collection_id)
                    LEFT JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
                    WHERE c.id IS NULL OR d.id IS NULL OR (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)<>operation.schema_revision
                       OR (CASE WHEN operation.database_type IN ('legacy','tablesdb') THEN d.type NOT IN ('legacy','tablesdb')
                             ELSE d.type<>operation.database_type END)) THEN 'conflict'
+              WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND previous_action='delete' AND previous_resolution=2)
+                THEN (SELECT 'missing:' || record_id FROM ops WHERE action='update' AND previous_action='delete'
+                      AND previous_resolution=2 ORDER BY logical_index,position LIMIT 1)
+              WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND resolution=0 AND previous_resolution=2)
+                THEN 'unsupported'
               WHEN EXISTS(SELECT 1 FROM ops operation
                    LEFT JOIN platform_transaction_baselines baseline
                      ON (baseline.project_id,baseline.transaction_id,baseline.position)=(?1,?3,operation.position)
@@ -378,9 +402,11 @@ async fn commit_batch(
                             OR (operation.previous_action IS NULL AND stored.id IS NOT NULL)))
                       OR (operation.action<>'create' AND json_type(operation.numeric_error,'$.MissingRecord') IS NULL
                             AND (operation.previous_action='delete'
-                            OR (operation.previous_action IS NULL AND (
-                                  baseline.position IS NULL OR stored.id IS NULL OR stored.response<>baseline.response
-                                  OR stored.mutation_token IS NOT baseline.mutation_token))))) THEN 'conflict'
+                            OR (operation.previous_action IS NULL AND (stored.id IS NULL
+                                OR (CASE WHEN operation.resolution=2 THEN
+                                    unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
+                                  ELSE baseline.position IS NULL OR stored.response<>baseline.response
+                                    OR stored.mutation_token IS NOT baseline.mutation_token END)))))) THEN 'conflict'
               WHEN EXISTS(SELECT 1 FROM ops operation JOIN platform_collection_schema s
                    ON s.project_id=?1 AND s.database_id=operation.database_id AND s.kind='attribute'
                    WHERE operation.action='delete' AND json_extract(s.definition,'$.type')='relationship'
@@ -402,10 +428,11 @@ async fn commit_batch(
                              JOIN json_each(?5) a ON a.value=p.value
                              WHERE substr(p.value,1,length(operation.action)+1)=operation.action || '('))
                      ))) THEN 'unauthorized'
-              WHEN EXISTS(SELECT 1 FROM ops WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
-                (SELECT CASE WHEN numeric_error IS NULL THEN 'invalid:' || validation_error
+              WHEN EXISTS(SELECT 1 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
+                (SELECT CASE WHEN validation_error='query_invalid' THEN 'query_invalid'
+                        WHEN numeric_error IS NULL THEN 'invalid:' || validation_error
                         ELSE 'numeric:' || json_array(record_id,json(numeric_error)) END
-                 FROM ops WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL ORDER BY position LIMIT 1)
+                 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL ORDER BY logical_index,position LIMIT 1)
               WHEN EXISTS(SELECT 1 FROM ops operation
                     JOIN platform_collection_schema idx ON
                        (idx.project_id,idx.database_id,idx.collection_id)=(?1,operation.database_id,operation.collection_id)
@@ -416,12 +443,14 @@ async fn commit_batch(
                       AND (EXISTS(SELECT 1 FROM platform_data_records stored
                              WHERE (stored.project_id,stored.database_id,stored.collection_id)=(?1,operation.database_id,operation.collection_id)
                                AND stored.id<>operation.record_id AND {unique_existing}
-                               AND NOT EXISTS(SELECT 1 FROM ops prior WHERE prior.position<operation.position
+                               AND NOT EXISTS(SELECT 1 FROM ops prior WHERE (prior.logical_index,prior.position)<(operation.logical_index,operation.position)
                                    AND (prior.database_id,prior.collection_id,prior.record_id)=(operation.database_id,operation.collection_id,stored.id)))
-                           OR EXISTS(SELECT 1 FROM ops past WHERE past.position<operation.position
+                           OR EXISTS(SELECT 1 FROM ops past WHERE (past.logical_index,past.position)<(operation.logical_index,operation.position)
                                AND (past.database_id,past.collection_id)=(operation.database_id,operation.collection_id)
                                AND past.record_id<>operation.record_id AND past.action<>'delete' AND {unique_pending}
-                               AND NOT EXISTS(SELECT 1 FROM ops later WHERE later.position>past.position AND later.position<operation.position
+                               AND NOT EXISTS(SELECT 1 FROM ops later
+                                   WHERE (later.logical_index,later.position)>(past.logical_index,past.position)
+                                   AND (later.logical_index,later.position)<(operation.logical_index,operation.position)
                                    AND (later.database_id,later.collection_id,later.record_id)=(past.database_id,past.collection_id,past.record_id)))))
                 THEN 'conflict'
               END AS failure
@@ -431,7 +460,10 @@ async fn commit_batch(
         WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7
         RETURNING {MODEL} AS response,failure
     "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)]))?;
-    let mut batch = vec![status_query(db, args, selection)?, transition];
+    let mut batch = vec![status_query(db, args, selection)?];
+    query::prepare(db, query::Expansion { args, selection, token: &token, count }, &mut batch).await?;
+    let transition_index = batch.len();
+    batch.push(transition);
     replay(db, &bindings[..4], count, &mut batch)?;
     batch.push(event_publication(db, &bindings, family)?);
     batch.push(historical_audiences(db, &bindings[..4])?);
@@ -441,8 +473,11 @@ async fn commit_batch(
         ))
         .bind_refs(bindings[..4].iter())?,
     );
+    batch.push(db.prepare(
+        "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
+    ).bind_refs(bindings[..4].iter())?);
     let result = db.batch(batch).await?;
-    let [old, finalized, ..] = result.as_slice() else {
+    let Some((old, finalized)) = result.first().zip(result.get(transition_index)) else {
         return Err(Error::RustError("invalid transaction commit result".into()));
     };
     if let Some(error) = state_error(old.results::<TransactionStatus>()?.first(), args[2])? {
@@ -453,6 +488,10 @@ async fn commit_batch(
         None => wire(Some(finalized.response), args[2]).map(Some),
         Some("conflict") => conflict().map(Some),
         Some("unauthorized") => Denial::Unauthorized.response().map(Some),
+        Some("query_invalid") => http::error(400, "general_query_invalid", "Invalid query").map(Some),
+        Some(failure) if failure.starts_with("missing:") => {
+            numbers::Failure::MissingRecord(failure["missing:".len()..].to_owned()).response(family, None).map(Some)
+        }
         Some(failure) if failure.starts_with("numeric:") => {
             let (record, error): (String, numbers::Failure) = serde_json::from_str(&failure["numeric:".len()..])?;
             error.response(family, Some(&record)).map(Some)
@@ -490,7 +529,7 @@ fn replay(
             LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
             LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
             WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
-              AND o.action<>'delete' AND o.skip_write=0 AND {COMMITTED}
+              AND o.action IN ('create','update') AND o.skip_write=0 AND {COMMITTED} AND {EFFECTIVE_ENTRY}
         )
         INSERT INTO platform_data_records(project_id,database_id,collection_id,id,source_sequence,response,mutation_token)
         SELECT project_id,database_id,collection_id,record_id,sequence,
@@ -507,14 +546,18 @@ fn replay(
             FROM platform_data_records r
             WHERE (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id))
         WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
-          AND (o.action='delete' OR o.bulk_create=1) AND {COMMITTED}
+          AND (o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL))
+          AND {COMMITTED} AND {EFFECTIVE_ENTRY}
     "#));
-    let delete = db.prepare(format!(r#"
+    let delete = db.prepare(format!(
+        r#"
         DELETE FROM platform_data_records AS r WHERE r.project_id=?1 AND {COMMITTED} AND EXISTS(
             SELECT 1 FROM platform_transaction_operations o
             WHERE (o.project_id,o.transaction_id,coalesce(o.operation_index,o.position))=(?1,?3,?5)
-              AND o.action='delete' AND (o.database_id,o.collection_id,o.record_id)=(r.database_id,r.collection_id,r.id))
-    "#));
+              AND o.action='delete' AND {EFFECTIVE_ENTRY}
+              AND (o.database_id,o.collection_id,o.record_id)=(r.database_id,r.collection_id,r.id))
+    "#
+    ));
     for operation in 1..=count {
         let index = D1Type::Integer(operation as i32);
         for statement in [&write, &capture, &delete] {
@@ -542,11 +585,14 @@ fn event_publication(
                  ELSE o.wire END,{TIMESTAMP},?4,o.position
         FROM (
             SELECT o.*,CASE WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
-                CASE WHEN o.action='delete' OR o.bulk_create=1 THEN o.payload ELSE r.response END AS wire
+                CASE WHEN o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)
+                    THEN o.payload ELSE r.response END AS wire
             FROM platform_transaction_operations o LEFT JOIN platform_data_records r
               ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
-            WHERE o.project_id=?1 AND o.transaction_id=?3 AND {COMMITTED}
-              AND (o.action='delete' OR o.bulk_create=1 OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
+            WHERE o.project_id=?1 AND o.transaction_id=?3 AND {COMMITTED} AND {EFFECTIVE_ENTRY}
+              AND o.action IN ('create','update','delete')
+              AND (o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)
+                OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
               AND (o.upsert=0 OR {authorized} OR EXISTS(
                 SELECT 1 FROM platform_collection_catalog c
                 WHERE (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
@@ -557,7 +603,7 @@ fn event_publication(
                         SELECT 1 FROM json_each(r.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
                         WHERE substr(p.value,1,5)='read('))
                 )))
-        ) o ORDER BY o.position
+        ) o ORDER BY coalesce(o.operation_index,o.position),o.position
     "#)).bind_refs(bindings.iter().chain([&D1Type::Text(family.name())]))
 }
 

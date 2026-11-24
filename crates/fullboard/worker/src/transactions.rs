@@ -20,6 +20,7 @@ mod effects;
 pub(crate) use effects::{
     BulkCreateRow, SnapshotAccess, StagedAction, StagedView, StagedWrite, snapshot, stage_bulk_create, stage_write,
 };
+pub(crate) use effects::{QUERY_PARAMETERS, QueryMutation, stage_query};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -347,10 +348,12 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
                 AND t.status='pending' AND {owner}
                 AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
                 AND (coalesce(c.source_sequence,c.rowid) || ':' || c.schema_revision)=o.schema_revision
+                AND o.action IN ('create','update','delete') AND o.resolution<>2
                 AND json_type(o.numeric_error,'$.MissingRecord') IS NULL
                 AND NOT EXISTS (SELECT 1 FROM platform_transaction_operations successor
                     WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
                       (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position
+                      AND successor.resolution<>2
                       AND json_type(successor.numeric_error,'$.MissingRecord') IS NULL)
                 AND (o.action='delete' OR stored.cursor_key IS NOT NULL OR v.patch IS NOT NULL
                   OR EXISTS(SELECT 1 FROM platform_transaction_operations origin
@@ -370,7 +373,7 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
 }
 
 // Like Document::setAttribute, replaces whole fields and keeps explicit JSON nulls.
-fn overlay(stored: &str, patch: &str) -> String {
+pub(crate) fn overlay(stored: &str, patch: &str) -> String {
     format!(
         "(SELECT json_group_object(key,json(value)) FROM (
             SELECT original.key,{stored} -> original.fullkey AS value FROM json_each({stored}) original
