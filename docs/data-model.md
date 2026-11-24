@@ -10,33 +10,36 @@ same database holds every project, user, database record, file metadata row and 
 ledger. There is no per-tenant database and no schema-level row-level security: `project_id` is
 the tenant key, enforced by application queries and, where present, by composite foreign keys.
 
-Counts below were verified by replaying all migration files into a temporary SQLite 3.45.1
-database with FTS5 enabled. The replay applies cleanly in filename order. They describe the
-current `migrations/` directory, not the older snapshot in `docs/deployment.md`.
+Audit snapshot: 2026-11-24T22:05Z, working tree including untracked migrations. The migration
+directory is under active development; re-run the counts if files change.
+
+Counts below were derived by applying all migration files in filename order to a temporary
+SQLite 3.45.1 database with FTS5 enabled. The current set applies cleanly. The numbers describe
+the current `migrations/` directory, not the older snapshot in `docs/deployment.md`.
 
 ## 1. At a glance
 
 | Measure | Value |
 |---|---:|
 | Migration files | 113 (`0001_platform.sql` … `0119_worker_jobs.sql`) |
-| Logical application tables | 144 |
+| Logical application tables | 145 |
 | FTS5 virtual tables | 13 (65 additional shadow tables) |
 | Views | 21 |
 | Triggers | 160 |
-| Explicit indexes | 171 |
-| Columns across logical tables | 1,456 |
-| `STRICT` logical tables | 143 of 144 |
-| Logical tables with `project_id` | 133 of 144 |
-| Foreign-key constraints | 259 |
-| `ON DELETE CASCADE` constraints | 255 |
+| Explicit indexes | 172 |
+| Columns across logical tables | 1,313 |
+| `STRICT` logical tables | 144 of 145 |
+| Logical tables with `project_id` | 134 of 145 |
+| Foreign-key constraints | 260 |
+| `ON DELETE CASCADE` constraints | 256 |
 | `ON DELETE SET NULL` | 2 |
 | `ON DELETE RESTRICT` | 1 |
 | Widest table | `platform_monitors`, 43 columns (D1 limit is 100) |
 
 The 13 FTS5 tables are real tables in `sqlite_master` and each creates five shadow tables
 (`_data`, `_idx`, `_content`, `_docsize`, `_config`). That is why a raw SQLite inventory reports
-209 non-virtual table objects (144 application tables + 65 FTS shadow tables) and 222 table
-objects in total, while the logical model has 144 tables.
+210 non-virtual table objects (145 application tables + 65 FTS shadow tables) and 223 table
+objects in total, while the logical model has 145 tables.
 
 `platform_record_relations` (`0093_record_relations.sql`) is the only logical table that is not
 `STRICT`; it has a composite business key but no foreign keys. See
@@ -59,11 +62,13 @@ touch more than one domain (for example `0002_sessions.sql` adds project columns
 | Messaging and MQTT | `0066_messaging_topics.sql`, `0067_messaging_target_sessions.sql`, `0068_messaging_providers.sql`, `0069_messaging_messages.sql`, `0070_messaging_message_dispatch.sql`, `0071_messaging_delivery_plans.sql`, `0072_messaging_push_ledger.sql`, `0073_mqtt_sessions.sql`, `0100_messaging_delivery_metrics.sql`, `0101_target_sequences.sql` | 17 | 3 | 4 |
 | Compute, deployments, functions and sites | `0038_compute_deployment_catalog.sql` … `0056_compute_deployment_sequences.sql` (19 files; all numbers 0038–0056) | 22 | 3 | 1 |
 | Console, usage and alerts | `0057_console_project_catalog.sql`, `0110_notifications_usage.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql` | 8 | 2 | 2 |
-| Service modules | `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`, `0109_reviews.sql`, `0112_vcs.sql` | 26 | 6 | 0 |
-| **Total** | 113 files | **144** | **21** | **13** |
+| Service modules | `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`, `0109_reviews.sql`, `0112_vcs.sql` | 27 | 6 | 0 |
+| **Total** | 113 files | **145** | **21** | **13** |
 
 `0105_avatar_photos.sql` is assigned to users above because its two tables are keyed by user and
 team. The service-module count in the last row therefore does not include avatars.
+`0111_project_platform.sql` is counted under projects but also creates
+`platform_video_profiles`, which is counted in the service-module table total.
 
 ## 3. Domain details
 
@@ -215,8 +220,8 @@ cleanup policy.
   gives the imported order.
 - `platform_collection_catalog` uses `PRIMARY KEY (project_id, database_id, id)` and cascades
   from the database. `platform_collection_schema` uses
-  `PRIMARY KEY (project_id, database_id, collection_id, kind, key)` with `kind IN
-  ('attribute','index')`, a JSON `definition`/`detail`, a `validation` JSON and a
+  `PRIMARY KEY (project_id, database_id, collection_id, kind, key)` with
+  `kind IN ('attribute','index')`, a JSON `definition`/`detail`, a `validation` JSON and a
   `mutation_token`. It cascades from the collection. `platform_schema_revision_*` triggers bump
   `platform_collection_catalog.schema_revision` on schema insert/update/delete; schema jobs are
   queued in `platform_schema_jobs` and deleted once applied.
@@ -224,8 +229,8 @@ cleanup policy.
   `PRIMARY KEY (project_id, database_id, collection_id, id)`, a JSON `response`, a
   `source_sequence`, and a `mutation_token` used to guard event publication. The FK cascades
   from `platform_collection_catalog`. There is no physical table per collection; the
-  `platform_record_order` index covers `(project_id, database_id, collection_id,
-  source_sequence, id)`.
+  `platform_record_order` index covers
+  `(project_id, database_id, collection_id, source_sequence, id)`.
 - `platform_record_sequences` keeps the per-collection high-water mark and is updated by insert
   and `source_sequence` update triggers. `platform_record_import_parts` stages a record whose SQL
   literal exceeds the D1 statement-size limit; it is keyed by digest/position and cascades from
@@ -409,8 +414,8 @@ retained/expired; only migration exports have a retention sweep
 `platform_messaging_subscriber_search`, `platform_messaging_provider_search`,
 `platform_messaging_message_search`.
 
-- `platform_messaging_topics` uses `PRIMARY KEY (project_id,id)` with `UNIQUE
-  (project_id,sequence)`, a JSON `subscribe` array, `qos`/`expiry` checks and a
+- `platform_messaging_topics` uses `PRIMARY KEY (project_id,id)` with
+  `UNIQUE (project_id,sequence)`, a JSON `subscribe` array, `qos`/`expiry` checks and a
   `delivery_sequence` high-water mark. Subscribers use `PRIMARY KEY (project_id,id)` with
   `UNIQUE (project_id,topic_id,target_id)` and `UNIQUE (project_id,sequence)`, cascading from
   topic and user. `platform_messaging_sequences` allocates topic/subscriber sequence numbers.
@@ -422,8 +427,9 @@ retained/expired; only migration exports have a retention sweep
   JSON, `status` is checked (`draft`, `scheduled`, `processing`, `sent`, `failed`), and
   `search_terms` is a generated column used by the FTS trigger. The dispatch index covers due
   scheduled messages.
-- `platform_messaging_delivery_plans` uses `PRIMARY KEY
-  (project_id,message_id,message_sequence)`, cascades from the message and has a phase machine
+- `platform_messaging_delivery_plans` uses
+  `PRIMARY KEY (project_id,message_id,message_sequence)`, cascades from the message and has a
+  phase machine
   (`topics`, `users`, `targets`, `emails`, `targetless`, `classify`, `wakes`, `ready`, `failed`).
   Recipients use `PRIMARY KEY (project_id,message_id,message_sequence,delivery_key)` and cascade
   from the plan; `delivery_mqtt_users` is the deduplicated MQTT user/topic set.
@@ -587,16 +593,16 @@ mark keeps sequence numbers monotonic.
 
 ### 3.10 Service modules
 
-**Tables (26):** `platform_webhooks`, `platform_webhook_deliveries`, the eight video tables
+**Tables (27):** `platform_webhooks`, `platform_webhook_deliveries`, the eight video tables
 (`platform_videos`, `platform_video_sequences`, `platform_video_profiles`,
 `platform_video_renditions`, `platform_video_rendition_segments`, `platform_video_captions`,
 `platform_video_caption_segments`, `platform_video_timelines`), `platform_migrations`, the ten
 review/report tables (`platform_review_installations`, `platform_review_sequences`,
 `platform_review_repositories`, `platform_review_reviews`, `platform_review_findings`,
 `platform_review_learnings`, `platform_review_events`, `platform_review_usage`,
-`platform_reports`, `platform_insights`), and the five VCS tables
+`platform_reports`, `platform_insights`), and the six VCS tables
 (`platform_vcs_installations`, `platform_vcs_repositories`, `platform_vcs_detections`,
-`platform_vcs_state_locks`, `platform_vcs_jobs`).
+`platform_vcs_pkce`, `platform_vcs_state_locks`, `platform_vcs_jobs`).
 
 **Views (6):** `platform_review_repository_catalog`, `platform_review_catalog`,
 `platform_review_event_catalog`, `platform_review_learning_catalog`, `platform_report_catalog`,
@@ -615,12 +621,13 @@ review/report tables (`platform_review_installations`, `platform_review_sequence
   `realtime_only` and console events. The delivery pass prunes terminal rows after seven days,
   but it is only called from an authenticated `/v1/webhooks` request today; the scheduler hook
   is documented as a pending one-line call in `src/webhooks/delivery.rs`.
-- **Videos** (`0107_videos.sql`): eight tables for video, sequence, profile, rendition,
-  rendition segment, caption, caption segment and timeline. Every table is project-FKed;
-  renditions/segments/timelines/captions cascade from the video. Rows keep the reference model
-  in `response`; flat columns back filters/cursors. Artifact bytes live in the `FILES` R2 bucket
-  under `videos/{projectId}/...`. Video/rendition/caption triggers emit audit/realtime outbox
-  events. No retention sweep.
+- **Videos** (`0107_videos.sql`, plus `platform_video_profiles` from `0111`): eight tables for
+  video, sequence, profile, rendition, rendition segment, caption, caption segment and timeline.
+  Every table is project-FKed; renditions/segments/timelines/captions cascade from the video.
+  Most rows keep the reference model in `response`; `platform_video_profiles` is the exception
+  (flat name/codec/bit-rate/size columns). Flat columns back filters/cursors for the other
+  tables. Artifact bytes live in the `FILES` R2 bucket under `videos/{projectId}/...`.
+  Video/rendition/caption triggers emit audit/realtime outbox events. No retention sweep.
 - **Migrations API** (`0108_migrations.sql`): `platform_migrations` is project-FKed, keyed by
   `(project_id,id)` with a per-project sequence, status/stage/source, optional
   destination/resource columns and a JSON response. It stores no credentials. Indexes cover
@@ -634,10 +641,12 @@ review/report tables (`platform_review_installations`, `platform_review_sequence
   `platform_review_installations` overlaps the VCS installation table added later; the
   migration comment says VCS should adopt or replace it. No retention sweep.
 - **VCS** (`0112_vcs.sql`): installations keyed by `(project_id,id)` with unique
-  provider/installation, repositories, detections, one-time state/receipt locks and durable job
-  rows. Installations cascade from the project; repositories/detections cascade from the
-  installation. `platform_vcs_jobs` is documented as durable work for a later consumer, but no
-  consumer or prune exists in this tree; `platform_vcs_state_locks` is also never deleted.
+  provider/installation, repositories, detections, PKCE verifiers, one-time state/receipt locks
+  and durable job rows. Installations cascade from the project; repositories/detections cascade
+  from the installation. `platform_vcs_pkce` is keyed by `(project_id,nonce,provider)` and its
+  verifier is deleted when the callback redeems it; an abandoned authorization leaves a row.
+  `platform_vcs_jobs` is documented as durable work for a later consumer, but no consumer or
+  prune exists in this tree; `platform_vcs_state_locks` is also never deleted.
 - **Project platform** (`0111_project_platform.sql`): `platform_project_transfers` and
   `platform_schedules`. Transfers store a secret and expiry; schedules are a generic soft
   reference to a function/execution/message, with `active`, `interval_minutes`, `data` JSON and
@@ -681,9 +690,9 @@ retention must exceed the realtime resume window, an external audit sink is requ
 Outbox writes happen in the same D1 transaction as the mutation:
 
 - Row writes compose `[guard, write, outbox, nested/relation statements]` and call
-  `db.batch(...)`; the outbox insert is a guarded `INSERT ... SELECT ... WHERE EXISTS
-  (mutation_token)` so an event cannot be published for a row the batch did not write
-  (`src/records/writes.rs`, around lines 811–835).
+  `db.batch(...)`; the outbox insert is a guarded
+  `INSERT ... SELECT ... WHERE EXISTS (mutation_token)` so an event cannot be published for a
+  row the batch did not write (`src/records/writes.rs`, around lines 811–835).
 - Catalog/schema, storage, compute, messaging and service modules either add an explicit outbox
   statement to the same batch or rely on table triggers. Storage and video events are mostly
   trigger-generated; record/catalog/compute writes mostly use explicit guarded inserts.
@@ -766,12 +775,13 @@ explicit `BEGIN`/`COMMIT` from application code.
   history shows no deleted migration file, so these are numbering gaps, not removed history.
   Never renumber or rename an applied file: Wrangler tracks names, so a rename looks like a new
   migration and re-runs it.
-- The sequence is not idempotent as a whole. Most files use plain `CREATE TABLE`/`CREATE
-  INDEX`/`CREATE TRIGGER`; a replay on a partially migrated database fails. The transform
-  migrations are the most sensitive: `0026_email_login_tokens.sql`, `0027_account_tokens.sql`
-  and `0029_external_identities.sql` rename/create/copy/drop; `0049_project_variables.sql`
-  rebuilds the compute-variable table under a temporary name; `0077_record_mutation_batches.sql`
-  renames the record batch. All require the exact prior schema and data.
+- The sequence is not idempotent as a whole. Most files use plain
+  `CREATE TABLE`/`CREATE INDEX`/`CREATE TRIGGER`; a replay on a partially migrated database
+  fails. The transform migrations are the most sensitive: `0026_email_login_tokens.sql`,
+  `0027_account_tokens.sql` and `0029_external_identities.sql` rename/create/copy/drop;
+  `0049_project_variables.sql` rebuilds the compute-variable table under a temporary name;
+  `0077_record_mutation_batches.sql` renames the record batch. All require the exact prior
+  schema and data.
 - Trigger changes are applied by `DROP TRIGGER` + `CREATE TRIGGER` in later migrations
   (`0026`, `0028`, `0030`, `0046`, `0051`, `0074`, `0076`, `0097`, `0100`, `0101`). The final
   trigger set is order-dependent.
@@ -787,12 +797,12 @@ explicit `BEGIN`/`COMMIT` from application code.
 
 ### 5.2 STRICT tables
 
-143 of 144 logical tables are `STRICT`; `platform_record_relations` is the sole exception
+144 of 145 logical tables are `STRICT`; `platform_record_relations` is the sole exception
 because `0093_record_relations.sql` omits the keyword. `STRICT` gives SQLite type enforcement
-(no implicit string/integer coercion) and is why booleans are explicit `INTEGER ... CHECK
-(col IN (0,1))` columns, timestamps are `INTEGER` milliseconds or `TEXT`, and JSON is `TEXT`
-with `json_valid`/`json_type` checks. `platform_record_relations` relies on application
-discipline and has no FK or type check.
+(no implicit string/integer coercion) and is why booleans are explicit
+`INTEGER ... CHECK (col IN (0,1))` columns, timestamps are `INTEGER` milliseconds or `TEXT`,
+and JSON is `TEXT` with `json_valid`/`json_type` checks. `platform_record_relations` relies on
+application discipline and has no FK or type check.
 
 The model mixes timestamp encodings:
 
@@ -838,7 +848,7 @@ is single-threaded per database). See
 | 10 GB per database, single primary | One database for every tenant; no sharding. Only `project_id` separates tenants. Capacity planning must include `platform_data_records`, `platform_outbox`, `platform_list_cache` and `platform_usage_events`. |
 | 2 MB row/string | Large values are JSON text in `response`/`document` columns; blobs are in R2. `platform_list_cache` tolerates an oversized row as a cache miss. A record whose JSON response approaches 2 MB cannot be stored. |
 | 100 KB SQL statement | `platform_record_import_parts` stages a record in fragments (`0009`); `platform_record_batch` stages batch rows (`0075`); `catalog_writes` returns `413 general_payload_too_large` when a schema value exceeds the limit. |
-| 100 bound parameters | Complex writes are split into batches/statements; the largest tables stay well below 100 columns. |
+| 100 bound parameters | Complex writes are expressed as multiple statements in one batch rather than a single very wide parameter list; JSON payloads carry the variable-length parts. |
 | 100 columns per table | The widest table is `platform_monitors` at 43 columns; there is room for additive migrations without a table rebuild. |
 | 5 compound-select terms | The union views (`platform_team_role_grants`, `platform_login_proofs`, `platform_identity_emails`) stay at 2–3 terms. |
 | 30 s query / 50 MB result | Cleanup sweeps are bounded (commonly 100–2,000 rows; some batches are 16–50); list routes cap page sizes; list-cache halves are separate rows so a large total does not force a large result. |
@@ -928,10 +938,12 @@ is single-threaded per database). See
    large or partially migrated database can fail or exceed the 30 s query limit; production
    should apply these in a controlled window and batch the backfills.
 10. **Several service tables have no retention or consumer.** `platform_vcs_jobs`,
-    `platform_vcs_state_locks`, `platform_migrations`, `platform_project_transfers`,
-    `platform_notifications`, `platform_monitors`/`platform_monitor_alerts`, `platform_videos`,
-    `platform_review_*` and `platform_reports`/`platform_insights` grow until an explicit delete.
-    `platform_worker_jobs` is intentionally never pruned (one row per task, so bounded).
+    `platform_vcs_pkce`, `platform_vcs_state_locks`, `platform_migrations`,
+    `platform_project_transfers`, `platform_notifications`,
+    `platform_monitors`/`platform_monitor_alerts`, `platform_videos`,
+    `platform_review_*` and `platform_reports`/`platform_insights` grow until an explicit
+    delete. `platform_worker_jobs` is intentionally never pruned (one row per task, so
+    bounded).
 
 ## 7. Retention and cleanup matrix
 
@@ -981,9 +993,12 @@ are in [7.1](#71-tables-with-a-direct-scheduled-sweep).
 | `platform_function_input_gc` | Function job consumer | No FK; project delete leaves rows. |
 | `platform_record_batch`, `platform_record_delete_plan` | Request/commit/rollback paths | Scratch tables; should be empty, no sweep. |
 | `platform_project_transfers` | API delete on completion/cancel | Has `expires_at`; no TTL sweep. |
+| `platform_proxy_hostnames` | `certificates.hostnames` + edge reconcile | No TTL; local orphan cleanup only when the hostname never reached an edge. |
+| `platform_project_keys` (non-ephemeral) | API revoke | Only ephemeral keys are swept; long-lived project keys persist by design. |
 | `platform_schedules` | None | Soft resource link; no retention. |
 | `platform_migrations` | API delete only | Job ledger; no retention. |
 | `platform_vcs_jobs` | None | Inserted but no consumer/prune in this tree. |
+| `platform_vcs_pkce` | Redeemed by the OAuth callback | No TTL sweep; abandoned authorize starts remain. |
 | `platform_vcs_state_locks` | None | One-time OAuth/receipt locks; never deleted. |
 | `platform_webhooks` | API delete only | Credentials/logs stay until webhook deletion. |
 | `platform_webhook_deliveries` | Authenticated webhook drain only | 7-day prune is not scheduled; pending rows can accumulate. |

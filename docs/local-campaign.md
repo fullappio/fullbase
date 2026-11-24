@@ -39,10 +39,10 @@ re-run `--list` for the current set):
 
 | Set | Count |
 |---|---:|
-| Proof artifacts | 105 |
-| `*-proof.mjs` | 36 |
+| Proof artifacts | 110 |
+| `*-proof.mjs` | 41 |
 | `*.sql` | 69 |
-| Automated | 34 |
+| Automated | 39 |
 | Manual | 68 |
 | State seeds (skipped) | 3 |
 | Registered manifests | 140 (115 HTTP + 25 realtime) |
@@ -60,11 +60,13 @@ itself; `wrangler` means the runner pre-migrates the state.
 | `access-proof.mjs` | self | bundle |
 | `account-flow-proof.mjs` | self | bundle + binary |
 | `alerts-proof.mjs` | none | none |
+| `avatars-proof.mjs` | wrangler | bundle |
 | `catalog-schema-proof.mjs` | self | bundle |
 | `console-admin-proof.mjs` | self | bundle |
 | `database-query-operators-proof.mjs` | wrangler | bundle |
 | `database-transaction-lifecycle-proof.mjs` | wrangler | bundle |
 | `embeddings-proof.mjs` | wrangler | bundle |
+| `graphql-proof.mjs` | wrangler | bundle |
 | `health-proof.mjs` | wrangler | bundle |
 | `http-core-proof.mjs` | wrangler | bundle |
 | `messaging-dispatch-proof.mjs` | wrangler | bundle |
@@ -74,11 +76,13 @@ itself; `wrangler` means the runner pre-migrates the state.
 | `notifications-usage-proof.mjs` | wrangler | bundle |
 | `operations-proof.mjs` | none | binary + Wrangler |
 | `origin-proof.mjs` | self | bundle |
+| `passkey-device-proof.mjs` | self | bundle + binary |
 | `presences-mqtt-proof.mjs` | self | bundle |
 | `realtime-edges-proof.mjs` | self | bundle + binary |
 | `reviews-proof.mjs` | wrangler | bundle |
 | `runtimes-proof.mjs` | wrangler | bundle |
 | `s3-gateway-proof.mjs` | wrangler | bundle |
+| `services-proof.mjs` | none | binary |
 | `static-sites-proof.mjs` | wrangler | bundle |
 | `storage-acl-proof.mjs` | wrangler | bundle |
 | `storage-compression-proof.mjs` | wrangler | bundle |
@@ -86,6 +90,7 @@ itself; `wrangler` means the runner pre-migrates the state.
 | `storage-tokens-proof.mjs` | wrangler | bundle |
 | `storage-upload-policy-proof.mjs` | wrangler | bundle |
 | `teams-lifecycle-proof.mjs` | wrangler | bundle |
+| `users-admin-proof.mjs` | self | bundle |
 | `vcs-proof.mjs` | self | bundle |
 | `videos-api-proof.mjs` | wrangler | bundle |
 | `webhooks-proof.mjs` | wrangler | bundle |
@@ -97,7 +102,7 @@ itself; `wrangler` means the runner pre-migrates the state.
 |---|---|
 | `compute-execution-proof.mjs` | Needs the Worker **source** directory (`entry.mjs` + `build/`), not the bundle directory. |
 | `config-coverage-proof.mjs` | Needs the `cargo check` build output (`target/*/build/fullboard-worker-*/out`), not the bundle. |
-| 64 `*-proof.sql` files | Assertions whose expected values are comments. They need the campaign state (often a reference run) and have no machine comparator here. |
+| 64 `*-proof.sql` files | Assertions whose expected values are comments. They need a campaign state (usually a reference run) and have no machine comparator here. |
 | 2 `*evidence.sql` files | Campaign evidence, same limitation. |
 | 3 `*-state.sql` files | Input state, not proofs; reported as skipped. |
 
@@ -260,7 +265,8 @@ Every automated proof gets a new directory:
   `messaging-dispatch-proof.mjs`, which also exercises the historical MQTT port
   `8084`; do not run two campaigns concurrently.
 - D1 and R2 never cross proof directories. Each Miniflare instance is disposed
-  when its proof exits.
+  when its proof exits. The work directory is retained for the evidence; remove
+  it with `rm -rf <work>` when it is no longer needed.
 
 ## Migrations, fixtures and seeding
 
@@ -270,7 +276,7 @@ For a Wrangler-state proof the runner executes, from
 ```sh
 CI=1 NO_COLOR=1 WRANGLER_SEND_METRICS=false \
   ./node_modules/.bin/wrangler d1 migrations apply \
-  fullboard-platform-local --local --persist-to <state>
+  fullboard-platform-local --local --persist-to <state> --config wrangler.toml
 ```
 
 The exact command is stored in `migration-command.txt` and
@@ -306,18 +312,19 @@ counts only in `summary.md`. Candidate-only manifests are shown separately by
 Console:
 
 ```text
-campaign: 105 proofs, work directory /tmp/fullboard-campaign
+campaign: 110 proofs, work directory /tmp/fullboard-campaign
 run     alerts-proof.mjs ... passed
 run     messaging-target-sequence-proof.mjs ... passed
 ...
 manual  compute-execution-proof.mjs
 ...
-34 passed, 0 failed, 68 manual, 3 skipped
+39 passed, 0 failed, 68 manual, 3 skipped
 summary: /tmp/fullboard-campaign/summary.md
 jsonl:   /tmp/fullboard-campaign/summary.jsonl
 ```
 
-`summary.jsonl` is appended after every proof, so it survives an interruption:
+`summary.jsonl` is appended after every proof, so it survives an interruption.
+One JSON object per line (wrapped below for readability):
 
 ```json
 {"name":"health-proof.mjs","kind":"mjs","mode":"auto","status":"passed",
@@ -332,6 +339,10 @@ jsonl:   /tmp/fullboard-campaign/summary.jsonl
 Each line has `name`, `kind` (`mjs`/`sql`), `mode` (`auto`/`manual`/`seed`),
 `status` (`passed`/`failed`/`manual`/`skipped`), `reason`, `command`,
 `migration_command`, `state`, `exit_status`, the three log paths and `docs`.
+
+Proofs that print a final JSON report (for example `account-flow-proof.mjs` and
+`migrations-api-proof.mjs`) keep it in `stdout.log`; the runner does not
+normalise or merge that report.
 
 `summary.md` contains the run header (bundle, work directory, Wrangler version,
 counts, aborting proof), the results table, the exact command for every

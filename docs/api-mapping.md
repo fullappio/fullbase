@@ -6,10 +6,11 @@ Read-only map of the reference HTTP actions under
 
 - **Reference:** `src/Appwrite/Platform/Modules/**` at the migration witness commit
   `f5ceb0b92ad128b13f81110b85f63d044d426654` (the commit `fullboard-migration` reads).
-- **Candidate:** working tree at audit time, HEAD `63e538a062` plus the in-flight
-  migration changes. The build was not used as evidence; an earlier `worker-build` run
-  failed on unrelated in-flight edits, so **no route was exercised** here. New files that
-  are present but not declared in a route table are still counted as missing.
+- **Candidate:** the working tree at the 2026-11-24T22:00Z snapshot, including the
+  in-flight migration changes. The build was not used as evidence; an earlier
+  `worker-build` run failed on unrelated in-flight edits, so **no route was exercised**
+  here. New files that are present but not declared in a route table are still counted as
+  missing.
 - **In scope:** HTTP action declarations (`setHttpPath`, `httpAlias`, and the `Http::*`
   registrations in `Console/Http/Redirects`). Workers, CLI tasks, realtime and MQTT
   protocols, and the GraphQL schema internals are out of scope.
@@ -87,6 +88,15 @@ working handler (many Project policy routes are `discovered` but handled by
 route that no `lookup` arm accepts. Use the registry for contract/test-ID bookkeeping;
 use this document to see the route table and the missing arms.
 
+## Reading the tables
+
+Each service table groups declarations that share one path shape; the number in
+parentheses is the number of reference declarations in that row. The *Reference action
+files* cell lists the action files (or the `{Create,Update}`/`*` pattern that expands to
+them). A row is `implemented` only when an arm in the named Rust module accepts that
+shape; service-level `partial` does not mean every route is missing, it means at least
+one route or documented behavior gap remains.
+
 ## Service summary
 
 **Implemented** = every reference route has a dispatcher arm and a handler reachable from
@@ -113,8 +123,8 @@ in `Modules/**`. See [Out of scope](#out-of-scope).
 | Notifications | 3 | 0 | implemented | `fixtures/notifications-usage-proof.mjs` |
 | Organization | 16 | 0 | partial | `fixtures/catalog-projects-proof.sql`; `scenarios/organization-keys.json` |
 | Presences | 5 | 0 | partial | `fixtures/presences-mqtt-proof.mjs`; `scenarios/presences.json` |
-| Project | 132 | 18 | partial | `fixtures/project-oauth2-proof.sql`; `scenarios/project-policies.json` |
-| Projects | 13 | 2 | partial | `fixtures/catalog-projects-proof.sql`; `scenarios/catalog-projects.json` |
+| Project | 132 | 0 | partial | `fixtures/project-oauth2-proof.sql`; `scenarios/project-policies.json` |
+| Projects | 13 | 0 | partial | `fixtures/catalog-projects-proof.sql`; `scenarios/catalog-projects.json` |
 | Proxy | 12 | 0 | implemented | `scenarios/proxy-rules.json`; `fixtures/proxy-rules.jsonl` |
 | Reviews | 23 | 0 | partial | `fixtures/reviews-proof.mjs` |
 | S3 | 4 | 0 | partial | `fixtures/s3-gateway-proof.mjs` |
@@ -225,26 +235,26 @@ dispatched, but six declarations have no arm, and the RFC records 501 responses 
 | `indexes`: `GET`, `POST .../indexes`; `GET`, `DELETE .../indexes/:key` (4) | `Databases/Collections/Indexes/{XList,Create,Get,Delete}.php` | `collections.read`, `collections.write` | `worker/src/collections.rs`, `schema_writes.rs` | implemented |
 | `documents`: `GET`, `POST .../documents`; `POST .../documents/query`; `GET`, `PATCH`, `DELETE`, `PUT .../documents/:documentId`; `PATCH`, `DELETE`, `PUT .../documents` (bulk); `PATCH .../:documentId/:attribute/{increment,decrement}` (12) | `Databases/Collections/Documents/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/Update,Bulk/Delete,Bulk/Upsert,Attribute/Increment,Attribute/Decrement}.php` | `documents.read`, `documents.write` | `worker/src/records.rs`, `records/writes/*` | implemented |
 | `transactions`: `GET`, `POST /v1/databases/transactions`; `GET`, `PATCH`, `DELETE .../:transactionId`; `POST .../:transactionId/operations` (6) | `Databases/Transactions/{XList,Create,Get,Update,Delete,Operations/Create}.php` | `documents.read`, `documents.write` | `worker/src/transactions.rs`, `transactions/operations.rs` | implemented |
-| `tablesdb` databases: 5 | `TablesDB/{XList,Create,Get,Update,Delete}.php` | `databases.read`, `databases.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
-| `tables`: 5 | `TablesDB/Tables/{XList,Create,Get,Update,Delete}.php` | `collections.read`, `collections.write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
-| `columns` reads: 3 | `TablesDB/Tables/Columns/{XList,Get,Delete}.php` | `columns.read`, `columns.write` | `worker/src/collections.rs`, `schema_writes.rs` | implemented |
-| `columns` writes: 36 | `TablesDB/Tables/Columns/*/{Create,Update}.php` (same 18 types) | `columns.write` | `worker/src/schema_writes.rs` | implemented |
+| `tablesdb`: `GET`, `POST /v1/tablesdb`; `GET`, `PUT`, `DELETE /v1/tablesdb/:databaseId` (5) | `TablesDB/{XList,Create,Get,Update,Delete}.php` | `databases.read`, `databases.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
+| tables: `GET`, `POST /v1/tablesdb/:databaseId/tables`; `GET`, `PUT`, `DELETE .../:tableId` (5) | `TablesDB/Tables/{XList,Create,Get,Update,Delete}.php` | `collections.read`, `collections.write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
+| `columns` reads: `GET .../columns`; `GET`, `DELETE .../columns/:key` (3) | `TablesDB/Tables/Columns/{XList,Get,Delete}.php` | `columns.read`, `columns.write` | `worker/src/collections.rs`, `schema_writes.rs` | implemented |
+| `columns` writes: `POST .../columns/{type}` and `PATCH .../columns/{type}/:key` for 18 types (36) | `TablesDB/Tables/Columns/*/{Create,Update}.php` (same 18 types) | `columns.write` | `worker/src/schema_writes.rs` | implemented |
 | `PATCH .../columns/:key/relationship` (1, alias) | `TablesDB/Tables/Columns/Relationship/Update.php` | `columns.write` | none — same `:key/relationship` gap | missing |
-| `indexes`: 4 | `TablesDB/Tables/Indexes/{XList,Create,Get,Delete}.php` | `indexes.read`, `indexes.write` | `worker/src/collections.rs`, `schema_writes.rs` | implemented |
-| `rows`: 12 | `TablesDB/Tables/Rows/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/Update,Bulk/Delete,Bulk/Upsert,Column/Increment,Column/Decrement}.php` | `rows.read`, `rows.write` | `worker/src/records.rs`, `records/writes/*` | implemented |
-| `tablesdb` transactions: 6 | `TablesDB/Transactions/*` | `rows.read`, `rows.write` | `worker/src/transactions.rs` | implemented |
-| `documentsdb` databases: 5 | `DocumentsDB/{XList,Create,Get,Update,Delete}.php` | `documentsdb.read`, `documentsdb.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
-| `documentsdb` collections: 5 | `DocumentsDB/Collections/{XList,Create,Get,Update,Delete}.php` | `documentsdb.collections.read/write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
-| `documentsdb` documents: 12 | `DocumentsDB/Collections/Documents/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/*,Attribute/Increment,Attribute/Decrement}.php` | `documentsdb.documents.read/write` | `worker/src/records.rs`, `records/writes/*` | implemented |
+| indexes: `GET`, `POST .../indexes`; `GET`, `DELETE .../indexes/:key` (4) | `TablesDB/Tables/Indexes/{XList,Create,Get,Delete}.php` | `indexes.read`, `indexes.write` | `worker/src/collections.rs`, `schema_writes.rs` | implemented |
+| rows: `GET`, `POST .../rows`; `POST .../rows/query`; `GET`, `PATCH`, `DELETE`, `PUT .../rows/:rowId`; `PATCH`, `DELETE`, `PUT .../rows`; `PATCH .../:rowId/:column/{increment,decrement}` (12) | `TablesDB/Tables/Rows/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/Update,Bulk/Delete,Bulk/Upsert,Column/Increment,Column/Decrement}.php` | `rows.read`, `rows.write` | `worker/src/records.rs`, `records/writes/*` | implemented |
+| tablesdb transactions: `GET`, `POST /v1/tablesdb/transactions`; `GET`, `PATCH`, `DELETE .../:transactionId`; `POST .../:transactionId/operations` (6) | `TablesDB/Transactions/*` | `rows.read`, `rows.write` | `worker/src/transactions.rs` | implemented |
+| `documentsdb`: `GET`, `POST /v1/documentsdb`; `GET`, `PUT`, `DELETE /v1/documentsdb/:databaseId` (5) | `DocumentsDB/{XList,Create,Get,Update,Delete}.php` | `documentsdb.read`, `documentsdb.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
+| documentsdb collections: `GET`, `POST .../collections`; `GET`, `PUT`, `DELETE .../:collectionId` (5) | `DocumentsDB/Collections/{XList,Create,Get,Update,Delete}.php` | `documentsdb.collections.read/write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
+| documentsdb documents: `GET`, `POST .../documents`; `POST .../query`; `GET`, `PATCH`, `DELETE`, `PUT .../:documentId`; `PATCH`, `DELETE`, `PUT .../documents`; `PATCH .../:documentId/:attribute/{increment,decrement}` (12) | `DocumentsDB/Collections/Documents/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/*,Attribute/Increment,Attribute/Decrement}.php` | `documentsdb.documents.read/write` | `worker/src/records.rs`, `records/writes/*` | implemented |
 | `documentsdb` indexes: `GET` list, `GET .../:key` (2) | `DocumentsDB/Collections/Indexes/{XList,Get}.php` | `documentsdb.indexes.read` | `worker/src/collections.rs` | implemented |
 | `documentsdb` indexes: `POST`, `DELETE .../:key` (2) | `DocumentsDB/Collections/Indexes/{Create,Delete}.php` | `documentsdb.indexes.write` | none — `schema_writes::lookup` only accepts `databases`/`tablesdb` | missing |
-| `documentsdb` transactions: 6 | `DocumentsDB/Transactions/*` | `documentsdb.documents.read/write` | `worker/src/transactions.rs` | implemented |
-| `vectorsdb` databases: 5 | `VectorsDB/{XList,Create,Get,Update,Delete}.php` | `vectorsdb.read`, `vectorsdb.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
-| `vectorsdb` collections: 5 | `VectorsDB/Collections/{XList,Create,Get,Update,Delete}.php` | `vectorsdb.collections.read/write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
-| `vectorsdb` documents: 10 (no numeric routes) | `VectorsDB/Collections/Documents/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/*}.php` | `vectorsdb.documents.read/write` | `worker/src/records.rs`, `records/writes/*` | implemented |
-| `vectorsdb` indexes: `GET` list, `GET .../:key` (2) | `VectorsDB/Collections/Indexes/{XList,Get}.php` | `vectorsdb.indexes.read` | `worker/src/collections.rs` | implemented |
-| `vectorsdb` indexes: `POST`, `DELETE .../:key` (2) | `VectorsDB/Collections/Indexes/{Create,Delete}.php` | `vectorsdb.indexes.write` | none — same namespace gap | missing |
-| `vectorsdb` transactions: 6 | `VectorsDB/Transactions/*` | `vectorsdb.documents.read/write` | `worker/src/transactions.rs` | implemented |
+| documentsdb transactions: `GET`, `POST /v1/documentsdb/transactions`; `GET`, `PATCH`, `DELETE .../:transactionId`; `POST .../:transactionId/operations` (6) | `DocumentsDB/Transactions/*` | `documentsdb.documents.read/write` | `worker/src/transactions.rs` | implemented |
+| `vectorsdb`: `GET`, `POST /v1/vectorsdb`; `GET`, `PUT`, `DELETE /v1/vectorsdb/:databaseId` (5) | `VectorsDB/{XList,Create,Get,Update,Delete}.php` | `vectorsdb.read`, `vectorsdb.write` | `worker/src/databases.rs`, `catalog_writes.rs` | implemented |
+| vectorsdb collections: `GET`, `POST .../collections`; `GET`, `PUT`, `DELETE .../:collectionId` (5) | `VectorsDB/Collections/{XList,Create,Get,Update,Delete}.php` | `vectorsdb.collections.read/write` | `worker/src/collections.rs`, `catalog_writes.rs` | implemented |
+| vectorsdb documents: `GET`, `POST .../documents`; `POST .../query`; `GET`, `PATCH`, `DELETE`, `PUT .../:documentId`; `PATCH`, `DELETE`, `PUT .../documents` (10; no numeric routes) | `VectorsDB/Collections/Documents/{XList,Create,Queries/Create,Get,Update,Delete,Upsert,Bulk/*}.php` | `vectorsdb.documents.read/write` | `worker/src/records.rs`, `records/writes/*` | implemented |
+| vectorsdb indexes: `GET .../indexes`; `GET .../indexes/:key` (2) | `VectorsDB/Collections/Indexes/{XList,Get}.php` | `vectorsdb.indexes.read` | `worker/src/collections.rs` | implemented |
+| vectorsdb indexes: `POST .../indexes`; `DELETE .../indexes/:key` (2) | `VectorsDB/Collections/Indexes/{Create,Delete}.php` | `vectorsdb.indexes.write` | none — same namespace gap | missing |
+| vectorsdb transactions: `GET`, `POST /v1/vectorsdb/transactions`; `GET`, `PATCH`, `DELETE .../:transactionId`; `POST .../:transactionId/operations` (6) | `VectorsDB/Transactions/*` | `vectorsdb.documents.read/write` | `worker/src/transactions.rs` | implemented |
 | `POST /v1/embeddings/text` | `Embeddings/Text/Create.php` | `embeddings.write` | `worker/src/embeddings.rs` | implemented |
 
 ## Functions
@@ -360,9 +370,10 @@ realtime/MQTT coupling are tracked separately; the HTTP CRUD surface is present.
 
 ## Project
 
-132 declarations for the project-settings API. **Partial**: 18 declarations have no arm
-(LDAP, SMTP, video profiles), and several settings are read-only in the Worker. The rest
-of the policy/platform/key/OAuth2 surface is dispatched.
+132 declarations for the project-settings API. All path shapes are now dispatched,
+including LDAP, SMTP and video profiles. **Partial** because the registry and the console
+audit still track project-settings proofs as outstanding; there is no route-level gap in
+this snapshot.
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
@@ -377,15 +388,16 @@ of the policy/platform/key/OAuth2 surface is dispatched.
 | Variables: `GET`, `POST /v1/project/variables`; `GET`, `PUT`, `DELETE .../:variableId` (5) | `Project/Variables/{XList,Create,Get,Update,Delete}.php` | `project.read`, `project.write` | `worker/src/project/compute/variables.rs` | implemented |
 | Mock phones: `GET`, `POST /v1/project/mock-phones`; `GET`, `PUT`, `DELETE .../:number` (5) | `Project/MockPhone/{XList,Create,Get,Update,Delete}.php` | `mocks.read`, `mocks.write` | `worker/src/project/mocks.rs` | implemented |
 | `DELETE /v1/project/sessions`; `DELETE /v1/project/passwords` (2) | `Project/{Sessions,Passwords}/Delete.php` | `users.write` | `worker/src/project.rs` | implemented |
-| `PATCH /v1/project/ldap`; `POST /v1/project/ldap/tests`; `PATCH /v1/projects/:projectId/ldap`; `POST .../ldap/tests` (4) | `Project/LDAP/{Update,Tests/Create}.php` | `project.ldap.write` | none — no LDAP route in `project.rs` | missing |
-| `PATCH /v1/project/smtp`; `POST /v1/project/smtp/tests`; `PATCH /v1/projects/:projectId/smtp`; `POST .../smtp/tests` (4) | `Project/SMTP/{Update,Tests/Create}.php` | `project.write` | none — no SMTP route in `project.rs` | missing |
-| Video profiles: `GET`, `POST /v1/project/videos/profiles`; `GET`, `PATCH`, `DELETE .../:profileId` and the same five legacy paths (10) | `Project/Videos/Profiles/{XList,Create,Get,Update,Delete}.php` | `project.videos.profiles.read/write` | none — no video-profile route | missing |
+| `PATCH /v1/project/ldap`; `POST /v1/project/ldap/tests`; `PATCH /v1/projects/:projectId/ldap`; `POST .../ldap/tests` (4) | `Project/LDAP/{Update,Tests/Create}.php` | `project.ldap.write` | `worker/src/project/ldap.rs`, `project.rs` | implemented |
+| `PATCH /v1/project/smtp`; `POST /v1/project/smtp/tests`; `PATCH /v1/projects/:projectId/smtp`; `POST .../smtp/tests` (4) | `Project/SMTP/{Update,Tests/Create}.php` | `project.write` | `worker/src/project/smtp.rs`, `project.rs` | implemented |
+| Video profiles: `GET`, `POST /v1/project/videos/profiles`; `GET`, `PATCH`, `DELETE .../:profileId` and the same five legacy paths (10) | `Project/Videos/Profiles/{XList,Create,Get,Update,Delete}.php` | `project.videos.profiles.read/write` | `worker/src/project/videos.rs`, `project.rs` | implemented |
 
 ## Projects
 
 13 declarations for the organization/project control plane (not project settings).
-**Partial**: 11 are dispatched by the project directory; the two email-template delete
-routes have no arm.
+All are dispatched: the directory handles projects, team, stages and schedules;
+`project/templates.rs` handles the two email-template delete shapes. **Partial** only
+because the module has not been proven as a whole.
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
@@ -395,7 +407,7 @@ routes have no arm.
 | `PATCH /v1/projects/:projectId/auth/mock-numbers` | `Projects/Auth/MockNumbers/Update.php` | `projects.write` | `worker/src/project/directory.rs` | implemented |
 | `GET /v1/projects/:projectId/stages`; `PATCH .../stages/:stageId` (2) | `Stages/{XList,Update}.php` | `stages.read`, `stages.write` | `worker/src/project/directory/stages.rs` | implemented |
 | `GET`, `POST /v1/projects/:projectId/schedules`; `GET .../schedules/:scheduleId` (3) | `Schedules/{XList,Create,Get}.php` | `schedules.read`, `schedules.write` | `worker/src/project/directory/schedules.rs` | implemented |
-| `DELETE /v1/projects/:projectId/templates/email`; `DELETE .../templates/email/:type/:locale` (2) | `Projects/Templates/Email/Delete.php` | `projects.write` | none — `project::directory` has no template route | missing |
+| `DELETE /v1/projects/:projectId/templates/email`; `DELETE .../templates/email/:type/:locale` (2) | `Projects/Templates/Email/Delete.php` | `projects.write` | `worker/src/project/templates.rs`, `project.rs` | implemented |
 
 ## Proxy
 
@@ -419,28 +431,29 @@ the repository/review/finding/learning/report surface is present.
 
 ## S3
 
-4 method declarations on the dynamic `/v1/s3/*` path (the reference registers one action
-per method, with `httpAlias('/v1/s3/*')`). All are dispatched. **Partial**: multipart,
-folder and some copy operations return `501 NotImplemented`; the gateway proof covers
-signature/auth and object operations.
+Four route entries on the dynamic `/v1/s3/*` path: `GET`, `PUT`, `POST`, `DELETE`. The
+reference registers `GET`, `PUT`+`POST` and `DELETE`; `HEAD` is handled inside `GET`.
+All are dispatched. **Partial**: multipart, folder and some copy operations return
+`501 NotImplemented`; the gateway proof covers signature/auth and object operations.
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
-| `GET`/`HEAD`, `PUT`/`POST`, `DELETE /v1/s3` and `/v1/s3/*` (4 declarations) | `S3/{Get,Create,Delete}.php` (`Base.php`) | `public` | `worker/src/s3.rs`, `s3/{auth,xml}.rs` | implemented |
+| `GET` (incl. `HEAD`), `PUT`, `POST`, `DELETE` on `/v1/s3` and `/v1/s3/*` (4 route entries) | `S3/{Get,Create,Delete}.php` (`Base.php`) | `public` | `worker/src/s3.rs`, `s3/{auth,xml}.rs` | implemented |
 
 ## Sites
 
-27 declarations. **Partial**: site/deployment/log/variable CRUD is served; template/VCS
-deployments and both template listing routes have no arm.
+27 declarations. **Partial**: site/deployment/log/variable CRUD and the template/VCS
+deployment variants are dispatched; the remaining gaps are behavioral (static-site
+delivery and remote build effects).
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
 | `POST /v1/sites`; `GET /v1/sites`; `GET`, `PUT`, `DELETE /v1/sites/:siteId`; `PATCH .../deployment` (6) | `Sites/{Create,XList,Get,Update,Delete,Deployment/Update}.php` | `sites.read`, `sites.write` | `worker/src/project/compute.rs`, `compute/mutations.rs`, `compute/activation.rs` | implemented |
 | Deployments: `POST`, `GET .../deployments`; `GET`, `DELETE .../:deploymentId`; `GET .../:deploymentId/download`; `POST .../deployments/duplicate`; `PATCH .../:deploymentId/status` (7) | `Sites/Deployments/{Create,XList,Get,Delete,Download/Get,Duplicate/Create,Status/Update}.php` | `sites.read`, `sites.write` | `worker/src/project/compute/{uploads,downloads,duplicates,deployment_mutation}.rs` | implemented |
-| `POST /v1/sites/:siteId/deployments/template`, `/vcs` (2) | `Deployments/{Template,Vcs}/Create.php` | `sites.write` | none — no template/VCS arm | missing |
+| `POST /v1/sites/:siteId/deployments/template`, `/vcs` (2) | `Deployments/{Template,Vcs}/Create.php` | `sites.write` | `worker/src/project/compute.rs`, `compute/remote.rs` | implemented |
 | Logs: `GET /v1/sites/:siteId/logs`; `GET`, `DELETE .../logs/:logId` (3) | `Logs/{XList,Get,Delete}.php` | `log.read`, `log.write` | `worker/src/project/site_logs.rs` | implemented |
 | `GET /v1/sites/specifications`; `GET /v1/sites/frameworks` (2) | `Specifications/XList.php`, `Frameworks/XList.php` | `sites.read`, `public` | `worker/src/project/compute/descriptors.rs`, `project.rs` | implemented |
-| `GET /v1/sites/templates`; `GET /v1/sites/templates/:templateId` (2) | `Templates/{XList,Get}.php` | `public` | none — no templates module | missing |
+| `GET /v1/sites/templates`; `GET /v1/sites/templates/:templateId` (2) | `Templates/{XList,Get}.php` | `public` | `worker/src/project/compute/templates.rs` | implemented |
 | Variables: `GET`, `POST .../variables`; `GET`, `PUT`, `DELETE .../:variableId` (5) | `Sites/Variables/{XList,Create,Get,Update,Delete}.php` | `sites.read`, `sites.write` | `worker/src/project/compute/variables.rs` | implemented |
 
 ## Storage
@@ -487,10 +500,9 @@ is tracked in the registry and the console audit.
 
 ## Users
 
-47 declarations. **Partial**: 38 are dispatched; five user-scoped MFA mutations and four
-user-scoped passkey routes have no arm (`account/users.rs` only routes the factors and
-challenge reads through `account/mfa`, and `account/passkeys` only accepts
-`/v1/account/passkeys`).
+47 declarations. **Partial**: all route shapes are now dispatched, including
+user-scoped MFA mutations and passkeys. The remaining gaps are behavioral (MFA effects on
+MQTT/realtime and some credential metadata).
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
@@ -504,8 +516,8 @@ challenge reads through `account/mfa`, and `account/passkeys` only accepts
 | Targets: `GET`, `POST .../:userId/targets`; `GET`, `PATCH`, `DELETE .../:targetId` (5) | `Users/Targets/{XList,Create,Get,Update,Delete}.php` | `users.read`, `users.write` | `worker/src/messaging/targets.rs` | implemented |
 | `POST /v1/users/:userId/tokens` | `Users/Tokens/Create.php` | `users.write` | `worker/src/account/users/token.rs` | implemented |
 | `GET /v1/users/:userId/mfa/factors`; `GET .../mfa/challenges/:challengeId` (2) | `Users/MFA/{Factors/XList,Challenges/Get}.php` | `users.read` | `worker/src/account/mfa/{factors,challenges}.rs` | implemented |
-| `DELETE .../mfa/authenticators/:type`; `PATCH .../mfa`; `GET`, `PATCH`, `PUT .../mfa/recovery-codes` (5) | `Users/MFA/{Authenticators/Delete,Update,RecoveryCodes/Get,RecoveryCodes/Create,RecoveryCodes/Update}.php` | `users.write` | none — no user-scoped MFA mutation arm | missing |
-| Passkeys: `GET /v1/users/:userId/passkeys`; `GET`, `PATCH`, `DELETE .../passkeys/:passkeyId` (4) | `Users/Passkeys/{XList,Get,Update,Delete}.php` | `users.read`, `users.write` | none — `account/passkeys` only accepts `/v1/account/passkeys` | missing |
+| `DELETE .../mfa/authenticators/:type`; `PATCH .../mfa`; `GET`, `PATCH`, `PUT .../mfa/recovery-codes` (5) | `Users/MFA/{Authenticators/Delete,Update,RecoveryCodes/Get,RecoveryCodes/Create,RecoveryCodes/Update}.php` | `users.write` | `worker/src/account/users/mfa.rs` | implemented |
+| Passkeys: `GET /v1/users/:userId/passkeys`; `GET`, `PATCH`, `DELETE .../passkeys/:passkeyId` (4) | `Users/Passkeys/{XList,Get,Update,Delete}.php` | `users.read`, `users.write` | `worker/src/account/users/passkeys.rs` | implemented |
 
 ## VCS
 
@@ -574,47 +586,38 @@ Route-level rollup (851 declarations; `Console` redirects and protocol surfaces 
 
 | Metric | Count | Share |
 |---|---:|---:|
-| route has a dispatcher arm and handler | 798 | 93.8 % |
-| route has no arm (`general_route_not_found`) | 53 | 6.2 % |
+| route has a dispatcher arm and handler | 836 | 98.2 % |
+| route has no arm (`general_route_not_found`) | 15 | 1.8 % |
 | **total** | **851** | **100 %** |
 
 Missing declarations by service:
 
 | Service | Missing | Routes |
 |---|---:|---|
-| Project | 18 | LDAP (4), SMTP (4), video profiles (10) |
-| Users | 9 | user MFA mutations (5), user passkeys (4) |
 | Databases | 6 | DocumentsDB/VectorsDB index writes (4), relationship-update aliases (2) |
 | Webhooks | 6 | `/v1/projects/:projectId/webhooks` family |
-| Functions | 5 | templates (2), template/VCS deployments (2), `/v1/jobs/event` (1) |
-| Sites | 4 | templates (2), template/VCS deployments (2) |
 | Avatars | 3 | `/v1/teams/:teamId/photo` aliases |
-| Projects | 2 | email-template deletes |
+| **Total** | **15** | |
 
 ## Biggest remaining gaps
 
-1. **Project settings (18 routes).** `worker/src/project.rs` has no arm for LDAP, SMTP or
-   video profiles, including the legacy `/v1/projects/:projectId/...` paths. This is the
-   same gap called out in `docs/console-api-coverage.md` §B. The worker reads the fields
-   from `project/model.rs`; it just cannot mutate them over HTTP.
-2. **Users server-side MFA and passkeys (9 routes).** `account/users.rs` handles factors
-   and challenge reads, but not `PATCH /mfa`, authenticator deletion, recovery-code
-   get/patch/put or any `/users/:userId/passkeys` route. `account/passkeys.rs` is
-   account-scoped only.
-3. **Project-scoped webhooks (6 routes).** `webhooks.rs` accepts only `/v1/webhooks`;
-   the `/v1/projects/:projectId/webhooks` aliases in the same reference action files are
-   not dispatched. The existing proof covers the canonical family only.
-4. **Database write parity (6 routes).** DocumentsDB and VectorsDB index creates/deletes
+1. **Database write parity (6 routes).** DocumentsDB and VectorsDB index creates/deletes
    are rejected by `schema_writes::lookup` (only `databases`/`tablesdb`), and the
    `attributes/:key/relationship` and `columns/:key/relationship` aliases do not match
    that lookup's `type/:key` shape. Beyond routes, `search` and geographic filters still
    answer 501.
-5. **Compute templates and job callbacks (9 routes).** Functions/Sites `templates` list
-   and get, `deployments/template`, `deployments/vcs`, plus `POST /v1/jobs/event` have no
-   handler. `compute::lookup` intentionally returns `None` for templates, and no jobs
-   module exists.
-6. **Small aliases (5 routes).** Team photo aliases (3) and project email-template
-   deletion (2) are leaf gaps that do not affect the canonical paths.
+2. **Project-scoped webhooks (6 routes).** `webhooks.rs` accepts only `/v1/webhooks`;
+   the `/v1/projects/:projectId/webhooks` aliases in the same reference action files are
+   not dispatched. The existing proof covers the canonical family only.
+3. **Team photo aliases (3 routes).** `/v1/avatars/teams/:teamId/photo` is handled, but
+   the `/v1/teams/:teamId/photo` aliases are outside `avatars::matches` and `teams::Route`
+   has no `photo` tail.
+
+The compute templates/jobs, project SMTP/LDAP/video profiles and users MFA/passkey routes
+are now dispatched by `worker/src/project/compute/{templates,jobs,remote}.rs`,
+`worker/src/project/{smtp,ldap,videos}.rs` and
+`worker/src/account/users/{mfa,passkeys}.rs`; they are no longer in the missing list.
+Their behavioral proofs are still outstanding.
 
 Behavioral gaps that do not remove a route, but keep services **partial**: database
 `search`/geo filters (501), Storage antivirus and `zstd` (501/unsupported), GraphQL's 46
