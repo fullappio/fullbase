@@ -223,7 +223,16 @@ impl<'a> Route<'a> {
                 };
                 let current: Map<String, Value> = serde_json::from_str(&definition)?;
                 if current.get("type").and_then(Value::as_str) == Some("relationship") {
-                    return Input::unsupported("Mutations of relationships have not been ported.").response();
+                    if self.operation == Operation::Update {
+                        return Input::unsupported("Mutations of relationships have not been ported.").response();
+                    }
+                    if snapshot.indexed != 0 {
+                        return self.dependency(&key);
+                    }
+                    if current.get("status").and_then(Value::as_str) == Some("deleting") && snapshot.active_job != 0 {
+                        return Ok(Response::empty()?.with_status(204));
+                    }
+                    return context.delete_relationship(&current, env).await;
                 }
                 if self.operation == Operation::Delete {
                     if snapshot.indexed != 0 {
@@ -499,7 +508,7 @@ impl Mutation<'_> {
                 WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})
                 ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING"#,
         ), args)?;
-        self.submit(insert, "create", token, env).await
+        self.submit(vec![insert], "create", token, env).await
     }
 
     fn available_insert(&self, mut definition: schema::Definition) -> Result<(D1PreparedStatement, String)> {
@@ -533,7 +542,14 @@ impl Mutation<'_> {
         let Some(event) = event else {
             return self.concurrent_change().await;
         };
-        Ok(http::json_response(&serde_json::from_str::<Value>(&event.payload)?)?.with_status(202))
+        let mut payload: Value = serde_json::from_str(&event.payload)?;
+        if self.route.tables
+            && let Some(fields) = payload.as_object_mut()
+            && let Some(related) = fields.remove("relatedCollection")
+        {
+            fields.insert("relatedTable".to_owned(), related);
+        }
+        Ok(http::json_response(&payload)?.with_status(202))
     }
 
     async fn delete(&self, env: &Env) -> Result<Response> {
@@ -544,10 +560,68 @@ impl Mutation<'_> {
                  detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?11) END
                WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})"#,
         ), [D1Type::Text(&token), D1Type::Text(self.now)])?;
-        self.submit(mutate, "delete", token, env).await
+        self.submit(vec![mutate], "delete", token, env).await
     }
 
-    async fn submit(&self, first: D1PreparedStatement, action: &str, token: String, env: &Env) -> Result<Response> {
+    async fn delete_relationship(&self, current: &Map<String, Value>, env: &Env) -> Result<Response> {
+        let [project, database, collection, kind, key, ..] = self.args;
+        let two_way = current.get("twoWay").and_then(Value::as_bool).unwrap_or(false);
+        let related = current.get("relatedCollection").and_then(Value::as_str).filter(|value| valid_id(value));
+        let two_way_key = current.get("twoWayKey").and_then(Value::as_str).filter(|value| valid_id(value));
+        let inverse = if two_way {
+            let (Some(related), Some(two_way_key)) = (related, two_way_key) else {
+                return self.route.error(400, "general_argument_invalid", "Invalid relationship definition");
+            };
+            let Some(inverse) = snapshot(self.db, [project, database, related, kind, two_way_key]).await? else {
+                return database_missing(database);
+            };
+            if inverse.revision.is_none() {
+                return collection_missing(self.route.tables, related);
+            }
+            if inverse.definition.is_none() {
+                return self.route.missing(two_way_key);
+            }
+            Some((related, two_way_key))
+        } else {
+            None
+        };
+        let token = identifiers::mutation_token()?;
+        let mutate = self.bind(format!(
+            r#"UPDATE platform_collection_schema SET mutation_token = ?10,
+                 definition = json_set(definition, '$.status', 'deleting', '$."$updatedAt"', ?11),
+                 detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?11) END
+               WHERE {ENTRY} AND EXISTS ({KEY_VALID}) AND EXISTS ({CURRENT})"#,
+        ), [D1Type::Text(&token), D1Type::Text(self.now)])?;
+        let mut statements = vec![mutate];
+        if let Some((related, two_way_key)) = inverse {
+            statements.push(
+                self.db
+                    .prepare(
+                        r#"UPDATE platform_collection_schema SET mutation_token = ?6,
+                             definition = json_set(definition, '$.status', 'deleting', '$."$updatedAt"', ?7),
+                             detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.status', 'deleting', '$."$updatedAt"', ?7) END
+                           WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?5
+                             AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                                         WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?8
+                                           AND s.kind = ?4 AND s.key = ?9 AND s.mutation_token = ?6)"#,
+                    )
+                    .bind_refs(
+                        [project, database, related, kind, two_way_key, token.as_str(), self.now, collection, key]
+                            .map(D1Type::Text)
+                            .iter(),
+                    )?,
+            );
+        }
+        self.submit(statements, "delete", token, env).await
+    }
+
+    async fn submit(
+        &self,
+        mutations: Vec<D1PreparedStatement>,
+        action: &str,
+        token: String,
+        env: &Env,
+    ) -> Result<Response> {
         let id = D1Type::Text(&token);
         let job = self.bind_after_address(
             format!("INSERT INTO platform_schema_jobs (id, project_id, database_id, collection_id, kind, key, action, tables, queued_at)
@@ -556,8 +630,11 @@ impl Mutation<'_> {
             [id, D1Type::Text(action), D1Type::Integer(i32::from(self.route.tables)), D1Type::Text(self.now)],
         )?;
         let event = self.event(action, self.args[4], &token)?;
-        let results = self.db.batch(vec![first, job, event]).await?;
-        let event = results.get(2).ok_or_else(missing_result)?.results::<Event>()?.pop();
+        let mut statements = mutations;
+        statements.push(job);
+        statements.push(event);
+        let results = self.db.batch(statements).await?;
+        let event = results.last().ok_or_else(missing_result)?.results::<Event>()?.pop();
         let Some(event) = event else {
             return self.concurrent_change().await;
         };

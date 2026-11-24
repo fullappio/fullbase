@@ -1,0 +1,2 @@
+{"projectId":"parity-schema-delete","database":{"$id":"schema-delete-tables","$sequence":5401,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"Schema delete tables","description":"","enabled":true,"type":"tablesdb","status":"ready"}}
+{"projectId":"parity-schema-delete","database":{"$id":"schema-delete-legacy","$sequence":5402,"$createdAt":"2026-02-01T00:00:00.000+00:00","$updatedAt":"2026-02-01T00:00:00.000+00:00","name":"Schema delete legacy","description":"","enabled":true,"type":"legacy","status":"ready"}}

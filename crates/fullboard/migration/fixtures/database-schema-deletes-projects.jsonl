@@ -1,0 +1,1 @@
+{"$id":"parity-schema-delete","$sequence":5400,"name":"parity-schema-delete","keys":[{"secret":"standard_synthetic_parity-schema-delete","scopes":["tables.read","tables.write","columns.read","columns.write","indexes.read","indexes.write","rows.read","rows.write","collections.read","collections.write","attributes.read","attributes.write","documents.read","documents.write"]}]}

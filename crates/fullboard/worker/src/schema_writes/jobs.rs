@@ -1,7 +1,8 @@
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use worker::{
     Result,
-    d1::{D1Database, D1Type},
+    d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
 #[derive(Deserialize)]
@@ -13,6 +14,7 @@ struct Job {
     key: String,
     action: String,
     tables: u8,
+    definition: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,12 +53,25 @@ const DUPLICATE: &str = "
         GROUP BY fingerprint HAVING count(*) > 1 LIMIT 1
     )";
 
+struct Relationship {
+    related: String,
+    two_way: bool,
+    two_way_key: String,
+    side: String,
+    many_to_many: bool,
+}
+
 pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
     let id_value = D1Type::Text(id);
     let job = db
         .prepare(
-            "SELECT project_id, database_id, collection_id, kind, key, action, tables
-         FROM platform_schema_jobs WHERE id = ?1",
+            "SELECT j.project_id, j.database_id, j.collection_id, j.kind, j.key, j.action, j.tables,
+                s.definition
+         FROM platform_schema_jobs j
+         LEFT JOIN platform_collection_schema s
+           ON s.project_id = j.project_id AND s.database_id = j.database_id
+          AND s.collection_id = j.collection_id AND s.kind = j.kind AND s.key = j.key
+         WHERE j.id = ?1",
         )
         .bind_refs([&id_value])?
         .first::<Job>(None)
@@ -64,6 +79,12 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
     let Some(job) = job else {
         return Ok(false);
     };
+    if job.action == "delete" && job.kind == "attribute" {
+        let definition = job.definition.as_deref().map(relationship).transpose()?.flatten();
+        if let Some(definition) = definition {
+            return apply_relationship(db, id, &job, &definition).await;
+        }
+    }
     let path = super::json_path(&job.key);
     let args =
         [id, &job.project_id, &job.database_id, &job.collection_id, &job.kind, &job.key, &path].map(D1Type::Text);
@@ -164,6 +185,160 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
     statements.push(
         db.prepare("SELECT EXISTS (SELECT 1 FROM platform_schema_jobs WHERE id = ?1) AS pending")
             .bind_refs([&id_value])?,
+    );
+    let results = db.batch(statements).await?;
+    let pending = results
+        .last()
+        .ok_or_else(super::missing_result)?
+        .results::<Pending>()?
+        .pop()
+        .ok_or_else(super::missing_result)?;
+    Ok(pending.pending != 0)
+}
+
+// The reference controller rejects an attribute that an index of its own
+// collection still references; indexes of the related collection are not
+// checked, so an inverse-side index keeps dangling metadata, as in PHP.
+fn relationship(definition: &str) -> Result<Option<Relationship>> {
+    let definition: Map<String, Value> = serde_json::from_str(definition)?;
+    if definition.get("type").and_then(Value::as_str) != Some("relationship") {
+        return Ok(None);
+    }
+    let related = definition.get("relatedCollection").and_then(Value::as_str).unwrap_or_default();
+    let two_way = definition.get("twoWay").and_then(Value::as_bool).unwrap_or(false);
+    let two_way_key = definition.get("twoWayKey").and_then(Value::as_str).unwrap_or_default();
+    if related.is_empty() || (two_way && two_way_key.is_empty()) {
+        return Ok(None);
+    }
+    Ok(Some(Relationship {
+        related: related.to_owned(),
+        two_way,
+        two_way_key: two_way_key.to_owned(),
+        side: definition.get("side").and_then(Value::as_str).unwrap_or("parent").to_owned(),
+        many_to_many: definition.get("relationType").and_then(Value::as_str) == Some("manyToMany"),
+    }))
+}
+
+/// Remove one key from this side's rows, batch after batch, while its schema
+/// row still carries the job token. Works for the requested and inverse sides.
+fn remove_rows() -> String {
+    format!(
+        "UPDATE platform_data_records SET response = json_remove(response, ?7)
+         WHERE rowid IN (SELECT rowid FROM platform_data_records
+                          WHERE {ADDRESS} AND json_type(response, ?7) IS NOT NULL ORDER BY rowid LIMIT 256)
+           AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                        WHERE s.project_id = ?2 AND s.database_id = ?3 AND s.collection_id = ?4
+                          AND s.kind = ?5 AND s.key = ?6 AND s.mutation_token = ?1)"
+    )
+}
+
+/// Delete one side's schema row once neither its key nor the other side's key
+/// remains in the rows. `?8` is the other collection and `?9` its JSON path.
+fn settle_schema(two_way: bool) -> String {
+    let mut sql = format!(
+        "DELETE FROM platform_collection_schema
+         WHERE {ENTRY} AND mutation_token = ?1
+           AND NOT EXISTS (SELECT 1 FROM platform_data_records r
+                            WHERE r.project_id = ?2 AND r.database_id = ?3 AND r.collection_id = ?4
+                              AND json_type(r.response, ?7) IS NOT NULL)"
+    );
+    if two_way {
+        sql.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM platform_data_records r
+                               WHERE r.project_id = ?2 AND r.database_id = ?3 AND r.collection_id = ?8
+                                 AND json_type(r.response, ?9) IS NOT NULL)",
+        );
+    }
+    sql
+}
+
+fn settle_job(two_way: bool) -> String {
+    let mut settled = format!(
+        "NOT EXISTS (SELECT 1 FROM platform_data_records r
+                      WHERE r.project_id = ?2 AND r.database_id = ?3 AND r.collection_id = ?4
+                        AND json_type(r.response, ?7) IS NOT NULL)"
+    );
+    if two_way {
+        settled.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM platform_data_records r
+                               WHERE r.project_id = ?2 AND r.database_id = ?3 AND r.collection_id = ?8
+                                 AND json_type(r.response, ?9) IS NOT NULL)",
+        );
+    }
+    format!("DELETE FROM platform_schema_jobs WHERE id = ?1 AND (NOT EXISTS ({SOURCE}) OR ({settled}))")
+}
+
+/// Delete the `manyToMany` junction rows of the requested pair and, when
+/// two-way, of the inverse pair. Each pair matches on the column its `side`
+/// occupies in `platform_record_relations`.
+fn junctions(job: &Job, relationship: &Relationship) -> (String, Vec<String>) {
+    let requested = (job.collection_id.clone(), job.key.clone());
+    let inverse = (relationship.related.clone(), relationship.two_way_key.clone());
+    let (parent, child) = if relationship.side == "parent" {
+        (Some(requested), relationship.two_way.then_some(inverse))
+    } else {
+        (relationship.two_way.then_some(inverse), Some(requested))
+    };
+    let mut values = vec![job.project_id.clone(), job.database_id.clone()];
+    let mut clauses = Vec::new();
+    for (column, pair) in [("parent", parent), ("child", child)] {
+        let Some((collection, key)) = pair else {
+            continue;
+        };
+        let collection_parameter = values.len() + 1;
+        let key_parameter = values.len() + 2;
+        clauses.push(format!("({column}_collection_id=?{collection_parameter} AND {column}_key=?{key_parameter})"));
+        values.push(collection);
+        values.push(key);
+    }
+    let sql = format!(
+        "DELETE FROM platform_record_relations WHERE project_id=?1 AND database_id=?2 AND ({})",
+        clauses.join(" OR ")
+    );
+    (sql, values)
+}
+
+async fn apply_relationship(db: &D1Database, id: &str, job: &Job, relationship: &Relationship) -> Result<bool> {
+    let path = super::json_path(&job.key);
+    let args =
+        [id, &job.project_id, &job.database_id, &job.collection_id, &job.kind, &job.key, &path].map(D1Type::Text);
+    let inverse_path = super::json_path(&relationship.two_way_key);
+    let inverse_args = [
+        id,
+        &job.project_id,
+        &job.database_id,
+        &relationship.related,
+        &job.kind,
+        &relationship.two_way_key,
+        &inverse_path,
+    ]
+    .map(D1Type::Text);
+    let mut statements: Vec<D1PreparedStatement> = Vec::new();
+    statements.push(db.prepare(remove_rows()).bind_refs(args.iter())?);
+    if relationship.two_way {
+        statements.push(db.prepare(remove_rows()).bind_refs(inverse_args.iter())?);
+    }
+    if relationship.many_to_many {
+        let (sql, values) = junctions(job, relationship);
+        let bindings = values.iter().map(|value| D1Type::Text(value.as_str())).collect::<Vec<_>>();
+        statements.push(db.prepare(sql).bind_refs(bindings.iter())?);
+    }
+    if relationship.two_way {
+        let related = D1Type::Text(&relationship.related);
+        let inverse_key_path = D1Type::Text(&inverse_path);
+        statements.push(db.prepare(settle_schema(true)).bind_refs(args.iter().chain([&related, &inverse_key_path]))?);
+        let collection = D1Type::Text(&job.collection_id);
+        let key_path = D1Type::Text(&path);
+        statements
+            .push(db.prepare(settle_schema(true)).bind_refs(inverse_args.iter().chain([&collection, &key_path]))?);
+        statements.push(db.prepare(settle_job(true)).bind_refs(args.iter().chain([&related, &inverse_key_path]))?);
+    } else {
+        statements.push(db.prepare(settle_schema(false)).bind_refs(args.iter())?);
+        statements.push(db.prepare(settle_job(false)).bind_refs(args.iter())?);
+    }
+    statements.push(
+        db.prepare("SELECT EXISTS (SELECT 1 FROM platform_schema_jobs WHERE id = ?1) AS pending")
+            .bind_refs([&D1Type::Text(id)])?,
     );
     let results = db.batch(statements).await?;
     let pending = results
