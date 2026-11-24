@@ -1,0 +1,235 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use worker::{
+    Result,
+    d1::{D1Database, D1PreparedStatement, D1Type},
+};
+
+use super::{Schema, Target, relationship_ids, schema};
+
+/// One relation attribute supplied by a staged operation. The action stores the target set of
+/// related ids, not a delta: the commit reconciles the stored state against it in the same batch,
+/// so several operations on one relation compose in order and no stale read leaks in.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Action {
+    Scalar {
+        database: String,
+        collection: String,
+        key: String,
+        record: String,
+        ids: Vec<String>,
+    },
+    Junction {
+        database: String,
+        collection: String,
+        key: String,
+        record: String,
+        self_is_parent: bool,
+        related_collection: String,
+        related_key: String,
+        ids: Vec<String>,
+    },
+}
+
+pub(super) fn plan(
+    target: &Target<'_>,
+    schema: &Schema,
+    supplied: &Map<String, Value>,
+    data: &Map<String, Value>,
+    id: &str,
+) -> Vec<Action> {
+    let [_, database, collection, _, _] = target.args;
+    let mut actions = Vec::new();
+    for attribute in schema.attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+        if !attribute.two_way || !supplied.contains_key(&attribute.key) {
+            continue;
+        }
+        let (Some(related), Some(two_way_key)) = (&attribute.related_collection, &attribute.two_way_key) else {
+            continue;
+        };
+        let Some(value) = data.get(&attribute.key) else { continue };
+        let ids = relationship_ids(Some(value)).into_iter().collect::<Vec<_>>();
+        if attribute.relation_type.as_deref() == Some("manyToMany") {
+            actions.push(Action::Junction {
+                database: database.to_owned(),
+                collection: collection.to_owned(),
+                key: attribute.key.clone(),
+                record: id.to_owned(),
+                self_is_parent: attribute.side.as_deref() == Some("parent"),
+                related_collection: related.clone(),
+                related_key: two_way_key.clone(),
+                ids,
+            });
+            continue;
+        }
+        let inverse_side = if attribute.side.as_deref() == Some("parent") { "child" } else { "parent" };
+        if !schema::relationship_stores_key(
+            attribute.relation_type.as_deref().unwrap_or("oneToOne"),
+            inverse_side,
+            attribute.two_way,
+        ) {
+            continue;
+        }
+        actions.push(Action::Scalar {
+            database: database.to_owned(),
+            collection: related.clone(),
+            key: two_way_key.clone(),
+            record: id.to_owned(),
+            ids,
+        });
+    }
+    actions
+}
+
+const COMMITTED: &str = "EXISTS(SELECT 1 FROM platform_transactions
+    WHERE project_id=?1 AND id=?3 AND finalization_token=?4 AND status='committed')";
+
+fn effective(index: usize) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM platform_transaction_operations effective
+          WHERE effective.project_id=?1 AND effective.transaction_id=?3
+            AND coalesce(effective.operation_index,effective.position)=?{index}
+            AND effective.action IN ('create','update') AND effective.skip_write=0 AND effective.resolution<>1
+            AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations replacement
+              WHERE replacement.project_id=?1 AND replacement.transaction_id=?3
+                AND replacement.replaces_position=effective.position))"
+    )
+}
+
+pub(crate) async fn publish(
+    db: &D1Database,
+    args: [&str; 3],
+    token: &str,
+) -> Result<BTreeMap<u32, Vec<D1PreparedStatement>>> {
+    let [project, _, transaction] = args;
+    let rows = db
+        .prepare(
+            "SELECT operation_index,definition FROM platform_transaction_relations
+             WHERE project_id=?1 AND transaction_id=?2 ORDER BY operation_index,position,ordinal",
+        )
+        .bind_refs([project, transaction].map(D1Type::Text).iter())?
+        .all()
+        .await?
+        .results::<Definition>()?;
+    let mut statements: BTreeMap<u32, Vec<D1PreparedStatement>> = BTreeMap::new();
+    for row in rows {
+        let action: Action = serde_json::from_str(&row.definition)?;
+        let index = row.operation_index as u32;
+        let list = statements.entry(index).or_default();
+        match action {
+            Action::Scalar { database, collection, key, record, ids } => {
+                let ids = serde_json::to_string(&ids)?;
+                let path = format!("$.\"{}\"", key.replace('"', "\\\""));
+                let bindings = [
+                    D1Type::Text(project),
+                    D1Type::Text(&database),
+                    D1Type::Text(transaction),
+                    D1Type::Text(token),
+                    D1Type::Text(&collection),
+                    D1Type::Text(&record),
+                    D1Type::Text(&path),
+                    D1Type::Text(&ids),
+                    D1Type::Integer(index as i32),
+                ];
+                let gate = format!("{COMMITTED} AND {}", effective(9));
+                let unset = format!(
+                    "UPDATE platform_data_records SET response=json_set(response,?7,json('null'))
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?5
+                       AND json_extract(response,?7)=?6
+                       AND id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
+                       AND {gate}"
+                );
+                let set = format!(
+                    "UPDATE platform_data_records SET response=json_set(response,?7,?6)
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?5
+                       AND json_extract(response,?7) IS NOT ?6
+                       AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?8))
+                       AND {gate}"
+                );
+                worker::console_log!(
+                    "relation scalar collection={collection} record={record} key={key} ids={ids} index={index}"
+                );
+                list.push(db.prepare(unset).bind_refs(bindings.iter())?);
+                list.push(db.prepare(set).bind_refs(bindings.iter())?);
+            }
+            Action::Junction {
+                database,
+                collection,
+                key,
+                record,
+                self_is_parent,
+                related_collection,
+                related_key,
+                ids,
+            } => {
+                let ids = serde_json::to_string(&ids)?;
+                let bindings = [
+                    D1Type::Text(project),
+                    D1Type::Text(&database),
+                    D1Type::Text(transaction),
+                    D1Type::Text(token),
+                    D1Type::Text(&collection),
+                    D1Type::Text(&key),
+                    D1Type::Text(&record),
+                    D1Type::Text(&related_collection),
+                    D1Type::Text(&related_key),
+                    D1Type::Text(&ids),
+                    D1Type::Integer(index as i32),
+                ];
+                let gate = format!("{COMMITTED} AND {}", effective(11));
+                let (delete, insert) = if self_is_parent {
+                    (
+                        format!(
+                            "DELETE FROM platform_record_relations
+                             WHERE project_id=?1 AND database_id=?2
+                               AND parent_collection_id=?5 AND parent_key=?6 AND parent_id=?7
+                               AND child_collection_id=?8 AND child_key=?9
+                               AND child_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?10))
+                               AND {gate}"
+                        ),
+                        format!(
+                            "INSERT INTO platform_record_relations
+                               (project_id,database_id,parent_collection_id,parent_key,parent_id,
+                                child_collection_id,child_key,child_id,created_at)
+                             SELECT ?1,?2,?5,?6,?7,?8,?9,CAST(value AS TEXT),
+                                    strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                             FROM json_each(?10) WHERE {gate}
+                             ON CONFLICT DO NOTHING"
+                        ),
+                    )
+                } else {
+                    (
+                        format!(
+                            "DELETE FROM platform_record_relations
+                             WHERE project_id=?1 AND database_id=?2
+                               AND child_collection_id=?5 AND child_key=?6 AND child_id=?7
+                               AND parent_collection_id=?8 AND parent_key=?9
+                               AND parent_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(?10))
+                               AND {gate}"
+                        ),
+                        format!(
+                            "INSERT INTO platform_record_relations
+                               (project_id,database_id,parent_collection_id,parent_key,parent_id,
+                                child_collection_id,child_key,child_id,created_at)
+                             SELECT ?1,?2,?8,?9,CAST(value AS TEXT),?5,?6,?7,
+                                    strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                             FROM json_each(?10) WHERE {gate}
+                             ON CONFLICT DO NOTHING"
+                        ),
+                    )
+                };
+                list.push(db.prepare(delete).bind_refs(bindings.iter())?);
+                list.push(db.prepare(insert).bind_refs(bindings.iter())?);
+            }
+        }
+    }
+    Ok(statements)
+}
+
+#[derive(Deserialize)]
+struct Definition {
+    operation_index: i64,
+    definition: String,
+}

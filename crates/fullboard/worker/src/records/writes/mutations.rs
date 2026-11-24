@@ -105,12 +105,12 @@ impl Target<'_> {
             return collection_missing(self.tables(), collection);
         };
         if schema.has_relationships {
-            let (namespace, structure) =
-                if self.tables() { ("tablesDB", "columns") } else { ("databases", "attributes") };
+            // PHP `Bulk/{Update,Delete}` hardcodes attributes, even on tablesDB.
+            let namespace = if self.tables() { "tablesDB" } else { "databases" };
             return http::error(
                 400,
                 "general_bad_request",
-                &format!("Bulk {action} is not supported for {namespace} with relationship {structure}"),
+                &format!("Bulk {action} is not supported for {namespace} with relationship attributes"),
             );
         }
 

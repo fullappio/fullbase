@@ -13,6 +13,7 @@ mod bulk;
 mod mutations;
 mod numeric;
 mod operations;
+pub(crate) mod relations;
 mod staged;
 mod upsert;
 pub(super) use mutations::prune_filtered_operators;
@@ -281,6 +282,7 @@ impl Target<'_> {
             if let Some(transaction) = transaction {
                 let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
                 let permissions = permissions.unwrap_or_default();
+                let supplied = data.clone();
                 let mut pending = data.clone();
                 schema::strip_generated_fields(&mut pending);
                 self.stamp_create(&mut pending, id, permissions.clone());
@@ -298,9 +300,13 @@ impl Target<'_> {
                     data = parsed;
                 }
                 let validation_error = operator_error.or(validation_error);
+                let relation_actions = relations::plan(self, &schema, &supplied, &data, id);
+                let mut stored = data.clone();
+                schema::strip_relationship_fields(&schema.attributes, &mut stored);
                 let mut args = self.args;
                 args[4] = &proof;
-                let view_patch = (data != pending).then_some(StagedView { patch: &pending, merge_committed: false });
+                let view_patch = (data != pending || schema::virtual_relationship_write(attributes, &stored))
+                    .then_some(StagedView { patch: &pending, merge_committed: false });
                 let result = transactions::stage_write(
                     self.db,
                     StagedWrite {
@@ -309,13 +315,14 @@ impl Target<'_> {
                         transaction: &transaction,
                         record: id,
                         revision: &schema.revision,
-                        data: &data,
+                        data: &stored,
                         validation_error: validation_error.as_deref(),
                         action: "create",
                         previous: None,
                         preview_patch: None,
                         patch: None,
                         view_patch,
+                        relations: &relation_actions,
                         special: StagedAction::Write,
                     },
                 )

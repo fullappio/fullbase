@@ -99,6 +99,7 @@ pub(crate) async fn stage_operation(
                 return Denial::Unauthorized.response();
             }
             let permissions = permissions.unwrap_or_default();
+            let supplied = data.clone();
             let mut pending = data.clone();
             schema::strip_generated_fields(&mut pending);
             target.stamp_create(&mut pending, id, permissions.clone());
@@ -113,7 +114,11 @@ pub(crate) async fn stage_operation(
                 data = parsed;
             }
             let invalid = operator_error.or(invalid);
-            let view_patch = (data != pending).then_some(StagedView { patch: &pending, merge_committed: false });
+            let relation_actions = super::relations::plan(&target, &schema, &supplied, &data, id);
+            let mut stored = data.clone();
+            schema::strip_relationship_fields(&schema.attributes, &mut stored);
+            let view_patch = (data != pending || schema::virtual_relationship_write(&schema.attributes, &stored))
+                .then_some(StagedView { patch: &pending, merge_committed: false });
             let rejected = transactions::stage_write(
                 db,
                 StagedWrite {
@@ -122,13 +127,14 @@ pub(crate) async fn stage_operation(
                     transaction: scope.transaction,
                     record: id,
                     revision: &schema.revision,
-                    data: &data,
+                    data: &stored,
                     validation_error: invalid.as_deref(),
                     action: "create",
                     previous: None,
                     preview_patch: None,
                     patch: None,
                     view_patch,
+                    relations: &relation_actions,
                     special: StagedAction::Write,
                 },
             )

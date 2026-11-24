@@ -22,9 +22,6 @@ impl Target<'_> {
         permissions: Option<Vec<String>>,
         schema: &Schema,
     ) -> Result<Response> {
-        if schema::has_relationship_write(&schema.attributes, &changes) {
-            return unsupported("Relationship writes in deferred transactions have not been ported.");
-        }
         let operators = changes.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
@@ -80,6 +77,12 @@ impl Target<'_> {
             None
         };
         current.extend(changes.clone());
+        let relation_actions = super::relations::plan(self, schema, &changes, &current, id);
+        let mut stored = current.clone();
+        schema::strip_relationship_fields(&schema.attributes, &mut stored);
+        if view_patch.is_none() && schema::virtual_relationship_write(&schema.attributes, &changes) {
+            view_patch = Some(current.clone());
+        }
         if let Some(rejected) = transactions::stage_write(
             self.db,
             StagedWrite {
@@ -88,7 +91,7 @@ impl Target<'_> {
                 transaction,
                 record: id,
                 revision: &schema.revision,
-                data: &current,
+                data: &stored,
                 validation_error: validation_error.as_deref(),
                 action: "update",
                 previous: Some(&previous),
@@ -97,6 +100,7 @@ impl Target<'_> {
                 view_patch: view_patch
                     .as_ref()
                     .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
+                relations: &relation_actions,
                 special: if operators { StagedAction::OperatorPatch } else { StagedAction::Write },
             },
         )
@@ -153,6 +157,7 @@ impl Target<'_> {
                 preview_patch: None,
                 patch: None,
                 view_patch: None,
+                relations: &[],
                 special: StagedAction::Write,
             },
         )

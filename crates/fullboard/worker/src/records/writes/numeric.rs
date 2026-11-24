@@ -196,6 +196,7 @@ impl Target<'_> {
                     .as_ref()
                     .zip(previous.as_ref())
                     .map(|(patch, previous)| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
+                relations: &[],
                 special: StagedAction::Numeric { error: error.as_ref(), unchanged, spec: &replay },
             },
         )

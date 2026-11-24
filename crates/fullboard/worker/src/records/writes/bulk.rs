@@ -115,8 +115,9 @@ impl Target<'_> {
             return collection_missing(self.tables(), collection);
         };
         if schema.has_relationships {
-            let (namespace, structure) =
-                if self.tables() { ("tablesDB", "columns") } else { ("databases", "attributes") };
+            let namespace = if self.tables() { "tablesDB" } else { "databases" };
+            // PHP `Documents/Create` names the structure context, `Bulk/Upsert` hardcodes attributes.
+            let structure = if action == "create" && self.tables() { "columns" } else { "attributes" };
             return http::error(
                 400,
                 "general_bad_request",

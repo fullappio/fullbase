@@ -145,8 +145,18 @@ pub(super) fn strip_generated_fields(data: &mut Map<String, Value>) {
     }
 }
 
-pub(super) fn has_relationship_write(attributes: &[Attribute], data: &Map<String, Value>) -> bool {
-    data.keys().any(|key| attributes.iter().any(|attribute| attribute.kind == "relationship" && attribute.key == *key))
+pub(super) fn virtual_relationship_write(attributes: &[Attribute], data: &Map<String, Value>) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.kind == "relationship" && !attribute.stores_relationship_key() && data.contains_key(&attribute.key)
+    })
+}
+
+pub(super) fn strip_relationship_fields(attributes: &[Attribute], data: &mut Map<String, Value>) {
+    for attribute in attributes.iter().filter(|attribute| attribute.kind == "relationship") {
+        if !attribute.stores_relationship_key() {
+            data.remove(&attribute.key);
+        }
+    }
 }
 
 pub(super) fn normalize_relationships(attributes: &[Attribute], data: &mut Map<String, Value>) {
@@ -167,6 +177,10 @@ pub(super) fn complete_upsert(
             continue;
         }
         if attribute.required {
+            if let Some(value) = current.get(&attribute.key) {
+                next.insert(attribute.key.clone(), value.clone());
+                continue;
+            }
             return Err(Problem::Invalid(format!("Missing required attribute \"{}\"", attribute.key)));
         }
         let value = current.get(&attribute.key).unwrap_or(&attribute.default);

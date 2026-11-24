@@ -385,6 +385,7 @@ fn copy_journal(db: &D1Database, scope: [&str; 4], after: u32, gate: &str) -> Re
             "operation_position,ordinal,record_id,payload,validation_error",
             "operation_position",
         ),
+        ("platform_transaction_relations", "position,ordinal,operation_index,definition", "position"),
     ];
     tables
         .into_iter()

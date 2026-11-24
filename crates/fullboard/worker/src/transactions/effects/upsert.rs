@@ -37,6 +37,7 @@ pub(crate) struct UnitUpsertSpec<'a> {
     pub required: &'a [String],
     pub defaults: &'a Map<String, Value>,
     pub hidden: &'a [String],
+    pub relations: &'a [String],
     #[serde(skip)]
     pub validation_error: Option<&'a str>,
 }
@@ -329,6 +330,11 @@ pub(super) fn resolve(
     let wire = r#"json_set(json_remove({payload},'$."$createdAt"','$."$updatedAt"','$."$sequence"'),
         '$."$permissions"',json(m.grants))"#
         .replace("{payload}", &filled);
+    let wire = format!(
+        "CASE WHEN json_type(m.definition,'$.relations') IS NULL THEN {wire} ELSE (
+            SELECT json_group_object(f.key,json(f.value)) FROM json_each({wire}) f
+            WHERE f.key NOT IN (SELECT value FROM json_each(m.definition,'$.relations'))) END"
+    );
     let fields = "'$id','$databaseId','$collectionId','$tableId','$sequence','$createdAt','$updatedAt','$permissions','$tenant','$collection'";
     db.prepare(format!(r#"
         WITH marker AS MATERIALIZED ({marker}),{state}, evaluated AS MATERIALIZED ({drafts}), requested AS MATERIALIZED (

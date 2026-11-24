@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use worker::{
     Error, Response, Result,
     d1::{D1Database, D1Type},
@@ -9,7 +10,7 @@ use super::{
     MAX_OPERATIONS, MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query,
     wire,
 };
-use crate::records::numbers;
+use crate::records::{numbers, writes::relations};
 
 mod bulk;
 mod numeric;
@@ -127,6 +128,7 @@ pub(crate) struct StagedWrite<'a> {
     pub preview_patch: Option<&'a Map<String, Value>>,
     pub patch: Option<&'a Map<String, Value>>,
     pub view_patch: Option<StagedView<'a>>,
+    pub relations: &'a [crate::records::writes::relations::Action],
     pub special: StagedAction<'a>,
 }
 
@@ -268,6 +270,31 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
              WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
         ).bind_refs([stage.args[0],stage.transaction,&token,definition].map(D1Type::Text).iter()
             .chain([&error.map_or(D1Type::Null,D1Type::Text)]))?);
+    }
+    if !stage.relations.is_empty() {
+        let actions = stage
+            .relations
+            .iter()
+            .enumerate()
+            .map(|(ordinal, action)| {
+                Ok(serde_json::json!({
+                    "ordinal": ordinal,
+                    "definition": serde_json::to_string(action)?,
+                }))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let actions = serde_json::to_string(&actions)?;
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_transaction_relations(project_id,transaction_id,position,ordinal,operation_index,definition)
+                 SELECT o.project_id,o.transaction_id,o.position,
+                        json_extract(item.value,'$.ordinal'),coalesce(o.operation_index,o.position),
+                        json_extract(item.value,'$.definition')
+                 FROM platform_transaction_operations o CROSS JOIN json_each(?4) item
+                 WHERE o.project_id=?1 AND o.transaction_id=?2 AND o.token=?3",
+            )
+            .bind_refs([stage.args[0], stage.transaction, &token, &actions].map(D1Type::Text).iter())?,
+        );
     }
     if let Some(patch) = &patch {
         statements.push(
@@ -546,7 +573,14 @@ async fn commit_batch(
     }
     let transition_index = batch.len();
     batch.push(transition);
-    replay(db, &bindings[..4], count, &mut batch)?;
+    let relation_statements = relations::publish(db, args, &token).await?;
+    replay(db, &bindings[..4], count, &mut batch, relation_statements)?;
+    batch.push(
+        db.prepare(format!(
+            "DELETE FROM platform_transaction_relations WHERE project_id=?1 AND transaction_id=?3 AND {COMMITTED}"
+        ))
+        .bind_refs(bindings[..4].iter())?,
+    );
     batch.push(event_publication(db, &bindings, family)?);
     batch.push(historical_audiences(db, &bindings[..4])?);
     batch.push(
@@ -616,6 +650,7 @@ fn replay(
     scope: &[D1Type<'_>],
     count: u32,
     batch: &mut Vec<worker::d1::D1PreparedStatement>,
+    mut relations: BTreeMap<u32, Vec<worker::d1::D1PreparedStatement>>,
 ) -> Result<()> {
     let write = db.prepare(format!(r#"
         WITH staged AS MATERIALIZED (
@@ -661,6 +696,9 @@ fn replay(
         let index = D1Type::Integer(operation as i32);
         for statement in [&write, &capture, &delete] {
             batch.push(statement.bind_refs(scope.iter().chain([&index]))?);
+        }
+        if let Some(statements) = relations.remove(&operation) {
+            batch.extend(statements);
         }
     }
     Ok(())

@@ -19,7 +19,7 @@ use crate::{
 
 pub(crate) mod numbers;
 pub(crate) mod schema;
-mod writes;
+pub(crate) mod writes;
 pub(crate) use writes::stage_operation;
 pub(crate) use writes::{OperatorQuery, OperatorUpsert, resolve_operator_patch};
 pub(crate) use writes::{create_target, same_schema, same_unique_values};
@@ -342,6 +342,7 @@ impl<'a> Route<'a> {
             bindings[4] = &transaction_proof;
             bindings.push(transaction);
         }
+        let staged = transaction.is_some();
         if let Some(id) = id {
             return match catalog_page::first(request, &db, catalog, &source, &bindings, &id).await? {
                 Page::Rejected(response) => Ok(response),
@@ -350,7 +351,8 @@ impl<'a> Route<'a> {
                         return missing_record(&id);
                     };
                     record_model(&mut record, &columns, self.tables());
-                    populate_relations(&db, &project, &database, &collection, &columns, &mut record).await?;
+                    populate_relations(&db, &project, &database, &collection, &columns, &mut record, staged).await?;
+                    default_relations(&mut record, &columns);
                     let mut response = http::json_response(&record)?;
                     response.headers_mut().set("X-Debug-Operations", "1")?;
                     Ok(response)
@@ -363,7 +365,8 @@ impl<'a> Route<'a> {
             Page::Rows { total, mut documents } => {
                 for record in &mut documents {
                     record_model(record, &columns, self.tables());
-                    populate_relations(&db, &project, &database, &collection, &columns, record).await?;
+                    populate_relations(&db, &project, &database, &collection, &columns, record, staged).await?;
+                    default_relations(record, &columns);
                 }
                 http::json_response(&json!({ "total": total, group: documents }))
             }
@@ -509,12 +512,19 @@ async fn populate_relations(
     collection: &str,
     columns: &[RecordColumn],
     record: &mut Map<String, Value>,
+    staged: bool,
 ) -> Result<()> {
     let Some(id) = record.get("$id").and_then(Value::as_str).map(str::to_owned) else { return Ok(()) };
     for column in columns
         .iter()
         .filter(|column| column.kind == "relationship" && column.relation_type.as_deref() == Some("manyToMany"))
     {
+        // A pending view already carries the relation value staged for this record.
+        // Recomposing it from the committed junction would leak the previous links;
+        // a key present in the source (even null) stays authoritative.
+        if staged && record.contains_key(&column.key) {
+            continue;
+        }
         let (sql, args) = if column.side.as_deref() == Some("parent") {
             (
                 "SELECT child_id AS id FROM platform_record_relations
@@ -534,6 +544,15 @@ async fn populate_relations(
         record.insert(column.key.clone(), Value::Array(rows.into_iter().map(|row| Value::String(row.id)).collect()));
     }
     Ok(())
+}
+
+fn default_relations(record: &mut Map<String, Value>, columns: &[RecordColumn]) {
+    for column in columns.iter().filter(|column| column.kind == "relationship" && column.available()) {
+        if record.contains_key(&column.key) {
+            continue;
+        }
+        record.insert(column.key.clone(), if column.array { Value::Array(Vec::new()) } else { Value::Null });
+    }
 }
 
 fn record_model(record: &mut Map<String, Value>, columns: &[RecordColumn], tables: bool) {

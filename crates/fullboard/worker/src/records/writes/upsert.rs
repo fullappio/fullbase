@@ -99,10 +99,6 @@ impl Target<'_> {
         inherit_permissions_at_commit: bool,
         schema: &Schema,
     ) -> Result<Response> {
-        if schema::has_relationship_write(&schema.attributes, data) {
-            return schema::Problem::Unsupported("Relationship writes in deferred transactions have not been ported.")
-                .response(self.item());
-        }
         let operators = data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
@@ -192,6 +188,15 @@ impl Target<'_> {
                     input.remove(key);
                 }
             }
+            let relation_actions = super::relations::plan(self, schema, data, &next, id);
+            let virtual_relations = schema
+                .attributes
+                .iter()
+                .filter(|attribute| attribute.kind == "relationship" && !attribute.stores_relationship_key())
+                .map(|attribute| attribute.key.clone())
+                .collect::<Vec<_>>();
+            let mut stored = next.clone();
+            schema::strip_relationship_fields(&schema.attributes, &mut stored);
             if let Some(rejected) = transactions::stage_write(
                 self.db,
                 StagedWrite {
@@ -201,12 +206,13 @@ impl Target<'_> {
                     record: id,
                     revision: &schema.revision,
                     action,
-                    data: &next,
+                    data: &stored,
                     previous: previous.as_ref(),
                     validation_error: validation_error.as_deref(),
                     preview_patch: None,
                     patch: (input != view).then_some(&input),
                     view_patch: Some(StagedView { patch: &view, merge_committed: true }),
+                    relations: &relation_actions,
                     special: StagedAction::Upsert {
                         unchanged,
                         operators,
@@ -214,6 +220,7 @@ impl Target<'_> {
                             required: &required,
                             defaults: &defaults,
                             hidden: &schema.hidden,
+                            relations: &virtual_relations,
                             validation_error: field_error.as_deref(),
                         },
                     },
