@@ -828,6 +828,35 @@ fn port_target(source: &str) -> Option<&'static str> {
         path if path.starts_with("src/Appwrite/Platform/Modules/Locale/Http/Locale/") => {
             Some("crates/fullboard/worker/src/locale.rs")
         }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Avatars/") => {
+            Some("crates/fullboard/worker/src/avatars.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Webhooks/") => {
+            Some("crates/fullboard/worker/src/webhooks.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Videos/") => {
+            Some("crates/fullboard/worker/src/videos.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Migrations/") => {
+            Some("crates/fullboard/worker/src/migrations.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Reviews/")
+            || path.starts_with("src/Appwrite/Platform/Modules/Advisor/") =>
+        {
+            Some("crates/fullboard/worker/src/reviews.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Notifications/") => {
+            Some("crates/fullboard/worker/src/notifications.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Usage/") => {
+            Some("crates/fullboard/worker/src/usage.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/VCS/") => Some("crates/fullboard/worker/src/vcs.rs"),
+        path if path.starts_with("src/Appwrite/Platform/Modules/S3/") => Some("crates/fullboard/worker/src/s3.rs"),
+        path if path.starts_with("src/Appwrite/Platform/Modules/Alerts/") => {
+            Some("crates/fullboard/worker/src/alerts.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Mock/") => Some("crates/fullboard/worker/src/mock.rs"),
         _ => None,
     }
 }
@@ -861,6 +890,25 @@ fn port_state(source: &str) -> &'static str {
             "partially_implemented"
         }
         path if port_target(path) == Some("crates/fullboard/worker/src/presences.rs") => "partially_implemented",
+        path if port_target(path).is_some_and(|target| {
+            matches!(
+                target,
+                "crates/fullboard/worker/src/avatars.rs"
+                    | "crates/fullboard/worker/src/webhooks.rs"
+                    | "crates/fullboard/worker/src/videos.rs"
+                    | "crates/fullboard/worker/src/migrations.rs"
+                    | "crates/fullboard/worker/src/reviews.rs"
+                    | "crates/fullboard/worker/src/notifications.rs"
+                    | "crates/fullboard/worker/src/usage.rs"
+                    | "crates/fullboard/worker/src/vcs.rs"
+                    | "crates/fullboard/worker/src/s3.rs"
+                    | "crates/fullboard/worker/src/alerts.rs"
+                    | "crates/fullboard/worker/src/mock.rs"
+            )
+        }) =>
+        {
+            "partially_implemented"
+        }
         path if port_target(path)
             .is_some_and(|target| target.starts_with("crates/fullboard/worker/src/account/oauth2")) =>
         {
