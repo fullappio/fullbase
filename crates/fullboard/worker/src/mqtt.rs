@@ -39,6 +39,9 @@ pub struct MqttBroker {
 struct Socket {
     identity: Option<Identity>,
     client: String,
+    /// MQTT protocol level (4 for 3.1.1, 5 for 5.0) chosen by CONNECT.
+    #[serde(default = "version_default")]
+    version: u8,
     last_active: u64,
     last_lease: u64,
     keep_alive: u16,
@@ -48,6 +51,10 @@ struct Socket {
     scan_after: String,
     encrypted_fragment: Option<String>,
     filters: BTreeMap<String, Subscription>,
+}
+
+fn version_default() -> u8 {
+    5
 }
 
 pub(crate) fn matches(request: &Request) -> Result<bool> {
@@ -116,10 +123,12 @@ impl DurableObject for MqttBroker {
         let Some(id) = ws.deserialize_attachment::<String>()? else { return ws.close::<&str>(Some(1011), None) };
         let store = self.state.storage();
         let Some(mut socket) = store.get::<Socket>(&id).await? else { return ws.close::<&str>(Some(1002), None) };
-        let WebSocketIncomingMessage::Binary(incoming) = message else { return self.disconnect(&ws, &id, 0x81).await };
+        let WebSocketIncomingMessage::Binary(incoming) = message else {
+            return self.disconnect(&ws, &id, 0x81, socket.version).await;
+        };
         let maximum = maximum_packet(&self.env);
         if incoming.len() > maximum * 2 {
-            return self.disconnect(&ws, &id, 0x95).await;
+            return self.disconnect(&ws, &id, 0x95, socket.version).await;
         }
         let mut buffer = if let Some(sealed) = socket.encrypted_fragment.take() {
             let clear = auth_secrets::open(&self.env, "", "", "mqtt-fragment", &id, &sealed)?;
@@ -138,7 +147,7 @@ impl DurableObject for MqttBroker {
                         Ok(None) => {
                             socket.last_active = Date::now().as_millis();
                         }
-                        Ok(Some(reason)) => return self.disconnect(&ws, &id, reason).await,
+                        Ok(Some(reason)) => return self.disconnect(&ws, &id, reason, socket.version).await,
                         Err(error) => {
                             ws.close::<&str>(Some(1011), None)?;
                             self.cleanup(&id).await?;
@@ -148,7 +157,7 @@ impl DurableObject for MqttBroker {
                     remaining = &remaining[len..];
                 }
                 Ok(None) => break,
-                Err(_) => return self.disconnect(&ws, &id, 0x81).await,
+                Err(_) => return self.disconnect(&ws, &id, 0x81, socket.version).await,
             }
         }
         if !remaining.is_empty() {
@@ -156,7 +165,7 @@ impl DurableObject for MqttBroker {
                 Some(auth_secrets::seal(&self.env, "", "", "mqtt-fragment", &id, &STANDARD.encode(remaining))?);
         }
         if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket, None).await? {
-            return self.disconnect(&ws, &id, reason).await;
+            return self.disconnect(&ws, &id, reason, socket.version).await;
         }
         store.put(&id, socket).await?;
         Ok(())
@@ -193,13 +202,13 @@ impl DurableObject for MqttBroker {
             let Some(mut socket) = store.get::<Socket>(&id).await? else { continue };
             let last_lease = socket.last_lease;
             if let Some(reason) = maintain(&db, &id, &mut socket, now).await? {
-                self.disconnect(&ws, &id, reason).await?;
+                self.disconnect(&ws, &id, reason, socket.version).await?;
                 continue;
             }
             let save = !socket.filters.is_empty() || socket.last_lease != last_lease;
             let mut send = async |frame: &[u8]| ws.send_with_bytes(frame);
             if let Some(reason) = subscriptions::flush(&db, &mut send, &mut socket, None).await? {
-                self.disconnect(&ws, &id, reason).await?;
+                self.disconnect(&ws, &id, reason, socket.version).await?;
                 continue;
             }
             if save {
@@ -211,9 +220,12 @@ impl DurableObject for MqttBroker {
 }
 
 impl MqttBroker {
-    async fn disconnect(&self, ws: &WebSocket, id: &str, reason: u8) -> Result<()> {
+    async fn disconnect(&self, ws: &WebSocket, id: &str, reason: u8, version: u8) -> Result<()> {
         if reason != 0 {
-            let _ = ws.send_with_bytes(packet::close_packet(reason));
+            let frame = packet::close_packet(reason, version);
+            if !frame.is_empty() {
+                let _ = ws.send_with_bytes(frame);
+            }
         }
         let closed = ws.close::<&str>(Some(1000), None);
         self.cleanup(id).await?;
@@ -274,8 +286,12 @@ async fn handle_packet(
         0xc0 if body.is_empty() => send(&[0xd0, 0]).await?,
         0xe0 => return Ok(Some(0)),
         0xf0 => {
+            // AUTH is an MQTT 5.0 packet; 3.1.1 has no re-authentication exchange.
+            if socket.version < 5 {
+                return Ok(Some(0x82));
+            }
             let Ok(incoming) = packet::authenticate(body) else { return Ok(Some(0x82)) };
-            if incoming.project != identity.project || incoming.method != identity.method {
+            if incoming.project != identity.project {
                 return Ok(Some(0x87));
             }
             let Some(renewed) =
@@ -287,13 +303,18 @@ async fn handle_packet(
             socket.identity = Some(renewed);
         }
         0x82 => {
-            let Ok((packet, requested)) = packet::subscribe(body, filters) else { return Ok(Some(0x82)) };
+            let Ok((packet, requested)) = packet::subscribe(body, filters, socket.version) else {
+                return Ok(Some(0x82));
+            };
             if !identity.limit(env, db, "subscribe", 32).await? {
                 return Ok(Some(0x96));
             }
             let Some(requested) = requested else {
                 let diagnostic = format!("SUBSCRIBE must contain at most {filters} topic filters.");
-                send(&packet::disconnect(0x97, Some(&diagnostic))).await?;
+                let frame = packet::disconnect(0x97, Some(&diagnostic), socket.version);
+                if !frame.is_empty() {
+                    send(&frame).await?;
+                }
                 return Ok(Some(0));
             };
             if !identity.active(db).await? {
@@ -337,22 +358,24 @@ async fn handle_packet(
                 socket.filters.remove(filter.topic);
                 *reason = 0x80;
             }
-            send(&packet::acknowledgment(0x90, packet, &reasons)).await?;
+            send(&packet::acknowledgment(0x90, packet, &reasons, socket.version)).await?;
         }
         0xa2 => {
-            let Ok((packet, requested)) = packet::unsubscribe(body) else { return Ok(Some(0x82)) };
+            let Ok((packet, requested)) = packet::unsubscribe(body, socket.version) else {
+                return Ok(Some(0x82));
+            };
             let reasons = vec![0; requested.len()];
             for wire in requested {
                 socket.filters.remove(wire);
             }
-            send(&packet::acknowledgment(0xb0, packet, &reasons)).await?;
+            send(&packet::acknowledgment(0xb0, packet, &reasons, socket.version)).await?;
         }
         0x40 => {
             let Ok(packet_id) = packet::puback(body) else { return Ok(Some(0x81)) };
             subscriptions::ack(db, socket, packet_id).await?;
         }
         header if header >> 4 == 3 => {
-            if packet::incoming_publish(header, body).is_err() {
+            if packet::incoming_publish(header, body, socket.version).is_err() {
                 return Ok(Some(0x82));
             }
         }
@@ -370,7 +393,15 @@ async fn on_connect(
     body: &[u8],
 ) -> Result<Option<u8>> {
     let Ok(incoming) = packet::connect(body) else { return Ok(Some(0x81)) };
-    let keep = if incoming.keep_alive == 0 { KEEP_ALIVE } else { incoming.keep_alive.min(KEEP_ALIVE) };
+    // 3.1.1 enforces the client's keep-alive as asked; 5.0 lets the server cap it and tells the
+    // client through the Server Keep Alive property. A disabled (0) keep-alive becomes the cap.
+    let keep = if incoming.keep_alive == 0 {
+        KEEP_ALIVE
+    } else if incoming.version < 5 {
+        incoming.keep_alive
+    } else {
+        incoming.keep_alive.min(KEEP_ALIVE)
+    };
     let mut refuse = async |reason, diagnostic| {
         send(&packet::connack(incoming.version, reason, incoming.auth.method, None, Some(diagnostic))).await?;
         Ok(Some(0))
@@ -397,6 +428,7 @@ async fn on_connect(
     }
     socket.identity = Some(identity);
     socket.client = client;
+    socket.version = incoming.version;
     socket.keep_alive = keep;
     socket.maximum_packet = incoming.auth.maximum_packet.unwrap_or(packet::PACKET_MAX as u32);
     socket.receive_maximum = incoming.auth.receive_maximum.unwrap_or(u16::MAX);

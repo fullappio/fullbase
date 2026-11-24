@@ -36,10 +36,13 @@ async fn run(wire: &mut impl Transport, env: &Env) -> Result<()> {
     let db = env.d1("PLATFORM")?;
     let id = identifiers::mutation_token()?;
     let result = serve(wire, env, &db, &id).await;
-    if let Ok(Some(reason)) = result
+    if let Ok(Some((reason, version))) = result
         && reason != 0
     {
-        let _ = write(wire, &packet::close_packet(reason)).await;
+        let frame = packet::close_packet(reason, version);
+        if !frame.is_empty() {
+            let _ = write(wire, &frame).await;
+        }
     }
     wire.finish().await;
     let released = auth::release(&db, &id).await;
@@ -47,7 +50,7 @@ async fn run(wire: &mut impl Transport, env: &Env) -> Result<()> {
     released
 }
 
-async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) -> Result<Option<u8>> {
+async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) -> Result<Option<(u8, u8)>> {
     let mut socket = Socket { last_active: Date::now().as_millis(), ..Socket::default() };
     let maximum = maximum_packet(env);
     let interval = CHECK_INTERVAL.as_millis() as u64;
@@ -58,11 +61,11 @@ async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) 
         let now = Date::now().as_millis();
         if now >= next_check {
             if let Some(reason) = maintain(db, id, &mut socket, now).await? {
-                return Ok(Some(reason));
+                return Ok(Some((reason, socket.version)));
             }
             let mut send = async |bytes: &[u8]| write(wire, bytes).await;
             if let Some(reason) = subscriptions::flush(db, &mut send, &mut socket, None).await? {
-                return Ok(Some(reason));
+                return Ok(Some((reason, socket.version)));
             }
             next_check = now + interval;
         }
@@ -81,10 +84,10 @@ async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) 
             let (len, header, body) = match packet::frame(&buffer[consumed..], maximum) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => break,
-                Err(_) => return Ok(Some(0x81)),
+                Err(_) => return Ok(Some((0x81, socket.version))),
             };
             if let Some(reason) = handle_packet(env, db, &mut send, id, &mut socket, header, body).await? {
-                return Ok(Some(reason));
+                return Ok(Some((reason, socket.version)));
             }
             socket.last_active = Date::now().as_millis();
             consumed += len;
@@ -93,7 +96,7 @@ async fn serve(wire: &mut impl Transport, env: &Env, db: &D1Database, id: &str) 
         if consumed != 0
             && let Some(reason) = subscriptions::flush(db, &mut send, &mut socket, None).await?
         {
-            return Ok(Some(reason));
+            return Ok(Some((reason, socket.version)));
         }
     }
 }

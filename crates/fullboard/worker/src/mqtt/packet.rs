@@ -207,24 +207,26 @@ pub(super) struct Filter<'a> {
     pub(super) qos: u8,
 }
 
-pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Option<Vec<Filter<'_>>>)> {
+pub(super) fn subscribe(body: &[u8], limit: usize, version: u8) -> Read<(u16, Option<Vec<Filter<'_>>>)> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
-    let mut properties = input.properties()?;
-    let mut identifier = false;
-    while !properties.0.is_empty() {
-        match properties.varint()? {
-            0x0b if !identifier => {
-                if properties.varint()? == 0 {
-                    return Err(Invalid);
+    if version >= 5 {
+        let mut properties = input.properties()?;
+        let mut identifier = false;
+        while !properties.0.is_empty() {
+            match properties.varint()? {
+                0x0b if !identifier => {
+                    if properties.varint()? == 0 {
+                        return Err(Invalid);
+                    }
+                    identifier = true;
                 }
-                identifier = true;
+                0x26 => {
+                    properties.text()?;
+                    properties.text()?;
+                }
+                _ => return Err(Invalid),
             }
-            0x26 => {
-                properties.text()?;
-                properties.text()?;
-            }
-            _ => return Err(Invalid),
         }
     }
     if input.0.is_empty() {
@@ -235,7 +237,7 @@ pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Option<Vec<Filt
         let topic = input.text()?;
         let options = input.byte()?;
         let qos = options & 3;
-        if topic.is_empty() || qos > 2 || options & 0xc0 != 0 || (options >> 4) & 3 == 3 {
+        if topic.is_empty() || qos > 2 || options & 0xc0 != 0 || (version >= 5 && (options >> 4) & 3 == 3) {
             return Err(Invalid);
         }
         if let Some(accepted) = &mut filters {
@@ -249,16 +251,18 @@ pub(super) fn subscribe(body: &[u8], limit: usize) -> Read<(u16, Option<Vec<Filt
     Ok((id, filters))
 }
 
-pub(super) fn unsubscribe(body: &[u8]) -> Read<(u16, Vec<&str>)> {
+pub(super) fn unsubscribe(body: &[u8], version: u8) -> Read<(u16, Vec<&str>)> {
     let mut input = Reader(body);
     let id = packet_id(&mut input)?;
-    let mut properties = input.properties()?;
-    while !properties.0.is_empty() {
-        if properties.varint()? != 0x26 {
-            return Err(Invalid);
+    if version >= 5 {
+        let mut properties = input.properties()?;
+        while !properties.0.is_empty() {
+            if properties.varint()? != 0x26 {
+                return Err(Invalid);
+            }
+            properties.text()?;
+            properties.text()?;
         }
-        properties.text()?;
-        properties.text()?;
     }
     let mut filters = Vec::new();
     while !input.0.is_empty() {
@@ -293,7 +297,7 @@ pub(super) fn puback(body: &[u8]) -> Read<u16> {
     Ok(id)
 }
 
-pub(super) fn incoming_publish(header: u8, body: &[u8]) -> Read<()> {
+pub(super) fn incoming_publish(header: u8, body: &[u8], version: u8) -> Read<()> {
     let mut input = Reader(body);
     let topic = input.text()?;
     let qos = (header >> 1) & 3;
@@ -303,7 +307,10 @@ pub(super) fn incoming_publish(header: u8, body: &[u8]) -> Read<()> {
     if qos > 0 {
         packet_id(&mut input)?;
     }
-    input.properties()?;
+    if version >= 5 {
+        input.properties()?;
+    }
+    // The payload follows the variable header and is intentionally not validated here.
     Ok(())
 }
 
@@ -361,7 +368,11 @@ pub(super) fn connack(
     packet(0x20, &body)
 }
 
-pub(super) fn disconnect(reason: u8, diagnostic: Option<&str>) -> Vec<u8> {
+pub(super) fn disconnect(reason: u8, diagnostic: Option<&str>, version: u8) -> Vec<u8> {
+    // MQTT 3.1.1 has no server-initiated DISCONNECT: the socket is simply closed.
+    if version < 5 {
+        return Vec::new();
+    }
     let mut properties = Vec::new();
     if let Some(diagnostic) = diagnostic {
         properties.push(0x1f);
@@ -373,19 +384,25 @@ pub(super) fn disconnect(reason: u8, diagnostic: Option<&str>) -> Vec<u8> {
     packet(0xe0, &body)
 }
 
-pub(super) fn close_packet(reason: u8) -> Vec<u8> {
+pub(super) fn close_packet(reason: u8, version: u8) -> Vec<u8> {
     let diagnostic = match reason {
         0x87 => Some(UNAUTHORIZED),
         0x96 => Some(RATE_LIMITED),
         _ => None,
     };
-    disconnect(reason, diagnostic)
+    disconnect(reason, diagnostic, version)
 }
 
-pub(super) fn acknowledgment(header: u8, id: u16, reasons: &[u8]) -> Vec<u8> {
+pub(super) fn acknowledgment(header: u8, id: u16, reasons: &[u8], version: u8) -> Vec<u8> {
     let mut body = Vec::from(id.to_be_bytes());
-    body.push(0);
-    body.extend(reasons);
+    if version >= 5 {
+        body.push(0);
+        body.extend(reasons);
+    } else if header == 0x90 {
+        // 3.1.1 SUBACK carries granted-QoS bytes, with 0x80 marking a refused filter.
+        body.extend(reasons.iter().map(|reason| if *reason <= 2 { *reason } else { 0x80 }));
+    }
+    // 3.1.1 UNSUBACK is the packet id alone.
     packet(header, &body)
 }
 
@@ -398,13 +415,15 @@ pub(super) fn auth_success(method: &str) -> Vec<u8> {
     packet(0xf0, &body)
 }
 
-pub(super) fn publish(topic: &str, data: &str, id: Option<u16>, dup: bool) -> Vec<u8> {
+pub(super) fn publish(topic: &str, data: &str, id: Option<u16>, dup: bool, version: u8) -> Vec<u8> {
     let mut body = Vec::new();
     push_text(&mut body, topic);
     if let Some(id) = id {
         body.extend(id.to_be_bytes());
     }
-    body.push(0);
+    if version >= 5 {
+        body.push(0);
+    }
     body.extend(data.as_bytes());
     packet(0x30 | if id.is_some() { 2 | if dup { 8 } else { 0 } } else { 0 }, &body)
 }

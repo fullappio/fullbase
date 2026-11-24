@@ -36,11 +36,27 @@ const AUTHORIZED: &str = "EXISTS (
       )))
 )";
 
+/// A realtime presence lives only while the socket holding it renews its lease. A row whose
+/// holds have all lapsed belongs to a broker that stopped without releasing it, so it is expired
+/// even though its 30-day `expiresAt` has not been reached. REST presences have no hold and keep
+/// their own expiry.
+const ACTIVE: &str = r#"CASE WHEN json_extract(platform_presences.response, '$.source') = 'realtime' THEN EXISTS (
+           SELECT 1 FROM platform_presence_holds h
+           WHERE (h.project_id, h.presence_id, h.generation) =
+                 (platform_presences.project_id, platform_presences.id, platform_presences.generation)
+             AND h.expires_at_ms > CAST(?3 AS INTEGER)
+       ) ELSE 1 END AS active"#;
+
 const CATALOG: &str = r#"SELECT id AS cursor_key, sequence, user_id AS presence_user, response, 1 AS eligible
        FROM platform_presences s WHERE project_id = ?1 AND expires_at_ms > CAST(?2 AS INTEGER)
        AND (?3 = '1' OR EXISTS (
            SELECT 1 FROM json_each(s.response, '$."$permissions"') p
            JOIN json_each(?4) r ON p.value = 'read("' || r.value || '")'
+       ))
+       AND (json_extract(s.response, '$.source') <> 'realtime' OR EXISTS (
+           SELECT 1 FROM platform_presence_holds h
+           WHERE (h.project_id, h.presence_id, h.generation) = (s.project_id, s.id, s.generation)
+             AND h.expires_at_ms > CAST(?2 AS INTEGER)
        ))"#;
 
 pub enum Route<'a> {
@@ -108,7 +124,8 @@ impl<'a> Route<'a> {
             return invalid_parameter("presenceId", "Value must be a valid UID");
         };
         if matches!(self, Self::Get(_) | Self::Delete(_)) {
-            let Some(item) = current(&db, &project, &id, false).await? else {
+            let now = Date::now().as_millis();
+            let Some(item) = current(&db, &project, &id, false, now).await? else {
                 return Failure::Missing.response();
             };
             let payload: Value = serde_json::from_str(&item.response)?;
@@ -118,7 +135,7 @@ impl<'a> Route<'a> {
             if matches!(self, Self::Delete(_)) {
                 return delete(&db, &actor, item, payload).await;
             }
-            if item.expires_at_ms <= Date::now().as_millis() as i64 {
+            if item.active == 0 || item.expires_at_ms < now as i64 {
                 return Failure::Missing.response();
             }
             return http::json_response(&payload);
@@ -217,16 +234,17 @@ struct Item {
     generation: String,
     revision: String,
     expires_at_ms: i64,
+    active: u8,
     response: String,
 }
 
-async fn current(db: &D1Database, project: &str, value: &str, by_user: bool) -> Result<Option<Item>> {
+async fn current(db: &D1Database, project: &str, value: &str, by_user: bool, now: u64) -> Result<Option<Item>> {
     let column = if by_user { "user_id" } else { "id" };
     db.prepare(format!(
-        "SELECT id, user_id, generation, revision, expires_at_ms, response
+        "SELECT id, user_id, generation, revision, expires_at_ms, response, {ACTIVE}
                          FROM platform_presences WHERE project_id = ?1 AND {column} = ?2"
     ))
-    .bind_refs([project, value].map(D1Type::Text).iter())?
+    .bind_refs([D1Type::Text(project), D1Type::Text(value), D1Type::Real(now as f64)].iter())?
     .first(None)
     .await
 }
@@ -274,7 +292,12 @@ impl Failure {
             Self::Unauthorized | Self::TargetDenied => Error::unauthorized("User must be authorized"),
             Self::UserMissing => Error { code: 404, message: "User with the requested ID could not be found." },
             Self::Missing => Error { code: 404, message: "Presence with the requested ID could not be found." },
-            Self::Invalid(_, detail) => Error::invalid(detail),
+            Self::Invalid("status", _) => {
+                Error::invalid("status: Value must be a valid string and no longer than 2048 chars")
+            }
+            Self::Invalid("permissions", _) => Error::invalid("permissions: Permissions must be an array of strings"),
+            Self::Invalid("metadata", _) => Error::invalid("metadata: Value must be a valid JSON object"),
+            Self::Invalid(_, _) => Error::invalid("Payload is not valid."),
             Self::Duplicate(_) | Self::Conflict => {
                 Error { code: 409, message: "Presence was updated by another request." }
             }
@@ -336,10 +359,14 @@ async fn write(
     db: &D1Database,
     actor: &Actor<'_>,
     requested: &str,
-    input: Input,
+    mut input: Input,
     change: Change<'_>,
 ) -> Result<std::result::Result<Value, Failure>> {
     let patch = matches!(change, Change::Patch);
+    // PHP decodes `{}` and `[]` alike, so the reference accepts an empty list as an empty object.
+    if input.metadata.as_ref().is_some_and(|value| value.as_array().is_some_and(|array| array.is_empty())) {
+        input.metadata = Some(json!({}));
+    }
     if input.user_id.is_some() && actor.key.is_none() {
         return Ok(Err(Failure::TargetDenied));
     }
@@ -356,7 +383,7 @@ async fn write(
         return Ok(Err(Failure::Invalid("status", "Value must be a non-empty text within the status length limit.")));
     }
     if input.metadata.as_ref().is_some_and(|value| !value.is_object()) {
-        return Ok(Err(Failure::Invalid("metadata", "Value must be a JSON object.")));
+        return Ok(Err(Failure::Invalid("metadata", "Value must be a valid JSON object.")));
     }
     for _ in 0..4 {
         let now = Date::now().as_millis();
@@ -365,8 +392,8 @@ async fn write(
             Err(error) => return Ok(Err(error)),
         };
         let owner = input.user_id.as_deref().unwrap_or(actor.id());
-        let item = current(db, actor.project, if patch { requested } else { owner }, !patch).await?;
-        if patch && item.as_ref().is_none_or(|item| item.expires_at_ms <= now as i64) {
+        let item = current(db, actor.project, if patch { requested } else { owner }, !patch, now).await?;
+        if patch && item.as_ref().is_none_or(|item| item.active == 0 || item.expires_at_ms < now as i64) {
             return Ok(Err(Failure::Missing));
         }
         let mut payload = item
@@ -463,6 +490,14 @@ async fn write(
                 SELECT project_id,?4,?5,?6,?7,response,?8 FROM platform_presences WHERE (project_id,id,revision)=(?1,?2,?3)")
             .bind_refs([actor.project, id, &token, actor.id(), &event, &audit, &resource, &now_iso].map(D1Type::Text).iter())?;
         let mut statements = vec![state, outbox];
+        if reassigned {
+            // A socket that held the row before it was reassigned must release the row as it
+            // stands now, not as the previous owner's generation, or the close would leave it.
+            statements.push(
+                db.prepare("UPDATE platform_presence_holds SET generation=?3 WHERE (project_id,presence_id)=(?1,?2)")
+                    .bind_refs([D1Type::Text(actor.project), D1Type::Text(id), D1Type::Text(&token)].iter())?,
+            );
+        }
         if let Change::Socket(socket) = change {
             statements.push(db.prepare("INSERT INTO platform_presence_holds (project_id,socket_id,presence_id,generation,expires_at_ms)
                 SELECT project_id,?4,id,generation,?5 FROM platform_presences WHERE (project_id,id,revision)=(?1,?2,?3)
@@ -485,12 +520,12 @@ async fn write(
             return Ok(Err(Failure::UserMissing));
         }
         if item.is_none()
-            && let Some(collision) = current(db, actor.project, requested, false).await?
+            && let Some(collision) = current(db, actor.project, requested, false, now).await?
             && collision.user_id != user
         {
             return Ok(Err(Failure::Duplicate(requested.to_owned())));
         }
-        if reassigned && current(db, actor.project, user, true).await?.is_some() {
+        if reassigned && current(db, actor.project, user, true, now).await?.is_some() {
             return Ok(Err(Failure::Duplicate(id.to_owned())));
         }
         let allowed = db
@@ -511,16 +546,18 @@ async fn delete(db: &D1Database, actor: &Actor<'_>, item: Item, payload: Value) 
     }
     let now = Date::now().as_millis();
     let binds = actor.bindings(now);
-    let extra = [D1Type::Text(&item.id), D1Type::Text(&item.revision)];
     let result = db
-        .prepare(format!(
-            "DELETE FROM platform_presences WHERE project_id = ?1 AND id = ?7 AND revision = ?8 AND {AUTHORIZED}"
-        ))
-        .bind_refs(binds.iter().chain(extra.iter()))?
+        .prepare(format!("DELETE FROM platform_presences WHERE project_id = ?1 AND id = ?7 AND {AUTHORIZED}"))
+        .bind_refs(binds.iter().chain([&D1Type::Text(&item.id)]))?
         .run()
         .await?;
     if result.meta()?.and_then(|meta| meta.changes).unwrap_or(0) == 0 {
-        return Failure::Conflict.response();
+        let allowed = db
+            .prepare(format!("SELECT {AUTHORIZED} AS allowed"))
+            .bind_refs(binds.iter())?
+            .first::<u8>(Some("allowed"))
+            .await?;
+        return if allowed == Some(1) { Failure::Missing.response() } else { Failure::Unauthorized.response() };
     }
     Ok(Response::empty()?.with_status(204))
 }
@@ -531,20 +568,44 @@ pub async fn socket_upsert(
     socket: &str,
     data: Value,
 ) -> Result<std::result::Result<Value, crate::realtime::FrameError>> {
+    use crate::realtime::FrameError;
+
     let Some(mut data) = data.as_object().cloned() else {
-        return Ok(Err(crate::realtime::FrameError::invalid("Payload is not valid.")));
+        return Ok(Err(FrameError::invalid("Payload is not valid.")));
     };
     let id = match data.remove("presenceId") {
         None => identifiers::unique()?,
         Some(Value::String(id)) if id == "unique()" => identifiers::unique()?,
         Some(Value::String(id)) if valid_id(&id) => id,
-        _ => return Ok(Err(crate::realtime::FrameError::invalid("presenceId is not a valid id."))),
+        Some(_) => return Ok(Err(FrameError::invalid("presenceId: Value must be a valid UID"))),
     };
-    if data.contains_key("userId") || data.contains_key("expiresAt") || serde_json::to_vec(&data)?.len() > MAX_BODY {
-        return Ok(Err(crate::realtime::FrameError::invalid("Payload is not valid.")));
+    let Some(status) = data.get("status") else {
+        return Ok(Err(FrameError::invalid("Payload is not valid. Status is required")));
+    };
+    if !status.is_string() {
+        return Ok(Err(FrameError::invalid("status: Value must be a valid string")));
+    }
+    if data.get("permissions").filter(|value| !value.is_null()).is_some_and(|permissions| {
+        permissions.as_array().is_none_or(|values| values.iter().any(|value| !value.is_string()))
+    }) {
+        return Ok(Err(FrameError::invalid("permissions: Permissions must be an array of strings")));
+    }
+    if data
+        .get("metadata")
+        .filter(|value| !value.is_null())
+        .is_some_and(|value| !value.is_object() && !value.as_array().is_some_and(|array| array.is_empty()))
+    {
+        return Ok(Err(FrameError::invalid("metadata: Value must be a valid JSON object")));
+    }
+    // The socket always writes the connection's own presence: the reference message has no
+    // `userId` or `expiresAt` parameter, so an unexpected key is ignored rather than applied.
+    data.remove("userId");
+    data.remove("expiresAt");
+    if serde_json::to_vec(&data)?.len() > MAX_BODY {
+        return Ok(Err(FrameError::invalid("Payload is not valid.")));
     }
     let Ok(input) = serde_json::from_value(Value::Object(data)) else {
-        return Ok(Err(crate::realtime::FrameError::invalid("Payload is not valid.")));
+        return Ok(Err(FrameError::invalid("Payload is not valid.")));
     };
     let actor = Actor {
         project: &user.project_id,
@@ -584,17 +645,41 @@ pub async fn prune(db: &D1Database) -> Result<()> {
     let holds = db
         .prepare(
             "DELETE FROM platform_presence_holds WHERE rowid IN (
-        SELECT rowid FROM platform_presence_holds WHERE expires_at_ms <= ?1 ORDER BY expires_at_ms LIMIT 500
+        SELECT h.rowid FROM platform_presence_holds h
+        WHERE h.expires_at_ms <= CAST(?1 AS INTEGER)
+          AND NOT EXISTS (
+              SELECT 1 FROM platform_presences p
+              WHERE (p.project_id, p.id, p.generation) = (h.project_id, h.presence_id, h.generation)
+                AND json_extract(p.response, '$.source') <> 'realtime'
+          )
+        ORDER BY h.expires_at_ms LIMIT 500
     )",
         )
         .bind_refs([&now])?;
     let records = db
         .prepare(
             "DELETE FROM platform_presences WHERE sequence IN (
-        SELECT sequence FROM platform_presences WHERE expires_at_ms <= ?1 ORDER BY expires_at_ms LIMIT 500
+        SELECT sequence FROM platform_presences WHERE expires_at_ms < CAST(?1 AS INTEGER) ORDER BY expires_at_ms LIMIT 500
     )",
         )
         .bind_refs([&now])?;
-    db.batch(vec![holds, records]).await?;
+    // A broker can stop without releasing its holds; the lease then lapses while the row still
+    // carries its 30-day `expiresAt`. Such a row is no longer live and goes now, as the reference
+    // orphan sweep does for rows from a host that is gone.
+    let orphaned = db
+        .prepare(
+            "DELETE FROM platform_presences WHERE sequence IN (
+        SELECT sequence FROM platform_presences p
+        WHERE json_extract(p.response, '$.source') = 'realtime'
+          AND NOT EXISTS (
+              SELECT 1 FROM platform_presence_holds h
+              WHERE (h.project_id, h.presence_id, h.generation) = (p.project_id, p.id, p.generation)
+                AND h.expires_at_ms > CAST(?1 AS INTEGER)
+          )
+        ORDER BY p.sequence LIMIT 500
+    )",
+        )
+        .bind_refs([&now])?;
+    db.batch(vec![holds, records, orphaned]).await?;
     Ok(())
 }

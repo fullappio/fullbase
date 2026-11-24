@@ -349,7 +349,7 @@ pub(super) async fn flush(
                     }
                 }
             });
-            let frame = packet::publish(wire, &row.payload, id, replaying);
+            let frame = packet::publish(wire, &row.payload, id, replaying, socket.version);
             if frame.len() > socket.maximum_packet as usize {
                 return Ok(Some(0x95));
             }
