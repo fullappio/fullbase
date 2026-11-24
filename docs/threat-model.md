@@ -56,6 +56,10 @@ Consequences:
 
 This is a release-integrity gap in its own right (G4, §8.2).
 
+**At a glance:** 11 assets, 9 actors, 13 trust boundaries, 34 risks (5 open code
+gaps, 1 process gap, 7 fixed-but-unverified, 13 residual, 8 mitigated), 22 invariants
+(15 hold, 5 partial, 1 unverified, 1 does not hold).
+
 ---
 
 ## 1. Scope and assumptions
@@ -416,7 +420,7 @@ Status legend:
 | ID | Risk | Status | Evidence and reasoning |
 |---|---|---|---|
 | R13 | SQL injection through a dynamic identifier, `ORDER BY`, cursor or query operator. | **Mitigated / residual** | Values are bound (`D1Type`); identifiers are schema-validated (`valid_key`, `valid_id`); unsupported query features are rejected (`database_queries.rs`). Dynamic SQL still exists (`format!` with constants/`GRANTED`), so any new interpolation of a request value is a regression. No SQL-injection proof script exists. |
-| R14 | Path traversal in static sites, storage keys, migration export names or build artifacts. | **Mitigated / residual** | `site_paths.rs`/`static_sites.rs` reject `..` and normalize segments; R2 is flat and keys are random; migration export names are sanitized; build keys are random. Storage display names can contain `/`, `..` and bidi controls but cannot traverse a flat R2 namespace (`upload-security.md` #14). `static-sites-proof.mjs` `path_traversal_refused`. |
+| R14 | Path traversal in static sites, storage keys, migration export names or build artifacts. | **Mitigated** | `site_paths.rs`/`static_sites.rs` reject `..` and normalize segments; R2 is flat and keys are random; migration export names are sanitized; build keys are random. Storage display names can contain `/`, `..` and bidi controls but cannot traverse a flat R2 namespace (`upload-security.md` #14). `static-sites-proof.mjs` `path_traversal_refused`. |
 | R15 | Script execution through an uploaded/sanitized SVG or an avatar content-type confusion. | **Mitigated / unverified** | SVG allowlist sanitizer strips script/style/event/`href`/external `url(...)`; responses carry `Content-Security-Policy: default-src 'none'; sandbox` and `nosniff` (`avatars/generated.rs:485-490`). A parser differential is still possible. Review Finding 16. |
 | R16 | CSV formula injection in a migration export. | **Mitigated** | Cells beginning with formula triggers are escaped; export is JSON/CSV only, no archive extraction (`migrations/transfer.rs`). Covered by `migrations-api-proof.mjs` export scenarios. |
 
@@ -567,10 +571,9 @@ proof runs against the exact commit:
 | R23 | JWT replay. | One-hour cap, session invalidation |
 | R27 | Single D1 / shared Worker / body buffering. | Capacity planning, edge limits |
 | R28 | MQTT/Realtime shard saturation. | Per-project usage, shard count |
-| R32 | Key management: one instance key, no KMS, no escrow. | Operator key custody |
-| R30 | Supply-chain/build provenance. | Lockfiles, pins, review, bundle signing |
+| R29 | Supply-chain/build provenance. | Lockfiles, pins, review, bundle signing |
 | R31 | Deployment defaults: antivirus off, local config, MQTT TCP TLS, provider outbound. | `wrangler.toml` and the deployment runbook |
-| R32 | Operator compromise is platform-wide. | Cloudflare IAM, audit, least privilege |
+| R32 | Key management and operator compromise: one instance key, no KMS or escrow; the operator reads every tenant. | Cloudflare IAM, key custody, audit, least privilege |
 
 ### 8.5 Mitigated with evidence
 
@@ -610,7 +613,7 @@ run for this document.
 | I18 | A static-site path cannot escape the deployment root, and another project's deployment is not served. | `static_sites.rs:193-212`; `site_paths.rs` | `static-sites-proof.mjs` `path_traversal_refused`, `cross_project_denial` | Holds |
 | I19 | A custom hostname is served only after domain disposition and ownership proof (DNS TXT/CNAME, optional claim). | `project/proxy/*` | No dedicated proof script named; static review + Cloudflare reconciliation | **Unverified** |
 | I20 | Guest-reachable writes are rate-limited so one caller cannot exhaust platform capacity. | `account/abuse.rs` for auth/avatars/GraphQL/console; **absent** in `records`/`storage`/`compute` | No test; the gap is R24 | **Does not hold** |
-| I21 | A project's disabled service/protocol is refused on every route, including admin and key paths. | `access.rs` `project_enabled`; VCS `disabled_response`; **missing** in migrations | `access-proof.mjs` service/protocol scenarios; no admin-migrations test | **Partial** (R6) |
+| I21 | A project's disabled service/protocol is refused on every route, including admin and key paths. | `access.rs` `project_enabled`; VCS `disabled_response`; **missing** in admin-mode migrations | `access-proof.mjs` service/protocol scenarios; no admin-migrations test | **Partial** (R6) |
 | I22 | Security-relevant admin actions are attributable after the fact. | `platform_outbox.actor_id`/`audit_event` with seven-day retention | No immutable audit test; retention is a cron | **Partial** (R19) |
 
 **Invariant counts:** 22 invariants — 15 hold by inspection or local proof, 5 are partial

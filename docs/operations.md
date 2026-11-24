@@ -1398,8 +1398,9 @@ been exported for evidence.
   HTTP action; see `AGENTS.md` test rules).
 - Add a migration only as a forward fix; never rewrite an applied file.
 - Update this runbook if a command, threshold or binding changed.
-- If logs were missing, make enabling Workers Logs a follow-up config change;
-  this runbook does not edit `wrangler.toml`.
+- If logs were missing, check the `[observability]` settings and the Workers plan
+  entitlement (persisted logs are Paid-only); this runbook does not edit
+  `wrangler.toml`.
 
 ## 13. Gaps and assumptions
 

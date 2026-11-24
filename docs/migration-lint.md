@@ -262,7 +262,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 | Table | Producer | Sweep | Status |
 |---|---|---|---|
-| `platform_outbox` | every audited mutation/trigger | `workers/maintenance.rs:34-55`, 7 days after `dispatched_at` | Swept, but no index on `dispatched_at`; undispatched rows are never aged out; M-04/M-05 |
+| `platform_outbox` | every audited mutation/trigger | `workers/maintenance.rs:34-55`, 7 days after `dispatched_at` | Swept, but no index on `dispatched_at`; undispatched rows are never aged out; M-04/M-05/M-06 |
 | `platform_event_log` | queue consumer | deleted with outbox | Bounded by outbox |
 | `platform_sessions` | auth | `workers/deletes.rs:32-45` | Swept, full scan |
 | `platform_file_tokens` | storage tokens | `workers/deletes.rs:47-61` | Swept, full scan |

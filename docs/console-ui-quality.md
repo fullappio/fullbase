@@ -85,7 +85,7 @@ The Console conventions are in [`apps/console/AGENTS.md`](../apps/console/AGENTS
 | No individual page loaders | `AGENTS.md:473` | **Fail**: 89 project components replace the page with a spinner on an uncached query |
 | No `pendingComponent` on list/tab/detail routes | `AGENTS.md:477`, `AGENTS.md:776` | **Pass**: 0 executable `pendingComponent`; 3 files only document why they omit it |
 | No `vh` units | `AGENTS.md:516` | **Pass**: no `h-screen`, `min-h-screen` or `100vh` |
-| Dialogue title and description | `AGENTS.md:152` | **Partial**: 12 of 325 `DialogContent` and 7 of 10 `SheetContent` have no description |
+| Dialog title and description | `AGENTS.md:152` | **Partial**: 12 of 325 `DialogContent` and 7 of 10 `SheetContent` have no description |
 | Cloud/self-hosted profile gating | `AGENTS.md:1127` | **Pass for gating**; some direct-URL redirects are silent (see UX-06) |
 | Language quality audits before merge | `AGENTS.md:1525`, `package.json:55-56` | Scripts exist, but no workflow runs them |
 | Accessibility conventions | none documented | **Gap**: no a11y section, lint rule or test gate in `AGENTS.md` |
@@ -350,7 +350,8 @@ generate a coverage report and delete or justify dead keys in batches.
   (`src/components/ui/form.tsx:126-140`), so react-hook-form errors change
   visually but are not announced.
 - `FormControl` correctly sets `aria-invalid` and `aria-describedby`
-  (`src/components/ui/form.tsx:100-116`), but only 6 forms use `FormMessage`.
+  (`src/components/ui/form.tsx:100-116`), but only 6 `FormMessage` render sites
+  exist.
 - Only 43 `aria-invalid` and 2 `aria-describedby` usages exist in
   `src/components/pages` (602 `<Input>` elements).
 - 23 files manage errors manually with `setErrors`/`fieldErrors`; 17 of them
@@ -389,10 +390,11 @@ dialogs. The problems are the custom surfaces and focus return:
     (`src/components/pages/docs/DocsGlobalSidebar.tsx:649-654`).
   - Education plan curtain: `aria-labelledby` but no trap and no Escape
     (`src/components/global/layout/EducationPlanCurtain.tsx:203-208`).
-  - `FullScreenCurtain` sets `role="dialog"`/`aria-modal` but renders its `<h1>`
-    without an id or `aria-labelledby`
+  - When `role="dialog"` is passed (for example `PasswordBreachCurtain`),
+    `FullScreenCurtain` sets `aria-modal` but renders its `<h1>` without an id or
+    `aria-labelledby`
     (`src/components/global/shared/FullScreenCurtain.tsx:38-59`), so the dialog
-    has no accessible name. Nine curtains use it.
+    has no accessible name. Most of the nine curtains pass no role at all.
   Fix: replace these with Radix `Dialog`/`Sheet`; otherwise call the existing
   `useFocusTrap` hook (`src/hooks/use-keyboard-shortcuts.ts:285`, currently
   unused), add Escape and return focus to the trigger, and give every dialog a
@@ -500,8 +502,8 @@ light mode and keep the 400-level colours for dark.
 **A11Y-17 · Medium · opacity modifiers push secondary text below 4.5:1.**
 224 usages of `text-muted-foreground/50`, `/60`, `/70` or `/80` exist. At 60%
 the light ratio is 2.32:1 and at 80% it is 3.28:1. Examples:
-`src/components/pages/projects/$projectId/usage/Layout.tsx`,
-`src/components/pages/projects/$projectId/auth/_components/TeamsEmptyState.tsx`.
+`src/components/pages/projects/$projectId/sites/View.tsx:907,1089`,
+`src/components/pages/projects/$projectId/sites/SiteDeployments.tsx:808`.
 Fix: use a `--muted-foreground-subtle` token that still meets 4.5:1; reserve
 opacity for disabled or decorative content.
 
@@ -515,7 +517,7 @@ translate it through `useT()` or accept a `closeLabel` prop.
 - Hebrew sets `dir="rtl"` and Radix portals receive the page direction
   (`src/lib/layout/page-direction.tsx:20-42`). Code, `kbd`, Monaco, `<pre>` and
   `.force-ltr` are explicitly isolated (`src/styles.css:30-85`). This is good.
-- **A11Y-19 / UX-04 · Medium · logical start plus physical translate breaks
+- **A11Y-19 · Medium · logical start plus physical translate breaks
   centring.** 50 elements use `start-1/2 -translate-x-1/2`; 30 of them are fixed
   bulk-action bars such as
   `src/components/pages/projects/$projectId/sites/Deployments.tsx:1281-1282`.
@@ -595,8 +597,8 @@ executable route-level pending count is 0.
   correct for avoiding flashes, but a slow loader now gives zero feedback. Fix:
   a top progress bar driven by `useRouterState({ select: (s) => s.isLoading })`
   and `aria-busy` on `main`; do not reintroduce route-level `pendingComponent`.
-- The fullscreen loader covers only the initial load and is not announced
-  (see A11Y-01/A11Y-12). `Loading...` strings are translated but often full-page.
+- The fullscreen loader covers only the initial load and is not announced (see
+  section 4.1). `Loading...` strings are translated but often full-page.
 
 ### 5.3 Error states
 

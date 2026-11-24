@@ -154,7 +154,7 @@ Before `Ok(response)` (currently line 118), after `cors.apply(...)`:
 }
 ```
 
-The log call is a no-op for 4xx and 2xx: `error_log` returns `None`, so
+The log call is a no-op for non-5xx statuses: `error_log` returns `None`, so
 `log_server_error` prints nothing. The set happens after `cors.apply`; the CORS
 helper does not delete `x-request-id`.
 

@@ -458,8 +458,8 @@ backup. Delete it and run again into a new directory.
 
 ## 10. Round-trip test
 
-The fixture test needs no Worker bundle, Node, Wrangler or Cloudflare
-credential:
+The fixture test needs bash, `python3` with `sqlite3` and standard Unix
+utilities, but no Worker bundle, Node, Wrangler or Cloudflare credential:
 
 ```sh
 crates/fullboard/migration/fixtures/backup-local-roundtrip.sh
