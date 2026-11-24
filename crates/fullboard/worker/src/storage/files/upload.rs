@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use md5::{Digest, Md5};
 use serde_json::{Value, json};
 use worker::{
@@ -7,10 +9,11 @@ use worker::{
 
 use super::super::caller;
 use super::compression;
+use super::encryption;
 use super::multipart;
 use super::{
-    Actor, BucketSettings, bucket_missing, extension_allowed, file_extension_error, grant_error, grants,
-    invalid_parameter, time, unsupported, valid_filename,
+    Actor, BucketSettings, bucket_missing, encryption_key_missing, extension_allowed, file_extension_error,
+    grant_error, grants, invalid_parameter, time, unsupported, valid_filename,
 };
 use crate::{
     access::{Denial, Scope},
@@ -183,12 +186,20 @@ pub(super) async fn create(
     if size > maximum || size == 0 {
         return invalid_file_size();
     }
+    // The reference creates the file key before storing anything, so a bucket
+    // that asks for encryption fails here when the instance has no key,
+    // instead of writing plaintext.
+    let encrypt = policy["encryption"].as_bool().unwrap_or(true);
+    if encrypt && encryption::master_key(env).is_none() {
+        return encryption_key_missing(env);
+    }
     // Chunks are stored as they arrive, so a file sent in several requests is
-    // compressed (or not) once it is assembled. A single request is compressed
-    // here, after stripping and before it is stored: the signature and
-    // `sizeOriginal` describe the plaintext, `sizeActual` describes the bytes
-    // in R2. The reference skips compression above its 20 MB read buffer, and
-    // so does this path.
+    // compressed (or not) once it is assembled, and encrypted then too. A
+    // single request is prepared here, after stripping and before it is
+    // stored: the signature and `sizeOriginal` describe the plaintext,
+    // `sizeActual` the bytes in R2. The reference strips metadata, compresses,
+    // then encrypts, and so does this path. Compression is skipped above its
+    // 20 MB read buffer; encryption is not.
     let algorithm =
         if range.is_none() && requested == compression::GZIP { compression::GZIP } else { compression::NONE };
     let signature = if range.is_none() { format!("{:x}", Md5::digest(&bytes)) } else { String::new() };
@@ -198,6 +209,19 @@ pub(super) async fn create(
             Err(_) => return http::error(500, "general_server_error", "Failed to compress the uploaded file."),
         };
     }
+    let encrypted = encrypt && range.is_none();
+    let mut custom = HashMap::new();
+    if encrypted {
+        let envelope = match encryption::Envelope::create(env).await {
+            Ok(envelope) => envelope,
+            Err(_) => return http::error(500, "general_server_error", "Failed to encrypt the uploaded file."),
+        };
+        bytes = match envelope.encrypt(&bytes, 0, true).await {
+            Ok(bytes) => bytes,
+            Err(_) => return http::error(500, "general_server_error", "Failed to encrypt the uploaded file."),
+        };
+        custom = envelope.fields();
+    }
     let size_actual = bytes.len() as u64;
     let timestamp = time();
     let response = serde_json::to_string(&json!({
@@ -206,7 +230,7 @@ pub(super) async fn create(
         "signature": signature, "mimeType": if range.is_some() { "" } else { mime },
         "sizeOriginal": size, "sizeActual": if range.is_some() { 0 } else { size_actual },
         "chunksTotal": range.as_ref().map_or(1, |range| range.count), "chunksUploaded": u8::from(range.is_none()),
-        "compression": algorithm, "encryption": policy["encryption"].as_bool().unwrap_or(true)
+        "compression": algorithm, "encryption": encrypted
     }))?;
     if let Some(range) = range {
         let part = multipart::PartInput { range, mime, response, bytes };
@@ -250,12 +274,14 @@ pub(super) async fn create(
             http::error(409, "general_conflict", "Bucket settings changed while preparing the upload.")
         };
     }
-    let stored = env
-        .bucket("FILES")?
+    let store = env.bucket("FILES")?;
+    let mut put = store
         .put(&object_key, bytes)
-        .http_metadata(HttpMetadata { content_type: Some(mime.to_owned()), ..HttpMetadata::default() })
-        .execute()
-        .await;
+        .http_metadata(HttpMetadata { content_type: Some(mime.to_owned()), ..HttpMetadata::default() });
+    if !custom.is_empty() {
+        put = put.custom_metadata(custom);
+    }
+    let stored = put.execute().await;
     match stored {
         Ok(Some(_)) => {}
         Ok(None) => {

@@ -6,6 +6,7 @@ use worker::{Env, Request, Response, Result};
 
 use super::super::unsupported;
 use super::compression;
+use super::encryption;
 use super::{FileRow, file_missing, invalid_parameter};
 use crate::http;
 
@@ -88,12 +89,35 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow) -> Result
         let Some(object) = bucket.get(file.object_key.clone()).execute().await? else {
             return file_missing();
         };
-        let stored = if compressed { metadata.size_actual } else { metadata.size_original };
+        // The reference decrypts before decompressing; the object's own
+        // metadata says whether that step applies.
+        let envelope = match encryption::Envelope::open(env, &object.custom_metadata()?).await {
+            Ok(envelope) => envelope,
+            Err(_) => {
+                return http::error(500, "general_server_error", "Failed to decrypt the stored file.");
+            }
+        };
+        let stored = if compressed || envelope.is_some() { metadata.size_actual } else { metadata.size_original };
         if object.size() != stored {
             return file_missing();
         }
         let Some(body) = object.body() else { return file_missing() };
         let mut bytes = body.bytes().await?;
+        if let Some(envelope) = &envelope {
+            bytes = match envelope.decrypt_all(&bytes).await {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    return http::error(500, "general_server_error", "Failed to decrypt the stored file.");
+                }
+            };
+            if !compressed && bytes.len() as u64 != metadata.size_original {
+                return http::error(
+                    500,
+                    "general_server_error",
+                    "The stored file does not decrypt to its recorded size.",
+                );
+            }
+        }
         if compressed {
             bytes = match compression::gunzip(&bytes) {
                 Ok(decoded) => decoded,

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -12,8 +13,9 @@ use worker::{
 
 use super::super::caller;
 use super::compression;
+use super::encryption;
 use super::upload::{BUCKET_ALLOWED, RESERVATION_MS, SINGLE_UPLOAD_LIMIT};
-use super::{Actor, BucketSettings, bucket_missing, file_missing, time};
+use super::{Actor, BucketSettings, bucket_missing, encryption_key_missing, file_missing, time};
 use crate::{
     access::{Denial, Scope},
     http, identifiers,
@@ -353,43 +355,93 @@ impl Target<'_> {
         } else {
             s3_signature
         };
-        // The assembled plaintext is what the policy compresses. Like the
-        // single-request path, compression is skipped above the read buffer;
-        // chunks are otherwise stored compressed as one object, and the
-        // signature keeps describing the plaintext.
+        // The assembled plaintext is what the policy transforms. Like the
+        // single-request path, compression is skipped above the read buffer
+        // and encryption is not; chunks are stored as they arrive, so the
+        // assembled object is compressed and then encrypted once, when the
+        // last part completes. The signature keeps describing the plaintext.
         let policy: Value = serde_json::from_str(&self.settings.response)?;
         let requested = policy["compression"].as_str().unwrap_or(compression::NONE);
-        let (algorithm, size) = if input.range.total <= SINGLE_UPLOAD_LIMIT && requested == compression::GZIP {
+        let encrypt = policy["encryption"].as_bool().unwrap_or(true);
+        if encrypt && encryption::master_key(env).is_none() {
+            return encryption_key_missing(env);
+        }
+        // Chunk 1 carries the MIME type of the assembled file; fall back to
+        // whatever R2 stored when it is unavailable.
+        let mut content_type: Option<String> = None;
+        let mut algorithm = compression::NONE;
+        let mut payload = None;
+        if input.range.total <= SINGLE_UPLOAD_LIMIT && requested == compression::GZIP {
             let Some(source) = bucket.get(object).execute().await? else {
                 return file_missing();
             };
             if source.size() != input.range.total {
                 return invalid_range();
             }
+            if snapshot.upload_mime.is_empty() {
+                content_type = source.http_metadata().content_type;
+            }
             let Some(body) = source.body() else {
                 return file_missing();
             };
-            let packed = compression::gzip(&body.bytes().await?)
-                .map_err(|_| worker::Error::RustError("failed to compress the assembled upload".to_owned()))?;
-            let size = packed.len() as u64;
-            // Chunk 1 carries the MIME type of the assembled file; fall back
-            // to whatever R2 stored when it is unavailable.
-            let content_type = if snapshot.upload_mime.is_empty() {
-                source.http_metadata().content_type.filter(|value| !value.is_empty())
-            } else {
-                Some(snapshot.upload_mime)
+            payload = Some(
+                compression::gzip(&body.bytes().await?)
+                    .map_err(|_| worker::Error::RustError("failed to compress the assembled upload".to_owned()))?,
+            );
+            algorithm = compression::GZIP;
+        }
+        let mut custom = HashMap::new();
+        let size = if encrypt || payload.is_some() {
+            let plain = match payload {
+                Some(packed) => packed,
+                None => {
+                    let Some(source) = bucket.get(object).execute().await? else {
+                        return file_missing();
+                    };
+                    if source.size() != input.range.total {
+                        return invalid_range();
+                    }
+                    if snapshot.upload_mime.is_empty() {
+                        content_type = source.http_metadata().content_type;
+                    }
+                    let Some(body) = source.body() else {
+                        return file_missing();
+                    };
+                    body.bytes().await?
+                }
             };
-            let stored = bucket
-                .put(object, packed)
-                .http_metadata(HttpMetadata { content_type, ..HttpMetadata::default() })
-                .execute()
-                .await?;
-            if stored.is_none() {
-                return Err(worker::Error::RustError("R2 did not confirm the compressed upload".to_owned()));
+            let bytes = if encrypt {
+                let envelope = match encryption::Envelope::create(env).await {
+                    Ok(envelope) => envelope,
+                    Err(_) => {
+                        return http::error(500, "general_server_error", "Failed to encrypt the uploaded file.");
+                    }
+                };
+                custom = envelope.fields();
+                envelope
+                    .encrypt(&plain, 0, true)
+                    .await
+                    .map_err(|_| worker::Error::RustError("failed to encrypt the assembled upload".to_owned()))?
+            } else {
+                plain
+            };
+            let size = bytes.len() as u64;
+            let content_type = if snapshot.upload_mime.is_empty() {
+                content_type.filter(|value| !value.is_empty())
+            } else {
+                Some(snapshot.upload_mime.clone())
+            };
+            let mut put =
+                bucket.put(object, bytes).http_metadata(HttpMetadata { content_type, ..HttpMetadata::default() });
+            if !custom.is_empty() {
+                put = put.custom_metadata(custom);
             }
-            (compression::GZIP, size)
+            if put.execute().await?.is_none() {
+                return Err(worker::Error::RustError("R2 did not confirm the transformed upload".to_owned()));
+            }
+            size
         } else {
-            (compression::NONE, stored.size())
+            stored.size()
         };
         let fresh = caller(request, env, Scope::FilesWrite).await?;
         let fresh = match fresh {
@@ -407,14 +459,19 @@ impl Target<'_> {
         let grant = fresh.role_permissions("create")?;
         let size = size.to_string();
         let count = input.range.count.to_string();
+        // The assembled object is encrypted exactly when the finalize request
+        // said so; the model has to say the same, since readers trust it no
+        // more than the object's own metadata.
+        let encrypted = if encrypt { "true" } else { "false" };
         let ready = self.db.prepare(format!(
             r#"UPDATE platform_storage_files SET state = 'ready', upload_id = NULL, lock_token = NULL, lock_until_ms = 0,
                    response = json_set(response, '$."$updatedAt"', ?12, '$.chunksUploaded', CAST(?9 AS INTEGER),
                                              '$.sizeActual', CAST(?10 AS INTEGER), '$.signature', ?11,
-                                             '$.mimeType', upload_mime, '$.compression', ?13)
+                                             '$.mimeType', upload_mime, '$.compression', ?13,
+                                             '$.encryption', json(?14))
                WHERE object_key = ?7 AND lock_token = ?8 AND state = 'uploading' AND upload_mime <> ''
                  AND EXISTS ({BUCKET_ALLOWED}) RETURNING response"#,
-        )).bind_refs(self.bucket_args(&grant, fresh.bypass()).into_iter().chain([object, lock, &count, &size, &signature, &now, algorithm])
+        )).bind_refs(self.bucket_args(&grant, fresh.bypass()).into_iter().chain([object, lock, &count, &size, &signature, &now, algorithm, encrypted])
             .map(D1Type::Text).collect::<Vec<_>>().iter())?.first::<String>(Some("response")).await?;
         match ready {
             Some(ready) => model(&ready, 201),

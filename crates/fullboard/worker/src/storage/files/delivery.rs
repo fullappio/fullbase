@@ -4,6 +4,7 @@ use worker::{Env, Range, Request, Response, Result};
 
 use super::super::unsupported;
 use super::compression;
+use super::encryption;
 use super::{FileRow, file_missing};
 use crate::http;
 
@@ -45,18 +46,35 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
         let message = format!("File compression `{}` has not been ported; use `none` or `gzip`.", metadata.compression);
         return unsupported(&message);
     }
+    // The object's own metadata says whether it is encrypted, so a bucket
+    // policy change never changes how an object stored before it is read.
+    let Some(head) = r2.head(file.object_key.clone()).await? else {
+        return file_missing();
+    };
+    let envelope = match encryption::Envelope::open(env, &head.custom_metadata()?).await {
+        Ok(envelope) => envelope,
+        Err(_) => return decryption_failed(),
+    };
     let mut response = if compressed {
         // A compressed object is one gzip stream: the whole plaintext has to
         // exist before a byte range can address it. `sizeOriginal` and the
         // Range headers keep describing the plaintext, so a range slices the
-        // decompressed bytes instead of the stored ones.
+        // decompressed bytes instead of the stored ones. The reference
+        // compresses then encrypts, so the stored bytes are decrypted first.
         let Some(object) = r2.get(file.object_key.clone()).execute().await? else {
             return file_missing();
         };
         let Some(body) = object.body() else {
             return file_missing();
         };
-        let decoded = match compression::gunzip(&body.bytes().await?) {
+        let mut stored = body.bytes().await?;
+        if let Some(envelope) = &envelope {
+            stored = match envelope.decrypt_all(&stored).await {
+                Ok(bytes) => bytes,
+                Err(_) => return decryption_failed(),
+            };
+        }
+        let decoded = match compression::gunzip(&stored) {
             Ok(decoded) => decoded,
             Err(_) => return http::error(500, "general_server_error", "Failed to decompress the stored file."),
         };
@@ -84,6 +102,64 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
             None => decoded.as_slice(),
         };
         Response::from_bytes(body.to_vec())?
+    } else if let Some(envelope) = &envelope {
+        // Segmented objects are addressed by encrypted offset: only the
+        // segments a range falls in are read, then the plaintext is sliced.
+        // `sizeOriginal` and the Range headers describe the plaintext.
+        match range {
+            Some((start, end)) => {
+                let first = start / encryption::SEGMENT;
+                let last = end / encryption::SEGMENT;
+                let length = encryption::offset(last - first + 1);
+                let Some(object) = r2
+                    .get(file.object_key.clone())
+                    .range(Range::OffsetWithLength { offset: encryption::offset(first), length })
+                    .execute()
+                    .await?
+                else {
+                    return file_missing();
+                };
+                let Some(body) = object.body() else {
+                    return file_missing();
+                };
+                let stored = body.bytes().await?;
+                let plaintext = match envelope.decrypt(&stored, first, last == encryption::segments(size) - 1).await {
+                    Ok(plaintext) => plaintext,
+                    Err(_) => return decryption_failed(),
+                };
+                let Ok(from) = usize::try_from(start - first * encryption::SEGMENT) else {
+                    return decryption_failed();
+                };
+                let Ok(to) = usize::try_from(end - start).map(|length| from + length + 1) else {
+                    return decryption_failed();
+                };
+                let Some(body) = plaintext.get(from..to) else {
+                    return decryption_failed();
+                };
+                Response::from_bytes(body.to_vec())?
+            }
+            None => {
+                let Some(object) = r2.get(file.object_key.clone()).execute().await? else {
+                    return file_missing();
+                };
+                let Some(body) = object.body() else {
+                    return file_missing();
+                };
+                let stored = body.bytes().await?;
+                let plaintext = match envelope.decrypt_all(&stored).await {
+                    Ok(plaintext) => plaintext,
+                    Err(_) => return decryption_failed(),
+                };
+                if plaintext.len() as u64 != size {
+                    return http::error(
+                        500,
+                        "general_server_error",
+                        "The stored file does not decrypt to its recorded size.",
+                    );
+                }
+                Response::from_bytes(plaintext)?
+            }
+        }
     } else {
         let mut get = r2.get(file.object_key.clone());
         if let Some((start, end)) = range {
@@ -127,6 +203,10 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
     headers.set("Accept-Ranges", "bytes")?;
     headers.set("Content-Length", &range.map_or(size, |(start, end)| end - start + 1).to_string())?;
     Ok(response)
+}
+
+fn decryption_failed() -> Result<Response> {
+    http::error(500, "general_server_error", "Failed to decrypt the stored file.")
 }
 
 fn parse_range(header: &str, size: u64, download: bool) -> Option<(u64, u64)> {

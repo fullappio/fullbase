@@ -19,6 +19,7 @@ use crate::{
 
 mod compression;
 mod delivery;
+mod encryption;
 mod multipart;
 mod preview;
 mod upload;
@@ -262,6 +263,12 @@ fn extension_allowed(settings: &Value, name: &str) -> bool {
 
 fn file_extension_error() -> Result<Response> {
     http::error(400, "storage_file_type_unsupported", "File extension not allowed")
+}
+
+/// The reference refuses to store a new file when the bucket asks for
+/// encryption and the instance has no key, instead of writing plaintext.
+pub(super) fn encryption_key_missing(env: &Env) -> Result<Response> {
+    http::error(500, "general_server_error", &encryption::key_missing_message(env))
 }
 
 pub(super) async fn push(
