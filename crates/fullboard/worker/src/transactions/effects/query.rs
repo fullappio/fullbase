@@ -197,13 +197,15 @@ pub(super) async fn prepare(
     db: &D1Database,
     request: Expansion<'_>,
     batch: &mut Vec<D1PreparedStatement>,
+    operator_draft: bool,
 ) -> Result<()> {
     let [project, owner, transaction] = request.args;
     let gate = request.selection;
     let jobs = db
         .prepare(format!(
             "SELECT o.database_id,o.collection_id,o.database_type,coalesce(o.operation_index,o.position) AS logical_index,
-                CASE WHEN o.upsert=1 THEN 'unit_upsert' WHEN n.position IS NOT NULL THEN 'numeric'
+                CASE WHEN o.operator_patch=1 THEN 'operator_patch'
+                     WHEN o.upsert=1 THEN 'unit_upsert' WHEN n.position IS NOT NULL THEN 'numeric'
                      ELSE o.action END AS action,
                 CASE WHEN o.action IN ('query_update','query_delete') THEN o.payload ELSE '{{}}' END AS payload
          FROM platform_transaction_operations o JOIN platform_transactions t
@@ -214,7 +216,8 @@ pub(super) async fn prepare(
            OR (o.upsert=1 AND o.resolution=0 AND EXISTS(
              SELECT 1 FROM platform_transaction_upsert_specs s
              WHERE (s.project_id,s.transaction_id,s.position)=(o.project_id,o.transaction_id,o.position)))
-           OR (n.position IS NOT NULL AND o.resolution=0))
+           OR (n.position IS NOT NULL AND o.resolution=0)
+           OR (o.operator_patch=1 AND o.resolution=0))
          ORDER BY logical_index"
         ))
         .bind_refs(request.args.map(D1Type::Text).iter())?
@@ -229,6 +232,17 @@ pub(super) async fn prepare(
     for index in 1..=request.count {
         if jobs.peek().is_some_and(|job| job.logical_index == index) {
             let job = jobs.next().ok_or_else(|| Error::RustError("missing deferred query".into()))?;
+            if job.action == "operator_patch" {
+                if !operator_draft {
+                    return Err(Error::RustError("transaction operators require a private draft".into()));
+                }
+                if !batch.is_empty() {
+                    db.batch(std::mem::take(batch)).await?;
+                }
+                super::operators::resolve(db, &request, index).await?;
+                after_query = true;
+                continue;
+            }
             if matches!(job.action.as_str(), "numeric" | "unit_upsert") {
                 if after_query {
                     let resolution = if job.action == "numeric" {
@@ -458,7 +472,7 @@ fn rebase_patch(db: &D1Database, request: &Expansion<'_>, index: u32) -> Result<
         JOIN earlier prior ON (prior.database_id,prior.collection_id,prior.record_id)=(o.database_id,o.collection_id,o.record_id)
         CROSS JOIN tail
         WHERE o.project_id=?1 AND o.transaction_id=?3 AND coalesce(o.operation_index,o.position)=?5
-          AND o.action='update' AND o.resolution=0 AND o.upsert=0
+          AND o.action='update' AND o.resolution=0 AND o.upsert=0 AND o.operator_patch=0
           AND prior.latest=1 AND prior.resolution=2 AND prior.action<>'delete'
           AND EXISTS(SELECT 1 FROM platform_transactions t WHERE {gate} AND t.id=?3 AND t.status='pending'
             AND t.operations=?6 AND t.expires_at_ms>={NOW})

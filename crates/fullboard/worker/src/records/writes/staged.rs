@@ -1,9 +1,13 @@
 use serde_json::{Map, Value};
-use worker::{Response, Result, d1::D1Type};
+use worker::{
+    Response, Result,
+    d1::{D1Database, D1Type},
+};
 
 use super::{Schema, Target, schema, unsupported};
 use crate::{
     collections::collection_missing,
+    databases::Family,
     http,
     records::RELATIONSHIPS,
     transactions::{self, SnapshotAccess, StagedAction, StagedView, StagedWrite},
@@ -18,9 +22,7 @@ impl Target<'_> {
         permissions: Option<Vec<String>>,
         schema: &Schema,
     ) -> Result<Response> {
-        if changes.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value)) {
-            return unsupported("Attribute mutation operators have not been ported.");
-        }
+        let operators = changes.iter().any(|(key, value)| !key.starts_with('$') && schema::has_mutation(value));
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
@@ -32,7 +34,15 @@ impl Target<'_> {
         };
         let mut current: Map<String, Value> = serde_json::from_str(&previous.response)?;
         let mut checked = changes.clone();
-        let validation_error =
+        let validation_error = if operators {
+            // Appwrite exposes the submitted operator in the pending view and parses it at commit.
+            schema::strip_generated_fields(&mut changes);
+            if !self.privileged {
+                changes.remove("$createdAt");
+                changes.remove("$updatedAt");
+            }
+            None
+        } else {
             match schema::validate(self.family, &schema.attributes, &mut checked, Some(&current), self.privileged) {
                 Ok(()) => {
                     changes = checked;
@@ -47,7 +57,8 @@ impl Target<'_> {
                     Some(message)
                 }
                 Err(problem) => return problem.response(self.item()),
-            };
+            }
+        };
         if let Some(permissions) = permissions {
             changes.insert("$permissions".to_owned(), Value::from(permissions));
         }
@@ -83,7 +94,7 @@ impl Target<'_> {
                 view_patch: view_patch
                     .as_ref()
                     .map(|patch| StagedView { patch, merge_committed: previous.merge_committed != 0 }),
-                special: StagedAction::Write,
+                special: if operators { StagedAction::OperatorPatch } else { StagedAction::Write },
             },
         )
         .await?
@@ -158,4 +169,64 @@ impl Target<'_> {
             &format!("{entity} with the requested ID '{id}' could not be found."),
         )
     }
+}
+
+pub(crate) struct OperatorPatchResult {
+    pub payload: String,
+    pub unchanged: bool,
+    pub validation_error: Option<String>,
+}
+
+pub(crate) async fn resolve_operator_patch(
+    db: &D1Database,
+    scope: [&str; 3],
+    family: Family,
+    stored: &str,
+    patch: &str,
+    now: &str,
+) -> Result<OperatorPatchResult> {
+    let Some(schema) = Schema::load(db, scope).await? else {
+        return Ok(OperatorPatchResult { payload: stored.to_owned(), unchanged: true, validation_error: None });
+    };
+    let mut previous: Map<String, Value> = serde_json::from_str(stored)?;
+    let mut patch: Map<String, Value> = serde_json::from_str(patch)?;
+    let permissions = patch.remove("$permissions");
+    let evaluated = schema::apply_operators(family, &schema.attributes, &mut patch, Some(&previous), now).and_then(
+        |operator_write| {
+            schema::validate(family, &schema.attributes, &mut patch, Some(&previous), true)?;
+            if let Some(permissions) = permissions {
+                patch.insert("$permissions".to_owned(), permissions);
+            }
+            Ok(operator_write || patch.iter().any(|(key, value)| previous.get(key).unwrap_or(&Value::Null) != value))
+        },
+    );
+    let changed = match evaluated {
+        Ok(changed) => changed,
+        Err(problem) => {
+            let error = match problem {
+                schema::Problem::Invalid(message) => message,
+                schema::Problem::OperatorSyntax(message) => format!("operator_argument:{message}"),
+                schema::Problem::OperatorResultTooLarge => "operator_size:".to_owned(),
+                schema::Problem::Unsupported(message) => format!("operator_unsupported:{message}"),
+            };
+            return Ok(OperatorPatchResult {
+                payload: stored.to_owned(),
+                unchanged: true,
+                validation_error: Some(error),
+            });
+        }
+    };
+    if changed {
+        previous.extend(patch);
+        let payload = serde_json::to_string(&previous)?;
+        if payload.len() + 512 <= 2_000_000 {
+            return Ok(OperatorPatchResult { payload, unchanged: false, validation_error: None });
+        }
+        return Ok(OperatorPatchResult {
+            payload: stored.to_owned(),
+            unchanged: true,
+            validation_error: Some("operator_size:".to_owned()),
+        });
+    }
+    Ok(OperatorPatchResult { payload: stored.to_owned(), unchanged: true, validation_error: None })
 }

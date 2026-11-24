@@ -17,6 +17,7 @@ mod staged;
 mod upsert;
 pub(super) use mutations::prune_filtered_operators;
 pub(crate) use operations::stage_operation;
+pub(crate) use staged::resolve_operator_patch;
 
 use super::{privileged_gate, record_event_namespace, records, schema};
 use crate::{
@@ -405,8 +406,13 @@ impl Target<'_> {
     }
 
     async fn schema(&self) -> Result<Option<Schema>> {
-        let rows = self
-            .db
+        Schema::load(self.db, [self.args[0], self.args[1], self.args[2]]).await
+    }
+}
+
+impl Schema {
+    async fn load(db: &D1Database, scope: [&str; 3]) -> Result<Option<Self>> {
+        let rows = db
             .prepare(
                 "SELECT (coalesce(c.source_sequence, c.rowid) || ':' || c.schema_revision) AS revision,
                         CASE WHEN coalesce(json_extract(s.definition, '$.status'), 'available') = 'available'
@@ -419,7 +425,7 @@ impl Target<'_> {
                   AND s.kind = 'attribute'
                  WHERE c.project_id = ?1 AND c.database_id = ?2 AND c.id = ?3 ORDER BY s.position",
             )
-            .bind_refs(self.args[..3].iter().copied().map(D1Type::Text).collect::<Vec<_>>().iter())?
+            .bind_refs(scope.map(D1Type::Text).iter())?
             .all()
             .await?
             .results::<SchemaRow>()?;
@@ -439,7 +445,9 @@ impl Target<'_> {
         }
         Ok(Some(Schema { revision, attributes, hidden, has_relationships }))
     }
+}
 
+impl Target<'_> {
     async fn snapshot(&self, id: &str, read_grants: &str) -> Result<Option<Snapshot>> {
         let source = records(self.family);
         let read = source.replace("?4", "?7");

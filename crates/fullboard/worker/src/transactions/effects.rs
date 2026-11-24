@@ -13,6 +13,7 @@ use crate::records::numbers;
 
 mod bulk;
 mod numeric;
+mod operators;
 mod query;
 mod upsert;
 use crate::{
@@ -137,6 +138,7 @@ pub(crate) struct StagedView<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum StagedAction<'a> {
     Write,
+    OperatorPatch,
     Numeric { error: Option<&'a numbers::Failure>, unchanged: bool, spec: &'a numbers::Replay<'a> },
     Upsert { unchanged: bool, spec: UnitUpsertSpec<'a> },
 }
@@ -148,7 +150,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
     let upsert = matches!(stage.special, StagedAction::Upsert { .. });
     let numeric = matches!(stage.special, StagedAction::Numeric { .. });
     let (error, unchanged) = match stage.special {
-        StagedAction::Write => (None, false),
+        StagedAction::Write | StagedAction::OperatorPatch => (None, false),
         StagedAction::Numeric { error, unchanged, .. } => (error, unchanged),
         StagedAction::Upsert { unchanged, .. } => (None, unchanged),
     };
@@ -211,6 +213,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
             D1Type::Integer(i32::from(numeric)),
             D1Type::Integer(i32::from(unchanged)),
             D1Type::Integer(i32::from(upsert)),
+            D1Type::Integer(i32::from(matches!(stage.special, StagedAction::OperatorPatch))),
         ])
         .collect();
     let state = db
@@ -220,8 +223,8 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         .bind_refs(args[..6].iter())?;
     let insert = db.prepare(format!(
         "WITH previous AS MATERIALIZED ({LAST_OPERATION})
-         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write,upsert)
-         SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21 FROM platform_transactions t
+         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write,upsert,operator_patch)
+         SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21,?22 FROM platform_transactions t
          WHERE {gate} AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations<{MAX_OPERATIONS}
            AND EXISTS({schema})
            AND (?13<>'delete' OR NOT EXISTS({RELATIONSHIPS}))
@@ -358,15 +361,30 @@ pub(super) async fn commit(
         if let Some(error) = state_error(transaction.as_ref(), args[2])? {
             return Ok(error);
         }
-        let (count, has_deferred) = transaction.map_or((0, false), |row| (row.operations, row.has_deferred != 0));
-        if count > MAX_OPERATIONS {
+        let Some(transaction) = transaction else { return conflict() };
+        if transaction.operations > MAX_OPERATIONS {
             return http::error(
                 400,
                 "transaction_failed",
                 "The transaction has errored. Please check the transaction data and try again.",
             );
         }
-        if let Some(response) = commit_batch(db, args, selection, actor, &grants, count, has_deferred, family).await? {
+        let token = identifiers::mutation_token()?;
+        let expansion =
+            query::Expansion { args, selection, token: &token, count: transaction.operations, grants: &grants };
+        let draft = if transaction.has_operators != 0 {
+            let Some(draft) = operators::prepare(db, &expansion).await? else { continue };
+            Some(draft)
+        } else {
+            None
+        };
+        let result = commit_batch(db, expansion, actor, transaction.has_deferred != 0, draft.as_ref(), family).await;
+        if let Some(draft) = &draft
+            && result.is_err()
+        {
+            operators::forget(db, args[0], draft).await;
+        }
+        if let Some(response) = result? {
             return Ok(response);
         }
     }
@@ -388,19 +406,22 @@ const EFFECTIVE_ENTRY: &str = "o.resolution<>1 AND NOT EXISTS(SELECT 1 FROM plat
 
 async fn commit_batch(
     db: &D1Database,
-    args: [&str; 3],
-    selection: &str,
+    expansion: query::Expansion<'_>,
     actor: &str,
-    grants: &str,
-    count: u32,
     has_deferred: bool,
+    draft: Option<&super::operations::Draft>,
     family: Family,
 ) -> Result<Option<Response>> {
-    let token = identifiers::mutation_token()?;
+    let query::Expansion { args, selection, token, count, grants } = expansion;
+    let draft_gate = if draft.is_some() {
+        "EXISTS(SELECT 1 FROM platform_transactions d WHERE d.project_id=?1 AND d.id=?8 AND d.finalization_token=?4)"
+    } else {
+        "1"
+    };
     let authorized = privileged("?2");
     let unique_existing = same_unique_values("operation.payload", "stored.response");
     let unique_pending = same_unique_values("operation.payload", "past.payload");
-    let bindings = [args[0], args[1], args[2], &token, grants, actor].map(D1Type::Text);
+    let bindings = [args[0], args[1], args[2], token, grants, actor].map(D1Type::Text);
     let transition = db.prepare(format!(r#"
         WITH journal AS MATERIALIZED (
             SELECT o.*,coalesce(o.operation_index,o.position) AS logical_index
@@ -443,7 +464,8 @@ async fn commit_batch(
                 THEN 'conflict'
               WHEN EXISTS(SELECT 1 FROM ops operation
                    LEFT JOIN platform_transaction_baselines baseline
-                     ON (baseline.project_id,baseline.transaction_id,baseline.position)=(?1,?3,operation.position)
+                     ON (baseline.project_id,baseline.transaction_id,baseline.position)=(
+                            ?1,?3,coalesce(operation.replaces_position,operation.position))
                    LEFT JOIN platform_data_records stored ON
                      (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
                    WHERE (operation.action='create' AND (coalesce(operation.previous_action,'delete')<>'delete'
@@ -451,7 +473,7 @@ async fn commit_batch(
                       OR (operation.action<>'create' AND json_type(operation.numeric_error,'$.MissingRecord') IS NULL
                             AND (operation.previous_action='delete'
                             OR (operation.previous_action IS NULL AND (stored.id IS NULL
-                                OR (CASE WHEN operation.resolution=2 THEN
+                                OR (CASE WHEN operation.resolution=2 AND operation.replaces_position IS NULL THEN
                                     operation.skip_write=0 AND
                                       unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
                                   ELSE baseline.position IS NULL OR stored.response<>baseline.response
@@ -478,7 +500,7 @@ async fn commit_batch(
                              WHERE substr(p.value,1,length(operation.action)+1)=operation.action || '('))
                      ))) THEN 'unauthorized'
               WHEN EXISTS(SELECT 1 FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL) THEN
-                (SELECT CASE WHEN validation_error='query_invalid' THEN 'query_invalid'
+                (SELECT CASE WHEN validation_error='query_invalid' OR validation_error GLOB 'operator_*:*' THEN validation_error
                         WHEN numeric_error IS NULL THEN 'invalid:' || validation_error
                         ELSE 'numeric:' || json_array(record_id,json(numeric_error)) END
                  FROM journal WHERE validation_error IS NOT NULL OR numeric_error IS NOT NULL ORDER BY logical_index,position LIMIT 1)
@@ -506,12 +528,15 @@ async fn commit_batch(
         )
         UPDATE platform_transactions AS t SET finalization_token=?4,updated_at={TIMESTAMP},failure=(SELECT failure FROM reason),
             status=CASE WHEN (SELECT failure FROM reason) IS NULL THEN 'committed' ELSE 'failed' END
-        WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7
+        WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7 AND {draft_gate}
         RETURNING {MODEL} AS response,failure
-    "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)]))?;
+    "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)])
+        .chain(draft.map(|draft|D1Type::Text(&draft.id)).iter()))?;
     let mut batch = vec![status_query(db, args, selection)?];
-    if has_deferred {
-        query::prepare(db, query::Expansion { args, selection, token: &token, count, grants }, &mut batch).await?;
+    if let Some(draft) = draft {
+        batch.extend(operators::publish(db, &query::Expansion { args, selection, token, count, grants }, draft)?);
+    } else if has_deferred {
+        query::prepare(db, query::Expansion { args, selection, token, count, grants }, &mut batch, false).await?;
     }
     let transition_index = batch.len();
     batch.push(transition);
@@ -524,10 +549,13 @@ async fn commit_batch(
         ))
         .bind_refs(bindings[..4].iter())?,
     );
-    if has_deferred {
+    if has_deferred || draft.is_some() {
         batch.push(db.prepare(
             "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
         ).bind_refs(bindings[..4].iter())?);
+    }
+    if let Some(draft) = draft {
+        batch.push(draft.remove_statement(db, args[0])?);
     }
     let result = db.batch(batch).await?;
     let Some((old, finalized)) = result.first().zip(result.get(transition_index)) else {
@@ -542,6 +570,15 @@ async fn commit_batch(
         Some("conflict") => conflict().map(Some),
         Some("unauthorized") => Denial::Unauthorized.response().map(Some),
         Some("query_invalid") => http::error(400, "general_query_invalid", "Invalid query").map(Some),
+        Some("operator_size:") => {
+            http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some)
+        }
+        Some(failure) if failure.starts_with("operator_argument:") => {
+            http::error(400, "general_bad_request", &failure["operator_argument:".len()..]).map(Some)
+        }
+        Some(failure) if failure.starts_with("operator_unsupported:") => {
+            http::error(501, "general_query_unsupported", &failure["operator_unsupported:".len()..]).map(Some)
+        }
         Some(failure) if failure.starts_with("missing:") => {
             numbers::Failure::MissingRecord(failure["missing:".len()..].to_owned()).response(family, None).map(Some)
         }

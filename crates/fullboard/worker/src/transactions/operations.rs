@@ -271,9 +271,9 @@ fn append_state(state: Option<&TransactionStatus>, id: &str, added: usize) -> Re
     Ok(None)
 }
 
-struct Draft {
-    id: String,
-    token: String,
+pub(super) struct Draft {
+    pub(super) id: String,
+    pub(super) token: String,
     tail: u32,
 }
 
@@ -283,7 +283,7 @@ struct Tail {
 }
 
 impl Draft {
-    async fn begin(db: &D1Database, args: [&str; 3], selection: &str, initial: u32) -> Result<Option<Self>> {
+    pub(super) async fn begin(db: &D1Database, args: [&str; 3], selection: &str, initial: u32) -> Result<Option<Self>> {
         let id = identifiers::unique()?;
         let token = identifiers::mutation_token()?;
         let prune = db.prepare(format!(
@@ -346,26 +346,35 @@ impl Draft {
         Ok(row.and_then(|value| value["response"].as_str().map(str::to_owned)))
     }
 
-    fn remove_statement(&self, db: &D1Database, project: &str) -> Result<D1PreparedStatement> {
+    pub(super) fn remove_statement(&self, db: &D1Database, project: &str) -> Result<D1PreparedStatement> {
         db.prepare("DELETE FROM platform_transactions WHERE project_id=?1 AND id=?2 AND operation_batch_token=?3")
             .bind_refs([project, self.id.as_str(), &self.token].map(D1Type::Text).iter())
     }
 
-    async fn remove(&self, db: &D1Database, project: &str) -> Result<()> {
+    pub(super) async fn remove(&self, db: &D1Database, project: &str) -> Result<()> {
         self.remove_statement(db, project)?.run().await?;
         Ok(())
     }
 }
 
+const JOURNAL_COLUMNS: &str =
+    "position,token,database_id,collection_id,record_id,database_type,
+     schema_revision,action,payload,validation_error,deleted_sequence,preview_patch,numeric_error,skip_write,
+     upsert,operation_index,bulk_create,resolution,queued_at_ms,replaces_position,event_fields,bulk_upsert,preview_hidden,operator_patch";
+
+pub(super) fn copy_resolved(db: &D1Database, scope: [&str; 4]) -> Result<D1PreparedStatement> {
+    db.prepare(format!(
+        "INSERT INTO platform_transaction_operations(project_id,transaction_id,{JOURNAL_COLUMNS})
+         SELECT ?1,?3,{JOURNAL_COLUMNS} FROM platform_transaction_operations
+         WHERE project_id=?1 AND transaction_id=?2 AND resolution=2 AND EXISTS(
+             SELECT 1 FROM platform_transactions WHERE project_id=?1 AND id=?2 AND finalization_token=?4)",
+    ))
+    .bind_refs(scope.map(D1Type::Text).iter())
+}
+
 fn copy_journal(db: &D1Database, scope: [&str; 4], after: u32, gate: &str) -> Result<Vec<D1PreparedStatement>> {
     let tables = [
-        (
-            "platform_transaction_operations",
-            "position,token,database_id,collection_id,record_id,database_type,
-             schema_revision,action,payload,validation_error,deleted_sequence,preview_patch,numeric_error,skip_write,
-             upsert,operation_index,bulk_create,resolution,queued_at_ms,replaces_position,event_fields,bulk_upsert,preview_hidden",
-            "position",
-        ),
+        ("platform_transaction_operations", JOURNAL_COLUMNS, "position"),
         ("platform_transaction_baselines", "position,response,mutation_token", "position"),
         ("platform_transaction_views", "position,patch,merge_committed", "position"),
         ("platform_transaction_patches", "position,patch", "position"),

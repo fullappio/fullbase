@@ -44,6 +44,8 @@ struct TransactionStatus {
     operations: u32,
     #[serde(default)]
     has_deferred: u8,
+    #[serde(default)]
+    has_operators: u8,
 }
 
 pub(crate) fn with_client(mut proof: Map<String, Value>, client: Option<&SessionUser>) -> Result<String> {
@@ -275,7 +277,9 @@ fn status_query(db: &D1Database, args: [&str; 3], selection: &str) -> Result<wor
     db.prepare(format!(
         "SELECT status,operations,expires_at_ms<{NOW} AS expired,EXISTS(
         SELECT 1 FROM platform_transaction_operations o WHERE (o.project_id,o.transaction_id)=(t.project_id,t.id)
-          AND o.action IN ('query_update','query_delete','bulk_upsert')) AS has_deferred
+          AND o.action IN ('query_update','query_delete','bulk_upsert')) AS has_deferred,
+        EXISTS(SELECT 1 FROM platform_transaction_operations o WHERE (o.project_id,o.transaction_id)=(t.project_id,t.id)
+          AND o.operator_patch=1) AS has_operators
         FROM platform_transactions t WHERE {selection} AND t.id=?3"
     ))
     .bind_refs(args.map(D1Type::Text).iter())
