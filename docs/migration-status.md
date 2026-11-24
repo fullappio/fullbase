@@ -1,7 +1,7 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `84cf8ede66` au
-rafraîchissement du 24 novembre 2026 (23:00 UTC), arbre en cours d'édition. La
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `67bbbc08bf` au
+rafraîchissement du 24 novembre 2026 (23:01 UTC), arbre en cours d'édition. La
 référence Appwrite reste le commit
 `f5ceb0b92ad128b13f81110b85f63d044d426654`.
 
@@ -24,16 +24,16 @@ leur preuve de lot n'a pas été exécutée.
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **121 fichiers au comptage de 23:00 UTC**, de
-`0001_platform.sql` à `0135_worker_schedules.sql`. Les numéros `0102`, `0113`,
-`0115`–`0117` et `0120`–`0129` ne sont pas utilisés, et `0132` est présent deux fois
-(`0132_cleanup_indexes.sql`, `0132_storage_upload_envelope.sql`) : Wrangler applique
-les deux par ordre de nom, mais la collision doit être résolue avant un apply distant.
-L'arbre ajoutait encore des migrations pendant ce rafraîchissement : recompter avant de
-s'appuyer sur le chiffre.
+`crates/fullboard/worker/migrations` compte **122 fichiers au comptage de 23:02 UTC**, de
+`0001_platform.sql` à `0136_storage_upload_envelope.sql`. Les numéros `0102`, `0113`,
+`0115`–`0117` et `0120`–`0129` ne sont pas utilisés. La collision `0132` observée
+pendant le rafraîchissement a été résolue : le fichier d'enveloppe Storage est devenu
+`0136_storage_upload_envelope.sql` et `0132` ne nomme plus que
+`0132_cleanup_indexes.sql`. L'arbre ajoutait encore des migrations pendant ce
+rafraîchissement : recompter avant de s'appuyer sur le chiffre.
 
-La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 22 en attente**
-(`0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`–`0135`). Les
+La base locale est encore à `0099_list_cache.sql` : **99 appliquées, 23 en attente**
+(`0100`, `0101`, `0103`–`0112`, `0114`, `0118`, `0119`, `0130`–`0136`). Les
 dernières migrations couvrent les services (identité/adresses, notifications/usage,
 plateforme projet, VCS, console admin, alertes), le registre et le bail des tâches
 planifiées (`0119_worker_jobs.sql`, `0134_worker_cron.sql`), les schedules
@@ -41,7 +41,7 @@ planifiées (`0119_worker_jobs.sql`, `0134_worker_cron.sql`), les schedules
 (`0130_outbox_autoincrement.sql`), les contraintes d'intégrité des relations
 (`0131_relation_integrity.sql`), les index de rétention
 (`0132_cleanup_indexes.sql`), l'enveloppe de l'envoi Storage
-(`0132_storage_upload_envelope.sql`) et l'instantané de la ligne précédente pour les
+(`0136_storage_upload_envelope.sql`) et l'instantané de la ligne précédente pour les
 lots d'écriture (`0133_record_batch_previous.sql`).
 
 ## Lots déjà commités

@@ -18,21 +18,21 @@ Status legend:
 
 | # | Severity | Area | Status | Key evidence |
 |---|----------|------|--------|--------------|
-| 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:42-72`; `vcs-proof.mjs` foreign-console scenario |
+| 1 | Critical | VCS `mode=admin` cross-tenant | **Fixed** | `vcs.rs:435-459`, `project.rs:75-108`; `vcs-proof.mjs` foreign-console scenario |
 | 2 | High | Storage encryption placeholder key | **Fixed** | `storage/files/encryption.rs:95-105`; `storage-encryption-proof.mjs` placeholder scenario |
 | 3 | High | S3 SigV4 hex/raw comparison | **Fixed** (runtime pending) | `s3/auth.rs:187-190`, `133-145`, AWS vectors at `:526-577`; `s3-gateway-proof.mjs` |
 | 4 | High (conditional) | Avatar screenshot SSRF/redirect/rate limit | **Partially fixed** | `avatars/generated.rs:713-722`, `867-917`, `786`, `178-223` |
-| 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:190-217`, `events.rs:54-56`, `webhooks.rs:220` |
+| 5 | Medium | Webhook synchronous drain | **Fixed** | `webhooks/delivery.rs:192-219`, `events.rs:54-56`, `webhooks.rs:220` |
 | 6 | Medium | Migration export encryption | **Fixed** | `migrations/transfer.rs:1372-1448`; `migrations-api-proof.mjs` encrypted round trip |
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
-| 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:95-109`, `138-156`, `406-410` |
+| 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:99-110`, `139-157`, `408-412` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
 | 10 | Medium (conditional) | Outbound destination DNS pinning | **Open** | `webhooks/url.rs:44-76`, `avatars/generated.rs:970-991`, `migrations/providers.rs:336-356` |
 | 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
 | 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs:336-388`; `migrations-api-proof.mjs:882-914` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4356-4377`, call at `:4318`; `vcs-proof.mjs:874-879` |
-| 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:381-402`; `webhooks-proof.mjs:518-531` |
+| 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:384-403`; `webhooks-proof.mjs:518-531` |
 | 16 | Low | Avatar SVG CSP | **Fixed** | `avatars/generated.rs:485-493`; `avatars-proof.mjs:450-459` |
 | 17 | Low | Avatar rate limit / decode budget | **Partially fixed** | `avatars/generated.rs:38-43`, `117-121`, `178-223`; `avatars-proof.mjs:770-811` |
 | 18 | Low | Migration provider credentials in GET | **Open** | `migrations/providers.rs:217-292` |
@@ -55,14 +55,15 @@ Status legend:
 - `vcs.rs:451-455` answers `project_not_found` for a foreign console account, without confirming that the target exists.
 - `vcs.rs:456-459` applies `rest_enabled` / VCS service enablement, then returns `Caller { project, actor }`.
 
-`project::GRANTED` (`project.rs:42-72`) is the same predicate used by migrations (`migrations.rs:149-163`) and reviews (`reviews.rs:258-272`). Its session branch (`project.rs:46-71`) requires:
+`project::GRANTED` (`project.rs:75-108`) is the same predicate used by migrations (`migrations.rs:149-163`) and reviews (`reviews.rs:258-272`). Its session branch (`project.rs:78-104`) requires:
 
 - `s.project_id='console'` and `target.id<>'console'`;
 - a `platform_memberships` row for the console user and the project's `teamId`, with `confirmed=1`;
 - `owner`/`admin`/`developer` (or project-prefixed) roles;
 - the target project's `$permissions` read grant for that team/role when `$permissions` is present;
 - the `teamInternalId` guard;
-- session/user validity (`enabled`, `password_reset_required`, factors, invalidation stamp).
+- session/user validity (`enabled`, `password_reset_required`, factors, invalidation stamp);
+- the project is not in `status=deleting` (`project.rs:105-107`).
 
 The admin branch therefore cannot read another tenant's installations: every later query still uses `caller.project`, e.g. `installation_row` (`vcs.rs:573-579`), `installation_for_project` (`vcs.rs:582-589`), `get_installation` (`vcs.rs:617`), `delete_installation` (`vcs.rs:625`), and `authorize_redirect` (`vcs.rs:1384`).
 
@@ -82,7 +83,7 @@ The admin branch therefore cannot read another tenant's installations: every lat
 .filter(|value| !value.is_empty() && value != "your-secret-key")?;
 ```
 
-`master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:193-194`); the multipart finalize path does the same (`storage/files/multipart.rs:366-367`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
+`master_key` (`:89-93`) returns `None` for that case. The upload path fails closed with `encryption_key_missing` before writing anything (`storage/files/upload.rs:208-209`); the multipart finalize path does the same (`storage/files/multipart.rs:366-367`). `Envelope::open` (`encryption.rs:142-146`) also uses `master_key_for`, so an object marked with an envelope cannot be decrypted with the placeholder either.
 
 **Proof.** `crates/fullboard/migration/fixtures/storage-encryption-proof.mjs:581-593` restarts Miniflare on the same D1/R2 state with `_APP_OPENSSL_KEY_V1=your-secret-key`, creates a bucket that requests encryption, uploads a file, and asserts a `500 general_server_error` with `Encryption key is not configured… _APP_OPENSSL_KEY_V1` and no D1 row. Scenario: `placeholder_key_rejected`. The scenario table and expected output are in `storage-encryption-proof.md:52-57` and `:132`. `docs/release-notes.md:46` records the encryption proof as 12 scenarios verified, including the placeholder case.
 
@@ -142,13 +143,13 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 **Code path.** The request handler `webhooks.rs:220-255` no longer calls `drain`; the only call site is the Cron Trigger handler:
 
 - `events.rs:54-56`: `crate::webhooks::drain(&env, None)` after the other scheduled maintenance.
-- `webhooks/delivery.rs:190-217`: `drain` claims at most `BATCH = 5` (`:34`), stops when `BUDGET_MS = 20_000` (`:35`) has elapsed, and processes each delivery sequentially with a 15 s `AbortSignal` (`:30`, `:378`).
-- `delivery.rs:220-253`: `prune` still removes delivered/failed/skipped rows after 7 days, and now removes `pending`/`sending` rows after 30 days (`PENDING_RETENTION_MS`, `:37`), logging the expired count.
+- `webhooks/delivery.rs:192-219`: `drain` claims at most `BATCH = 5` (`:34`), stops when `BUDGET_MS = 20_000` (`:35`) has elapsed, and processes each delivery sequentially with a 15 s `AbortSignal` (`:30`, `:380`).
+- `delivery.rs:222-255`: `prune` still removes delivered/failed/skipped rows after 7 days, and now removes `pending`/`sending` rows after 30 days (`PENDING_RETENTION_MS`, `:37`), logging the expired count.
 - The deployment has a per-minute Cron Trigger (`crates/fullboard/worker/wrangler.toml:64`).
 
 **Proof.** `crates/fullboard/migration/fixtures/webhooks-proof.mjs:141-154` invokes `worker.scheduled` for every settle, and `:344-346` asserts a `GET /v1/webhooks` does not produce an outbound request. The delivery still succeeds through the scheduler (`signed_delivery_from_outbox`). This is a proof fixture; no run output is committed.
 
-**Residual / new issue.** Delivery now depends on the Cron Trigger; a deployment without the scheduled handler would queue forever. The budget is checked before claiming the next row (`delivery.rs:198-201`), so a pass can overshoot 20 s by one 15 s delivery (up to ~75 s). That is a scheduler latency issue, not an API-request block.
+**Residual / new issue.** Delivery now depends on the Cron Trigger; a deployment without the scheduled handler would queue forever. The budget is checked before claiming the next row (`delivery.rs:200-203`), so a pass can overshoot 20 s by one 15 s delivery (up to ~75 s). That is a scheduler latency issue, not an API-request block.
 
 ---
 
@@ -164,7 +165,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **Proof.** `crates/fullboard/migration/fixtures/migrations-api-proof.mjs:750-805` uploads an encrypted JSON file, asserts the R2 custom metadata contains `open-ssl-cipher`/`open-ssl-key`, asserts the stored bytes do not contain the plaintext marker, downloads and imports it. `:807-840` exports the collection, asserts `encryption:true`, `sizeActual > sizeOriginal`, the same custom metadata, non-plaintext bytes, a successful download, and a re-import of the encrypted export. Scenarios: `encrypted_import` and `encrypted_export_round_trip`.
 
-**Residual / new issue (flagged).** The export chooses encryption from the presence of the master key, not from the default bucket's `encryption` policy. If the bucket was created earlier with `encryption=true` and the key is later removed, `create_export_file` writes plaintext (with `encryption:false` in the file model) while the bucket model still says `encryption=true`. Normal storage uploads fail closed in that state (`upload.rs:193-194`); exports do not. The file model is truthful, but the bucket policy is not applied. This is an edge-case policy gap, not the original “both claim encrypted” defect.
+**Residual / new issue (flagged).** The export chooses encryption from the presence of the master key, not from the default bucket's `encryption` policy. If the bucket was created earlier with `encryption=true` and the key is later removed, `create_export_file` writes plaintext (with `encryption:false` in the file model) while the bucket model still says `encryption=true`. Normal storage uploads fail closed in that state (`upload.rs:208-209`); exports do not. The file model is truthful, but the bucket policy is not applied. This is an edge-case policy gap, not the original “both claim encrypted” defect.
 
 ---
 
@@ -184,7 +185,7 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 
 **Proof.** `vcs-proof.mjs:462-466` seeds `limited-a` as a confirmed `developer` in project A whose `$permissions` grants only `read("team:team-a/owner")`, then asserts `GET /vcs/installations` with that project session returns `401 general_unauthorized_scope` and no `installations`. The owner session still lists four installations. Scenario: `vcs_project_membership_and_permissions_required` (same block as Finding 1).
 
-**Residual / new issue (flagged).** The inline SQL differs from `project::GRANTED` in two ways: it does not require `m.team_id` to equal the project's `project_metadata.teamId`, and it omits the `teamInternalId` / `team.source_sequence` guard (`project.rs:51-61`). It only grants when an explicit `$permissions` entry names that same team, so this is not a cross-tenant path, but it is a consistency gap with the shared predicate. The review recommended reusing `project::GRANTED`; that was not done literally.
+**Residual / new issue (flagged).** The inline SQL differs from `project::GRANTED` in two ways: it does not require `m.team_id` to equal the project's `project_metadata.teamId`, and it omits the `teamInternalId` / `team.source_sequence` guard (`project.rs:84-94`). It only grants when an explicit `$permissions` entry names that same team, so this is not a cross-tenant path, but it is a consistency gap with the shared predicate. The review recommended reusing `project::GRANTED`; that was not done literally.
 
 ---
 
@@ -192,7 +193,7 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 
 **Status: Fixed.**
 
-**Code path.** `webhooks/delivery.rs:95-109` `printable_url` now clears userinfo, **query** and fragment, leaving only origin/path. `failure_log` (`:138-156`) writes a fixed `URL:`, `Method:`, optional `Status code:`/body, or `Client Error: {error}`. Transport failures are replaced with the fixed `Transport error` category in the `unwrap_or_else` at `:406-410`; every other `Outcome::Failed` constructed in `step` uses a fixed message (`:293-297`, `:311-315`, `:326-330`, `:344-348`), and the 3xx/4xx path deliberately uses `error: String::new()` (`:388-401`). The log is stored through `failure` at `:472-489`.
+**Code path.** `webhooks/delivery.rs:99-110` `printable_url` now clears userinfo, **query** and fragment, leaving only origin/path. `failure_log` (`:139-157`) writes a fixed `URL:`, `Method:`, optional `Status code:`/body, or `Client Error: {error}`. Transport failures are replaced with the fixed `Transport error` category in the `unwrap_or_else` at `:408-412`; every other `Outcome::Failed` constructed in `step` uses a fixed message (`:295-299`, `:313-317`, `:328-332`, `:346-350`), and the 3xx/4xx path deliberately uses `error: String::new()` (`:390-403`). The log is stored through `failure` at `:486-503`.
 
 **Proof.** `webhooks-proof.mjs:427-449` configures a failing webhook with `?token=log-secret`, then asserts the stored log contains the path but neither the signing key nor `log-secret`. `:534-547` asserts a transport error is logged as `Client Error: Transport error` and contains neither `transport-secret-token` nor the raw `internal detail` text. Scenario `transport_error_redacted`; the query-redaction assertion is inside `retry_failure_accounting_and_pause`.
 
@@ -241,13 +242,13 @@ No DNS resolution or address pinning was added.
 - `x-amz-content-sha256` in `SignedHeaders` for header-signed requests;
 - `SignedHeaders` to be sorted and duplicate-free.
 
-`verify_signed_amz_headers` (`:270-284`) requires every `x-amz-*` header except `x-amz-content-sha256` to be signed (the content hash itself is mandatory in `SignedHeaders`). `verify_payload` (`:287-302`) now requires `x-amz-content-sha256` to be the lowercase sha256 hex of the actual body; empty, `UNSIGNED-PAYLOAD` and every `STREAMING-*` literal are rejected for header-authenticated requests. `s3.rs:1819-1826` still contains the unsigned `aws-chunked` decoder, but a header-signed request can no longer reach it with an unbound body.
+`verify_signed_amz_headers` (`:270-284`) requires every `x-amz-*` header except `x-amz-content-sha256` to be signed (the content hash itself is mandatory in `SignedHeaders`). `verify_payload` (`:287-302`) now requires `x-amz-content-sha256` to be the lowercase sha256 hex of the actual body; empty, `UNSIGNED-PAYLOAD` and every `STREAMING-*` literal are rejected for header-authenticated requests. `s3.rs:1827-1844` still contains the unsigned `aws-chunked` decoder, but a header-signed request can no longer reach it with an unbound body.
 
 **Proof.** `s3-gateway-proof.mjs:558-605` covers `UNSIGNED-PAYLOAD`, a missing `host`, and a missing `x-amz-content-sha256`; all return 403. The proof does not yet exercise a `STREAMING-*` header-signed request, so that rejection is code-verified only.
 
 **Residual / new issue.** Presigned requests intentionally canonicalise the payload as `UNSIGNED-PAYLOAD` (`s3/auth.rs` presigned branch), so a presigned PUT does not bind its body. That is the documented AWS presigned form and the review asked to keep it; the URL expiry cap (15 min skew, 7-day maximum) limits the window. No new bypass found.
 
-**Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:287-302`, `crates/fullboard/worker/src/s3.rs:1819-1826`.
+**Owner/file:** `crates/fullboard/worker/src/s3/auth.rs:287-302`, `crates/fullboard/worker/src/s3.rs:1827-1844`.
 
 ---
 
@@ -308,7 +309,7 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 **Status: Fixed.**
 
-**Code path.** `webhooks/delivery.rs:381-402` now treats **any** status `>= 300` as `Outcome::Failed`, records the status and (bounded) response body, and leaves the delivery pending for retry. Only statuses `< 300` reach `Outcome::Delivered` (`:403`). `RequestRedirect::Manual` remains at `:376`, so the payload is not forwarded to the redirect target.
+**Code path.** `webhooks/delivery.rs:384-403` now treats **any** status `>= 300` as `Outcome::Failed`, records the status and (bounded) response body, and leaves the delivery pending for retry. Only statuses `< 300` reach `Outcome::Delivered` (`:405`). `RequestRedirect::Manual` remains at `:378`, so the payload is not forwarded to the redirect target.
 
 **Proof.** `webhooks-proof.mjs:518-531` configures a webhook that returns `302`, then asserts the delivery row is `pending`, `response_status = 302`, the log matches `Status code: 302`, and the webhook remains enabled. Scenario: `redirect_is_a_delivery_failure`.
 
@@ -428,7 +429,7 @@ Operational note: rejecting the placeholder key also makes objects already encry
 | 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-292` | Provider credentials are still read from GET query strings (reports return 501) |
 | 19 | Open | Low | `crates/fullboard/worker/src/avatars/generated.rs:824-833` | Raw browser/fetch error text is returned to the caller |
 | 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1389-1394`, `:1453` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
-| 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:51-61` | Inline session predicate omits the `teamInternalId` / project-team binding |
+| 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:84-94` | Inline session predicate omits the `teamInternalId` / project-team binding |
 | 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1903-1908` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
 | 5 | Residual | Low | `crates/fullboard/worker/src/events.rs:54`; `crates/fullboard/worker/src/webhooks/delivery.rs:34-35` | Delivery requires the Cron Trigger; budget can overshoot by one 15 s delivery |
 | 13 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1342-1344` | Bitbucket authorization-code flow has no PKCE; provider support not established in-tree |

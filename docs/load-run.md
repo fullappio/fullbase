@@ -261,6 +261,12 @@ the first one reached. `--warmup` is always time-based and is never counted in
 the measured percentiles or error rate; its counters are kept under `warmup` in
 `summary.json`.
 
+Before warmup, the harness probes each tenant: health, records list, messaging
+list and storage file discovery, plus one create followed by one delete to prove
+the write path. Probe requests are not measured and are not written to
+`requests.jsonl`. The create/delete pair leaves no record row behind, though its
+outbox/audit effects may remain.
+
 ### 4.3 Profile runs
 
 ```sh

@@ -6,7 +6,8 @@ the `X-Appwrite-Project` / `X-Appwrite-Key` / cookie credential aliases, `/v1`
 route aliases, legacy response models, deprecated fields and scopes, old SDK
 expectations, backward-compatible authentication, and GraphQL deprecations.
 
-- **Snapshot:** `HEAD 2c1b247603`, 2026-11-24, working tree heavily modified by
+- **Snapshot:** started at `HEAD 2c1b247603` and ended at `2db9504eee`,
+  2026-11-24, working tree heavily modified by
   other agents (231 modified/untracked paths at the end of the audit). The
   reference PHP tree is stable; the Rust tree changed several times during the
   audit. `crates/fullboard/worker/src/project/model.rs` was stable
@@ -303,7 +304,9 @@ mostly the legacy `Databases` service replaced by `TablesDB`, the legacy
 `Users` MFA endpoints, and the legacy `Databases` transaction endpoints. The
 Worker serves the deprecated `/v1/databases` family through `Family::Legacy` in
 `records.rs`, `catalog_writes.rs`, `schema_writes.rs`, and `transactions.rs`,
-so the deprecated **routes** still work. Their **format compatibility** is a
+so the deprecated **route families** are present. [`sdk-api-coverage.md`](sdk-api-coverage.md)
+still lists 26 missing SDK methods across all services, so “deprecated” does not
+imply every individual method is served. Their **format compatibility** is a
 separate problem: they return current models under old filters (R1/R8).
 
 ### 5.3 Deprecated fields
@@ -384,7 +387,7 @@ would be sending, based on the changelog corpus.
 |---|---|
 | **Reference** | `app/controllers/general.php:1123-1177` registers `V30`…`V16`; filters in `src/Appwrite/Utopia/Response/Filters/`; release rule in `docs/releases.md:188` |
 | **Rust** | `crates/fullboard/worker/src/project/model.rs:48-95`; only 6 `Format::read` call sites (`project.rs`, `directory.rs`, `transfers.rs`, `templates.rs`, `compute/variables.rs`, `model.rs`) |
-| **Affected SDK/version** | Every SDK sending `1.8.0` or lower — web ≤27.x, all server SDKs with a 1.9.5/2.0 history, and the checked-in 1.0.0 snapshots. Current 2.5–2.7.2 clients are not affected by this row. |
+| **Affected SDK/version** | Every SDK sending `1.8.0` or lower — the 1.x/2.x lines recorded in every platform changelog (including the 1.9.5 entries) and the checked-in 1.0.0 snapshots. Current 2.5–2.7.2 clients are not affected by this row. |
 | **Impact** | 32 of 44 versioned model constants keep the 2.7.2 shape. Renames become missing fields (`functionId`→`resourceId`, `responseStatusCode`→`statusCode`, `buildLogs`→`buildStdout`, `size`→`sourceSize`, `security`→`tls`, `jwt`→`secret`). Removals become extra fields. Typed SDKs throw on missing required keys or silently read empty values. |
 | **Fix** | Add a central response shaper (likely in `http::json_response` or a response wrapper in `lib.rs`) keyed by `Format`, and port `V16`–`V27` from `src/Appwrite/Utopia/Response/Filters/`. Keep the current `project/model.rs` `legacy_project` as the project-specific part. Add a matrix test that runs the same fixture through every bound, mirroring `tests/unit/Utopia/Response/Filters/`. |
 
@@ -402,7 +405,7 @@ would be sending, based on the changelog corpus.
 
 | | |
 |---|---|
-| **Reference** | `src/Appwrite/Utopia/Response/Filters/V26.php:25-45` applies to `MODEL_PROJECT` and `MODEL_PROJECT_LIST`; registered at `general.php:1138` |
+| **Reference** | `src/Appwrite/Utopia/Response/Filters/V26.php:21-36` applies to `MODEL_PROJECT` and `MODEL_PROJECT_LIST`; registered at `general.php:1138` |
 | **Rust** | `crates/fullboard/worker/src/project/directory.rs:334-340` calls `project.view` + `format.shape` only; `legacy_project` lives only in `project/model.rs:82-101,218-295` and is called for `Self::Get` in `project.rs:389` |
 | **Affected SDK/version** | Any client of `/v1/projects`, `/v1/projects/:projectId`, create/update project, project team/mocks with format `< 1.9.5` — notably old Console and 1.x SDKs. |
 | **Impact** | Missing `authLimit`, `authDuration`, `authSessionsLimit`, password/session policy booleans, `keys`, `platforms`, `webhooks`, `oAuthProviders` (or `providers` below 1.5), description/legal fields, and `domains` below 1.4. Old project settings screens render empty or fail to deserialize. |
@@ -469,7 +472,7 @@ loudly but stores the wrong data.
 
 | | |
 |---|---|
-| **Reference** | `V21.php:98-133` (`buildSpecification`→`specification`, `deploymentId` flattening), `V19.php:44-82` (`deployment`, `size`, `buildTime`), `V18.php:18-36` (drop `scopes`/`specification`, execution `scheduledAt`/status) |
+| **Reference** | `V21.php:73-92` (`buildSpecification`→`specification`), `V19.php:36-58` (`deployment`, `size`, `buildTime`), `V18.php:18-36` (drop `scopes`/`specification`, execution `scheduledAt`/status) |
 | **Rust** | `crates/fullboard/worker/src/project/compute.rs` and `crates/fullboard/compute_models.json` emit the current `buildSpecification`/`runtimeSpecification`/`deploymentId`/`sourceSize`/`buildDuration` fields; no `Format` read in `project/compute*` |
 | **Affected SDK/version** | SDKs `< 1.9.0` (1.8.0 generator default), `< 1.7.0`, `< 1.6.0` |
 | **Impact** | Old function/site models require `specification`, `deployment`, `size`, and `buildTime`; current responses omit them and add newer fields. Deployment lists and function settings fail to decode. |
@@ -479,7 +482,7 @@ loudly but stores the wrong data.
 
 | | |
 |---|---|
-| **Reference** | `V22.php:15-58` (`tls`→`security`, `authUsername`→`httpUser`, `authPassword`→`httpPass`, `secret`→`signatureKey`), `V17.php:20-70` (drop `enabled`/`logs`/`attempts`), request `V22.php:53-71` |
+| **Reference** | `V22.php:12-58` (`tls`→`security`, `authUsername`→`httpUser`, `authPassword`→`httpPass`, `secret`→`signatureKey`), `V17.php:20-70` (drop `enabled`/`logs`/`attempts`), request `V22.php:53-71` |
 | **Rust** | `webhooks.rs:79-80` emits current `tls`/`authUsername`; `webhooks.rs:479-491,653-664` reads current `tls`/`authUsername`/`authPassword` |
 | **Affected SDK/version** | SDKs `< 1.9.1` and `< 1.5` |
 | **Impact** | Old response fields are missing; old create/update calls silently lose `security`, `httpUser`, and `httpPass`, producing a webhook with the wrong transport/auth settings. |
@@ -643,11 +646,13 @@ means the specific contract named, not full endpoint parity.
   `app/config/scopes/lock.json`, including the 11 deprecated scopes; the
   `collections`/`attributes`/`documents`/`execution` aliases are honoured in
   `access.rs:84-190`.
-- **Deprecated routes.** 55 of 57 alias patterns are served; the 101 deprecated
-  SDK method blocks still route (legacy `/v1/databases`, transactions, MFA
+- **Deprecated routes.** 55 of 57 alias patterns are served, and the deprecated
+  route families are present (legacy `/v1/databases`, transactions, MFA
   recovery codes, account JWT, magic URL, phone session, verification, MFA
   challenge, migration CSV, team photo, VCS detection, proxy verification,
-  project/keys/platforms/ldap/smtp/templates/videos, webhooks).
+  project/keys/platforms/ldap/smtp/templates/videos, webhooks). Individual
+  method gaps remain as counted in [`sdk-api-coverage.md`](sdk-api-coverage.md)
+  (26 missing methods), not as alias gaps.
 - **Legacy relation model names.** Attribute/Column and Document/Row endpoints
   use the same payload builders (`schema_writes.rs`, `records.rs`); the model
   name difference does not change JSON.

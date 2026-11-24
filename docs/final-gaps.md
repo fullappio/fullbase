@@ -1,20 +1,21 @@
 # Final gap review — Rust/Cloudflare port
 
-**Status: read-only review, 2026-11-24T22:56Z.** This is the consolidated list of
+**Status: read-only review, 2026-11-24T23:00Z.** This is the consolidated list of
 remaining gaps before the final campaign, as requested by the documentation index
 ([`docs/README.md`](README.md), "Pending documents"). It does not modify code,
 configuration, scenarios, the RFC or any existing document.
 
 - **Reference:** `f5ceb0b92ad128b13f81110b85f63d044d426654`, the commit the migration
   tool reads (`crates/fullboard/migration/src/main.rs`, `REFERENCE`).
-- **Candidate snapshot:** HEAD `2c1b24760300a3915510f0ca01194dae49d5fbe1` plus 139
-  untracked paths; worker `src/` SHA-256
-  `7edca67f69939b31f0c2907f6df544660d1aefae865ed34fb9d7b3e4cee238c6`.
+- **Candidate snapshot:** HEAD `2db9504eeee4dfc262f3bb9a5764af85fffef30a` plus the
+  in-flight working tree; worker `src/` SHA-256
+  `70fa957554d0277da620051fbf3b2cb65f32da375609a15b1a16c5867685a798`.
 - **The tree was being written while this review ran.** The docs set grew from 20 to 32
-  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc` and `2c1b2476`, and
-  several worker modules were committed between 22:00Z and 22:56Z. A documented gap can
-  therefore close between two reads. Every finding below was re-verified against the
-  cited source at the snapshot above; re-check the line before acting.
+  files, HEAD moved through `a2479371`, `6b13f2fa`, `092b41cc`, `2c1b2476` and
+  `2db9504e`, and several worker modules were committed between 22:00Z and 23:00Z. A
+  documented gap can therefore close between two reads. Every finding below was
+  re-verified against the cited source at the snapshot above; re-check the line before
+  acting.
 - **Not run:** the Worker was not built or deployed, no request was sent to a running
   instance, and no A/B scenario was executed. This is static source analysis. The
   existing local proofs are the only runtime evidence.
@@ -46,8 +47,9 @@ parity claim. The 26-method missing count in
 ## 2. (a) True missing code — new findings
 
 These are not assigned to an active module in the current reports and are not listed as
-documented limits. Each is a silent or misleading behaviour rather than an explicit
-"not supported" response, which is why it survives a route-level audit.
+documented limits. A1/A2 now fail explicitly at the test route but the underlying feature
+is absent; A3 returns 201 without doing the work; A4 is a missing control. They survive a
+route-level audit because the route exists and, for A2/A3, the request succeeds.
 
 ### A1 — LDAP authentication is a stub; the LDAP test reports success without connecting
 
@@ -180,7 +182,7 @@ all 851 declarations now have an arm, so it is reported in §9 instead of here.*
 | **B18** | **Project transfer rows have no expiry sweep**: `platform_project_transfers` stores a secret and expiry but no scheduled cleanup. | `data-model.md:103-104`; no transfer sweep in `workers/` | `data-model.md` §3.2 |
 | **B19** | **No DLQ consumer**: the queue has retry configuration but no dead-letter consumer; recovery relies on the outbox/Cron. | `observability.md` §5.3 | `observability.md` |
 | **B20** | **`POST /v1/jobs/event` is a signed no-op**: it verifies HMAC and returns 204 but never enqueues or applies a jobs event, because the build pipeline is native. | `project/compute/jobs.rs:10-38` | module note only |
-| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 32 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:347-348`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
+| **B21** | **Error status/type contract mismatches** remain (F-01…F-21). The top 15 are listed in `error-consistency.md`; the most visible verified here are: any `Authorization` header → 501; 33 sites of unknown `general_conflict`; cursor 404 vs 400; `storage_invalid_file` 400 vs 403. | `access.rs:347-348`; `project/smtp.rs:145`; `notifications.rs:149-153`; `storage/files/upload.rs:440` | `error-consistency.md` §6 |
 
 ---
 
@@ -222,7 +224,7 @@ must not be reported as parity.
 
 | ID | Area | Why unverified |
 |---|---|---|
-| **D1** | 10 service suites have no registered parity manifest: Avatars, Alerts, Migrations, Notifications, Reviews, Tokens, Usage, VCS, Videos, Webhooks | `e2e-coverage.md` §4.3; several now have proof `.mjs` files, but a proof is not a registered scenario |
+| **D1** | 10 service suites have no registered parity manifest: Advisor, Alerts, Avatars, Migrations, Notifications, Reviews, Tokens, Usage, VCS, Videos | `e2e-coverage.md` §4.3; several now have proof `.mjs` files, but a proof is not a registered scenario. Webhooks is proof-only rather than "not covered" |
 | **D2** | 2,970 registered scenarios (140 manifests) have not been executed against the PHP reference | PHP/Docker absent; `migration-status.md` "Blocages externes" |
 | **D3** | 9 candidate-only manifests / 55 scenarios, including `database-spatial`, `storage-compression`, four realtime limit/tail proofs and `realtime-relationship-peer-events` | `parity_http.rs`/`parity_realtime.rs` registration lists |
 | **D4** | The newly wired routes have no proof or scenario: project SMTP/LDAP, project video profiles, users MFA/passkeys, function/site templates, template/VCS deployments, schedules, stages, transfers, organization keys | `api-mapping.md` "behavioural proofs outstanding"; no `smtp`/`ldap` proof file |
@@ -316,8 +318,8 @@ Ranking is by user impact first (broken flows, data loss, security), then by bre
 | 6 | Phone OTP is never delivered; only mock numbers work (B15) | Doc | Phone login/verification is unusable outside test fixtures |
 | 7 | Monitors are never evaluated (B4) | Doc | Monitoring/alerting UI is inert |
 | 8 | VCS webhook jobs are never consumed (B5) | Doc | Git push does not create a deployment |
-| 9 | VCS deployment is GitHub-only (A5) | New | GitLab/Gitea/Bitbucket/Entire/Origin connections cannot deploy |
-| 10 | Migration import/export is synchronous behind a 202 (A6) | New | Large transfers can time out and retry ambiguously |
+| 9 | Project transfers have no expiry sweep (B18) | Doc | Expired transfer secrets remain usable until overwritten |
+| 10 | There is no DLQ consumer (B19) | Doc | A poisonous queue message is dropped after retries |
 | 11 | Console notifications are never inserted (B3) | Doc | Notification centre is permanently empty after migration |
 | 12 | No video transcoder (B6) | Doc | Renditions stay pending; video feature is metadata-only |
 | 13 | `worker-stats-usage` has no writer (B7) | Doc | Usage-event charts are empty |
@@ -421,6 +423,6 @@ grep -c 'include_str!("../scenarios/' crates/fullboard/migration/src/parity_real
 - "No remaining code gap found" means no *route-level* gap in the checked areas. It does
   not claim behavioural parity: the 2,970 registered scenarios have not been executed
   against the reference, and the partial behaviours in B3-B21 remain.
-- New finding A3 is the remaining place where an endpoint reports success (201) without
-  doing the work. A1/A2/A5 now fail explicitly; A4 is an absent control; A6 does the work
-  but in the wrong execution model.
+- A3 is the remaining place where an endpoint reports success (201) without doing the
+  work. A1/A2 now fail at the test route (501) but the underlying transport is absent;
+  A4 is an absent control on 22 lower-volume routes.
