@@ -149,16 +149,11 @@ impl Target<'_> {
         } else {
             transaction
         };
-        if let Some(id) = &transaction {
-            if !valid_id(id) {
-                return invalid_id("transactionId");
-            }
-            if creating && request.method() == Method::Put {
-                return unsupported("This operation cannot yet be staged in a transaction.");
-            }
+        if transaction.as_deref().is_some_and(|id| !valid_id(id)) {
+            return invalid_id("transactionId");
         }
         if creating && request.method() == Method::Put {
-            return self.bulk_upsert(env, &body).await;
+            return self.bulk_upsert(env, &body, transaction.as_deref()).await;
         }
         let Some(mut data) = object_data(body.get("data")) else {
             return invalid_data();

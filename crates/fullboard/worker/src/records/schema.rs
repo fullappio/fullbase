@@ -144,6 +144,19 @@ pub(super) fn complete_upsert(
     Ok(())
 }
 
+pub(super) fn upsert_fields(attributes: &[Attribute]) -> (Vec<String>, Map<String, Value>) {
+    let mut required = Vec::new();
+    let mut defaults = Map::new();
+    for attribute in attributes {
+        if attribute.required {
+            required.push(attribute.key.clone());
+        } else {
+            defaults.insert(attribute.key.clone(), attribute.default.clone());
+        }
+    }
+    (required, defaults)
+}
+
 impl Attribute {
     pub(super) fn number_domain(&self) -> Option<numbers::Domain> {
         if self.array || self.encrypt {

@@ -130,7 +130,7 @@ pub(crate) async fn stage_bulk_create(
     if advance.results::<Value>()?.is_empty() { conflict().map(Some) } else { Ok(None) }
 }
 
-fn chunks(entries: impl IntoIterator<Item = impl Serialize>) -> Result<Option<Vec<String>>> {
+pub(super) fn chunks(entries: impl IntoIterator<Item = impl Serialize>) -> Result<Option<Vec<String>>> {
     const BUDGET: usize = 2_000_000;
     let mut chunks = Vec::new();
     let mut current = String::from("[");

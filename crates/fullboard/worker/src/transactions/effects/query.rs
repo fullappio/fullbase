@@ -50,17 +50,64 @@ pub(crate) async fn stage_query(
     request: QueryMutation<'_>,
     plan: &QueryPlan<'_>,
 ) -> Result<Option<Response>> {
-    let token = identifiers::mutation_token()?;
     let action = if request.updating { "update" } else { "delete" };
     let spec =
         serde_json::to_string(&QuerySpec { filters: request.filters.to_vec(), changes: request.changes.clone() })?;
-    if spec.len() + 512 > 2_000_000 {
+    let patch = serde_json::to_string(request.changes)?;
+    stage_deferred(
+        db,
+        DeferredStage {
+            args: request.args,
+            family: request.family,
+            transaction: request.transaction,
+            revision: request.revision,
+            action: if request.updating { "query_update" } else { "query_delete" },
+            spec: &spec,
+            validation_error: request.validation_error,
+        },
+        |token| {
+            Ok(vec![bind_selection(
+                db,
+                Selection {
+                    target: [request.args[0], request.args[1], request.args[2], request.transaction, token],
+                    index: 0,
+                    action,
+                    patch: &patch,
+                    count: 0,
+                    proof: request.args[4],
+                    grants: "[]",
+                    event_fields: None,
+                },
+                plan,
+            )?])
+        },
+    )
+    .await
+}
+
+pub(super) struct DeferredStage<'a> {
+    pub args: [&'a str; 5],
+    pub family: Family,
+    pub transaction: &'a str,
+    pub revision: &'a str,
+    pub action: &'a str,
+    pub spec: &'a str,
+    pub validation_error: Option<&'a str>,
+}
+
+pub(super) async fn stage_deferred(
+    db: &D1Database,
+    request: DeferredStage<'_>,
+    prepare: impl FnOnce(&str) -> Result<Vec<D1PreparedStatement>>,
+) -> Result<Option<Response>> {
+    let token = identifiers::mutation_token()?;
+    if request.spec.len() + 512 > 2_000_000 {
         return http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some);
     }
     let scope = request
         .args
         .into_iter()
-        .chain([request.transaction, request.revision, request.family.name(), &token, action, &spec])
+        .chain([request.transaction, request.revision, request.family.name(), &token, request.action, request.spec])
         .map(D1Type::Text)
         .collect::<Vec<_>>();
     let families = request.family.allowed_types();
@@ -81,37 +128,25 @@ pub(crate) async fn stage_query(
         INSERT INTO platform_transaction_operations
             (project_id,transaction_id,position,operation_index,token,database_id,collection_id,record_id,
             database_type,schema_revision,action,payload,validation_error,queued_at_ms)
-        SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?9,?2,?3,'',?8,?7,'query_' || ?10,?11,?12,{NOW}
+        SELECT ?1,?6,({JOURNAL_END})+1,t.operations+1,?9,?2,?3,'',?8,?7,?10,?11,?12,{NOW}
         FROM platform_transactions t WHERE {gate} AND {matches_family} AND t.status='pending'
           AND t.operations<{MAX_OPERATIONS} AND t.expires_at_ms>={NOW} AND EXISTS({eligible}) AND EXISTS({schema})
     "#
         ))
         .bind_refs(scope.iter().chain([&request.validation_error.map_or(D1Type::Null, D1Type::Text)]))?;
-    let patch = serde_json::to_string(request.changes)?;
-    let selection = bind_selection(
-        db,
-        Selection {
-            target: [request.args[0], request.args[1], request.args[2], request.transaction, &token],
-            index: 0,
-            action,
-            patch: &patch,
-            count: 0,
-            proof: request.args[4],
-            grants: "[]",
-            event_fields: None,
-        },
-        plan,
-    )?;
     let advance = db
         .prepare(format!(
             "UPDATE platform_transactions SET operations=operations+1,updated_at={TIMESTAMP}
          WHERE project_id=?1 AND id=?6 AND EXISTS(SELECT 1 FROM platform_transaction_operations
-           WHERE project_id=?1 AND transaction_id=?6 AND token=?9 AND action IN ('query_update','query_delete'))
+           WHERE project_id=?1 AND transaction_id=?6 AND token=?9 AND action=?10)
          RETURNING operations"
         ))
-        .bind_refs(scope[..9].iter())?;
-    let results = db.batch(vec![state, insert, selection, advance]).await?;
-    let [state, _, _, advance] = results.as_slice() else {
+        .bind_refs(scope[..10].iter())?;
+    let mut statements = vec![state, insert];
+    statements.extend(prepare(&token)?);
+    statements.push(advance);
+    let results = db.batch(statements).await?;
+    let [state, _, .., advance] = results.as_slice() else {
         return Err(Error::RustError("invalid transaction query staging result".into()));
     };
     let row = state.results::<StagingStatus>()?.pop();
@@ -155,7 +190,7 @@ pub(super) async fn prepare(
             "SELECT o.database_id,o.collection_id,o.database_type,o.operation_index AS logical_index,o.action,o.payload
          FROM platform_transaction_operations o JOIN platform_transactions t
            ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
-         WHERE {gate} AND t.id=?3 AND o.action IN ('query_update','query_delete') ORDER BY o.operation_index"
+         WHERE {gate} AND t.id=?3 AND o.action IN ('query_update','query_delete','bulk_upsert') ORDER BY o.operation_index"
         ))
         .bind_refs(request.args.map(D1Type::Text).iter())?
         .all()
@@ -170,6 +205,10 @@ pub(super) async fn prepare(
         if jobs.peek().is_some_and(|job| job.logical_index == index) {
             after_query = true;
             let job = jobs.next().ok_or_else(|| Error::RustError("missing deferred query".into()))?;
+            if job.action == "bulk_upsert" {
+                batch.push(super::upsert::resolve(db, &request, index)?);
+                continue;
+            }
             let family = if job.database_type == "legacy" {
                 Some(Family::Legacy)
             } else {

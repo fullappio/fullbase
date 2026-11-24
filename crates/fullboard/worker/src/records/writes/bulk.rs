@@ -13,7 +13,7 @@ use crate::{
     collections::collection_missing,
     databases::valid_id,
     http, identifiers, origin, permissions,
-    transactions::{self, BulkCreateRow},
+    transactions::{self, BulkCreateRow, BulkUpsert, BulkUpsertRow},
 };
 
 #[derive(Deserialize)]
@@ -35,7 +35,12 @@ struct RecordInput {
 }
 
 impl Target<'_> {
-    pub(super) async fn bulk_upsert(&self, env: &Env, body: &Map<String, Value>) -> Result<Response> {
+    pub(super) async fn bulk_upsert(
+        &self,
+        env: &Env,
+        body: &Map<String, Value>,
+        transaction: Option<&str>,
+    ) -> Result<Response> {
         let group = if self.tables() { "rows" } else { "documents" };
         let Some(items) = body.get(group).and_then(Value::as_array) else {
             return http::error(
@@ -44,7 +49,7 @@ impl Target<'_> {
                 &format!("Invalid `{group}` param: Value must be an array"),
             );
         };
-        self.write_batch(env, body, items, "upsert", None).await
+        self.write_batch(env, body, items, "upsert", transaction).await
     }
 
     pub(super) async fn bulk_create(
@@ -119,7 +124,7 @@ impl Target<'_> {
                 &format!("Bulk {action} is not supported for {namespace} with relationship {structure}"),
             );
         }
-        if items.is_empty() {
+        if items.is_empty() && transaction.is_none() {
             return http::json_response(&json!({"total":0,group:[]}));
         }
         let mut input = Vec::with_capacity(items.len());
@@ -137,6 +142,8 @@ impl Target<'_> {
                 );
             };
             let id = match document.remove("$id") {
+                None | Some(Value::Null) if upsert && transaction.is_some() => String::new(),
+                Some(Value::String(id)) if upsert && transaction.is_some() && id.is_empty() => id,
                 None | Some(Value::Null) => identifiers::unique()?,
                 Some(Value::String(id)) if (!upsert && id == "unique()") || (upsert && id.is_empty()) => {
                     identifiers::unique()?
@@ -150,6 +157,10 @@ impl Target<'_> {
                     );
                 }
             };
+            if id.is_empty() {
+                input.push(RecordInput { id, data: Map::new(), permissions: None });
+                continue;
+            }
             let provided = document.remove("$permissions").filter(|value| !value.is_null());
             let permissions = match provided.map(|value| batch_permissions(Some(value), !upsert)).transpose() {
                 Ok(grants) => grants,
@@ -162,6 +173,9 @@ impl Target<'_> {
             input.push(RecordInput { id, data: document, permissions });
         }
         if let Some(transaction) = transaction {
+            if upsert {
+                return self.stage_bulk_upsert(input, transaction, &schema).await;
+            }
             return self.stage_bulk_create(input, transaction, &schema).await;
         }
         for _ in 0..4 {
@@ -171,6 +185,49 @@ impl Target<'_> {
             }
         }
         self.update_conflict()
+    }
+
+    async fn stage_bulk_upsert(&self, input: Vec<RecordInput>, transaction: &str, schema: &Schema) -> Result<Response> {
+        let total = input.len();
+        let mut rows = Vec::with_capacity(total);
+        for RecordInput { id, mut data, permissions } in input {
+            // The historical transaction replay skips entries with no record ID.
+            if id.is_empty() {
+                continue;
+            }
+            let validation_error = match schema::validate_fields(self.family, &schema.attributes, &mut data, None, true)
+            {
+                Ok(()) => None,
+                Err(schema::Problem::Invalid(error)) => Some(error),
+                Err(problem) => return problem.response(self.item()),
+            };
+            data.insert("$id".to_owned(), Value::from(id.as_str()));
+            data.insert("$databaseId".to_owned(), Value::from(self.args[1]));
+            data.insert("$collectionId".to_owned(), Value::from(self.args[2]));
+            if let Some(permissions) = permissions {
+                data.insert("$permissions".to_owned(), Value::from(permissions));
+            }
+            rows.push(BulkUpsertRow { id, payload: data, validation_error });
+        }
+        let (required, defaults) = schema::upsert_fields(&schema.attributes);
+        let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+        let mut args = self.args;
+        args[4] = &proof;
+        let stage = BulkUpsert {
+            args,
+            family: self.family,
+            transaction,
+            revision: &schema.revision,
+            rows: &rows,
+            required: &required,
+            defaults: &defaults,
+            hidden: &schema.hidden,
+        };
+        if let Some(rejected) = transactions::stage_bulk_upsert(self.db, stage).await? {
+            return Ok(rejected);
+        }
+        let group = if self.tables() { "rows" } else { "documents" };
+        http::json_response(&json!({"total":total,(group):[]}))
     }
 
     async fn stage_bulk_create(

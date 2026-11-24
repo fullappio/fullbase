@@ -20,6 +20,7 @@ mod effects;
 pub(crate) use effects::{
     BulkCreateRow, SnapshotAccess, StagedAction, StagedView, StagedWrite, snapshot, stage_bulk_create, stage_write,
 };
+pub(crate) use effects::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
 pub(crate) use effects::{QUERY_PARAMETERS, QueryMutation, stage_query};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
@@ -38,7 +39,7 @@ struct TransactionStatus {
     expired: u8,
     operations: u32,
     #[serde(default)]
-    has_queries: u8,
+    has_deferred: u8,
 }
 
 pub(crate) fn with_client(mut proof: Map<String, Value>, client: Option<&SessionUser>) -> Result<String> {
@@ -258,7 +259,7 @@ fn status_query(db: &D1Database, args: [&str; 3], selection: &str) -> Result<wor
     db.prepare(format!(
         "SELECT status,operations,expires_at_ms<{NOW} AS expired,EXISTS(
         SELECT 1 FROM platform_transaction_operations o WHERE (o.project_id,o.transaction_id)=(t.project_id,t.id)
-          AND o.action IN ('query_update','query_delete')) AS has_queries
+          AND o.action IN ('query_update','query_delete','bulk_upsert')) AS has_deferred
         FROM platform_transactions t WHERE {selection} AND t.id=?3"
     ))
     .bind_refs(args.map(D1Type::Text).iter())

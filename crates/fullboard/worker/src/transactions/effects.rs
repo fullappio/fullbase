@@ -10,6 +10,7 @@ use crate::records::numbers;
 
 mod bulk;
 mod query;
+mod upsert;
 use crate::{
     access::Denial,
     databases::Family,
@@ -18,6 +19,7 @@ use crate::{
 };
 pub(crate) use bulk::{BulkCreateRow, stage_bulk_create};
 pub(crate) use query::{QUERY_PARAMETERS, QueryMutation, stage_query};
+pub(crate) use upsert::{BulkUpsert, BulkUpsertRow, stage_bulk_upsert};
 
 const MAX_OPERATIONS: u32 = 100;
 const JOURNAL_END: &str = "SELECT coalesce(max(position),0) FROM platform_transaction_operations
@@ -326,7 +328,7 @@ pub(super) async fn commit(
         if let Some(error) = state_error(transaction.as_ref(), args[2])? {
             return Ok(error);
         }
-        let (count, has_queries) = transaction.map_or((0, false), |row| (row.operations, row.has_queries != 0));
+        let (count, has_deferred) = transaction.map_or((0, false), |row| (row.operations, row.has_deferred != 0));
         if count > MAX_OPERATIONS {
             return http::error(
                 400,
@@ -334,7 +336,7 @@ pub(super) async fn commit(
                 "The transaction has errored. Please check the transaction data and try again.",
             );
         }
-        if let Some(response) = commit_batch(db, args, selection, actor, &grants, count, has_queries, family).await? {
+        if let Some(response) = commit_batch(db, args, selection, actor, &grants, count, has_deferred, family).await? {
             return Ok(response);
         }
     }
@@ -361,7 +363,7 @@ async fn commit_batch(
     actor: &str,
     grants: &str,
     count: u32,
-    has_queries: bool,
+    has_deferred: bool,
     family: Family,
 ) -> Result<Option<Response>> {
     let token = identifiers::mutation_token()?;
@@ -375,15 +377,16 @@ async fn commit_batch(
             FROM platform_transaction_operations o WHERE o.project_id=?1 AND o.transaction_id=?3 AND {EFFECTIVE_ENTRY}
         ), ops AS MATERIALIZED (
             SELECT *,lag(action) OVER history AS previous_action,lag(payload) OVER history AS previous_payload,
-                lag(resolution) OVER history AS previous_resolution
+                lag(resolution) OVER history AS previous_resolution,lag(skip_write) OVER history AS previous_skip
             FROM journal WHERE action IN ('create','update','delete')
             WINDOW history AS (PARTITION BY database_id,collection_id,record_id ORDER BY logical_index,position)
         ), reason AS MATERIALIZED (
             SELECT CASE
               WHEN (SELECT count(DISTINCT logical_index) FROM journal)<>?7
-                OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7 OR action NOT IN ('create','update','delete','query_update','query_delete'))
+                OR EXISTS(SELECT 1 FROM journal WHERE logical_index>?7
+                    OR action NOT IN ('create','update','delete','query_update','query_delete','bulk_upsert'))
                 OR EXISTS(SELECT 1 FROM journal GROUP BY logical_index HAVING count(*)>1
-                     AND min(bulk_create)=0 AND sum(action IN ('query_update','query_delete'))=0)
+                     AND min(bulk_create)=0 AND sum(action IN ('query_update','query_delete','bulk_upsert'))=0)
                 THEN 'unsupported'
               WHEN NOT {authorized} AND EXISTS(SELECT 1 FROM journal job
                    JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,job.database_id,job.collection_id)
@@ -403,8 +406,11 @@ async fn commit_batch(
               WHEN EXISTS(SELECT 1 FROM ops WHERE action IN ('update','delete') AND previous_action='delete' AND previous_resolution=2)
                 THEN (SELECT 'missing:' || record_id FROM ops WHERE action IN ('update','delete') AND previous_action='delete'
                       AND previous_resolution=2 ORDER BY logical_index,position LIMIT 1)
-              WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND resolution=0 AND previous_resolution=2)
+              WHEN EXISTS(SELECT 1 FROM ops WHERE action='update' AND resolution=0 AND previous_resolution=2 AND previous_skip=0)
                 THEN 'unsupported'
+              WHEN EXISTS(SELECT 1 FROM ops WHERE bulk_upsert=1 AND skip_write=0
+                   GROUP BY logical_index,database_id,collection_id,record_id HAVING count(*)>1)
+                THEN 'conflict'
               WHEN EXISTS(SELECT 1 FROM ops operation
                    LEFT JOIN platform_transaction_baselines baseline
                      ON (baseline.project_id,baseline.transaction_id,baseline.position)=(?1,?3,operation.position)
@@ -416,7 +422,8 @@ async fn commit_batch(
                             AND (operation.previous_action='delete'
                             OR (operation.previous_action IS NULL AND (stored.id IS NULL
                                 OR (CASE WHEN operation.resolution=2 THEN
-                                    unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
+                                    operation.skip_write=0 AND
+                                      unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
                                   ELSE baseline.position IS NULL OR stored.response<>baseline.response
                                     OR stored.mutation_token IS NOT baseline.mutation_token END)))))) THEN 'conflict'
               WHEN EXISTS(SELECT 1 FROM ops operation JOIN platform_collection_schema s
@@ -430,7 +437,7 @@ async fn commit_batch(
                    LEFT JOIN platform_data_records stored ON
                      (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
                    WHERE json_type(operation.numeric_error,'$.MissingRecord') IS NULL
-                     AND (operation.upsert=0 OR operation.skip_write=0)
+                     AND (operation.skip_write=0 OR (operation.upsert=0 AND operation.bulk_upsert=0))
                      AND (coalesce(json_extract(d.response,'$.enabled'),0)=0 OR coalesce(json_extract(c.response,'$.enabled'),0)=0
                      OR NOT (
                        EXISTS(SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
@@ -473,7 +480,7 @@ async fn commit_batch(
         RETURNING {MODEL} AS response,failure
     "#)).bind_refs(bindings.iter().chain([&D1Type::Integer(count as i32)]))?;
     let mut batch = vec![status_query(db, args, selection)?];
-    if has_queries {
+    if has_deferred {
         query::prepare(db, query::Expansion { args, selection, token: &token, count, grants }, &mut batch).await?;
     }
     let transition_index = batch.len();
@@ -487,7 +494,7 @@ async fn commit_batch(
         ))
         .bind_refs(bindings[..4].iter())?,
     );
-    if has_queries {
+    if has_deferred {
         batch.push(db.prepare(
             "DELETE FROM platform_transaction_operations WHERE project_id=?1 AND transaction_id=?3 AND token=?4 AND resolution=2",
         ).bind_refs(bindings[..4].iter())?);
@@ -604,13 +611,14 @@ fn event_publication(
             CASE WHEN ?7='tablesdb' THEN json_set(json_remove({payload},'$."$collectionId"'),'$."$tableId"',o.collection_id)
                  ELSE {payload} END,{TIMESTAMP},?4,o.position
         FROM (
-            SELECT o.*,CASE WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
+            SELECT o.*,CASE WHEN o.bulk_upsert=1 THEN 'upsert' WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
                 CASE WHEN o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)
                     THEN o.payload ELSE r.response END AS wire
             FROM platform_transaction_operations o LEFT JOIN platform_data_records r
               ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
             WHERE o.project_id=?1 AND o.transaction_id=?3 AND {COMMITTED} AND {EFFECTIVE_ENTRY}
               AND o.action IN ('create','update','delete')
+              AND (o.bulk_upsert=0 OR o.skip_write=0)
               AND (o.action='delete' OR o.bulk_create=1 OR (o.resolution=2 AND o.replaces_position IS NULL)
                 OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
               AND (o.upsert=0 OR {authorized} OR EXISTS(
