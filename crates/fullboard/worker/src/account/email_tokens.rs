@@ -500,6 +500,17 @@ impl Context<'_> {
                     &D1Type::Text(&stamp),
                 ]))?,
         );
+        if !route.recovery || claim {
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                         SELECT ?1,?2,'users.'||?2||'.email.verified','verification.verified','user/'||?2,
+                                json_object('userId',?2),?4 WHERE EXISTS ({CLAIM})"
+                    ))
+                    .bind_refs(args.iter().chain([&D1Type::Text(&stamp)]))?,
+            );
+        }
         let results = self.db.batch(statements).await?;
         if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
             return invalid_token();

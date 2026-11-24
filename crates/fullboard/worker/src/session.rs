@@ -43,6 +43,9 @@ pub struct SessionUser {
     pub account_profile: String,
     #[serde(skip)]
     pub jwt_expires_at_ms: Option<u64>,
+    /// The actor this session was substituted for by an impersonation selector.
+    #[serde(skip)]
+    pub impersonated_by: Option<String>,
 }
 
 impl SessionUser {

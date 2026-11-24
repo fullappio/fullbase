@@ -72,6 +72,30 @@ pub fn matches_route(method: Method, path: &str) -> bool {
         || sessions::matches(&method, path)
 }
 
+fn account_write(path: &str, method: &Method) -> bool {
+    *method != Method::Get
+        && matches!(
+            path,
+            "/v1/account/name"
+                | "/v1/account/email"
+                | "/v1/account/phone"
+                | "/v1/account/password"
+                | "/v1/account/prefs"
+                | "/v1/account/status"
+                | "/v1/account"
+        )
+}
+
+fn account_model(mut value: Value, impersonator_user_id: Option<&str>) -> Value {
+    if let Value::Object(fields) = &mut value {
+        fields.entry("impersonatorUserId".to_owned()).or_insert(Value::Null);
+        if let Some(actor) = impersonator_user_id {
+            fields.insert("impersonatorUserId".to_owned(), Value::from(actor));
+        }
+    }
+    value
+}
+
 pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Response> {
     if let Some(operation) = authenticate::Operation::lookup(&request.method(), path) {
         return operation.respond(request, env).await;
@@ -115,6 +139,9 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
         }
         Access::Denied(denial) => return denial.response(),
     };
+    if account_write(path, &request.method()) && user.impersonated_by.is_some() {
+        return lifecycle::read_only();
+    }
     if let Some(route) = mfa {
         return route.respond(request, env, &user).await;
     }
@@ -137,8 +164,13 @@ pub async fn respond(request: &mut Request, env: &Env, path: &str) -> Result<Res
             _ => update_preferences(request, env, &user).await,
         };
     }
-    let data = if path == "/v1/account/prefs" { user.prefs } else { user.account_profile };
-    http::json_response(&serde_json::from_str::<Value>(&data)?)
+    let actor = user.impersonated_by.as_deref();
+    let data = if path == "/v1/account/prefs" {
+        serde_json::from_str::<Value>(&user.prefs)?
+    } else {
+        account_model(serde_json::from_str::<Value>(&user.account_profile)?, actor)
+    };
+    http::json_response(&data)
 }
 
 pub(crate) async fn input<T: DeserializeOwned>(request: &mut Request) -> Result<std::result::Result<T, Response>> {

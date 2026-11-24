@@ -100,10 +100,13 @@ impl<'a> Mutation<'a> {
                 "DELETE FROM platform_mfa_challenges WHERE project_id=?1 AND user_id=?2 AND factor=?4 AND EXISTS ({CLAIM})",
             )).bind_refs(bindings.iter().chain([&D1Type::Text(field)]))?);
             if field == "phone" {
-                statements.push(db.prepare(format!(
-                    "DELETE FROM platform_account_tokens WHERE project_id=?1 AND user_id=?2
+                statements.push(
+                    db.prepare(format!(
+                        "DELETE FROM platform_account_tokens WHERE project_id=?1 AND user_id=?2
                      AND kind <> 'generic' AND substr(destination,1,1)='+' AND EXISTS ({CLAIM})",
-                )).bind_refs(bindings.iter())?);
+                    ))
+                    .bind_refs(bindings.iter())?,
+                );
             }
         }
         let results = db.batch(statements).await?;
@@ -224,10 +227,13 @@ pub(super) async fn update(request: &mut Request, env: &Env, user: &SessionUser,
         ) {
             return personal_password_error();
         }
-        let breach = match policy::read_breach(&settings, env)? {
+        let breach = match policy::read_breach(&settings, env, password)? {
             Ok(value) => value,
             Err(response) => return Ok(response),
         };
+        if settings.reject_pwned_users(breach) {
+            return policy::pwned_error();
+        }
         let hash = password::hash(password)?;
         let history = if settings.password_history.unwrap_or(0) > 0 { json!([hash]) } else { json!([]) };
         Some(password::Replacement { hash, history: history.to_string(), breach: json!(breach) })

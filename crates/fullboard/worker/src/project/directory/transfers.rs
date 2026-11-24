@@ -13,6 +13,7 @@ use crate::{
     collections::decode_id,
     databases::valid_id,
     http, identifiers,
+    project::list_query::{Field, Plan, bind_values, field},
     project::{model::Format, private_json},
     session::SessionUser,
 };
@@ -223,9 +224,18 @@ async fn create(
     .with_status(201))
 }
 
+const FIELDS: &[Field] = &[
+    field("recipientId", "recipient_team_id", false),
+    field("expire", "expires_at", false),
+    field("$id", "t.id", false),
+    field("$createdAt", "t.created_at", false),
+    field("$updatedAt", "t.updated_at", false),
+    field("$sequence", "t.rowid", true),
+];
+
 async fn list(request: &Request, db: &D1Database, team: &str, owner: bool) -> Result<Response> {
-    let page = match Page::parse(request) {
-        Ok(page) => page,
+    let plan = match Plan::parse(request, FIELDS, 25) {
+        Ok(plan) => plan,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
     };
     let project = request
@@ -238,30 +248,69 @@ async fn list(request: &Request, db: &D1Database, team: &str, owner: bool) -> Re
     let Some(sequence) = team_sequence(db, team).await? else {
         return team_missing();
     };
-    let filter = "t.resource_type='projects' AND t.sender_team_id=?1 AND t.sender_team_sequence=?2
+    let fixed = "t.resource_type='projects' AND t.sender_team_id=?1 AND t.sender_team_sequence=?2
                   AND (?3='' OR t.project_id=?3)";
-    let total: u32 = if page.include_total {
-        db.prepare(format!("SELECT count(*) AS total FROM platform_project_transfers t WHERE {filter}"))
-            .bind_refs([team, sequence.as_str(), project.as_str()].map(D1Type::Text).iter())?
-            .first::<u32>(Some("total"))
-            .await?
-            .unwrap_or(0)
-    } else {
-        0
+    let (filter, mut values) = plan.filter_sql();
+    let count_args: Vec<D1Type> =
+        [team, sequence.as_str(), project.as_str()].map(D1Type::Text).into_iter().chain(bind_values(&values)).collect();
+    let count = db
+        .prepare(format!(
+            "SELECT count(*) AS total FROM (
+               SELECT 1 FROM platform_project_transfers t WHERE {fixed} {filter} LIMIT 5000
+             )"
+        ))
+        .bind_refs(count_args.iter())?
+        .first::<u32>(Some("total"))
+        .await?
+        .unwrap_or(0);
+    let total = if plan.include_total { count.min(5000) } else { 0 };
+    let (field, integer) = plan.order.first().map_or(("t.rowid", true), |(field, _)| (*field, *field == "t.rowid"));
+    let cursor_sql = match plan.cursor() {
+        Some((id, after)) => {
+            let row = db
+                .prepare(format!(
+                    "SELECT t.rowid AS seq, {field} AS value FROM platform_project_transfers t
+                     WHERE t.id=?1 AND {fixed}"
+                ))
+                .bind_refs([id, team, &sequence, &project].map(D1Type::Text).iter())?
+                .first::<CursorRow>(None)
+                .await?;
+            let Some(row) = row else {
+                return http::error(
+                    400,
+                    "general_cursor_not_found",
+                    &format!("Transfer '{id}' for the 'cursor' value not found."),
+                );
+            };
+            if row.value.is_null() {
+                return http::error(
+                    400,
+                    "database_query_order_null",
+                    "Cursor pagination requires non-null order values.",
+                );
+            }
+            let (sql, cursor_values) =
+                plan.cursor_condition(field, integer, row.seq, &row.value, after, "t.rowid").expect("cursor condition");
+            values.extend(cursor_values);
+            format!(" AND {sql}")
+        }
+        None => String::new(),
     };
+    let order = plan.order_sql(&[("t.rowid", true)], "t.rowid");
     let mut args: Vec<D1Type> = [team, sequence.as_str(), project.as_str()].map(D1Type::Text).into_iter().collect();
-    args.push(D1Type::Integer(page.limit as i32));
-    args.push(D1Type::Integer(page.offset as i32));
+    args.extend(bind_values(&values));
+    args.push(D1Type::Integer(plan.limit as i32));
+    args.push(D1Type::Integer(plan.offset as i32));
     let rows = db
         .prepare(format!(
             "SELECT {TRANSFER} FROM platform_project_transfers t
              LEFT JOIN platform_projects p ON p.id=t.project_id
              LEFT JOIN platform_teams s ON (s.project_id,s.id)=('console',t.sender_team_id)
              LEFT JOIN platform_teams r ON (r.project_id,r.id)=('console',t.recipient_team_id)
-             WHERE {filter}
-             ORDER BY t.created_at {},t.rowid {} LIMIT ?4 OFFSET ?5",
-            if page.ascending { "ASC" } else { "DESC" },
-            if page.ascending { "ASC" } else { "DESC" }
+             WHERE {fixed} {filter} {cursor_sql}
+             ORDER BY {order} LIMIT ?{} OFFSET ?{}",
+            args.len() - 1,
+            args.len()
         ))
         .bind_refs(args.iter())?
         .all()
@@ -269,6 +318,12 @@ async fn list(request: &Request, db: &D1Database, team: &str, owner: bool) -> Re
         .results::<TransferRow>()?;
     let transfers = rows.into_iter().map(|row| row.view(if owner { &row.secret } else { "" })).collect::<Vec<_>>();
     private_json(&json!({"total": total, "transfers": transfers}))
+}
+
+#[derive(Deserialize)]
+struct CursorRow {
+    seq: i64,
+    value: Value,
 }
 
 async fn get(request: &Request, db: &D1Database, team: &str, owner: bool, raw: &str) -> Result<Response> {
@@ -537,67 +592,4 @@ async fn load(db: &D1Database, id: &str) -> Result<Option<TransferRow>> {
     .bind_refs([&D1Type::Text(id)])?
     .first(None)
     .await
-}
-
-struct Page {
-    limit: usize,
-    offset: usize,
-    include_total: bool,
-    ascending: bool,
-}
-
-impl Page {
-    fn parse(request: &Request) -> std::result::Result<Self, ()> {
-        let url = request.url().map_err(|_| ())?;
-        let mut page = Self { limit: 25, offset: 0, include_total: true, ascending: false };
-        let mut queries = 0;
-        for (key, value) in url.query_pairs() {
-            match key.as_ref() {
-                "total" => {
-                    page.include_total = match value.as_ref() {
-                        "true" | "1" => true,
-                        "false" | "0" => false,
-                        _ => return Err(()),
-                    };
-                }
-                name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
-                    queries += 1;
-                    if queries > 100 || value.len() > 4096 {
-                        return Err(());
-                    }
-                    let query: Wire = serde_json::from_str(&value).map_err(|_| ())?;
-                    match query.method.as_str() {
-                        "limit" => page.limit = query.integer(1)?,
-                        "offset" => page.offset = query.integer(0)?,
-                        "orderAsc" if query.attribute.as_deref() == Some("$createdAt") => page.ascending = true,
-                        "orderDesc" if query.attribute.as_deref() == Some("$createdAt") => page.ascending = false,
-                        _ => return Err(()),
-                    }
-                }
-                _ => (),
-            }
-        }
-        Ok(page)
-    }
-}
-
-#[derive(Deserialize)]
-struct Wire {
-    method: String,
-    #[serde(default)]
-    values: Vec<Value>,
-    #[serde(default)]
-    attribute: Option<String>,
-}
-
-impl Wire {
-    fn integer(&self, default: i64) -> std::result::Result<usize, ()> {
-        match self.values.first() {
-            None => usize::try_from(default).map_err(|_| ()),
-            Some(value) => {
-                let value = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
-                usize::try_from(value).map_err(|_| ())
-            }
-        }
-    }
 }

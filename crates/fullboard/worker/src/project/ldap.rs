@@ -51,6 +51,7 @@ impl Route {
             scope: Scope::ProjectWrite,
             has_jwt: false,
             names: Some(WRITE),
+            trusted: false,
         };
         match self {
             Self::Update => update(request, env, db, &grant, format).await,

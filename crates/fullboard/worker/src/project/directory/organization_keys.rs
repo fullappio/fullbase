@@ -53,6 +53,14 @@ pub(super) async fn respond(
     let names: &'static [&'static str] = if read { READ } else { WRITE };
     let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
     let scope = if read { crate::access::Scope::KeysRead } else { crate::access::Scope::KeysWrite };
-    let grant = Grant { project, proof: &proof, actor: &user.user_id, scope, has_jwt: false, names: Some(names) };
+    let grant = Grant {
+        project,
+        proof: &proof,
+        actor: &user.user_id,
+        scope,
+        has_jwt: false,
+        names: Some(names),
+        trusted: super::is_organization_key(user),
+    };
     action.respond(request, env, db, &grant, format).await
 }

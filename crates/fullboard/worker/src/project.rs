@@ -5,6 +5,7 @@ pub(crate) mod directory;
 pub(crate) mod function_executions;
 pub(crate) mod keys;
 mod ldap;
+mod list_query;
 mod metadata;
 mod mocks;
 mod model;
@@ -35,7 +36,8 @@ use crate::{
     access::{self, Access, Denial, Scope},
     account::iso,
     collections::decode_id,
-    http, session,
+    http,
+    session::{self, SessionUser},
 };
 
 const COLUMNS: &str =
@@ -360,7 +362,8 @@ impl<'a> Route<'a> {
             }
         };
         let has_jwt = request.headers().get("x-appwrite-jwt")?.is_some_and(|jwt| !jwt.is_empty());
-        let grant = Grant { project: &target, proof: &proof, actor: &actor, scope, has_jwt, names: None };
+        let grant =
+            Grant { project: &target, proof: &proof, actor: &actor, scope, has_jwt, names: None, trusted: false };
         let format = model::Format::read(request, env)?;
 
         match self {
@@ -420,10 +423,11 @@ impl<'a> Route<'a> {
     }
 }
 
-pub(crate) async fn console_proof(
+/// Resolves the console session behind an admin-mode or console request.
+pub(crate) async fn console_session(
     request: &Request,
     db: &D1Database,
-) -> Result<std::result::Result<(String, String), Denial>> {
+) -> Result<std::result::Result<SessionUser, Denial>> {
     let headers = request.headers();
     for header in [
         "X-Appwrite-Key",
@@ -449,6 +453,17 @@ pub(crate) async fn console_proof(
     if user.factors < u32::from(user.minimum_factors) {
         return Ok(Err(Denial::MoreFactorsRequired));
     }
+    Ok(Ok(user))
+}
+
+pub(crate) async fn console_proof(
+    request: &Request,
+    db: &D1Database,
+) -> Result<std::result::Result<(String, String), Denial>> {
+    let user = match console_session(request, db).await? {
+        Ok(user) => user,
+        Err(denial) => return Ok(Err(denial)),
+    };
     let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
     Ok(Ok((proof, user.user_id)))
 }
@@ -501,6 +516,9 @@ struct Grant<'a> {
     scope: Scope,
     has_jwt: bool,
     names: Option<&'static [&'static str]>,
+    /// Set only after organization-level authorization established that the
+    /// caller owns this project; skips the per-project credential predicate.
+    trusted: bool,
 }
 
 impl Grant<'_> {
@@ -509,6 +527,16 @@ impl Grant<'_> {
     }
 
     async fn read(&self, db: &D1Database) -> Result<Option<Project>> {
+        if self.trusted {
+            return db
+                .prepare(format!(
+                    "SELECT {COLUMNS} FROM platform_projects
+                     WHERE id=?1 AND coalesce(json_extract(project_metadata,'$.status'),'active')<>'deleting'"
+                ))
+                .bind_refs([&D1Type::Text(self.project)])?
+                .first(None)
+                .await;
+        }
         let scopes = self.scopes()?;
         db.prepare(format!("SELECT {COLUMNS} FROM platform_projects WHERE id=?1 AND {GRANTED}"))
             .bind_refs([self.project, self.proof, &scopes].map(D1Type::Text).iter())?
@@ -673,6 +701,15 @@ pub fn event_project(request: &Request) -> Result<String> {
 }
 
 pub(crate) fn request_target(request: &Request) -> Result<String> {
+    // Every `/v1/projects/:projectId/...` alias is project-scoped, including
+    // modules outside this one (for example the webhook alias). The path wins
+    // over the project header, matching the reference's deprecated-alias rule.
+    if let Some(tail) = request.path().strip_prefix("/v1/projects/") {
+        let id = tail.split('/').next().unwrap_or_default();
+        if !id.is_empty() {
+            return Ok(decode_id(id).map(|id| id.into_owned()).unwrap_or_default());
+        }
+    }
     match Route::lookup(&request.method(), &request.path()) {
         Some(
             Route::Get(Some(target))

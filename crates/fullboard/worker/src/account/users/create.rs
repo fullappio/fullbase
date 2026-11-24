@@ -151,10 +151,14 @@ pub(super) async fn respond(
         profile.as_object_mut().expect("user profile is an object").extend(metadata);
     }
     if plain && pass.is_some() {
-        profile["passwordPwned"] = match policy::read_breach(&settings, env)? {
-            Ok(result) => json!(result),
+        let breach = match policy::read_breach(&settings, env, pass.unwrap_or_default())? {
+            Ok(result) => result,
             Err(response) => return Ok(response),
         };
+        if settings.reject_pwned_users(breach) {
+            return policy::pwned_error();
+        }
+        profile["passwordPwned"] = json!(breach);
     }
     let hash = match (plain, pass) {
         (true, Some(pass)) => Some(Cow::Owned(password::hash(pass)?)),

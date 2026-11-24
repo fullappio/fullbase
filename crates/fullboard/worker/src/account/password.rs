@@ -17,7 +17,11 @@ use crate::http;
 const MEMORY_COST: u32 = 7168;
 const TIME_COST: u32 = 5;
 const THREADS: u32 = 1;
-const MAX_VERIFY_MEMORY: i64 = 64 * 1024 * 1024;
+// Argon2 imports accept up to 256 MiB of memory (see users/create.rs). Keep the
+// verification cap aligned with that import maximum, but bounded: anything above
+// the import limit is refused instead of letting one request pin the isolate.
+const MAX_VERIFY_MEMORY: i64 = 256 * 1024 * 1024;
+const MAX_SCRYPT_MEMORY: i64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct State {
@@ -62,10 +66,13 @@ impl State {
                 )?));
             }
         }
-        let breach = match policy::read_breach(policy, env)? {
+        let breach = match policy::read_breach(policy, env, value)? {
             Ok(breach) => breach,
             Err(response) => return Ok(Err(response)),
         };
+        if policy.reject_pwned_users(breach) {
+            return Ok(Err(policy::pwned_error()?));
+        }
         let new = hash(value)?;
         if limit != 0 {
             history.push(new.clone());
@@ -133,7 +140,7 @@ pub(super) fn check(password: &str, algorithm: &str, saved: &str, options: &Valu
                 || memory > 16
                 || parallel > 4
                 || length > 128
-                || cpu.saturating_mul(memory).saturating_mul(128) > MAX_VERIFY_MEMORY
+                || cpu.saturating_mul(memory).saturating_mul(128) > MAX_SCRYPT_MEMORY
             {
                 return None;
             }

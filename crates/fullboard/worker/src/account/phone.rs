@@ -17,7 +17,8 @@ use crate::{
     access::{self, Access, Denial, Scope},
     auth_secrets,
     databases::valid_id,
-    http, identifiers, session::{self, SessionUser},
+    http, identifiers,
+    session::{self, SessionUser},
 };
 
 const VERIFICATION_KIND: &str = "verificationOtp";
@@ -131,10 +132,7 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
         return invalid_parameter("userId", "Value is not a valid identifier");
     }
     if !valid_phone(&input.phone) {
-        return invalid_parameter(
-            "phone",
-            "Phone number must start with a '+' can have a maximum of fifteen digits.",
-        );
+        return invalid_parameter("phone", "Phone number must start with a '+' can have a maximum of fifteen digits.");
     }
     if !sms_available(env) {
         return phone_disabled();
@@ -248,14 +246,8 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
     };
     let id = identifiers::unique()?;
     let version = tokens::key_version(env, "_APP_OPENSSL_KEY_CURRENT");
-    let proof = tokens::fingerprint(
-        &auth_secrets::instance_key(env, version)?,
-        version,
-        &project,
-        &user,
-        LOGIN_KIND,
-        &secret,
-    );
+    let proof =
+        tokens::fingerprint(&auth_secrets::instance_key(env, version)?, version, &project, &user, LOGIN_KIND, &secret);
     let expires = now as i64 + TOKEN_LIFETIME_MS;
     let stamp = iso(now as i64)?;
     let expire = iso(expires)?;
@@ -288,12 +280,7 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
              SELECT ?1,?2,'','session.create','user/'||?2,response,?4 FROM platform_account_tokens
              WHERE (project_id,user_id,id)=(?1,?2,?3)",
         )
-        .bind_refs([
-            &D1Type::Text(&project),
-            &D1Type::Text(&user),
-            &D1Type::Text(&id),
-            &D1Type::Text(&stamp),
-        ])?;
+        .bind_refs([&D1Type::Text(&project), &D1Type::Text(&user), &D1Type::Text(&id), &D1Type::Text(&stamp)])?;
     let results = db.batch(vec![insert, event]).await?;
     if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
         return http::error(
@@ -310,11 +297,7 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
     Ok(response)
 }
 
-async fn issue_verification(
-    request: &mut Request,
-    env: &Env,
-    user: &SessionUser,
-) -> Result<Response> {
+async fn issue_verification(request: &mut Request, env: &Env, user: &SessionUser) -> Result<Response> {
     if !sms_available(env) {
         return phone_disabled();
     }
@@ -473,13 +456,8 @@ async fn confirm_verification(request: &mut Request, env: &Env) -> Result<Respon
     if phone.is_empty() {
         return tokens::invalid_token();
     }
-    let proofs = serde_json::to_string(&tokens::fingerprints(
-        env,
-        &project,
-        &input.user_id,
-        VERIFICATION_KIND,
-        &input.secret,
-    ))?;
+    let proofs =
+        serde_json::to_string(&tokens::fingerprints(env, &project, &input.user_id, VERIFICATION_KIND, &input.secret))?;
     let Some(token) = db
         .prepare(
             "SELECT t.id,t.proof_digest,t.response FROM platform_account_tokens t
@@ -536,18 +514,14 @@ async fn confirm_verification(request: &mut Request, env: &Env) -> Result<Respon
             &D1Type::Real(now as f64),
             &D1Type::Text(&phone),
         ])?;
-    let claim =
-        [D1Type::Text(&project), D1Type::Text(&input.user_id), D1Type::Text(&nonce)];
+    let claim = [D1Type::Text(&project), D1Type::Text(&input.user_id), D1Type::Text(&nonce)];
     let consume = db
         .prepare(format!(
             "DELETE FROM platform_account_tokens
              WHERE project_id=?1 AND user_id=?2 AND id=?4 AND kind=?5 AND EXISTS ({})",
             "SELECT 1 FROM platform_users WHERE project_id=?1 AND id=?2 AND security_mutation_id=?3"
         ))
-        .bind_refs(claim.iter().chain([
-            &D1Type::Text(&token.id),
-            &D1Type::Text(VERIFICATION_KIND),
-        ].into_iter()))?;
+        .bind_refs(claim.iter().chain([&D1Type::Text(&token.id), &D1Type::Text(VERIFICATION_KIND)].into_iter()))?;
     let event = db
         .prepare(format!(
             "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
@@ -556,11 +530,9 @@ async fn confirm_verification(request: &mut Request, env: &Env) -> Result<Respon
              WHERE EXISTS ({})",
             "SELECT 1 FROM platform_users WHERE project_id=?1 AND id=?2 AND security_mutation_id=?3"
         ))
-        .bind_refs(claim.iter().chain([
-            &D1Type::Text(&token.id),
-            &D1Type::Text(&token.response),
-            &D1Type::Text(&iso(now as i64)?),
-        ].into_iter()))?;
+        .bind_refs(claim.iter().chain(
+            [&D1Type::Text(&token.id), &D1Type::Text(&token.response), &D1Type::Text(&iso(now as i64)?)].into_iter(),
+        ))?;
     let results = db.batch(vec![update, consume, event]).await?;
     if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
         return tokens::invalid_token();
@@ -578,11 +550,7 @@ async fn key_is_trusted(db: &D1Database, project: &str, key: Option<&str>) -> Re
              WHERE k.project_id=?1 AND k.secret_digest=?2 AND (k.expires_at_ms IS NULL OR k.expires_at_ms>=?3)
                AND EXISTS (SELECT 1 FROM json_each(k.scopes) WHERE value='users.write')",
         )
-        .bind_refs([
-            &D1Type::Text(project),
-            &D1Type::Text(key),
-            &D1Type::Real(Date::now().as_millis() as f64),
-        ])?
+        .bind_refs([&D1Type::Text(project), &D1Type::Text(key), &D1Type::Real(Date::now().as_millis() as f64)])?
         .first::<u8>(Some("trusted"))
         .await?
         == Some(1))

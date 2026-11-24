@@ -146,10 +146,13 @@ impl<'a> Mutation<'a> {
         let (hash, breach) = if value.is_empty() {
             (None, None)
         } else {
-            let breach = match policy::read_breach(&self.settings, env)? {
+            let breach = match policy::read_breach(&self.settings, env, value)? {
                 Ok(result) => result,
                 Err(response) => return Ok(response),
             };
+            if self.settings.reject_pwned_users(breach) {
+                return policy::pwned_error();
+            }
             let options: Value = serde_json::from_str(&self.snapshot.password_options)?;
             if history_limit != 0
                 && history.iter().any(|saved| {

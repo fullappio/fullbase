@@ -70,7 +70,13 @@ struct Rotation {
 #[derive(Deserialize)]
 struct Breach {
     enabled: Option<bool>,
+    #[serde(default)]
+    users: bool,
+    #[serde(default)]
+    sessions: bool,
 }
+
+const MOCK_PWNED: &[&str] = &["pwned-fixture-common", "pwned-fixture-uncommon", "pwned-fixture-rare"];
 
 impl Policy {
     pub fn allows(&self, anonymous: bool) -> bool {
@@ -151,28 +157,44 @@ impl Policy {
             return false;
         }
         let deny_list = if plaintext { self.personal_data_deny_list.as_slice() } else { &[] };
-        !PersonalData {
-            user,
-            email,
-            name,
-            phone,
-            strict: false,
-            allow_empty: false,
-            deny_list,
-        }
-        .is_valid(password)
+        !PersonalData { user, email, name, phone, strict: false, allow_empty: false, deny_list }.is_valid(password)
     }
 
-    pub fn breach_result(&self, env: &Env) -> std::result::Result<Option<bool>, &'static str> {
+    pub fn breach_result(&self, env: &Env, password: &str) -> std::result::Result<Option<bool>, &'static str> {
         if self.password_pwned.as_ref().and_then(|policy| policy.enabled) == Some(false) {
             return Ok(None);
         }
-        if env.var("_APP_PWNED_PASSWORDS_DSN").ok().is_some_and(|dsn| !dsn.to_string().starts_with("none://")) {
-            return Err(
-                "The breached password service could not be reached, so the password could not be verified. Please try again later.",
-            );
+        let dsn = env
+            .var("_APP_PWNED_PASSWORDS_DSN")
+            .ok()
+            .map(|value| value.to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "none://localhost".to_owned());
+        let scheme = dsn.split_once("://").map_or("", |(scheme, _)| scheme).to_ascii_lowercase();
+        match scheme.as_str() {
+            // No breach service is asked; the project policy can be enabled but sees a clean answer.
+            "none" => Ok(Some(false)),
+            "mock" => {
+                if env.var("_APP_ENV").ok().is_some_and(|value| value.to_string().eq_ignore_ascii_case("production")) {
+                    return Err("The mock breach validator cannot be used in production.");
+                }
+                Ok(Some(MOCK_PWNED.contains(&password)))
+            }
+            // A network provider is intentionally not contacted from this runtime; an
+            // operator must explicitly keep the policy off or use the local mock.
+            "hibp" | "appwrite" => Err(
+                "The configured breached password service is not available in this runtime. Please try again later.",
+            ),
+            _ => Err("Unknown _APP_PWNED_PASSWORDS_DSN scheme."),
         }
-        Ok(Some(false))
+    }
+
+    pub fn reject_pwned_users(&self, breach: Option<bool>) -> bool {
+        breach == Some(true) && self.password_pwned.as_ref().is_some_and(|policy| policy.users)
+    }
+
+    pub fn reject_pwned_sessions(&self, breach: Option<bool>) -> bool {
+        breach == Some(true) && self.password_pwned.as_ref().is_some_and(|policy| policy.sessions)
     }
 }
 
@@ -190,11 +212,23 @@ pub(super) fn valid_password_length(password: &str) -> bool {
     password::valid(password, false)
 }
 
-pub(super) fn read_breach(policy: &Policy, env: &Env) -> Result<std::result::Result<Option<bool>, Response>> {
-    match policy.breach_result(env) {
+pub(super) fn read_breach(
+    policy: &Policy,
+    env: &Env,
+    password: &str,
+) -> Result<std::result::Result<Option<bool>, Response>> {
+    match policy.breach_result(env, password) {
         Ok(value) => Ok(Ok(value)),
         Err(message) => Ok(Err(http::error(503, "general_pwned_passwords_unavailable", message)?)),
     }
+}
+
+pub(super) fn pwned_error() -> Result<Response> {
+    http::error(
+        400,
+        "user_password_pwned",
+        "The password you are trying to use has been exposed in a known data breach. For your security, please choose a different password and try again.",
+    )
 }
 
 pub(crate) async fn policy_document(db: &D1Database, project: &str) -> Result<Option<String>> {

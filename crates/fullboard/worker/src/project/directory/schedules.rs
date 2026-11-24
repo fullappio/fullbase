@@ -10,6 +10,7 @@ use crate::{
     account::{input_named_fields, iso},
     collections::decode_id,
     http, identifiers,
+    project::list_query::{Field, Plan, bind_values, field},
     project::{compute::cron::Cron, private_json},
     session::SessionUser,
 };
@@ -44,39 +45,102 @@ pub(super) async fn respond(
     }
 }
 
+const MODEL: &str = "json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
+    'resourceType',resource_type,'resourceId',resource_id,'resourceUpdatedAt',resource_updated_at,
+    'projectId',project_id,'schedule',schedule,'interval',interval_minutes,
+    'data',coalesce(json(data),json('{}')),'active',json(iif(active=1,'true','false')),'region',region)";
+
+const FIELDS: &[Field] = &[
+    field("resourceType", "resource_type", false),
+    field("resourceId", "resource_id", false),
+    field("projectId", "project_id", false),
+    field("schedule", "schedule", false),
+    field("active", "active", true),
+    field("region", "region", false),
+    field("$id", "id", false),
+    field("$createdAt", "created_at", false),
+    field("$updatedAt", "updated_at", false),
+    field("$sequence", "rowid", true),
+];
+
 async fn list(request: &Request, db: &D1Database, project: &str) -> Result<Response> {
-    let page = match Page::parse(request) {
-        Ok(page) => page,
+    let plan = match Plan::parse(request, FIELDS, 25) {
+        Ok(plan) => plan,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
     };
-    let source = "FROM platform_schedules WHERE project_id=?1";
-    let total: u32 = if page.include_total {
-        db.prepare(format!("SELECT count(*) AS total {source}"))
-            .bind_refs([&D1Type::Text(project)])?
-            .first::<u32>(Some("total"))
-            .await?
-            .unwrap_or(0)
-    } else {
-        0
+    let (filter, mut values) = plan.filter_sql();
+    let count_args: Vec<D1Type> = std::iter::once(D1Type::Text(project)).chain(bind_values(&values)).collect();
+    let count = db
+        .prepare(format!(
+            "SELECT count(*) AS total FROM (
+               SELECT 1 FROM platform_schedules WHERE project_id=?1 {filter} LIMIT 5000
+             )"
+        ))
+        .bind_refs(count_args.iter())?
+        .first::<u32>(Some("total"))
+        .await?
+        .unwrap_or(0);
+    let total = if plan.include_total { count.min(5000) } else { 0 };
+    let order = plan.order_sql(&[("rowid", true)], "rowid");
+    let (cursor_sql, cursor_field, cursor_integer) = match plan.cursor() {
+        Some((id, after)) => {
+            let (field, integer) = plan.order.first().map_or(("rowid", true), |(field, _)| {
+                (*field, *field == "rowid" || *field == "height" || *field == "active")
+            });
+            let row = db
+                .prepare(format!(
+                    "SELECT rowid AS seq, {field} AS value FROM platform_schedules
+                     WHERE project_id=?1 AND id=?2"
+                ))
+                .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
+                .first::<CursorRow>(None)
+                .await?;
+            let Some(row) = row else {
+                return http::error(
+                    400,
+                    "general_cursor_not_found",
+                    &format!("Schedule '{id}' for the 'cursor' value not found."),
+                );
+            };
+            if row.value.is_null() {
+                return http::error(
+                    400,
+                    "database_query_order_null",
+                    "Cursor pagination requires non-null order values.",
+                );
+            }
+            let (sql, cursor_values) =
+                plan.cursor_condition(field, integer, row.seq, &row.value, after, "rowid").expect("cursor condition");
+            values.extend(cursor_values);
+            (format!(" AND {sql}"), field, integer)
+        }
+        None => (String::new(), "rowid", true),
     };
+    let _ = (cursor_field, cursor_integer);
+    let mut args: Vec<D1Type> = [D1Type::Text(project)].into_iter().collect();
+    args.extend(bind_values(&values));
+    args.push(D1Type::Integer(plan.limit as i32));
+    args.push(D1Type::Integer(plan.offset as i32));
     let rows = db
         .prepare(format!(
-            "SELECT response FROM (
-               SELECT json_object('$id',id,'$createdAt',created_at,'$updatedAt',updated_at,
-                 'resourceType',resource_type,'resourceId',resource_id,'resourceUpdatedAt',resource_updated_at,
-                 'projectId',project_id,'schedule',schedule,'interval',interval_minutes,
-                 'data',coalesce(json(data),json('{{}}')),'active',json(iif(active=1,'true','false')),'region',region
-               ) AS response,created_at,rowid FROM platform_schedules WHERE project_id=?1
-             ) ORDER BY created_at {},rowid {} LIMIT ?2 OFFSET ?3",
-            if page.ascending { "ASC" } else { "DESC" },
-            if page.ascending { "ASC" } else { "DESC" }
+            "SELECT {MODEL} AS response FROM platform_schedules
+             WHERE project_id=?1 {filter} {cursor_sql}
+             ORDER BY {order} LIMIT ?{} OFFSET ?{}",
+            args.len() - 1,
+            args.len()
         ))
-        .bind_refs([&D1Type::Text(project), &D1Type::Integer(page.limit as i32), &D1Type::Integer(page.offset as i32)])?
+        .bind_refs(args.iter())?
         .all()
         .await?
         .results::<Stored>()?;
     let documents = rows.into_iter().map(|row| view(&row.response)).collect::<Result<Vec<_>>>()?;
     private_json(&json!({"total": total, "schedules": documents}))
+}
+
+#[derive(Deserialize)]
+struct CursorRow {
+    seq: i64,
+    value: Value,
 }
 
 async fn get(db: &D1Database, project: &str, raw: &str) -> Result<Response> {
@@ -269,67 +333,4 @@ fn view(response: &str) -> Result<Value> {
 #[derive(Deserialize)]
 struct Stored {
     response: String,
-}
-
-struct Page {
-    limit: usize,
-    offset: usize,
-    include_total: bool,
-    ascending: bool,
-}
-
-impl Page {
-    fn parse(request: &Request) -> std::result::Result<Self, ()> {
-        let url = request.url().map_err(|_| ())?;
-        let mut page = Self { limit: 25, offset: 0, include_total: true, ascending: false };
-        let mut queries = 0;
-        for (key, value) in url.query_pairs() {
-            match key.as_ref() {
-                "total" => {
-                    page.include_total = match value.as_ref() {
-                        "true" | "1" => true,
-                        "false" | "0" => false,
-                        _ => return Err(()),
-                    };
-                }
-                name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
-                    queries += 1;
-                    if queries > 100 || value.len() > 4096 {
-                        return Err(());
-                    }
-                    let query: Wire = serde_json::from_str(&value).map_err(|_| ())?;
-                    match query.method.as_str() {
-                        "limit" => page.limit = query.integer(1)?,
-                        "offset" => page.offset = query.integer(0)?,
-                        "orderAsc" if query.attribute.as_deref() == Some("$createdAt") => page.ascending = true,
-                        "orderDesc" if query.attribute.as_deref() == Some("$createdAt") => page.ascending = false,
-                        _ => return Err(()),
-                    }
-                }
-                _ => (),
-            }
-        }
-        Ok(page)
-    }
-}
-
-#[derive(Deserialize)]
-struct Wire {
-    method: String,
-    #[serde(default)]
-    values: Vec<Value>,
-    #[serde(default)]
-    attribute: Option<String>,
-}
-
-impl Wire {
-    fn integer(&self, default: i64) -> std::result::Result<usize, ()> {
-        match self.values.first() {
-            None => usize::try_from(default).map_err(|_| ()),
-            Some(value) => {
-                let value = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
-                usize::try_from(value).map_err(|_| ())
-            }
-        }
-    }
 }

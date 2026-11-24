@@ -555,6 +555,13 @@ impl Write<'_> {
                  WHERE EXISTS ({MARKER})"))
                     .bind_refs(args.iter().chain([&D1Type::Text(self.stamp)]))?,
             );
+            statements.push(
+                db.prepare(format!(
+                "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                 SELECT ?1,?2,'users.'||?2||'.email.verified','verification.verified','user/'||?2,
+                        json_object('userId',?2),?4 WHERE EXISTS ({MARKER})"))
+                    .bind_refs(args.iter().chain([&D1Type::Text(self.stamp)]))?,
+            );
         }
         let identity = &self.identity;
         statements.push(db.prepare(format!(

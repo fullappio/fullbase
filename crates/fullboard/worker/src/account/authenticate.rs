@@ -233,10 +233,13 @@ async fn register(request: &mut Request, env: &Env, db: &D1Database, grant: &Gra
             "Password must not include any personal data like your name, email, phone number, or custom blocked terms.",
         );
     }
-    let breach = match policy::read_breach(&grant.policy, env)? {
+    let breach = match policy::read_breach(&grant.policy, env, &input.password)? {
         Ok(value) => value,
         Err(response) => return Ok(response),
     };
+    if grant.policy.reject_pwned_users(breach) {
+        return policy::pwned_error();
+    }
     let email_metadata = match email_policy(&email, &grant.policy)? {
         Ok(metadata) => metadata,
         Err(response) => return Ok(response),
@@ -325,10 +328,13 @@ async fn issue_email_session(
         if user.password_reset_required != 0 || grant.policy.expired_password(user.password_changed_at_ms, grant.now) {
             return Denial::PasswordResetRequired.response();
         }
-        let breach = match policy::read_breach(&grant.policy, env)? {
+        let breach = match policy::read_breach(&grant.policy, env, password_value)? {
             Ok(value) => value,
             Err(response) => return Ok(response),
         };
+        if grant.policy.reject_pwned_sessions(breach) {
+            return policy::pwned_error();
+        }
         let candidate = NewSession::new(request, grant, &user.id, Some(email), duration)?;
         let hash = if current_hash { None } else { Some(password::hash(password_value)?) };
         let create = candidate.save(db, grant, SessionAuth::Password(&user))?;
@@ -628,7 +634,8 @@ pub(crate) fn account_profile(id: &str, name: &str, email: Option<&str>, timesta
     Ok(json!({"$id": id, "$createdAt": now, "$updatedAt": now, "name": name, "registration": now,
          "status": true, "labels": [], "passwordUpdate": email.map(|_| now.as_str()).unwrap_or_default(),
          "email": email.unwrap_or_default(), "phone": "", "emailVerification": false, "phoneVerification": false,
-         "mfa": false, "prefs": {}, "targets": targets, "accessedAt": now, "impersonator": false }))
+         "mfa": false, "prefs": {}, "targets": targets, "accessedAt": now, "impersonator": false,
+         "impersonatorUserId": null }))
 }
 
 pub(crate) fn contact_target(user: &str, provider: &str, address: &str, stamp: &str) -> Result<Value> {

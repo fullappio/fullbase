@@ -252,7 +252,7 @@ in the summary table include only the methods named here (14).
 | Service | Methods counted partial | Gap | Worker code |
 |---|---|---|---|
 | storage | `createFile`, `updateFile` | A bucket configured with `compression=zstd` returns 501 from the upload path; `antivirus=true` also returns 501 for single-shot uploads. `none` and `gzip` work. | `storage/files/upload.rs`, `storage/files/compression.rs` |
-| databases | `listDocuments`, `createQuery` | `join`/`innerJoin` existence filters and `count`/`countDistinct`/`sum`/`avg`/`min`/`max` with `groupBy`/`having` are compiled. `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins, joined projection and aggregate-with-relation shapes return `Unsupported` (501). `search` needs a declared fulltext index. | `database_queries.rs`, `records.rs` |
+| databases | `listDocuments`, `createQuery` | `join`/`innerJoin` existence filters and `count`/`countDistinct`/`sum`/`avg`/`min`/`max` with `groupBy`/`having` are compiled for record lists. `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins, joined projection and aggregate-with-relation shapes return `Unsupported` (501). `search` needs a declared fulltext index. | `database_queries.rs`, `records.rs` |
 | tablesDB | `listRows`, `createQuery` | Same query compiler. | same |
 | documentsDB | `listDocuments`, `createQuery` | Same query compiler; DocumentsDB has no predefined schema. | same |
 | vectorsDB | `listDocuments`, `createQuery` | Same query compiler plus **no similarity search / vector ordering**. The RFC records this as still to port. | `records.rs`, `database_queries.rs`, `rfc/migration-rust-cloudflare.md` §154 |
@@ -350,7 +350,7 @@ count is zero; every row below is a behavioural or partial route.
 
 | # | Gap | Methods | Platforms | Why it ranks here | Rust owner |
 |---:|---|---:|---|---|---|
-| 1 | Query regex/left joins/random order | 8 partial (2 per DB service) | client, server, console | `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins and joined projection return 501. Inner joins and aggregates are compiled; the aggregate matrix is not proofed. | `database_queries.rs` |
+| 1 | Query regex/left joins/random order | 8 partial (2 per DB service) | client, server, console | `Query.regex`, `orderRandom`, `groupByTimeBucket`, left/outer joins and joined projection return 501. Inner joins on record lists and aggregates are compiled; the aggregate matrix is not proofed. | `database_queries.rs` |
 | 2 | VectorsDB similarity search | 2 partial | client, server, console | `createQuery` / `listDocuments` cannot sort or search by vector distance; the core VectorsDB use case degrades to scalar filters | `records.rs`, `database_queries.rs` |
 | 3 | Storage zstd / antivirus | 2 partial | client, server, console | Uploads to buckets configured with `zstd` or antivirus return 501 | `storage/files/upload.rs` |
 | 4 | Project SMTP test | 1 partial | console, server | Test button 501s; custom SMTP settings do not affect mail delivery | `project/smtp.rs` |

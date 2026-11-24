@@ -104,12 +104,8 @@ impl Route {
             (Method::Post, "/v1/account/tokens/magic-url" | "/v1/account/sessions/magic-url") => {
                 Some(Self::Issue(EmailToken::MagicUrl))
             }
-            (Method::Post, "/v1/account/sessions/token") => {
-                Some(Self::Exchange { mode: ExchangeMode::SessionToken })
-            }
-            (Method::Put, "/v1/account/sessions/magic-url") => {
-                Some(Self::Exchange { mode: ExchangeMode::MagicUrl })
-            }
+            (Method::Post, "/v1/account/sessions/token") => Some(Self::Exchange { mode: ExchangeMode::SessionToken }),
+            (Method::Put, "/v1/account/sessions/magic-url") => Some(Self::Exchange { mode: ExchangeMode::MagicUrl }),
             (Method::Put, "/v1/account/sessions/phone") => Some(Self::Exchange { mode: ExchangeMode::Phone }),
             _ => None,
         }
@@ -357,9 +353,8 @@ async fn exchange(
         return invalid_parameter("userId", "Value is not a valid identifier");
     }
     let secret = supplied_secret(user, &request_body.secret);
-    let oauth2 = (mode == ExchangeMode::SessionToken)
-        .then(|| oauth2_proofs::Secret::open(env, &secret, grant.now))
-        .flatten();
+    let oauth2 =
+        (mode == ExchangeMode::SessionToken).then(|| oauth2_proofs::Secret::open(env, &secret, grant.now)).flatten();
     if secret.is_empty() || (secret.len() > 256 && oauth2.is_none()) {
         return invalid_parameter("secret", "Value must contain between 1 and 256 characters");
     }
@@ -419,10 +414,7 @@ async fn exchange(
         return Ok(response);
     };
     grant.now = Date::now().as_millis() as i64;
-    let phone_token = token
-        .destination
-        .as_deref()
-        .is_some_and(|destination| destination.starts_with('+'));
+    let phone_token = token.destination.as_deref().is_some_and(|destination| destination.starts_with('+'));
     let method = match token.kind.as_str() {
         "magicUrl" => ("magic-url", "email"),
         "loginOtp" if phone_token => ("phone", "phone"),
@@ -567,6 +559,16 @@ async fn exchange(
             ))
             .bind_refs(args.iter().chain([&D1Type::Text(&stamp)]))?,
         );
+        if method.1 == "email" {
+            statements.push(
+                db.prepare(format!(
+                    "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                     SELECT ?1,?2,'users.'||?2||'.email.verified','verification.verified','user/'||?2,
+                            json_object('userId',?2),?4 WHERE EXISTS ({CLAIM})"
+                ))
+                .bind_refs(args.iter().chain([&D1Type::Text(&stamp)]))?,
+            );
+        }
     }
     statements.push(db.prepare(format!(
         "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors,response,native_session,device_id,mfa_checked_at_ms)

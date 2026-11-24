@@ -5,7 +5,11 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{Project, model::Format, private_json};
+use super::{
+    Grant, Project,
+    model::{self, Format},
+    private_json,
+};
 use crate::{
     access::{self, Access, Denial, Scope},
     account::invalid_parameter,
@@ -16,6 +20,7 @@ use crate::{
     http,
     session::{ACTIVE_ACCOUNT, SessionUser},
 };
+use sha2::{Digest, Sha256};
 
 mod mocks;
 mod organization_keys;
@@ -126,13 +131,15 @@ impl<'a> Route<'a> {
             Self::Get(_) => (true, true),
             Self::Create { organization } | Self::Update { organization, .. } => (organization, false),
             Self::Delete(_) => (true, false),
+            Self::OrganizationKey { action, .. } => {
+                (true, matches!(action, super::keys::Route::List | super::keys::Route::Get(_)))
+            }
+            Self::Transfer(action) => (true, matches!(action, transfers::Route::List | transfers::Route::Get(_))),
             Self::Team(_)
             | Self::MockNumbers(_)
             | Self::Stage(_)
             | Self::UpdateStage { .. }
-            | Self::Schedule { .. }
-            | Self::OrganizationKey { .. }
-            | Self::Transfer(_) => (false, matches!(self, Self::Stage(_) | Self::Schedule { .. } | Self::Transfer(_))),
+            | Self::Schedule { .. } => (false, matches!(self, Self::Stage(_) | Self::Schedule { .. })),
         };
         let project = access::request_project(request)?;
         if project != "console" {
@@ -142,18 +149,6 @@ impl<'a> Route<'a> {
                 http::error(401, "general_access_forbidden", "Access to this API is forbidden.")
             };
         }
-        let user = match access::require_project(request, env, Scope::Account, "console").await? {
-            Access::Granted { session: Some(user), .. } => user,
-            Access::Denied(Denial::Scope { role, .. }) => {
-                return if read {
-                    Denial::Scope { role, names: &["projects.read"] }.response()
-                } else {
-                    Denial::Scope { role, names: &["projects.write"] }.response()
-                };
-            }
-            Access::Denied(denial) => return denial.response(),
-            Access::Granted { .. } => return Denial::Unauthorized.response(),
-        };
         let db = env.d1("PLATFORM")?;
         let team = if organization {
             request.headers().get("X-Appwrite-Organization")?.unwrap_or_default()
@@ -168,10 +163,70 @@ impl<'a> Route<'a> {
         } else {
             String::new()
         };
-        if organization || !team.is_empty() {
-            if !valid_id(&team) {
-                return team_missing();
+        if organization && !valid_id(&team) {
+            return team_missing();
+        }
+        let required: &'static [&'static str] = match self {
+            Self::OrganizationKey { action, .. } => {
+                if matches!(action, super::keys::Route::List | super::keys::Route::Get(_)) {
+                    organization_keys::READ
+                } else {
+                    organization_keys::WRITE
+                }
             }
+            _ if read => &["projects.read"],
+            _ => &["projects.write"],
+        };
+        let user = match request.headers().get("X-Appwrite-Key")?.filter(|key| !key.is_empty()) {
+            Some(secret) => {
+                if !organization {
+                    return Denial::Unauthorized.response();
+                }
+                let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
+                let key = db
+                    .prepare(
+                        "SELECT id,profile,scopes FROM platform_project_keys
+                         WHERE project_id='console' AND secret_digest=?1 AND ephemeral=0
+                           AND (expires_at_ms IS NULL OR expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))",
+                    )
+                    .bind_refs([&D1Type::Text(&digest)])?
+                    .first::<OrganizationKey>(None)
+                    .await?;
+                let Some(key) = key else { return Denial::Unauthorized.response() };
+                let profile: Value = serde_json::from_str(&key.profile)?;
+                let key_team =
+                    profile.get("teamId").or_else(|| profile.get("team")).and_then(Value::as_str).unwrap_or_default();
+                if key_team.is_empty() || key_team != team {
+                    return Denial::Unauthorized.response();
+                }
+                let scopes: Vec<String> = serde_json::from_str(&key.scopes)?;
+                if !required.iter().any(|name| scopes.iter().any(|scope| scope == name)) {
+                    return Denial::Scope { names: required, role: "applications" }.response();
+                }
+                if !team_exists(&db, &team).await? {
+                    return team_missing();
+                }
+                organization_key_session(&key.id, &team)?
+            }
+            None => {
+                if access::admin_mode(request, "console")? {
+                    match super::console_session(request, &db).await? {
+                        Ok(user) => user,
+                        Err(denial) => return denial.response(),
+                    }
+                } else {
+                    match access::require_project(request, env, Scope::Account, "console").await? {
+                        Access::Granted { session: Some(user), .. } => user,
+                        Access::Denied(Denial::Scope { role, .. }) => {
+                            return Denial::Scope { role, names: required }.response();
+                        }
+                        Access::Denied(denial) => return denial.response(),
+                        Access::Granted { .. } => return Denial::Unauthorized.response(),
+                    }
+                }
+            }
+        };
+        if organization || !team.is_empty() {
             match team_access(&db, &user, &team).await? {
                 None => return team_missing(),
                 Some(membership) if membership.member == 0 => return Denial::Unauthorized.response(),
@@ -180,10 +235,12 @@ impl<'a> Route<'a> {
         }
         let format = Format::read(request, env)?;
         match self {
-            Self::List { .. } => list(request, &db, &user, &team, format).await,
-            Self::Get(id) => get(&db, &user, &team, id, format).await,
+            Self::List { .. } if is_organization_key(&user) => list_team(request, env, &db, &team, format).await,
+            Self::Get(id) if is_organization_key(&user) => get_team(env, &db, &team, id, format).await,
+            Self::List { .. } => list(request, env, &db, &user, &team, format).await,
+            Self::Get(id) => get(env, &db, &user, &team, id, format).await,
             Self::Create { .. } => write::create(request, env, &db, &user, &team, organization, format).await,
-            Self::Update { id, .. } => write::update(request, &db, &user, &team, id, organization, format).await,
+            Self::Update { id, .. } => write::update(request, env, &db, &user, &team, id, organization, format).await,
             Self::Delete(id) => write::delete(&db, &user, &team, id).await,
             Self::Team(id) => team::update(request, &db, &user, id, format).await,
             Self::MockNumbers(id) => mocks::update(request, &db, &user, id, format).await,
@@ -199,6 +256,74 @@ impl<'a> Route<'a> {
 }
 
 #[derive(Deserialize)]
+struct OrganizationKey {
+    id: String,
+    profile: String,
+    scopes: String,
+}
+
+fn organization_key_session(id: &str, team: &str) -> Result<SessionUser> {
+    Ok(SessionUser {
+        project_id: "console".to_owned(),
+        user_id: id.to_owned(),
+        session_id: String::new(),
+        digest: String::new(),
+        enabled: 1,
+        password_reset_required: 0,
+        minimum_factors: 0,
+        factors: 0,
+        prefs: json!({"team": team}).to_string(),
+        membership_roles: "[]".to_owned(),
+        account_profile: json!({"$organizationKey": true}).to_string(),
+        jwt_expires_at_ms: None,
+        impersonated_by: None,
+    })
+}
+
+fn empty_console_user() -> SessionUser {
+    SessionUser {
+        project_id: "console".to_owned(),
+        user_id: String::new(),
+        session_id: String::new(),
+        digest: String::new(),
+        enabled: 1,
+        password_reset_required: 0,
+        minimum_factors: 0,
+        factors: 0,
+        prefs: String::new(),
+        membership_roles: String::new(),
+        account_profile: String::new(),
+        jwt_expires_at_ms: None,
+        impersonated_by: None,
+    }
+}
+
+pub(super) fn organization_key_team(user: &SessionUser) -> Option<String> {
+    if user.session_id.is_empty()
+        && serde_json::from_str::<Value>(&user.account_profile)
+            .is_ok_and(|profile| profile["$organizationKey"].as_bool() == Some(true))
+    {
+        return serde_json::from_str::<Value>(&user.prefs)
+            .ok()
+            .and_then(|prefs| prefs["team"].as_str().map(str::to_owned));
+    }
+    None
+}
+
+pub(super) fn is_organization_key(user: &SessionUser) -> bool {
+    organization_key_team(user).is_some()
+}
+
+async fn team_exists(db: &D1Database, team: &str) -> Result<bool> {
+    Ok(db
+        .prepare("SELECT 1 AS present FROM platform_teams WHERE (project_id,id)=('console',?1)")
+        .bind_refs([&D1Type::Text(team)])?
+        .first::<u8>(Some("present"))
+        .await?
+        .is_some())
+}
+
+#[derive(Deserialize)]
 pub(super) struct TeamAccess {
     pub(super) member: u8,
     pub(super) writer: u8,
@@ -206,6 +331,10 @@ pub(super) struct TeamAccess {
 }
 
 async fn team_access(db: &D1Database, user: &SessionUser, team: &str) -> Result<Option<TeamAccess>> {
+    if let Some(key_team) = organization_key_team(user) {
+        let member = u8::from(key_team == team);
+        return Ok(Some(TeamAccess { member, writer: member, owner: member }));
+    }
     db.prepare(format!(
         "SELECT EXISTS (SELECT 1 FROM platform_memberships m WHERE {CONFIRMED_MEMBER} AND EXISTS ({ACTIVE_ACCOUNT})) AS member,
                 EXISTS (SELECT 1 FROM platform_memberships m JOIN json_each(m.roles) role
@@ -288,7 +417,14 @@ fn visible_projects() -> String {
     )
 }
 
-async fn list(request: &Request, db: &D1Database, user: &SessionUser, team: &str, format: Format) -> Result<Response> {
+async fn list(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    team: &str,
+    format: Format,
+) -> Result<Response> {
     let visible = visible_projects();
     let source = format!(
         r#"SELECT p.id AS cursor_key,p.rowid AS project_rowid,1 AS eligible,
@@ -308,12 +444,80 @@ async fn list(request: &Request, db: &D1Database, user: &SessionUser, team: &str
     })
     .await?
     {
-        Page::Rows { total, documents } => private_json(&json!({"total":total,"projects":documents})),
+        Page::Rows { total, mut documents } => {
+            for document in &mut documents {
+                legacy_assets(env, db, user, document, format).await?;
+            }
+            private_json(&json!({"total":total,"projects":documents}))
+        }
         Page::Rejected(response) => Ok(response),
     }
 }
 
-async fn get(db: &D1Database, user: &SessionUser, team: &str, raw: &str, format: Format) -> Result<Response> {
+async fn list_team(request: &Request, env: &Env, db: &D1Database, team: &str, format: Format) -> Result<Response> {
+    let source = format!(
+        r#"SELECT p.id AS cursor_key,p.rowid AS project_rowid,1 AS eligible,
+            coalesce(nullif(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS INTEGER),0),p.rowid) AS sequence,
+            p.display_name AS project_name,t.id AS team_id,
+            json_extract(p.project_metadata,'$.labels') AS project_labels,
+            nullif(json_extract(p.project_metadata,'$.accessedAt'),'') AS accessed_at,
+            json_extract(p.project_metadata,'$."$createdAt"') AS project_created_at,
+            json_extract(p.project_metadata,'$."$updatedAt"') AS project_updated_at,
+            {RAW_PROJECT} AS response
+         FROM platform_projects p JOIN platform_teams t ON {TEAM_BINDING}
+         WHERE p.id<>'console' AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+           AND t.id=?1"#
+    );
+    match catalog_page::read_mapped(
+        request,
+        db,
+        Catalog::Projects,
+        &source,
+        &[D1Type::Text(team)],
+        "Project",
+        |response| project_model(&serde_json::from_str(response)?, format),
+    )
+    .await?
+    {
+        Page::Rows { total, mut documents } => {
+            let user = empty_console_user();
+            for document in &mut documents {
+                legacy_assets(env, db, &user, document, format).await?;
+            }
+            private_json(&json!({"total":total,"projects":documents}))
+        }
+        Page::Rejected(response) => Ok(response),
+    }
+}
+
+async fn get_team(_env: &Env, db: &D1Database, team: &str, raw: &str, format: Format) -> Result<Response> {
+    let Some(id) = decode_id(raw) else {
+        return invalid_parameter("projectId", "Value is not a valid identifier");
+    };
+    let row = db
+        .prepare(format!(
+            "SELECT {RAW_PROJECT} AS response FROM platform_projects p
+             JOIN platform_teams t ON {TEAM_BINDING}
+             WHERE p.id=?1 AND p.id<>'console' AND t.id=?2
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'"
+        ))
+        .bind_refs([D1Type::Text(id.as_ref()), D1Type::Text(team)].iter())?
+        .first::<String>(Some("response"))
+        .await?;
+    match row {
+        Some(row) => private_json(&Value::Object(project_model(&serde_json::from_str(&row)?, format)?)),
+        None => Denial::ProjectNotFound.response(),
+    }
+}
+
+async fn get(
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    team: &str,
+    raw: &str,
+    format: Format,
+) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
         return invalid_parameter("projectId", "Value is not a valid identifier");
     };
@@ -326,18 +530,63 @@ async fn get(db: &D1Database, user: &SessionUser, team: &str, raw: &str, format:
         .first::<String>(Some("response"))
         .await?;
     match row {
-        Some(row) => private_json(&Value::Object(project_model(&serde_json::from_str(&row)?, format)?)),
+        Some(row) => {
+            let mut model = project_model(&serde_json::from_str(&row)?, format)?;
+            legacy_assets(env, db, user, &mut model, format).await?;
+            private_json(&Value::Object(model))
+        }
         None => Denial::ProjectNotFound.response(),
     }
 }
 
 pub(super) fn project_model(project: &Project, format: Format) -> Result<Map<String, Value>> {
-    let mut model = project.view(&serde_json::from_str(&project.auth_policy)?)?;
+    let auth = serde_json::from_str(&project.auth_policy)?;
+    let metadata = serde_json::from_str(&project.project_metadata)?;
+    let mut model = project.view(&auth)?;
     format.shape(&mut model);
+    if format.before((1, 9, 5)) {
+        model::legacy_project(model.as_object_mut().expect("project model is an object"), &auth, &metadata, format);
+    }
     let Value::Object(fields) = model else {
         return Err("Project model is not an object.".into());
     };
     Ok(fields)
+}
+
+/// <1.9.5 Project models embed the project's keys and platforms.
+pub(super) async fn legacy_assets(
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    model: &mut Map<String, Value>,
+    format: Format,
+) -> Result<()> {
+    if !format.before((1, 9, 5)) {
+        return Ok(());
+    }
+    let id = model.get("$id").and_then(Value::as_str).unwrap_or_default().to_owned();
+    model.insert(
+        "platforms".to_owned(),
+        json!(
+            crate::project::platforms::documents(db, &id)
+                .await?
+                .iter()
+                .map(|document| super::model::legacy_platform(document, format))
+                .collect::<Vec<_>>()
+        ),
+    );
+    let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
+    let grant = Grant {
+        project: &id,
+        proof: &proof,
+        actor: &user.user_id,
+        scope: Scope::KeysRead,
+        has_jwt: false,
+        names: None,
+        trusted: is_organization_key(user),
+    };
+    model.insert("keys".to_owned(), json!(crate::project::keys::legacy_profiles(env, db, &grant).await?));
+    Ok(())
 }
 
 pub(super) fn team_missing() -> Result<Response> {

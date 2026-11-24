@@ -88,27 +88,42 @@ pub(super) async fn create(
     })
     .to_string();
     let policy = auth_defaults(!organization).to_string();
-    let mutation = db
-        .prepare(format!(
+    let mutation = if crate::project::directory::is_organization_key(user) {
+        db.prepare(format!(
             "INSERT INTO platform_projects(id,display_name,auth_policy,project_metadata)
-         SELECT ?8,?9,?10,json_set(?11,
-             '$.sourceSequence',CAST((SELECT last_sequence+1 FROM platform_project_sequence WHERE singleton=1) AS TEXT),
-             '$.teamInternalId',CAST(t.source_sequence AS TEXT)
-         )
-         FROM platform_teams t JOIN platform_memberships m ON {CONFIRMED_MEMBER}
-         WHERE (t.project_id,t.id)=('console',?7) AND EXISTS ({ACTIVE_ACCOUNT})
-           AND EXISTS (SELECT 1 FROM json_each(m.roles) role WHERE role.value IN {WRITE_ROLES})
-         ON CONFLICT(id) DO NOTHING RETURNING {COLUMNS}"
+             SELECT ?3,?4,?5,json_set(?6,
+                 '$.sourceSequence',CAST((SELECT last_sequence+1 FROM platform_project_sequence WHERE singleton=1) AS TEXT),
+                 '$.teamInternalId',CAST(t.source_sequence AS TEXT)
+             )
+             FROM platform_teams t
+             WHERE (t.project_id,t.id)=('console',?2)
+             ON CONFLICT(id) DO NOTHING RETURNING {COLUMNS}"
+        ))
+        .bind_refs([team, id.as_str(), name, &policy, &metadata].map(D1Type::Text).iter())?
+    } else {
+        db.prepare(format!(
+            "INSERT INTO platform_projects(id,display_name,auth_policy,project_metadata)
+             SELECT ?8,?9,?10,json_set(?11,
+                 '$.sourceSequence',CAST((SELECT last_sequence+1 FROM platform_project_sequence WHERE singleton=1) AS TEXT),
+                 '$.teamInternalId',CAST(t.source_sequence AS TEXT)
+             )
+             FROM platform_teams t JOIN platform_memberships m ON {CONFIRMED_MEMBER}
+             WHERE (t.project_id,t.id)=('console',?7) AND EXISTS ({ACTIVE_ACCOUNT})
+               AND EXISTS (SELECT 1 FROM json_each(m.roles) role WHERE role.value IN {WRITE_ROLES})
+             ON CONFLICT(id) DO NOTHING RETURNING {COLUMNS}"
         ))
         .bind_refs(
             user.active_bindings(now)
                 .iter()
                 .chain([team, id.as_str(), name, &policy, &metadata].map(D1Type::Text).iter()),
-        )?;
+        )?
+    };
     let audit = audit(db, user, &id, "create", &json!({"$id":id,"name":name,"teamId":team,"region":region}), &stamp)?;
     let reached = db.batch(vec![mutation, audit]).await?;
     if let Some(project) = reached[0].results::<Project>()?.into_iter().next() {
-        return Ok(private_json(&Value::Object(project_model(&project, format)?))?.with_status(201));
+        let mut model = project_model(&project, format)?;
+        super::legacy_assets(env, db, user, &mut model, format).await?;
+        return Ok(private_json(&Value::Object(model))?.with_status(201));
     }
 
     match team_access(db, user, team).await? {
@@ -125,6 +140,7 @@ pub(super) async fn create(
 
 pub(super) async fn update(
     request: &mut Request,
+    env: &Env,
     db: &D1Database,
     user: &SessionUser,
     team: &str,
@@ -170,21 +186,38 @@ pub(super) async fn update(
         }
     }
     let changes = Value::Object(changes).to_string();
-    let authorization = target_authorization();
-    let update = db
-        .prepare(format!(
+    let update = if crate::project::directory::is_organization_key(user) {
+        db.prepare(format!(
+            "UPDATE platform_projects AS p SET display_name=?3,project_metadata=json_patch(project_metadata,?4)
+             WHERE p.id=?1 AND p.id<>'console'
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+               AND p.teamId=json_extract(p.project_metadata,'$.teamId')
+               AND json_extract(p.project_metadata,'$.teamId')=?2
+               AND CAST(json_extract(p.project_metadata,'$.teamInternalId') AS TEXT)=
+                   CAST((SELECT source_sequence FROM platform_teams WHERE (project_id,id)=('console',?2)) AS TEXT)
+             RETURNING {COLUMNS}"
+        ))
+        .bind_refs([id.as_ref(), team, name, &changes].map(D1Type::Text).iter())?
+    } else {
+        let authorization = target_authorization();
+        db.prepare(format!(
             "UPDATE platform_projects AS p SET display_name=?9,project_metadata=json_patch(project_metadata,?10)
-         WHERE p.id=?8 AND p.id<>'console'
-           AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting' AND {authorization}
-         RETURNING {COLUMNS}"
+             WHERE p.id=?8 AND p.id<>'console'
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting' AND {authorization}
+             RETURNING {COLUMNS}"
         ))
         .bind_refs(
             user.active_bindings(now).iter().chain([team, id.as_ref(), name, &changes].map(D1Type::Text).iter()),
-        )?;
+        )?
+    };
     let audit = audit(db, user, &id, "update", &json!({"$id":id,"name":name}), &stamp)?;
     let results = db.batch(vec![update, audit]).await?;
     match results[0].results::<Project>()?.into_iter().next() {
-        Some(project) => private_json(&Value::Object(project_model(&project, format)?)),
+        Some(project) => {
+            let mut model = project_model(&project, format)?;
+            super::legacy_assets(env, db, user, &mut model, format).await?;
+            private_json(&Value::Object(model))
+        }
         None => target_denial(db, user, team, &id).await,
     }
 }
@@ -194,9 +227,20 @@ pub(super) async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw:
         return invalid_parameter("projectId", "Value is not a valid identifier");
     };
     let now = Date::now().as_millis();
-    let authorization = target_authorization();
-    let authorized = db
-        .prepare(format!(
+    let authorized = if crate::project::directory::is_organization_key(user) {
+        db.prepare(
+            "SELECT 1 AS authorized FROM platform_projects AS p
+             WHERE p.id=?1 AND p.id<>'console'
+               AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+               AND json_extract(p.project_metadata,'$.teamId')=?2",
+        )
+        .bind_refs([D1Type::Text(&id), D1Type::Text(team)].iter())?
+        .first::<u8>(Some("authorized"))
+        .await?
+        .is_some()
+    } else {
+        let authorization = target_authorization();
+        db.prepare(format!(
             "SELECT 1 AS authorized FROM platform_projects AS p
              WHERE p.id=?8 AND p.id<>'console'
                AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
@@ -205,7 +249,8 @@ pub(super) async fn delete(db: &D1Database, user: &SessionUser, team: &str, raw:
         .bind_refs(user.active_bindings(now).iter().chain([&D1Type::Text(team), &D1Type::Text(&id)]))?
         .first::<u8>(Some("authorized"))
         .await?
-        .is_some();
+        .is_some()
+    };
     if !authorized {
         return target_denial(db, user, team, &id).await;
     }

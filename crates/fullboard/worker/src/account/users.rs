@@ -26,8 +26,10 @@ const KEY_ACTIVE: &str = "EXISTS (SELECT 1 FROM platform_project_keys k JOIN jso
       AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?4 AS INTEGER)))";
 
 const USER_MODEL: &str = "json_set(account_profile, '$.password', coalesce(password_hash, ''),
-    '$.hash', password_algorithm, '$.hashOptions', json(password_options))";
-const REDACTED_MODEL: &str = "json_set(account_profile, '$.password', '', '$.hash', '', '$.hashOptions', json('[]'))";
+    '$.hash', password_algorithm, '$.hashOptions', json(password_options),
+    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))";
+const REDACTED_MODEL: &str = "json_set(account_profile, '$.password', '', '$.hash', '', '$.hashOptions', json('[]'),
+    '$.impersonatorUserId', json_extract(account_profile, '$.impersonatorUserId'))";
 
 pub(crate) enum Route<'a> {
     Create(create::Format),
