@@ -1,0 +1,101 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "realtime_filtered_attribute_operators",
+      "contract_id": "websocket:app/realtime.php",
+      "steps": [
+        {
+          "op": "open",
+          "socket": "observer",
+          "path": "/v1/realtime?project=parity-bulk-red&channels%5B%5D=databases.bulk-legacy.collections.operator-filter-items.documents"
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "connected",
+            "/data/channels": [
+              "databases.bulk-legacy.collections.operator-filter-items.documents"
+            ],
+            "/data/user": null
+          },
+          "normalize": [
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "http",
+          "path": "/v1/databases/bulk-legacy/collections/operator-filter-items/documents",
+          "method": "PATCH",
+          "headers": {
+            "x-appwrite-project": "parity-bulk-red",
+            "x-appwrite-key": "standard_synthetic_parity-bulk-red"
+          },
+          "body": {
+            "data": {
+              "count": "{\"method\":\"increment\",\"attribute\":\"\",\"values\":[1.5]}",
+              "tokens": {
+                "method": "arrayAppend",
+                "attribute": "",
+                "values": [
+                  "tail"
+                ]
+              }
+            },
+            "queries": [
+              "{\"method\":\"orderAsc\",\"attribute\":\"$id\"}",
+              "{\"method\":\"select\",\"values\":[\"tag\"]}"
+            ]
+          },
+          "status": 200
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.operator-filter-items.documents.filter-000.update",
+            "/data/payload/$id": "filter-000",
+            "/data/payload/count": 4,
+            "/data/payload/tokens": [
+              "a",
+              "tail"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "read",
+          "socket": "observer",
+          "fields": {
+            "/type": "event",
+            "/data/events/0": "databases.bulk-legacy.collections.operator-filter-items.documents.filter-001.update",
+            "/data/payload/$id": "filter-001",
+            "/data/payload/count": 5,
+            "/data/payload/tokens": [
+              "a",
+              "tail"
+            ]
+          },
+          "normalize": [
+            "/data/timestamp",
+            "/data/payload/$createdAt",
+            "/data/payload/$updatedAt",
+            "/data/subscriptions/0"
+          ]
+        },
+        {
+          "op": "quiet",
+          "socket": "observer",
+          "timeout_ms": 1200
+        }
+      ]
+    }
+  ]
+}
