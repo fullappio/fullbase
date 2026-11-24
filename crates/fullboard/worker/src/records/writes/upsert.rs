@@ -2,7 +2,12 @@ use serde_json::{Map, Value};
 use worker::{Date, Response, Result, js_sys::Date as JsDate};
 
 use super::{Change, Schema, Target, schema};
-use crate::{access::Denial, permissions::format as permission};
+use crate::{
+    access::Denial,
+    http,
+    permissions::format as permission,
+    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
+};
 
 impl Target<'_> {
     pub(super) async fn upsert(
@@ -56,7 +61,8 @@ impl Target<'_> {
                     return Denial::Unauthorized.response();
                 }
                 let replaced_permissions = if same_permissions { None } else { permissions.as_deref() };
-                if let Err(problem) = prepare_replacement(&mut next, &current, replaced_permissions, &now, schema) {
+                if let Err(problem) = prepare_replacement(&mut next, &current, replaced_permissions, Some(&now), schema)
+                {
                     return problem.response(self.item());
                 }
                 (next, self.args[3])
@@ -66,6 +72,117 @@ impl Target<'_> {
             if let Some(response) = self.store(id, "upsert", value, change, &now, schema).await? {
                 return Ok(response);
             }
+        }
+        self.update_conflict()
+    }
+
+    pub(super) async fn staged_upsert(
+        &self,
+        transaction: &str,
+        id: &str,
+        data: &Map<String, Value>,
+        permissions: Option<&[String]>,
+        schema: &Schema,
+    ) -> Result<Response> {
+        if data.iter().any(|(key, value)| user_attribute(key) && schema::has_mutation(value)) {
+            return schema::Problem::Unsupported("Attribute mutation operators have not been ported.")
+                .response(self.item());
+        }
+        let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
+        let mut args = self.args;
+        args[4] = &proof;
+        let create_grants =
+            serde_json::to_string(&self.roles.iter().map(|role| permission("create", role)).collect::<Vec<_>>())?;
+        for attempt in 1..=4 {
+            let previous =
+                transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, SnapshotAccess::Upsert)
+                    .await?;
+            let grants = match permissions {
+                Some(permissions) => permissions.to_vec(),
+                None => match previous.as_ref().and_then(|snapshot| snapshot.wire.as_deref()) {
+                    Some(wire) => {
+                        let wire: Map<String, Value> = serde_json::from_str(wire)?;
+                        wire.get("$permissions").cloned().map(serde_json::from_value).transpose()?.unwrap_or_default()
+                    }
+                    None => self.default_grants(),
+                },
+            };
+            let mut view = data.clone();
+            schema::strip_generated_fields(&mut view);
+            if !self.privileged {
+                view.remove("$createdAt");
+                view.remove("$updatedAt");
+            }
+            self.stamp_create(&mut view, id, grants.clone());
+
+            let mut next = view.clone();
+            let mut stage_args = args;
+            let action;
+            let result = if let Some(previous) = &previous {
+                action = "update";
+                let current: Map<String, Value> = serde_json::from_str(&previous.response)?;
+                if previous.position.is_some() {
+                    // Appwrite overlays a dependent upsert on the document written earlier in the commit.
+                    let mut dependent = current.clone();
+                    dependent.append(&mut next);
+                    next = dependent;
+                }
+                self.upsert_changes(&mut next, &current, Some(&grants), schema).and_then(
+                    |(unchanged, same_permissions)| {
+                        if unchanged {
+                            next = current;
+                        } else {
+                            let replaced = (!same_permissions).then_some(grants.as_slice());
+                            prepare_replacement(&mut next, &current, replaced, None, schema)?;
+                        }
+                        Ok(unchanged)
+                    },
+                )
+            } else {
+                action = "create";
+                stage_args[3] = &create_grants;
+                schema::validate(self.family, &schema.attributes, &mut next, None, self.privileged).map(|()| {
+                    self.stamp_create(&mut next, id, grants);
+                    false
+                })
+            };
+            let (unchanged, validation_error) = match result {
+                Ok(unchanged) => (unchanged, None),
+                Err(schema::Problem::Invalid(message)) => {
+                    next = view.clone();
+                    (false, Some(message))
+                }
+                Err(problem) => return problem.response(self.item()),
+            };
+            if let Some(rejected) = transactions::stage_write(
+                self.db,
+                StagedWrite {
+                    args: stage_args,
+                    family: self.family,
+                    transaction,
+                    record: id,
+                    revision: &schema.revision,
+                    action,
+                    data: &next,
+                    previous: previous.as_ref(),
+                    validation_error: validation_error.as_deref(),
+                    preview_patch: None,
+                    view_patch: Some(&view),
+                    special: StagedAction::Upsert { unchanged },
+                },
+            )
+            .await?
+            {
+                if rejected.status_code() == 409 && attempt < 4 {
+                    continue;
+                }
+                return Ok(rejected);
+            }
+            for key in ["$createdAt", "$updatedAt", "$sequence"] {
+                view.entry(key.to_owned()).or_insert_with(|| Value::from(""));
+            }
+            let model = self.public_record(&serde_json::to_string(&view)?, schema)?;
+            return Ok(http::json_response(&model)?.with_status(201));
         }
         self.update_conflict()
     }
@@ -100,7 +217,7 @@ pub(super) fn prepare_replacement(
     next: &mut Map<String, Value>,
     current: &Map<String, Value>,
     permissions: Option<&[String]>,
-    now: &str,
+    now: Option<&str>,
     schema: &Schema,
 ) -> std::result::Result<(), schema::Problem> {
     schema::complete_upsert(&schema.attributes, next, current)?;
@@ -117,7 +234,9 @@ pub(super) fn prepare_replacement(
     } else if let Some(value) = current.get("$permissions") {
         next.insert("$permissions".to_owned(), value.clone());
     }
-    next.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(now));
+    if let Some(now) = now {
+        next.entry("$updatedAt".to_owned()).or_insert_with(|| Value::from(now));
+    }
     schema::normalize_relationships(&schema.attributes, next);
     Ok(())
 }

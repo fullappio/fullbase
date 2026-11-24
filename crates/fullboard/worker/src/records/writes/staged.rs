@@ -6,7 +6,7 @@ use crate::{
     collections::collection_missing,
     http,
     records::RELATIONSHIPS,
-    transactions::{self, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
 };
 
 impl Target<'_> {
@@ -25,7 +25,8 @@ impl Target<'_> {
         let mut args = self.args;
         args[4] = &proof;
         let Some(previous) =
-            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, false).await?
+            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, SnapshotAccess::Read)
+                .await?
         else {
             return self.missing_staged_record(id);
         };
@@ -53,6 +54,17 @@ impl Target<'_> {
         let mut preview: Map<String, Value> =
             previous.preview_patch.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
         preview.retain(|field, _| !changes.contains_key(field));
+        let mut view_patch: Option<Map<String, Value>> =
+            previous.view_patch.as_deref().map(serde_json::from_str).transpose()?;
+        let wire = if let Some(patch) = &mut view_patch {
+            patch.extend(changes.clone());
+            let mut wire: Map<String, Value> =
+                previous.wire.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
+            wire.extend(changes.clone());
+            Some(wire)
+        } else {
+            None
+        };
         current.extend(changes);
         if let Some(rejected) = transactions::stage_write(
             self.db,
@@ -67,14 +79,19 @@ impl Target<'_> {
                 action: "update",
                 previous: Some(&previous),
                 preview_patch: Some(&preview),
-                numeric: None,
+                view_patch: view_patch.as_ref(),
+                special: StagedAction::Write,
             },
         )
         .await?
         {
             return Ok(rejected);
         }
-        current.extend(preview);
+        if let Some(wire) = wire {
+            current = wire;
+        } else {
+            current.extend(preview);
+        }
         for key in ["$createdAt", "$updatedAt", "$sequence"] {
             current.entry(key.to_owned()).or_insert_with(|| Value::from(""));
         }
@@ -88,7 +105,8 @@ impl Target<'_> {
         let mut args = self.args;
         args[4] = &proof;
         let Some(previous) =
-            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, false).await?
+            transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, SnapshotAccess::Read)
+                .await?
         else {
             return self.missing_staged_record(id);
         };
@@ -116,7 +134,8 @@ impl Target<'_> {
                 action: "delete",
                 previous: Some(&previous),
                 preview_patch: None,
-                numeric: None,
+                view_patch: None,
+                special: StagedAction::Write,
             },
         )
         .await?

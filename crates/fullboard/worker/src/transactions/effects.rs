@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{MODEL, NOW, TIMESTAMP, TransactionStatus, owned, privileged, state_error, status_query, wire};
+use super::{MODEL, NOW, TIMESTAMP, TransactionStatus, overlay, owned, privileged, state_error, status_query, wire};
 use crate::records::numbers;
 use crate::{
     access::Denial,
@@ -19,9 +19,19 @@ const MAX_OPERATIONS: u32 = 100;
 #[derive(Deserialize)]
 pub(crate) struct Snapshot {
     pub response: String,
+    pub wire: Option<String>,
     pub preview_patch: Option<String>,
+    pub view_patch: Option<String>,
     mutation_token: Option<String>,
-    position: Option<u32>,
+    pub position: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SnapshotAccess {
+    Read,
+    ReadOrUpdate,
+    // Used to plan the commit, with the public view separately filtered by read permissions.
+    Upsert,
 }
 
 const LAST_OPERATION: &str =
@@ -36,9 +46,9 @@ pub(crate) async fn snapshot(
     transaction: &str,
     id: &str,
     roles: &[String],
-    include_update: bool,
+    access: SnapshotAccess,
 ) -> Result<Option<Snapshot>> {
-    let actions = if include_update { &["read", "update"][..] } else { &["read"][..] };
+    let actions = if access == SnapshotAccess::ReadOrUpdate { &["read", "update"][..] } else { &["read"][..] };
     let grants = serde_json::to_string(
         &actions
             .iter()
@@ -48,26 +58,36 @@ pub(crate) async fn snapshot(
     let source = records(family).replace("?4", "?8");
     let owner = owned("?5", "t");
     let families = family.allowed_types();
+    let inspect = if access == SnapshotAccess::Upsert { 1 } else { 0 };
+    let upsert_view = overlay("(SELECT response FROM visible)", "v.patch");
     let sql = format!(
         r#"
-        WITH visible AS MATERIALIZED (SELECT 1 FROM ({source}) WHERE cursor_key=?7),
+        WITH visible AS MATERIALIZED (SELECT response FROM ({source}) WHERE cursor_key=?7),
         previous AS MATERIALIZED (
             SELECT last.* FROM ({LAST_OPERATION}) last
             WHERE EXISTS(SELECT 1 FROM platform_transactions t WHERE t.project_id=?1 AND t.id=?6
               AND t.status='pending' AND coalesce(nullif(t.database_type,''),'legacy') IN {families} AND {owner})
-        )
-        SELECT payload AS response,preview_patch,NULL AS mutation_token,position FROM previous
-        WHERE action IN ('create','update') AND json_type(numeric_error,'$.MissingRecord') IS NULL
-          AND (EXISTS(SELECT 1 FROM visible) OR EXISTS(
-            SELECT 1 FROM platform_transaction_operations origin
-            WHERE (origin.project_id,origin.database_id,origin.collection_id,origin.transaction_id,origin.record_id)=(?1,?2,?3,?6,?7)
-              AND origin.action='create' AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations deleted
+        ), origin AS MATERIALIZED (
+            SELECT 1 FROM platform_transaction_operations created
+            WHERE (created.project_id,created.database_id,created.collection_id,created.transaction_id,created.record_id)=(?1,?2,?3,?6,?7)
+              AND created.action='create' AND created.position<=(SELECT position FROM previous)
+              AND NOT EXISTS(SELECT 1 FROM platform_transaction_operations deleted
                 WHERE (deleted.project_id,deleted.database_id,deleted.collection_id,deleted.transaction_id,deleted.record_id)=(?1,?2,?3,?6,?7)
-                AND deleted.action='delete' AND deleted.position>origin.position)))
+                AND deleted.action='delete' AND deleted.position>created.position AND deleted.position<=(SELECT position FROM previous))
+        )
+        SELECT p.payload AS response,p.preview_patch,p.position,NULL AS mutation_token,v.patch AS view_patch,
+            CASE WHEN v.patch IS NOT NULL THEN json_patch({upsert_view},coalesce(p.preview_patch,'{{}}'))
+                 WHEN EXISTS(SELECT 1 FROM visible) OR EXISTS(SELECT 1 FROM origin)
+                 THEN json_patch(p.payload,coalesce(p.preview_patch,'{{}}')) END AS wire
+        FROM previous p LEFT JOIN platform_transaction_views v
+          ON (v.project_id,v.transaction_id,v.position)=(?1,?6,p.position)
+        WHERE p.action IN ('create','update') AND json_type(p.numeric_error,'$.MissingRecord') IS NULL
+          AND ({inspect}=1 OR v.patch IS NOT NULL OR EXISTS(SELECT 1 FROM visible) OR EXISTS(SELECT 1 FROM origin))
         UNION ALL
-        SELECT response,NULL AS preview_patch,mutation_token,NULL AS position FROM platform_data_records
+        SELECT response,NULL AS preview_patch,NULL AS position,mutation_token,NULL AS view_patch,
+            (SELECT response FROM visible) AS wire FROM platform_data_records
         WHERE (project_id,database_id,collection_id,id)=(?1,?2,?3,?7) AND NOT EXISTS(SELECT 1 FROM previous)
-          AND EXISTS(SELECT 1 FROM visible)
+          AND ({inspect}=1 OR EXISTS(SELECT 1 FROM visible))
     "#
     );
     db.prepare(sql)
@@ -87,20 +107,33 @@ pub(crate) struct StagedWrite<'a> {
     pub action: &'a str,
     pub previous: Option<&'a Snapshot>,
     pub preview_patch: Option<&'a Map<String, Value>>,
-    pub numeric: Option<NumericStage<'a>>,
+    pub view_patch: Option<&'a Map<String, Value>>,
+    pub special: StagedAction<'a>,
 }
 
-pub(crate) struct NumericStage<'a> {
-    pub error: Option<&'a numbers::Failure>,
-    pub unchanged: bool,
+#[derive(Clone, Copy)]
+pub(crate) enum StagedAction<'a> {
+    Write,
+    Numeric { error: Option<&'a numbers::Failure>, unchanged: bool },
+    Upsert { unchanged: bool },
 }
 
 pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Result<Option<Response>> {
     let token = identifiers::mutation_token()?;
     let payload = serde_json::to_string(stage.data)?;
     let preview = stage.preview_patch.filter(|patch| !patch.is_empty()).map(serde_json::to_string).transpose()?;
-    let numeric_error = stage.numeric.as_ref().and_then(|value| value.error).map(serde_json::to_string).transpose()?;
-    if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000 {
+    let upsert = matches!(stage.special, StagedAction::Upsert { .. });
+    let numeric = matches!(stage.special, StagedAction::Numeric { .. });
+    let (error, unchanged) = match stage.special {
+        StagedAction::Write => (None, false),
+        StagedAction::Numeric { error, unchanged } => (error, unchanged),
+        StagedAction::Upsert { unchanged } => (None, unchanged),
+    };
+    let numeric_error = error.map(serde_json::to_string).transpose()?;
+    let view_patch = stage.view_patch.map(serde_json::to_string).transpose()?;
+    if payload.len() + preview.as_ref().map_or(0, String::len) + 512 > 2_000_000
+        || view_patch.as_ref().is_some_and(|patch| patch.len() + 512 > 2_000_000)
+    {
         return http::error(413, "general_payload_too_large", "Record exceeds D1's row size limit.").map(Some);
     }
     let types = stage.family.allowed_types();
@@ -125,6 +158,8 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         WHEN ?14 IS NOT NULL THEN (SELECT position FROM previous)=?14
         ELSE NOT EXISTS(SELECT 1 FROM previous) AND EXISTS(SELECT 1 FROM platform_data_records
             WHERE (project_id,database_id,collection_id,id)=(?1,?2,?3,?7) AND response=?15 AND mutation_token IS ?16) END"#;
+    let still_absent = "coalesce((SELECT action='delete' FROM previous), NOT EXISTS(
+        SELECT 1 FROM platform_data_records WHERE (project_id,database_id,collection_id,id)=(?1,?2,?3,?7)))";
     let schema = same_schema("?8");
     let args: Vec<_> = stage
         .args
@@ -142,8 +177,9 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
             stage.previous.and_then(|previous| previous.mutation_token.as_deref()).map_or(D1Type::Null, D1Type::Text),
             preview.as_deref().map_or(D1Type::Null, D1Type::Text),
             numeric_error.as_deref().map_or(D1Type::Null, D1Type::Text),
-            D1Type::Integer(i32::from(stage.numeric.is_some())),
-            D1Type::Integer(i32::from(stage.numeric.as_ref().is_some_and(|value| value.unchanged))),
+            D1Type::Integer(i32::from(numeric)),
+            D1Type::Integer(i32::from(unchanged)),
+            D1Type::Integer(i32::from(upsert)),
         ])
         .collect();
     let state = db
@@ -153,12 +189,14 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         .bind_refs(args[..6].iter())?;
     let insert = db.prepare(format!(
         "WITH previous AS MATERIALIZED ({LAST_OPERATION})
-         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write)
-         SELECT ?1,?6,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20 FROM platform_transactions t
+         INSERT INTO platform_transaction_operations (project_id,transaction_id,position,token,database_id,collection_id,record_id,database_type,schema_revision,action,payload,validation_error,preview_patch,numeric_error,skip_write,upsert)
+         SELECT ?1,?6,t.operations+1,?10,?2,?3,?7,?11,?8,?13,?9,?12,?17,?18,?20,?21 FROM platform_transactions t
          WHERE {gate} AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations<{MAX_OPERATIONS}
            AND EXISTS({schema})
            AND (?13<>'delete' OR NOT EXISTS({RELATIONSHIPS}))
-           AND ((?13='create' AND EXISTS({eligible})) OR (?13<>'create' AND (?19=1 OR {write_granted}) AND ({same_snapshot}))) RETURNING position"
+           AND CASE WHEN ?13='create' THEN CASE WHEN ?21=1 THEN ({still_absent}) ELSE EXISTS({eligible}) END
+                ELSE (?19=1 OR ?21=1 OR {write_granted}) AND ({same_snapshot}) END
+         RETURNING position"
     )).bind_refs(args.iter())?;
     let baseline = db
         .prepare(
@@ -174,12 +212,23 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
            WHERE project_id=?1 AND transaction_id=?6 AND token=?10)"
         ))
         .bind_refs(args[..10].iter())?;
-    let results = db.batch(vec![state, insert, baseline, increment]).await?;
-    let [state, insert, _, _] = results.as_slice() else {
+    let mut statements = vec![state, insert, baseline, increment];
+    if let Some(patch) = &view_patch {
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_transaction_views(project_id,transaction_id,position,patch)
+             SELECT project_id,transaction_id,position,?4 FROM platform_transaction_operations
+             WHERE project_id=?1 AND transaction_id=?2 AND token=?3",
+            )
+            .bind_refs([stage.args[0], stage.transaction, &token, patch].map(D1Type::Text).iter())?,
+        );
+    }
+    let results = db.batch(statements).await?;
+    let [state, insert, ..] = results.as_slice() else {
         return Err(Error::RustError("invalid transaction staging result".into()));
     };
     let state = state.results::<TransactionStatus>()?.pop();
-    if stage.numeric.is_some() && state.as_ref().is_none_or(|state| state.status != "pending") {
+    if numeric && state.as_ref().is_none_or(|state| state.status != "pending") {
         let different_family = db
             .prepare(format!(
                 "SELECT 1 AS found FROM platform_transactions t WHERE t.project_id=?1 AND t.id=?6
@@ -209,7 +258,7 @@ pub(crate) async fn stage_write(db: &D1Database, stage: StagedWrite<'_>) -> Resu
         )
         .map(Some);
     }
-    Denial::Unauthorized.response().map(Some)
+    if upsert { conflict().map(Some) } else { Denial::Unauthorized.response().map(Some) }
 }
 
 #[derive(Deserialize)]
@@ -227,7 +276,7 @@ pub(super) async fn commit(
     family: Family,
 ) -> Result<Response> {
     let grants = serde_json::to_string(
-        &["create", "update", "delete"]
+        &["create", "update", "delete", "read"]
             .into_iter()
             .flat_map(|action| roles.iter().map(move |role| permissions::format(action, role)))
             .collect::<Vec<_>>(),
@@ -314,6 +363,7 @@ async fn commit_batch(
                    LEFT JOIN platform_data_records stored ON
                      (stored.project_id,stored.database_id,stored.collection_id,stored.id)=(?1,operation.database_id,operation.collection_id,operation.record_id)
                    WHERE json_type(operation.numeric_error,'$.MissingRecord') IS NULL
+                     AND (operation.upsert=0 OR operation.skip_write=0)
                      AND (coalesce(json_extract(d.response,'$.enabled'),0)=0 OR coalesce(json_extract(c.response,'$.enabled'),0)=0
                      OR NOT (
                        EXISTS(SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
@@ -439,22 +489,34 @@ fn event_publication(
     bindings: &[D1Type<'_>],
     family: Family,
 ) -> Result<worker::d1::D1PreparedStatement> {
+    let authorized = privileged("?2");
     db.prepare(format!(r#"
         INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at,transaction_token,transaction_position)
         SELECT ?1,?6,
             CASE WHEN ?7 IN ('documentsdb','vectorsdb') THEN ?7 ELSE 'databases' END || '.' || o.database_id ||
-              CASE WHEN ?7='tablesdb' THEN '.tables.' || o.collection_id || '.rows.' ELSE '.collections.' || o.collection_id || '.documents.' END || o.record_id || '.' || o.action,
-            CASE WHEN ?7='tablesdb' THEN 'row.' ELSE 'document.' END || o.action,
+              CASE WHEN ?7='tablesdb' THEN '.tables.' || o.collection_id || '.rows.' ELSE '.collections.' || o.collection_id || '.documents.' END || o.record_id || '.' || o.event_action,
+            CASE WHEN ?7='tablesdb' THEN 'row.' ELSE 'document.' END || o.event_action,
             'database/' || o.database_id || CASE WHEN ?7='tablesdb' THEN '/table/' ELSE '/collection/' END || o.collection_id ||
-              CASE WHEN o.action='create' THEN '' WHEN ?7='tablesdb' THEN '/row/' || o.record_id ELSE '/document/' || o.record_id END,
+              CASE WHEN o.event_action='create' THEN '' WHEN ?7='tablesdb' THEN '/row/' || o.record_id ELSE '/document/' || o.record_id END,
             CASE WHEN ?7='tablesdb' THEN json_set(json_remove(o.wire,'$."$collectionId"'),'$."$tableId"',o.collection_id)
                  ELSE o.wire END,{TIMESTAMP},?4,o.position
         FROM (
-            SELECT o.*,CASE WHEN o.action='delete' THEN o.payload ELSE r.response END AS wire
+            SELECT o.*,CASE WHEN o.upsert=1 THEN 'update' ELSE o.action END AS event_action,
+                CASE WHEN o.action='delete' THEN o.payload ELSE r.response END AS wire
             FROM platform_transaction_operations o LEFT JOIN platform_data_records r
               ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
             WHERE o.project_id=?1 AND o.transaction_id=?3 AND {COMMITTED}
               AND (o.action='delete' OR r.mutation_token=?4 OR (o.skip_write=1 AND r.id IS NOT NULL))
+              AND (o.upsert=0 OR {authorized} OR EXISTS(
+                SELECT 1 FROM platform_collection_catalog c
+                WHERE (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
+                AND (
+                    EXISTS(SELECT 1 FROM json_each(c.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
+                        WHERE substr(p.value,1,5)='read(')
+                    OR (json_extract(c.response,'$.documentSecurity')=1 AND EXISTS(
+                        SELECT 1 FROM json_each(r.response,'$."$permissions"') p JOIN json_each(?5) a ON a.value=p.value
+                        WHERE substr(p.value,1,5)='read('))
+                )))
         ) o ORDER BY o.position
     "#)).bind_refs(bindings.iter().chain([&D1Type::Text(family.name())]))
 }

@@ -23,7 +23,7 @@ use crate::{
     http, identifiers,
     permissions::{self, format as permission},
     session::SessionUser,
-    transactions::{self, StagedWrite},
+    transactions::{self, StagedAction, StagedWrite},
 };
 
 pub(super) struct Target<'a> {
@@ -153,7 +153,7 @@ impl Target<'_> {
             if !valid_id(id) {
                 return invalid_id("transactionId");
             }
-            if !matches!(request.method(), Method::Post | Method::Patch) {
+            if creating && request.method() == Method::Put {
                 return unsupported("This operation cannot yet be staged in a transaction.");
             }
         }
@@ -265,7 +265,8 @@ impl Target<'_> {
                         action: "create",
                         previous: None,
                         preview_patch: None,
-                        numeric: None,
+                        view_patch: None,
+                        special: StagedAction::Write,
                     },
                 )
                 .await?;
@@ -291,6 +292,9 @@ impl Target<'_> {
         }
 
         if let Some(transaction) = transaction {
+            if request.method() == Method::Put {
+                return self.staged_upsert(&transaction, id, &data, permissions.as_deref(), &schema).await;
+            }
             return self.staged_update(&transaction, id, data, permissions, &schema).await;
         }
 

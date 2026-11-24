@@ -17,7 +17,7 @@ use crate::{
 };
 
 mod effects;
-pub(crate) use effects::{NumericStage, StagedWrite, snapshot, stage_write};
+pub(crate) use effects::{SnapshotAccess, StagedAction, StagedWrite, snapshot, stage_write};
 
 const NOW: &str = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const TIMESTAMP: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -324,19 +324,22 @@ pub(crate) async fn readable(
 pub(crate) fn staged_source(committed: &str, family: Family) -> String {
     let owner = owned("?5", "t");
     let families = family.allowed_types();
+    let upsert_view = overlay("stored.response", "v.patch");
     format!(
         r#"
         WITH committed AS MATERIALIZED ({committed}),
         staged AS MATERIALIZED (
             SELECT o.record_id AS cursor_key,o.action,
-                json_insert(json_patch(o.payload,coalesce(o.preview_patch,'{{}}')),
+                json_insert(json_patch(CASE WHEN v.patch IS NULL THEN o.payload ELSE {upsert_view} END,
+                    coalesce(o.preview_patch,'{{}}')),
                     '$."$sequence"','','$."$createdAt"','','$."$updatedAt"','') AS response,
-                coalesce(r.source_sequence,r.rowid,coalesce(s.last_sequence,0)+o.position) AS sequence, 1 AS eligible
+                coalesce(stored.sequence,coalesce(s.last_sequence,0)+o.position) AS sequence, 1 AS eligible
             FROM platform_transaction_operations o
             JOIN platform_transactions t ON (t.project_id,t.id)=(o.project_id,o.transaction_id)
             JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(o.project_id,o.database_id,o.collection_id)
             LEFT JOIN platform_record_sequences s ON (s.project_id,s.database_id,s.collection_id)=(o.project_id,o.database_id,o.collection_id)
-            LEFT JOIN platform_data_records r ON (r.project_id,r.database_id,r.collection_id,r.id)=(o.project_id,o.database_id,o.collection_id,o.record_id)
+            LEFT JOIN committed stored ON stored.cursor_key=o.record_id
+            LEFT JOIN platform_transaction_views v ON (v.project_id,v.transaction_id,v.position)=(o.project_id,o.transaction_id,o.position)
             WHERE (o.project_id,o.database_id,o.collection_id,o.transaction_id)=(?1,?2,?3,?6)
                 AND t.status='pending' AND {owner}
                 AND coalesce(nullif(t.database_type,''),'legacy') IN {families}
@@ -346,7 +349,7 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
                     WHERE (successor.project_id,successor.transaction_id,successor.database_id,successor.collection_id,successor.record_id)=
                       (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND successor.position>o.position
                       AND json_type(successor.numeric_error,'$.MissingRecord') IS NULL)
-                AND (o.action='delete' OR EXISTS(SELECT 1 FROM committed WHERE committed.cursor_key=o.record_id)
+                AND (o.action='delete' OR stored.cursor_key IS NOT NULL OR v.patch IS NOT NULL
                   OR EXISTS(SELECT 1 FROM platform_transaction_operations origin
                     WHERE (origin.project_id,origin.transaction_id,origin.database_id,origin.collection_id,origin.record_id)=
                       (o.project_id,o.transaction_id,o.database_id,o.collection_id,o.record_id) AND origin.action='create'
@@ -360,5 +363,17 @@ pub(crate) fn staged_source(committed: &str, family: Family) -> String {
         SELECT cursor_key,response,sequence,eligible FROM committed
         WHERE NOT EXISTS (SELECT 1 FROM staged WHERE staged.cursor_key=committed.cursor_key)
     "#
+    )
+}
+
+// Like Document::setAttribute, replaces whole fields and keeps explicit JSON nulls.
+fn overlay(stored: &str, patch: &str) -> String {
+    format!(
+        "(SELECT json_group_object(key,json(value)) FROM (
+            SELECT original.key,{stored} -> original.fullkey AS value FROM json_each({stored}) original
+            WHERE NOT EXISTS(SELECT 1 FROM json_each({patch}) replacement WHERE replacement.key=original.key)
+            UNION ALL
+            SELECT replacement.key,{patch} -> replacement.fullkey FROM json_each({patch}) replacement
+        ))"
     )
 }

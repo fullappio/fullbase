@@ -10,7 +10,7 @@ use crate::{
     http,
     permissions::format as permission,
     records::numbers::{self, Direction, Domain, Failure},
-    transactions::{self, NumericStage, StagedWrite},
+    transactions::{self, SnapshotAccess, StagedAction, StagedWrite},
 };
 
 impl Target<'_> {
@@ -122,7 +122,16 @@ impl Target<'_> {
         let proof = transactions::with_client(serde_json::from_str(self.args[4])?, self.session)?;
         let mut args = self.args;
         args[4] = &proof;
-        let previous = transactions::snapshot(self.db, args, self.family, transaction, id, self.roles, true).await?;
+        let previous = transactions::snapshot(
+            self.db,
+            args,
+            self.family,
+            transaction,
+            id,
+            self.roles,
+            SnapshotAccess::ReadOrUpdate,
+        )
+        .await?;
         let mut data: Map<String, Value> =
             previous.as_ref().map(|snapshot| serde_json::from_str(&snapshot.response)).transpose()?.unwrap_or_default();
         let mut preview: Map<String, Value> = previous
@@ -131,8 +140,23 @@ impl Target<'_> {
             .map(serde_json::from_str)
             .transpose()?
             .unwrap_or_default();
+        let view_patch: Option<Map<String, Value>> = previous
+            .as_ref()
+            .and_then(|snapshot| snapshot.view_patch.as_deref())
+            .map(serde_json::from_str)
+            .transpose()?;
+        let wire: Option<Map<String, Value>> = previous
+            .as_ref()
+            .filter(|_| view_patch.is_some())
+            .and_then(|snapshot| snapshot.wire.as_deref())
+            .map(serde_json::from_str)
+            .transpose()?;
         let updated = if previous.is_some() {
-            let raw = preview.get(change.field).or_else(|| data.get(change.field));
+            let raw = if let Some(wire) = &wire {
+                wire.get(change.field)
+            } else {
+                preview.get(change.field).or_else(|| data.get(change.field))
+            };
             if let Some(value) = change.preview(raw) {
                 preview.insert(change.field.to_owned(), Value::Number(value));
             }
@@ -165,7 +189,8 @@ impl Target<'_> {
                 action: "update",
                 previous: previous.as_ref(),
                 preview_patch: Some(&preview),
-                numeric: Some(NumericStage { error: error.as_ref(), unchanged }),
+                view_patch: view_patch.as_ref(),
+                special: StagedAction::Numeric { error: error.as_ref(), unchanged },
             },
         )
         .await?

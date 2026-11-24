@@ -224,7 +224,7 @@ impl Target<'_> {
                 } else {
                     let replaced_permissions = if same_permissions { None } else { permissions.as_deref() };
                     if let Err(problem) =
-                        prepare_replacement(&mut document, &current, replaced_permissions, &now, schema)
+                        prepare_replacement(&mut document, &current, replaced_permissions, Some(&now), schema)
                     {
                         return problem.response(item).map(Some);
                     }
