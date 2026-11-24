@@ -14,8 +14,12 @@
 //! `data/data.php` by `data/export.php`) and parsed once, on first use,
 //! unless a list is installed with [`PublicSuffixList::install`].
 //!
-//! PHP: the registrars and validators of `utopia-php/domains` are not ported
-//! here; the registrars make network calls, which stay in PHP.
+//! PHP: the registrars of `utopia-php/domains` are not ported here; they make
+//! network calls, which stay in PHP. Its validators (`PublicDomain`,
+//! `ApexDomain`, `RegistrableDomain`) are not either: they wrap this `Domain`
+//! with `filter_var()` and a process-wide allow-list of names, which the
+//! callers compose from [`Domain::is_known`], [`Domain::is_test`] and
+//! [`Domain::suffix`].
 
 #![warn(missing_docs)]
 

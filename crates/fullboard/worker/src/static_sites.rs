@@ -432,11 +432,7 @@ fn internal_key(
             return None;
         }
         if let Some(value) = &claims.project_sequence {
-            let claimed = match value {
-                Value::String(sequence) => sequence.clone(),
-                Value::Number(sequence) if sequence.is_i64() || sequence.is_u64() => sequence.to_string(),
-                _ => return None,
-            };
+            let claimed = sequence_claim(value)?;
             if !config.source_sequence.is_empty() && config.source_sequence != claimed {
                 return None;
             }
@@ -447,6 +443,77 @@ fn internal_key(
         banner_disabled: claims.banner_disabled,
         deployment_status_ignored: claims.deployment_status_ignored,
     })
+}
+
+/// The rule host a bound internal key may override for a screenshot worker
+/// pointed at an internal router. The key must carry `hostnameOverride` and be
+/// issued for exactly that host, like the reference's `previewHostname`.
+pub(crate) async fn preview_hostname(request: &Request, env: &Env, db: &D1Database) -> Option<String> {
+    let query = request.url().ok().and_then(|url| {
+        url.query_pairs()
+            .filter(|(name, _)| name == "appwrite-hostname")
+            .last()
+            .map(|(_, value)| value.into_owned())
+    });
+    let host = query
+        .unwrap_or_else(|| request.headers().get("x-appwrite-hostname").ok().flatten().unwrap_or_default());
+    if host.is_empty() {
+        return None;
+    }
+    if origin::variable(env, "_APP_ENV").as_deref() == Some("development") {
+        return Some(host);
+    }
+    let raw = request.headers().get("x-appwrite-key").ok().flatten()?;
+    let (kind, token) = raw.split_once('_')?;
+    if !matches!(kind, "ephemeral" | "dynamic") {
+        return None;
+    }
+    let claims = Keys::accepted(env)
+        .verify(token, 16_384)
+        .and_then(|payload| serde_json::from_slice::<InternalKeyClaims>(&payload).ok())?;
+    let now = Date::now().as_millis() / 1_000;
+    if claims.purpose != "key"
+        || !claims.hostname_override
+        || claims.hostname != host
+        || claims.iat > now
+        || claims.nbf.is_some_and(|time| time > now)
+        || claims.exp <= now
+        || claims.exp > claims.iat.saturating_add(86_400)
+    {
+        return None;
+    }
+    if !claims.project_check_disabled {
+        let project = crate::access::request_project(request).ok()?;
+        if claims.project_id != project {
+            return None;
+        }
+        if let Some(value) = &claims.project_sequence {
+            let claimed = sequence_claim(value)?;
+            let stored = db
+                .prepare(
+                    "SELECT CAST(coalesce(json_extract(project_metadata,'$.sourceSequence'),'') AS TEXT)
+                            AS source_sequence FROM platform_projects WHERE id=?1",
+                )
+                .bind_refs([&D1Type::Text(&project)])
+                .ok()?
+                .first::<String>(Some("source_sequence"))
+                .await
+                .ok()
+                .flatten();
+            if stored.is_some_and(|stored| !stored.is_empty() && stored != claimed) {
+                return None;
+            }
+        }
+    }
+    Some(host)
+}
+
+fn sequence_claim(value: &Value) -> Option<String> {
+    match value {
+        Value::String(sequence) => Some(sequence.clone()),
+        Value::Number(sequence) if sequence.is_i64() || sequence.is_u64() => Some(sequence.to_string()),
+        _ => None,
+    }
 }
 
 fn deployment_error(status: &str) -> Option<(&'static str, &'static str)> {

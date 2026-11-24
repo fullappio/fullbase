@@ -14,8 +14,10 @@ The earlier [`data-import.md`](data-import.md) §6.3 and §8 predate the SQL
 halves: `avatars-sql` and `videos-sql` **already exist and are registered**
 (`main.rs:1364`, `:1390`, `:1399`; `services.rs:write_videos_sql`,
 `services.rs:write_avatars_sql`). What remains missing is the byte-import half.
-`avatars-objects` and `videos-objects` appear in no dispatch arm today
-(`grep` finds them only in `data-import.md`).
+`avatars-objects` and `videos-objects` have no dispatch arm today. §6.3's
+"the whitelist drops `photoId`" is stale too: `users-sql` now copies
+`photoId`/`photoSize` into `account_profile` but still does not write
+`platform_user_photos`; see §2.1.
 
 ## Headline counts
 

@@ -585,7 +585,94 @@ fn provider_tables() {
     assert_eq!(Provider::ICLOUD.supports(b"outlook.com"), false, "outlook.com");
     assert_eq!(Provider::ICLOUD.supports(b"example.com"), false, "example.com");
     assert_eq!(Provider::OUTLOOK.canonical_domain, "outlook.com");
-    assert_eq!(Provider::OUTLOOK.domains, &["outlook.com", "outlook.at", "outlook.be", "outlook.cl", "outlook.co.il", "outlook.co.nz", "outlook.co.th", "outlook.co.uk", "outlook.com.ar", "outlook.com.au", "outlook.com.br", "outlook.com.gr", "outlook.com.pe", "outlook.com.tr", "outlook.com.vn", "outlook.cz", "outlook.de", "outlook.dk", "outlook.es", "outlook.fr", "outlook.hu", "outlook.id", "outlook.ie", "outlook.in", "outlook.it", "outlook.jp", "outlook.kr", "outlook.lv", "outlook.my", "outlook.ph", "outlook.pt", "outlook.sa", "outlook.sg", "outlook.sk", "hotmail.com", "hotmail.at", "hotmail.be", "hotmail.ca", "hotmail.cl", "hotmail.co.il", "hotmail.co.nz", "hotmail.co.th", "hotmail.co.uk", "hotmail.com.ar", "hotmail.com.au", "hotmail.com.br", "hotmail.com.gr", "hotmail.com.mx", "hotmail.com.pe", "hotmail.com.tr", "hotmail.com.vn", "hotmail.cz", "hotmail.de", "hotmail.dk", "hotmail.es", "hotmail.fr", "hotmail.hu", "hotmail.id", "hotmail.ie", "hotmail.in", "hotmail.it", "hotmail.jp", "hotmail.kr", "hotmail.lv", "hotmail.my", "hotmail.ph", "hotmail.pt", "hotmail.sa", "hotmail.sg", "hotmail.sk", "live.com", "live.be", "live.co.uk", "live.com.ar", "live.com.mx", "live.de", "live.es", "live.eu", "live.fr", "live.it", "live.nl", "msn.com", "passport.com"]);
+    assert_eq!(
+        Provider::OUTLOOK.domains,
+        &[
+            "outlook.com",
+            "outlook.at",
+            "outlook.be",
+            "outlook.cl",
+            "outlook.co.il",
+            "outlook.co.nz",
+            "outlook.co.th",
+            "outlook.co.uk",
+            "outlook.com.ar",
+            "outlook.com.au",
+            "outlook.com.br",
+            "outlook.com.gr",
+            "outlook.com.pe",
+            "outlook.com.tr",
+            "outlook.com.vn",
+            "outlook.cz",
+            "outlook.de",
+            "outlook.dk",
+            "outlook.es",
+            "outlook.fr",
+            "outlook.hu",
+            "outlook.id",
+            "outlook.ie",
+            "outlook.in",
+            "outlook.it",
+            "outlook.jp",
+            "outlook.kr",
+            "outlook.lv",
+            "outlook.my",
+            "outlook.ph",
+            "outlook.pt",
+            "outlook.sa",
+            "outlook.sg",
+            "outlook.sk",
+            "hotmail.com",
+            "hotmail.at",
+            "hotmail.be",
+            "hotmail.ca",
+            "hotmail.cl",
+            "hotmail.co.il",
+            "hotmail.co.nz",
+            "hotmail.co.th",
+            "hotmail.co.uk",
+            "hotmail.com.ar",
+            "hotmail.com.au",
+            "hotmail.com.br",
+            "hotmail.com.gr",
+            "hotmail.com.mx",
+            "hotmail.com.pe",
+            "hotmail.com.tr",
+            "hotmail.com.vn",
+            "hotmail.cz",
+            "hotmail.de",
+            "hotmail.dk",
+            "hotmail.es",
+            "hotmail.fr",
+            "hotmail.hu",
+            "hotmail.id",
+            "hotmail.ie",
+            "hotmail.in",
+            "hotmail.it",
+            "hotmail.jp",
+            "hotmail.kr",
+            "hotmail.lv",
+            "hotmail.my",
+            "hotmail.ph",
+            "hotmail.pt",
+            "hotmail.sa",
+            "hotmail.sg",
+            "hotmail.sk",
+            "live.com",
+            "live.be",
+            "live.co.uk",
+            "live.com.ar",
+            "live.com.mx",
+            "live.de",
+            "live.es",
+            "live.eu",
+            "live.fr",
+            "live.it",
+            "live.nl",
+            "msn.com",
+            "passport.com"
+        ]
+    );
     assert_eq!(Provider::OUTLOOK.supports(b"outlook.com"), true, "outlook.com");
     assert_eq!(Provider::OUTLOOK.supports(b"hotmail.com"), true, "hotmail.com");
     assert_eq!(Provider::OUTLOOK.supports(b"live.com"), true, "live.com");
@@ -618,7 +705,20 @@ fn provider_tables() {
     assert_eq!(Provider::WALLA.supports(b"yahoo.com"), false, "yahoo.com");
     assert_eq!(Provider::WALLA.supports(b"example.com"), false, "example.com");
     assert_eq!(Provider::YAHOO.canonical_domain, "yahoo.com");
-    assert_eq!(Provider::YAHOO.domains, &["yahoo.com", "yahoo.co.uk", "yahoo.ca", "yahoo.de", "yahoo.fr", "yahoo.in", "yahoo.it", "ymail.com", "rocketmail.com"]);
+    assert_eq!(
+        Provider::YAHOO.domains,
+        &[
+            "yahoo.com",
+            "yahoo.co.uk",
+            "yahoo.ca",
+            "yahoo.de",
+            "yahoo.fr",
+            "yahoo.in",
+            "yahoo.it",
+            "ymail.com",
+            "rocketmail.com"
+        ]
+    );
     assert_eq!(Provider::YAHOO.supports(b"yahoo.com"), true, "yahoo.com");
     assert_eq!(Provider::YAHOO.supports(b"yahoo.co.uk"), true, "yahoo.co.uk");
     assert_eq!(Provider::YAHOO.supports(b"yahoo.ca"), true, "yahoo.ca");
@@ -752,6 +852,9 @@ fn free_and_disposable_providers() {
     }
     for domain in ["company.com", "business.org", "enterprise.net", "corporation.co.uk", "organization.org"] {
         let lists = Lists::global();
-        assert!(!lists.is_on_free_list(domain.as_bytes()) && !lists.is_disposable(domain.as_bytes(), domain.as_bytes()), "{domain}");
+        assert!(
+            !lists.is_on_free_list(domain.as_bytes()) && !lists.is_disposable(domain.as_bytes(), domain.as_bytes()),
+            "{domain}"
+        );
     }
 }

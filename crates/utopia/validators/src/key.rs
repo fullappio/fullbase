@@ -126,7 +126,9 @@ pub fn project_id(max_length: i64, value: &[u8]) -> bool {
     if value == UNIQUE {
         return true;
     }
-    let Some((first, rest)) = value.split_first() else {
+    // `$` in `/^[a-z0-9][a-z0-9-]*$/` (no `D`) also matches before one final newline.
+    let matched = value.strip_suffix(b"\n").unwrap_or(value);
+    let Some((first, rest)) = matched.split_first() else {
         return false;
     };
     (first.is_ascii_lowercase() || first.is_ascii_digit())
@@ -213,6 +215,8 @@ mod tests {
         assert!(project_id(36, b"a") && project_id(36, b"0-abc") && project_id(36, b"my-project"));
         assert!(!project_id(36, b"") && !project_id(36, b"-abc") && !project_id(36, b"My-Project"));
         assert!(!project_id(36, b"my_project") && !project_id(36, b"my.project"));
+        // PCRE's `$` also matches before one final newline.
+        assert!(project_id(36, b"my-project\n") && !project_id(36, b"my-project\n\n"));
         assert!(!project_id(3, b"abcd"));
         assert_eq!(
             described(|out| project_id_description(36, out)),

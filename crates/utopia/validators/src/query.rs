@@ -428,15 +428,7 @@ pub struct Column<'a> {
 impl<'a> Column<'a> {
     /// A plain attribute of `kind`, not array, signed, storing a column and not encrypted.
     pub const fn new(key: &'a [u8], kind: &'a [u8]) -> Self {
-        Self {
-            key,
-            kind,
-            array: false,
-            size: 0,
-            signed: true,
-            encrypted: false,
-            holds_column: true,
-        }
+        Self { key, kind, array: false, size: 0, signed: true, encrypted: false, holds_column: true }
     }
 }
 
@@ -614,7 +606,7 @@ fn capitalized(method: Method) -> Vec<u8> {
 fn values_empty(values: &[Operand<'_>]) -> bool {
     match values {
         [] => true,
-        [Operand::Value(value)] => value.is_array() && value.len() == 0,
+        [Operand::Value(value)] => value.is_empty_array(),
         _ => false,
     }
 }
@@ -654,7 +646,10 @@ fn exists(query: &Query<'_>, schema: &Schema<'_>) -> Result<(), Message> {
             _ => return Err(message(&capitalized, b" queries take attribute names")),
         };
 
-        resolve(attribute, schema)?;
+        let resolved = resolve(attribute, schema)?;
+        if resolved.column.kind == b"relationship" && !resolved.column.holds_column {
+            return Err(b"Cannot query on virtual relationship attribute".to_vec());
+        }
 
         if attribute.contains(&b'.') && schema.find(attribute).is_none() {
             let mut message = capitalized.clone();
@@ -764,9 +759,9 @@ fn resolve<'s, 'a>(attribute: &'a [u8], schema: &'s Schema<'a>) -> Result<Resolv
 
 /// `ObjectPath::isValid()`: every dot-separated key is non-empty and made of `A-Z a-z 0-9 _ -`.
 fn object_path(attribute: &[u8]) -> bool {
-    attribute
-        .split(|byte| *byte == b'.')
-        .all(|part| !part.is_empty() && part.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+    attribute.split(|byte| *byte == b'.').all(|part| {
+        !part.is_empty() && part.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
 }
 
 /// `Filter::isValidAttributeAndValues()`.
@@ -853,6 +848,10 @@ fn filter_values(query: &Query<'_>, schema: &Schema<'_>, rules: FilterRules<'_>)
             message.extend_from_slice(b"\"");
             return Err(message);
         }
+    }
+
+    if kind == b"relationship" && !resolved.column.holds_column {
+        return Err(b"Cannot query on virtual relationship attribute".to_vec());
     }
 
     let array = resolved.column.array;
@@ -1031,7 +1030,8 @@ pub(crate) fn datetime_value(value: &[u8]) -> bool {
     if !(0..=9999).contains(&year) {
         return false;
     }
-    let (Ok(min), Ok(max)) = (PhpDateTime::new(b"0000-01-01", None, &zone), PhpDateTime::new(b"9999-12-31", None, &zone))
+    let (Ok(min), Ok(max)) =
+        (PhpDateTime::new(b"0000-01-01", None, &zone), PhpDateTime::new(b"9999-12-31", None, &zone))
     else {
         return false;
     };
@@ -1090,8 +1090,7 @@ fn geometry_error(value: Json<'_>) -> Result<(), String> {
 }
 
 /// `Geometry::getDescription()` before a check names the type.
-const GEOMETRY_DESCRIPTION: &str =
-    "Geometry must be a point [x, y], a list of points or a list of rings of points";
+const GEOMETRY_DESCRIPTION: &str = "Geometry must be a point [x, y], a list of points or a list of rings of points";
 
 /// `Spatial::validatePoint()`'s message, without the type prefix.
 fn point(values: &[Json<'_>]) -> Result<(), String> {
@@ -1148,7 +1147,8 @@ fn polygon(value: Json<'_>) -> Result<(), String> {
     if items.is_empty() {
         return Err("Polygon must contain at least one ring".to_owned());
     }
-    let single_ring = matches!(items[0], Json::List(point) if point.len() == 2 && point.iter().all(|item| item.is_numeric()));
+    let single_ring =
+        matches!(items[0], Json::List(point) if point.len() == 2 && point.iter().all(|item| item.is_numeric()));
     let rings: Vec<Json<'_>> = if single_ring { vec![value] } else { items.to_vec() };
 
     for (ring_index, ring) in rings.iter().enumerate() {
@@ -1163,10 +1163,14 @@ fn polygon(value: Json<'_>) -> Result<(), String> {
         }
         for (point_index, point_value) in points.iter().enumerate() {
             let Json::List(point_values) = point_value else {
-                return Err(format!("Point #{point_index} in ring #{ring_index} must be an array of two values [x, y]"));
+                return Err(format!(
+                    "Point #{point_index} in ring #{ring_index} must be an array of two values [x, y]"
+                ));
             };
             if point_values.len() != 2 {
-                return Err(format!("Point #{point_index} in ring #{ring_index} must be an array of two values [x, y]"));
+                return Err(format!(
+                    "Point #{point_index} in ring #{ring_index} must be an array of two values [x, y]"
+                ));
             }
             let (Some(x), Some(y)) = (point_values[0].numeric(), point_values[1].numeric()) else {
                 return Err(format!("Coordinates of point #{point_index} in ring #{ring_index} must be numeric"));
@@ -1203,9 +1207,7 @@ fn wkt_well_formed(value: &[u8]) -> bool {
 }
 
 fn wkt_point(text: &[u8]) -> bool {
-    let mut tokens = text
-        .split(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-        .filter(|token| !token.is_empty());
+    let mut tokens = text.split(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')).filter(|token| !token.is_empty());
     let (Some(x), Some(y), None) = (tokens.next(), tokens.next(), tokens.next()) else {
         return false;
     };
@@ -1258,9 +1260,9 @@ pub fn limit(method: Method, max: i64, value: Option<&Operand<'_>>) -> Result<()
     if !value.is_numeric() {
         return Err(b"Invalid limit: Value must be a valid number".to_vec());
     }
-    if !range_number(b"integer", value.input()).is_some_and(|number| {
-        number_le(Number::Int(1), number) && number_le(number, Number::Int(max))
-    }) {
+    if !range_number(b"integer", value.input())
+        .is_some_and(|number| number_le(Number::Int(1), number) && number_le(number, Number::Int(max)))
+    {
         let mut message = b"Invalid limit: ".to_vec();
         range_description(Number::Int(1), Number::Int(max), &mut message);
         return Err(message);
@@ -1281,9 +1283,9 @@ pub fn offset(method: Method, max: i64, value: Option<&Operand<'_>>) -> Result<(
     if !value.is_numeric() {
         return Err(b"Invalid offset: Value must be a valid number".to_vec());
     }
-    if !range_number(b"integer", value.input()).is_some_and(|number| {
-        number_le(Number::Int(0), number) && number_le(number, Number::Int(max))
-    }) {
+    if !range_number(b"integer", value.input())
+        .is_some_and(|number| number_le(Number::Int(0), number) && number_le(number, Number::Int(max)))
+    {
         let mut message = b"Invalid offset: ".to_vec();
         range_description(Number::Int(0), Number::Int(max), &mut message);
         return Err(message);
@@ -1366,9 +1368,7 @@ pub fn order(query: &Query<'_>, schema: &Schema<'_>, rules: OrderRules) -> Resul
             }
             order_attribute(query.attribute, schema)
         }
-        Method::OrderRandom if !rules.order_random => {
-            Err(b"Random order is not supported by this adapter".to_vec())
-        }
+        Method::OrderRandom if !rules.order_random => Err(b"Random order is not supported by this adapter".to_vec()),
         Method::OrderRandom => Ok(()),
         _ => Err(default_message()),
     }
@@ -1397,23 +1397,18 @@ fn order_attribute<'a>(attribute: &'a [u8], schema: &'a Schema<'a>) -> Result<()
     Ok(())
 }
 
-/// The internal attributes a read can select: every one but `$tenant`, which a read always
-/// lets through (see `Select::isValid()`).
-pub const SELECT_INTERNAL: [&[u8]; 5] = [b"$id", b"$createdAt", b"$updatedAt", b"$permissions", b"$sequence"];
+/// The internal attributes a read can select: `Database::internalAttributesFor(false)`.
+/// `$tenant` is not one of them but `Select::isValid()` always lets it through.
+pub const SELECT_INTERNAL: [&[u8]; 6] =
+    [b"$id", b"$sequence", b"$collection", b"$createdAt", b"$updatedAt", b"$permissions"];
 
 /// `Select::isValid()` context: the attributes an aggregation query groups by.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SelectRules<'a> {
     /// The `groupBy` values of the query set.
     pub group_by: &'a [&'a [u8]],
     /// Whether the query set holds an aggregate.
     pub aggregates: bool,
-}
-
-impl Default for SelectRules<'_> {
-    fn default() -> Self {
-        Self { group_by: &[], aggregates: false }
-    }
 }
 
 /// `Select::isValid()`: every selected attribute is a string, unique, and in the schema; in an
@@ -1596,12 +1591,22 @@ mod tests {
 
         let query = Query { method: Method::Equal, attribute: b"secret", values: &one };
         assert_eq!(error(&query), "Cannot query encrypted attribute: secret");
+
+        let query = Query { method: Method::Equal, attribute: b"author", values: &one };
+        assert_eq!(error(&query), "Cannot query on virtual relationship attribute");
     }
 
     #[test]
     fn validates_values_against_types() {
         let good = values(&[Json::Int(7)]);
-        assert!(filter(&Query { method: Method::Equal, attribute: b"score", values: &good }, &schema(), FilterRules::default()).is_ok());
+        assert!(
+            filter(
+                &Query { method: Method::Equal, attribute: b"score", values: &good },
+                &schema(),
+                FilterRules::default()
+            )
+            .is_ok()
+        );
         let float = values(&[Json::Float(7.5)]);
         assert_eq!(
             error(&Query { method: Method::Equal, attribute: b"score", values: &float }),
@@ -1613,14 +1618,28 @@ mod tests {
             "Query value is invalid for attribute \"score\""
         );
         let string = values(&[Json::Str(b"9223372036854775807")]);
-        assert!(filter(&Query { method: Method::Equal, attribute: b"count", values: &string }, &schema(), FilterRules::default()).is_ok());
+        assert!(
+            filter(
+                &Query { method: Method::Equal, attribute: b"count", values: &string },
+                &schema(),
+                FilterRules::default()
+            )
+            .is_ok()
+        );
         let overflow = values(&[Json::Str(b"9223372036854775808")]);
         assert_eq!(
             error(&Query { method: Method::Equal, attribute: b"count", values: &overflow }),
             "Query value is invalid for attribute \"count\""
         );
         let boolean = values(&[Json::Bool(true)]);
-        assert!(filter(&Query { method: Method::Equal, attribute: b"done", values: &boolean }, &schema(), FilterRules::default()).is_ok());
+        assert!(
+            filter(
+                &Query { method: Method::Equal, attribute: b"done", values: &boolean },
+                &schema(),
+                FilterRules::default()
+            )
+            .is_ok()
+        );
         let wrong = values(&[Json::Str(b"true")]);
         assert_eq!(
             error(&Query { method: Method::Equal, attribute: b"done", values: &wrong }),
@@ -1667,33 +1686,87 @@ mod tests {
     #[test]
     fn vectors_and_spatial_values() {
         let vector = values(&[Json::List(&[Json::Int(1), Json::Int(2), Json::Int(3)])]);
-        assert!(filter(&Query { method: Method::VectorCosine, attribute: b"embedding", values: &vector }, &schema(), FilterRules::default()).is_ok());
+        assert!(
+            filter(
+                &Query { method: Method::VectorCosine, attribute: b"embedding", values: &vector },
+                &schema(),
+                FilterRules::default()
+            )
+            .is_ok()
+        );
         let short = values(&[Json::List(&[Json::Int(1), Json::Int(2)])]);
         assert_eq!(
-            String::from_utf8(filter(&Query { method: Method::VectorCosine, attribute: b"embedding", values: &short }, &schema(), FilterRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                filter(
+                    &Query { method: Method::VectorCosine, attribute: b"embedding", values: &short },
+                    &schema(),
+                    FilterRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Vector query value must have 3 elements"
         );
         let on_text = values(&[Json::List(&[Json::Int(1)])]);
         assert_eq!(
-            String::from_utf8(filter(&Query { method: Method::VectorCosine, attribute: b"title", values: &on_text }, &schema(), FilterRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                filter(
+                    &Query { method: Method::VectorCosine, attribute: b"title", values: &on_text },
+                    &schema(),
+                    FilterRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Vector queries can only be used on vector attributes"
         );
 
         let point = values(&[Json::List(&[Json::Int(10), Json::Int(20)])]);
-        assert!(filter(&Query { method: Method::Equal, attribute: b"location", values: &point }, &schema(), FilterRules::default()).is_ok());
+        assert!(
+            filter(
+                &Query { method: Method::Equal, attribute: b"location", values: &point },
+                &schema(),
+                FilterRules::default()
+            )
+            .is_ok()
+        );
         let outside = values(&[Json::List(&[Json::Int(200), Json::Int(20)])]);
         assert_eq!(
-            String::from_utf8(filter(&Query { method: Method::Equal, attribute: b"location", values: &outside }, &schema(), FilterRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                filter(
+                    &Query { method: Method::Equal, attribute: b"location", values: &outside },
+                    &schema(),
+                    FilterRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Invalid spatial data for attribute \"location\": Value must be a valid point: Longitude (x) must be between -180 and 180, got 200"
         );
         let not_array = values(&[Json::Str(b"POINT(1 2)")]);
         assert_eq!(
-            String::from_utf8(filter(&Query { method: Method::Equal, attribute: b"location", values: &not_array }, &schema(), FilterRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                filter(
+                    &Query { method: Method::Equal, attribute: b"location", values: &not_array },
+                    &schema(),
+                    FilterRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Spatial data must be an array"
         );
         let non_spatial = values(&[Json::Int(1)]);
         assert_eq!(
-            String::from_utf8(filter(&Query { method: Method::Crosses, attribute: b"score", values: &non_spatial }, &schema(), FilterRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                filter(
+                    &Query { method: Method::Crosses, attribute: b"score", values: &non_spatial },
+                    &schema(),
+                    FilterRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Spatial query \"crosses\" cannot be applied on non-spatial attribute: score"
         );
     }
@@ -1729,7 +1802,8 @@ mod tests {
         );
         assert!(offset(Method::Offset, 5000, Some(&Operand::Value(Json::Int(0)))).is_ok());
         assert_eq!(
-            String::from_utf8(offset(Method::Offset, 5000, Some(&Operand::Value(Json::Float(1.5)))).unwrap_err()).unwrap(),
+            String::from_utf8(offset(Method::Offset, 5000, Some(&Operand::Value(Json::Float(1.5)))).unwrap_err())
+                .unwrap(),
             "Invalid offset: Value must be a valid range between 0 and 5,000"
         );
         assert_eq!(
@@ -1751,21 +1825,60 @@ mod tests {
 
     #[test]
     fn orders_and_selects() {
-        assert!(order(&Query { method: Method::OrderAsc, attribute: b"title", values: &[] }, &schema(), OrderRules::default()).is_ok());
+        assert!(
+            order(
+                &Query { method: Method::OrderAsc, attribute: b"title", values: &[] },
+                &schema(),
+                OrderRules::default()
+            )
+            .is_ok()
+        );
         assert_eq!(
-            String::from_utf8(order(&Query { method: Method::OrderAsc, attribute: b"author", values: &[] }, &schema(), OrderRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                order(
+                    &Query { method: Method::OrderAsc, attribute: b"author", values: &[] },
+                    &schema(),
+                    OrderRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Cannot order by relationship attribute: author"
         );
         assert_eq!(
-            String::from_utf8(order(&Query { method: Method::OrderDesc, attribute: b"title.x", values: &[] }, &schema(), OrderRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                order(
+                    &Query { method: Method::OrderDesc, attribute: b"title.x", values: &[] },
+                    &schema(),
+                    OrderRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Cannot order by nested attribute: title"
         );
         assert_eq!(
-            String::from_utf8(order(&Query { method: Method::OrderDesc, attribute: b"nope", values: &[] }, &schema(), OrderRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                order(
+                    &Query { method: Method::OrderDesc, attribute: b"nope", values: &[] },
+                    &schema(),
+                    OrderRules::default()
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Attribute not found in schema: nope"
         );
         assert_eq!(
-            String::from_utf8(order(&Query { method: Method::OrderRandom, attribute: b"", values: &[] }, &schema(), OrderRules { order_random: false }).unwrap_err()).unwrap(),
+            String::from_utf8(
+                order(
+                    &Query { method: Method::OrderRandom, attribute: b"", values: &[] },
+                    &schema(),
+                    OrderRules { order_random: false }
+                )
+                .unwrap_err()
+            )
+            .unwrap(),
             "Random order is not supported by this adapter"
         );
 
@@ -1775,7 +1888,10 @@ mod tests {
             "No attributes selected"
         );
         assert_eq!(
-            String::from_utf8(select(&[Json::Str(b"title"), Json::Str(b"title")], &schema(), SelectRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(
+                select(&[Json::Str(b"title"), Json::Str(b"title")], &schema(), SelectRules::default()).unwrap_err()
+            )
+            .unwrap(),
             "Duplicate attributes selected"
         );
         assert_eq!(
@@ -1787,7 +1903,8 @@ mod tests {
             "Attribute not found in schema: nope"
         );
         assert_eq!(
-            String::from_utf8(select(&[Json::Str(b"title.x")], &schema(), SelectRules::default()).unwrap_err()).unwrap(),
+            String::from_utf8(select(&[Json::Str(b"title.x")], &schema(), SelectRules::default()).unwrap_err())
+                .unwrap(),
             "Cannot select nested attribute on: title"
         );
         assert!(select(&[Json::Str(b"author.name")], &schema(), SelectRules::default()).is_ok());

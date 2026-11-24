@@ -49,7 +49,8 @@ Inventory composition:
 | — manual `*.mjs` | 26 |
 | — manual `*.sql` | 68 |
 | State seeds (skipped) | 3 |
-| Registered parity manifests | 140 (115 HTTP + 25 realtime) |
+| Registered parity manifests (reported) | 150 (125 HTTP + 25 realtime) |
+| — unique registered manifests | 149 (`storage-acl.json` printed twice) |
 | Candidate-only manifests | 9 |
 
 Of the 68 manual SQL artifacts, 65 are `*-proof.sql`, two are `*evidence.sql`,
@@ -325,8 +326,9 @@ not failed.
 automated and 94 manual. `docs/ci.md` and `docs/README.md` repeat 39/68.
 `docs/local-campaign.md` explicitly says the branch is under active work and to
 re-run `--list`, so this is expected drift, but the numbers no longer describe
-the tree. The registered-manifest counts (140 = 115 HTTP + 25 realtime) and the
-nine candidate-only manifests are still correct.
+the tree. The document still says 140 registered manifests; `--list` reports 150
+(125 HTTP + 25 realtime), but only 149 are unique. The nine candidate-only
+manifests are correct.
 
 ### 2. Most SQL proofs are not self-describing
 

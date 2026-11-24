@@ -8,6 +8,7 @@
 
 use php_std::filter::{self, FILTER_VALIDATE_EMAIL, Options};
 
+use crate::scalar::Integer;
 use crate::text::{chars, text_description};
 use crate::{IpType, Json, Message, decimal, ip_str, trim, url_str};
 
@@ -113,7 +114,7 @@ pub struct Resolved {
 impl Resolved {
     /// Whether the resolved type is one of `kinds`.
     pub fn is(&self, kinds: &[&[u8]]) -> bool {
-        kinds.iter().any(|kind| self.kind.as_slice() == *kind)
+        kinds.contains(&self.kind.as_slice())
     }
 }
 
@@ -214,7 +215,7 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
         }
 
         let kind = kind_value.as_str();
-        if !kind.is_some_and(|kind| ATTRIBUTE_TYPES.iter().any(|known| *known == kind)) {
+        if !kind.is_some_and(|kind| ATTRIBUTE_TYPES.contains(&kind)) {
             let mut message = b"Invalid type for attribute '".to_vec();
             message.extend_from_slice(key);
             message.extend_from_slice(b"': ");
@@ -227,9 +228,7 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
             return Err(b"Spatial attributes are not supported by the current database".to_vec());
         }
 
-        if attribute.has(b"size")
-            && attribute.get(b"size").is_some_and(|size| size.as_int().is_none())
-        {
+        if attribute.has(b"size") && attribute.get(b"size").is_some_and(|size| size.as_int().is_none()) {
             return Err(format!("Invalid size for attribute '{}': must be an integer", text(key)).into_bytes());
         }
 
@@ -271,18 +270,14 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
         }
 
         for (field, name) in [(b"required".as_slice(), "required"), (b"array", "array"), (b"signed", "signed")] {
-            if attribute.has(field)
-                && attribute.get(field).is_some_and(|value| value.as_bool().is_none())
-            {
+            if attribute.has(field) && attribute.get(field).is_some_and(|value| value.as_bool().is_none()) {
                 return Err(
                     format!("Invalid '{name}' value for attribute '{}': must be a boolean", text(key)).into_bytes()
                 );
             }
         }
 
-        if attribute.has(b"signed")
-            && !resolved.is(&[b"integer", b"bigint", b"float", b"double"])
-        {
+        if attribute.has(b"signed") && !resolved.is(&[b"integer", b"bigint", b"float", b"double"]) {
             return Err(format!(
                 "Attribute '{}': 'signed' can only be used with integer, bigint or float types",
                 text(key)
@@ -303,8 +298,9 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
         let required = attribute.get(b"required").and_then(Json::as_bool) == Some(true);
         let array = attribute.get(b"array").and_then(Json::as_bool) == Some(true);
         if required && attribute.has(b"default") {
-            return Err(format!("Attribute '{}' cannot have a default value when required is true", text(key))
-                .into_bytes());
+            return Err(
+                format!("Attribute '{}' cannot have a default value when required is true", text(key)).into_bytes()
+            );
         }
         if array && attribute.has(b"default") {
             return Err(
@@ -327,20 +323,19 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
                 let valid = if is_float {
                     matches!(value.as_f64(), Some(value) if value.is_finite())
                 } else {
-                    matches!(value.as_int(), Some(_))
+                    value.as_int().is_some()
                 };
                 if !valid {
                     let mut message = b"Attribute '".to_vec();
                     message.extend_from_slice(key);
                     message.extend_from_slice(b"': ");
                     message.extend_from_slice(bound);
-                    message.extend_from_slice(
-                        if is_float {
-                            b" is invalid. Value must be a valid float"
-                        } else {
-                            b" is invalid. Value must be a valid signed 64-bit integer between -9,223,372,036,854,775,808 and 9,223,372,036,854,775,807"
-                        },
-                    );
+                    message.extend_from_slice(b" is invalid. ");
+                    if is_float {
+                        message.extend_from_slice(b"Value must be a valid float");
+                    } else if let Ok(integer) = Integer::new(64, false) {
+                        integer.description(&mut message);
+                    }
                     return Err(message);
                 }
             }
@@ -375,7 +370,9 @@ pub fn attributes(value: Json<'_>, rules: AttributeRules) -> Result<(), Message>
                     _ => false,
                 };
                 if !valid {
-                    if matches!(element, Json::Str(_)) && chars(element.as_str().unwrap_or(b"")) > LENGTH_KEY {
+                    if matches!(element, Json::Str(_))
+                        && element.as_str().is_some_and(|element| element.len() as i64 > LENGTH_KEY)
+                    {
                         return Err(format!(
                             "Enum element at index {element_index} for attribute '{}' exceeds maximum length of {LENGTH_KEY} characters",
                             text(key)
@@ -425,20 +422,16 @@ fn validate_default(attribute: Json<'_>, key: &[u8], resolved: &Resolved) -> Res
         }
         match resolved.format.as_slice() {
             b"email" if !valid_email(default) => {
-                return Err(format!(
-                    "Default value for email attribute '{}' must be a valid email address",
-                    text(key)
-                )
-                .into_bytes());
-            }
-            b"ip" if !ip_str(default, IpType::All) => {
-                return Err(format!("Default value for IP attribute '{}' must be a valid IP address", text(key))
+                return Err(format!("Default value for email attribute '{}' must be a valid email address", text(key))
                     .into_bytes());
             }
-            b"url" if !url_str(default) => {
+            b"ip" if !ip_str(default, IpType::All) => {
                 return Err(
-                    format!("Default value for URL attribute '{}' must be a valid URL", text(key)).into_bytes()
+                    format!("Default value for IP attribute '{}' must be a valid IP address", text(key)).into_bytes()
                 );
+            }
+            b"url" if !url_str(default) => {
+                return Err(format!("Default value for URL attribute '{}' must be a valid URL", text(key)).into_bytes());
             }
             _ => {}
         }
@@ -459,7 +452,7 @@ fn validate_default(attribute: Json<'_>, key: &[u8], resolved: &Resolved) -> Res
             let max = attribute.get(b"max").and_then(Json::as_int).unwrap_or(i64::MAX);
             if default < min || default > max {
                 return Err(format!(
-                    "Default value for {} attribute '{}' must be between {} and {}",
+                    "Default value for {} attribute '{}' must be between {min} and {max}",
                     if resolved.kind == b"bigint" { "bigint" } else { "integer" },
                     text(key)
                 )
@@ -470,13 +463,10 @@ fn validate_default(attribute: Json<'_>, key: &[u8], resolved: &Resolved) -> Res
     }
 
     if resolved.is(&[b"float", b"double"]) {
-        let default_value = default.as_f64().filter(|value| {
-            matches!(default, Json::Int(_) | Json::Float(_)) && value.is_finite()
-        });
+        let default_value =
+            default.as_f64().filter(|value| matches!(default, Json::Int(_) | Json::Float(_)) && value.is_finite());
         let Some(default_value) = default_value else {
-            return Err(
-                format!("Default value for float attribute '{}' must be a number", text(key)).into_bytes()
-            );
+            return Err(format!("Default value for float attribute '{}' must be a number", text(key)).into_bytes());
         };
         if attribute.has(b"min") || attribute.has(b"max") {
             let min = attribute.get(b"min");
@@ -498,9 +488,7 @@ fn validate_default(attribute: Json<'_>, key: &[u8], resolved: &Resolved) -> Res
 
     if resolved.kind == b"boolean" {
         if default.as_bool().is_none() {
-            return Err(
-                format!("Default value for boolean attribute '{}' must be a boolean", text(key)).into_bytes()
-            );
+            return Err(format!("Default value for boolean attribute '{}' must be a boolean", text(key)).into_bytes());
         }
         return Ok(());
     }
@@ -614,9 +602,7 @@ pub fn indexes(value: Json<'_>, rules: IndexRules) -> Result<(), Message> {
             return Err(message);
         }
 
-        if index.has(b"description")
-            && !text_length_allows(index.get(b"description").unwrap_or(Json::Null), 1024)
-        {
+        if index.has(b"description") && !text_length_allows(index.get(b"description").unwrap_or(Json::Null), 1024) {
             let mut message = b"Invalid 'description' value for index '".to_vec();
             message.extend_from_slice(key);
             message.extend_from_slice(b"': ");
@@ -771,7 +757,7 @@ fn text(value: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn attribute(entries: &[(&[u8], Json<'_>)]) -> Json<'_> {
+    fn attribute<'a>(entries: &'a [(&'a [u8], Json<'a>)]) -> Json<'a> {
         Json::Map(entries)
     }
 
@@ -782,10 +768,7 @@ mod tests {
     #[test]
     fn resolves_types() {
         let definition = attribute(&[(b"key", Json::Str(b"email")), (b"type", Json::Str(b"email"))]);
-        assert_eq!(
-            resolve(definition),
-            Resolved { kind: b"string".to_vec(), format: b"email".to_vec(), size: 254 }
-        );
+        assert_eq!(resolve(definition), Resolved { kind: b"string".to_vec(), format: b"email".to_vec(), size: 254 });
         let definition = attribute(&[(b"key", Json::Str(b"body")), (b"type", Json::Str(b"text"))]);
         assert_eq!(resolve(definition).size, 65535);
         let definition = attribute(&[
@@ -823,10 +806,12 @@ mod tests {
             "Attribute at index 0 is missing required field 'key'"
         );
 
+        // `Key()` runs first and rejects a leading `$`, so the reserved-key branch below it in
+        // `Attributes::isValid()` is unreachable; the message is the key validator's.
         let reserved = [attribute(&[(b"key", Json::Str(b"$id")), (b"type", Json::Str(b"string"))])];
         assert_eq!(
             message(attributes(Json::List(&reserved), AttributeRules::default())),
-            "Attribute key '$id' is reserved and cannot be used"
+            "Invalid key for attribute at index 0: Parameter must contain at most 36 chars. Valid chars are a-z, A-Z, 0-9, period, hyphen, and underscore. Can't start with a special char"
         );
 
         let unknown = [attribute(&[(b"key", Json::Str(b"rel")), (b"type", Json::Str(b"relationship"))])];
@@ -838,7 +823,7 @@ mod tests {
         let no_size = [attribute(&[(b"key", Json::Str(b"slug")), (b"type", Json::Str(b"varchar"))])];
         assert_eq!(
             message(attributes(Json::List(&no_size), AttributeRules::default())),
-            "Invalid or missing size for string attribute 'slug'. Size must be between 1 and 1,073,741,824"
+            "Invalid or missing size for string attribute 'slug'. Size must be between 1 and 1073741824"
         );
 
         let bad_default = [attribute(&[
@@ -862,11 +847,8 @@ mod tests {
             "Default value for email attribute 'email' must be a valid email address"
         );
 
-        let enum_without_elements = [attribute(&[
-            (b"key", Json::Str(b"status")),
-            (b"type", Json::Str(b"enum")),
-            (b"size", Json::Int(16)),
-        ])];
+        let enum_without_elements =
+            [attribute(&[(b"key", Json::Str(b"status")), (b"type", Json::Str(b"enum")), (b"size", Json::Int(16))])];
         assert_eq!(
             message(attributes(Json::List(&enum_without_elements), AttributeRules::default())),
             "Attribute 'status' with enum format must have 'elements' array"
@@ -896,13 +878,8 @@ mod tests {
             "Attribute 'title' cannot have a default value when required is true"
         );
 
-        assert_eq!(
-            message(attributes(Json::Int(1), AttributeRules::default())),
-            "Attributes must be an array"
-        );
-        assert!(
-            attributes(Json::List(&[]), AttributeRules { attributes: false, ..AttributeRules::default() }).is_ok()
-        );
+        assert_eq!(message(attributes(Json::Int(1), AttributeRules::default())), "Attributes must be an array");
+        assert!(attributes(Json::List(&[]), AttributeRules { attributes: false, ..AttributeRules::default() }).is_ok());
         assert_eq!(
             message(attributes(
                 Json::List(&[attribute(&[(b"key", Json::Str(b"a")), (b"type", Json::Str(b"string"))])]),

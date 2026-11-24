@@ -5,9 +5,9 @@
 //! are the ones Appwrite runs on the `permissions` parameter of every create and on the
 //! `roles` parameter of a membership, so their messages are what clients read.
 
-use crate::key::{key, key_description, MAX_UID_LENGTH};
-use crate::text::{label, LABEL_DESCRIPTION};
-use crate::{Message, contains, decimal};
+use crate::key::{MAX_UID_LENGTH, key, key_description};
+use crate::text::{LABEL_DESCRIPTION, label};
+use crate::{Json, Message, contains, decimal};
 
 /// `Roles::ROLES`, in the order `Roles` reports them.
 pub const ROLES: [&[u8]; 7] = [b"any", b"guests", b"users", b"user", b"team", b"member", b"label"];
@@ -135,11 +135,7 @@ pub struct Permission {
 impl Permission {
     /// The role the permission grants to.
     pub fn role(&self) -> Role<'_> {
-        Role {
-            name: &self.role_name,
-            identifier: &self.role_identifier,
-            dimension: &self.role_dimension,
-        }
+        Role { name: &self.role_name, identifier: &self.role_identifier, dimension: &self.role_dimension }
     }
 }
 
@@ -151,14 +147,22 @@ pub fn parse_permission(value: &[u8]) -> Result<Permission, Message> {
     let Some((permission, rest)) = split_once(value, b"(\"") else {
         let mut message = b"Invalid permission string format: \"".to_vec();
         message.extend_from_slice(value);
-        message.extend_from_slice(&[b'"', b'.']);
+        message.extend_from_slice(b"\".");
         return Err(message);
     };
+
+    // `explode('("', $permission)` must give exactly two parts.
+    if split_once(rest, b"(\"").is_some() {
+        let mut message = b"Invalid permission string format: \"".to_vec();
+        message.extend_from_slice(value);
+        message.extend_from_slice(b"\".");
+        return Err(message);
+    }
 
     if !PERMISSION_TYPES.contains(&permission) {
         let mut message = b"Invalid permission type: \"".to_vec();
         message.extend_from_slice(permission);
-        message.extend_from_slice(&[b'"', b'.']);
+        message.extend_from_slice(b"\".");
         return Err(message);
     }
 
@@ -185,7 +189,8 @@ pub fn parse_permission(value: &[u8]) -> Result<Permission, Message> {
 
 /// The `toString()` of a permission: `type("role")`.
 pub fn permission_string(permission: &[u8], role: &Role<'_>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(permission.len() + role.name.len() + role.identifier.len() + role.dimension.len() + 6);
+    let mut out =
+        Vec::with_capacity(permission.len() + role.name.len() + role.identifier.len() + role.dimension.len() + 6);
     out.extend_from_slice(permission);
     out.extend_from_slice(b"(\"");
     out.extend_from_slice(&role_string(role));
@@ -228,6 +233,58 @@ pub fn roles(rules: Rules<'_>, values: &[&[u8]]) -> Result<(), Message> {
     validate(rules, values, Entry::Role)
 }
 
+/// `Roles::isValid()` on a decoded request value: the array and entry checks first, with the
+/// messages a client sees when `roles` is not an array of strings.
+pub fn roles_value(value: Json<'_>, rules: Rules<'_>) -> Result<(), Message> {
+    entries(value, rules, Entry::Role)
+}
+
+/// `Permissions::isValid()` on a decoded request value.
+pub fn permissions_value(value: Json<'_>, rules: Rules<'_>) -> Result<(), Message> {
+    entries(value, rules, Entry::Permission)
+}
+
+fn entries(value: Json<'_>, rules: Rules<'_>, entry: Entry) -> Result<(), Message> {
+    let items = match value {
+        Json::List(items) => items.to_vec(),
+        Json::Map(entries) => entries.iter().map(|(_, value)| *value).collect(),
+        _ => return Err(not_array(entry)),
+    };
+
+    if rules.length != 0 && items.len() > rules.length {
+        let mut message = b"You can only provide up to ".to_vec();
+        decimal(rules.length as i64, &mut message);
+        message.push(b' ');
+        message.extend_from_slice(entry.plural());
+        message.push(b'.');
+        return Err(message);
+    }
+
+    let mut values = Vec::with_capacity(items.len());
+    for item in &items {
+        match item {
+            Json::Str(value) => values.push(*value),
+            _ => return Err(not_string(entry)),
+        }
+    }
+
+    validate(rules, &values, entry)
+}
+
+fn not_array(entry: Entry) -> Message {
+    match entry {
+        Entry::Role => b"Roles must be an array of strings.".to_vec(),
+        Entry::Permission => b"Permissions must be an array of strings.".to_vec(),
+    }
+}
+
+fn not_string(entry: Entry) -> Message {
+    match entry {
+        Entry::Role => b"Every role must be of type string.".to_vec(),
+        Entry::Permission => b"Every permission must be of type string.".to_vec(),
+    }
+}
+
 /// `Permissions::isValid()`.
 pub fn permissions(rules: Rules<'_>, values: &[&[u8]]) -> Result<(), Message> {
     validate(rules, values, Entry::Permission)
@@ -262,9 +319,7 @@ fn validate(rules: Rules<'_>, values: &[&[u8]], entry: Entry) -> Result<(), Mess
         if value == b"*" {
             return Err(match entry {
                 Entry::Role => b"Wildcard role \"*\" has been replaced. Use \"any\" instead.".to_vec(),
-                Entry::Permission => {
-                    b"Wildcard permission \"*\" has been replaced. Use \"any\" instead.".to_vec()
-                }
+                Entry::Permission => b"Wildcard permission \"*\" has been replaced. Use \"any\" instead.".to_vec(),
             });
         }
 
@@ -290,10 +345,7 @@ fn validate(rules: Rules<'_>, values: &[&[u8]], entry: Entry) -> Result<(), Mess
                 Ok(role) => valid_role(&role)?,
                 Err(error) => return Err(error.message().as_bytes().to_vec()),
             },
-            Entry::Permission => match parse_permission(value) {
-                Ok(permission) => valid_role(&permission.role())?,
-                Err(message) => return Err(message),
-            },
+            Entry::Permission => valid_role(&parse_permission(value)?.role())?,
         }
     }
 
@@ -342,19 +394,17 @@ fn check_identifier(role: &Role<'_>, part: Part) -> Result<(), Message> {
     }
 
     if part.allowed && !empty(value) {
-        let (valid, description): (fn(&[u8]) -> bool, &[u8]) = if role.name == b"label" {
-            (label, LABEL_DESCRIPTION.as_bytes())
-        } else {
-            (|value| key(false, MAX_UID_LENGTH, value), b"")
-        };
-        if !valid(value) {
+        if role.name == b"label" {
+            if !label(value) {
+                let mut message = role_prefix(role.name);
+                message.extend_from_slice(b" identifier value is invalid: ");
+                message.extend_from_slice(LABEL_DESCRIPTION.as_bytes());
+                return Err(message);
+            }
+        } else if !key(false, MAX_UID_LENGTH, value) {
             let mut message = role_prefix(role.name);
             message.extend_from_slice(b" identifier value is invalid: ");
-            if description.is_empty() {
-                key_description(MAX_UID_LENGTH, &mut message);
-            } else {
-                message.extend_from_slice(description);
-            }
+            key_description(MAX_UID_LENGTH, &mut message);
             return Err(message);
         }
     }
@@ -401,10 +451,7 @@ fn check_dimension(role: &Role<'_>, part: Part) -> Result<(), Message> {
 /// and the result keeps the first spelling of each permission.
 ///
 /// PHP: `Permission::aggregate()`.
-pub fn aggregate_permissions(
-    values: Option<&[&[u8]]>,
-    allowed: &[&[u8]],
-) -> Result<Option<Vec<Vec<u8>>>, Message> {
+pub fn aggregate_permissions(values: Option<&[&[u8]]>, allowed: &[&[u8]]) -> Result<Option<Vec<Vec<u8>>>, Message> {
     let Some(values) = values else {
         return Ok(None);
     };
@@ -506,6 +553,11 @@ mod tests {
             String::from_utf8(parse_permission(b"read(\"user:a/b/c\")").unwrap_err()).unwrap(),
             "Only one dimension can be provided"
         );
+        // `explode('("', ...)` must give exactly two parts.
+        assert_eq!(
+            String::from_utf8(parse_permission(b"read(\"a(\"b\")").unwrap_err()).unwrap(),
+            "Invalid permission string format: \"read(\"a(\"b\")\"."
+        );
         let permission = parse_permission(b"read(\"team:abc/admin\")").unwrap();
         assert_eq!(permission_string(&permission.permission, &permission.role()), b"read(\"team:abc/admin\")");
     }
@@ -516,10 +568,7 @@ mod tests {
         assert!(roles(ROLES_RULES, &[b"user:abc", b"user:abc/unverified", b"team:abc/admin"]).is_ok());
         assert!(roles(ROLES_RULES, &[b"member:abc", b"label:beta"]).is_ok());
 
-        assert_eq!(
-            message(roles(ROLES_RULES, &[b"*"])),
-            "Wildcard role \"*\" has been replaced. Use \"any\" instead."
-        );
+        assert_eq!(message(roles(ROLES_RULES, &[b"*"])), "Wildcard role \"*\" has been replaced. Use \"any\" instead.");
         assert_eq!(
             message(roles(ROLES_RULES, &[b"role:guest"])),
             "Roles using the \"role:\" prefix have been removed. Use \"users\", \"guests\", or \"any\" instead."
@@ -555,6 +604,56 @@ mod tests {
     }
 
     #[test]
+    fn php_empty_identifier() {
+        // `Roles::isValidRole()` reads the identifier with `empty()`, and `empty('0')` is true:
+        // for a role whose identifier is forbidden `'0'` is accepted as "no identifier", and
+        // for a role that requires one `'0'` is refused.
+        assert!(valid_role(&Role { name: b"any", identifier: b"0", dimension: b"" }).is_ok());
+        assert!(valid_role(&Role { name: b"guests", identifier: b"0", dimension: b"" }).is_ok());
+        assert_eq!(
+            String::from_utf8(valid_role(&Role { name: b"user", identifier: b"0", dimension: b"" }).unwrap_err())
+                .unwrap(),
+            "Role \"user\" must have an ID value."
+        );
+        assert_eq!(
+            String::from_utf8(valid_role(&Role { name: b"team", identifier: b"0", dimension: b"admin" }).unwrap_err())
+                .unwrap(),
+            "Role \"team\" must have an ID value."
+        );
+        // An identifier that is not empty is still held to its validator.
+        assert!(valid_role(&Role { name: b"team", identifier: b"abc", dimension: b"admin" }).is_ok());
+    }
+
+    #[test]
+    fn array_and_entry_checks() {
+        assert_eq!(
+            String::from_utf8(permissions_value(Json::Str(b"read"), PERMISSIONS_RULES).unwrap_err()).unwrap(),
+            "Permissions must be an array of strings."
+        );
+        assert_eq!(
+            String::from_utf8(permissions_value(Json::List(&[Json::Int(1)]), PERMISSIONS_RULES).unwrap_err()).unwrap(),
+            "Every permission must be of type string."
+        );
+        assert_eq!(
+            String::from_utf8(roles_value(Json::Int(1), ROLES_RULES).unwrap_err()).unwrap(),
+            "Roles must be an array of strings."
+        );
+        assert_eq!(
+            String::from_utf8(roles_value(Json::List(&[Json::Bool(true)]), ROLES_RULES).unwrap_err()).unwrap(),
+            "Every role must be of type string."
+        );
+        assert!(permissions_value(Json::List(&[Json::Str(b"read(\"any\")")]), PERMISSIONS_RULES).is_ok());
+        let capped = Rules { length: 1, allowed: &PERMISSION_TYPES };
+        assert_eq!(
+            String::from_utf8(
+                permissions_value(Json::List(&[Json::Str(b"read(\"any\")"), Json::Int(1)]), capped).unwrap_err()
+            )
+            .unwrap(),
+            "You can only provide up to 1 permissions."
+        );
+    }
+
+    #[test]
     fn permission_rules() {
         assert!(permissions(PERMISSIONS_RULES, &[b"read(\"any\")", b"write(\"users\")"]).is_ok());
         assert_eq!(
@@ -586,9 +685,8 @@ mod tests {
 
     #[test]
     fn aggregates_permissions() {
-        let values = aggregate_permissions(Some(&[b"write(\"any\")", b"read(\"any\")"]), &PERMISSION_TYPES)
-            .unwrap()
-            .unwrap();
+        let values =
+            aggregate_permissions(Some(&[b"write(\"any\")", b"read(\"any\")"]), &PERMISSION_TYPES).unwrap().unwrap();
         assert_eq!(
             values,
             [
@@ -601,9 +699,8 @@ mod tests {
         let limited = aggregate_permissions(Some(&[b"write(\"any\")"]), &[b"create", b"read"]).unwrap().unwrap();
         assert_eq!(limited, [b"create(\"any\")".to_vec()]);
         assert_eq!(aggregate_permissions(None, &PERMISSION_TYPES).unwrap(), None);
-        let duplicated = aggregate_permissions(Some(&[b"write(\"any\")", b"create(\"any\")"]), &PERMISSION_TYPES)
-            .unwrap()
-            .unwrap();
+        let duplicated =
+            aggregate_permissions(Some(&[b"write(\"any\")", b"create(\"any\")"]), &PERMISSION_TYPES).unwrap().unwrap();
         assert_eq!(duplicated.len(), 3);
     }
 }

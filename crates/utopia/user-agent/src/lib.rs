@@ -42,8 +42,8 @@
 //! | `Detection\DeviceDetector::detect()` | [`detection::device`] |
 //! | `Detection\BotDetector::detect()` | [`detection::bot`] |
 //!
-//! PHP: Appwrite's session attributes (`Appwrite\Detector\Detector`) are in
-//! `appwrite_core::detector`.
+//! PHP: Appwrite's session attributes (`Appwrite\Detector\Detector`) are
+//! composed from these results and belong to the server, not this crate.
 
 #![warn(missing_docs)]
 

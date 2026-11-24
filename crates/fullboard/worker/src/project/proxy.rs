@@ -469,16 +469,20 @@ struct HostRoute {
 
 pub(crate) async fn route_host(request: &Request, env: &Env) -> Result<Option<Response>> {
     let url = request.url()?;
-    let Some(host) = url.host_str() else {
+    let Some(request_host) = url.host_str() else {
         return Ok(None);
     };
-    if !valid_domain(host)
-        || origin::deployment_hosts(env, &url).iter().any(|name| name == host)
-        || url.path().starts_with("/.well-known/acme-challenge")
-    {
+    if url.path().starts_with("/.well-known/acme-challenge") {
         return Ok(None);
     }
     let db = env.d1("PLATFORM")?;
+    let preview_host = crate::static_sites::preview_hostname(request, env, &db).await;
+    let host = preview_host.as_deref().unwrap_or(request_host);
+    if !valid_domain(host)
+        || (preview_host.is_none() && origin::deployment_hosts(env, &url).iter().any(|name| name == host))
+    {
+        return Ok(None);
+    }
     let route = db
         .prepare(
             "SELECT json_extract(rule.document,'$.type') AS kind,

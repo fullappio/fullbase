@@ -495,14 +495,15 @@ Out of scope.
 
 **Routes.** `_auth/oauth2.consent.tsx`, `_auth/oauth2.device.tsx`.
 
-**Current behavior on self-hosted.** No profile guard. `_auth` never redirects
-a guest to sign-in, and both routes are in `isOptionalAuthPage`
-(`RequireAuth.tsx`). The consent page calls
-`sdk.forConsole.oauth2.createPAR` / `authorize` / `createGrant`; the device
-page calls `sdk.forConsole.oauth2.createGrant`. These are Cloud OAuth2
-provider-server endpoints. On self-hosted the pages load, then fail when the
-user submits or when the effect runs. This is a protocol surface, not a
-navigable Console screen, so a redirect to the account page is the wrong UX.
+**Current behavior on self-hosted.** No profile guard. Consent is in
+`isOptionalAuthPage` (`RequireAuth.tsx`), so a guest can reach it; device is
+not, so a guest is sent to sign-in but a signed-in user still reaches it. The
+consent page calls `sdk.forConsole.oauth2.createPAR` / `authorize` /
+`createGrant`; the device page calls `sdk.forConsole.oauth2.createGrant`.
+These are Cloud OAuth2 provider-server endpoints. On self-hosted the pages
+load, then fail when the user submits or when the effect runs. This is a
+protocol surface, not a navigable Console screen, so a redirect to the account
+page is the wrong UX.
 
 **Correct gate.** In each route's `beforeLoad`, when `!isCloudProfile()`,
 throw `notFound()`. Do not render a consent form for a server that does not

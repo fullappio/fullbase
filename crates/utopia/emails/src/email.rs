@@ -33,8 +33,18 @@ fn filtered(value: &[u8]) -> bool {
     )
 }
 
+/// `FILTER_VALIDATE_EMAIL`, approximated: the fallback runs an RFC 5322 parser
+/// instead of PHP's expression, so its classes differ at the edges (it takes
+/// any address literal, `a@[127.0.0.256]` included). What it must not do is
+/// accept what PHP refuses on the one axis that matters for real input:
+/// without `FILTER_FLAG_EMAIL_UNICODE`, PHP's expression only has ASCII
+/// classes, so a byte of `0x80` or above never matches, while the parser takes
+/// UTF-8 addresses.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 fn filtered(value: &[u8]) -> bool {
+    if !value.is_ascii() {
+        return false;
+    }
     let options = email_address::Options { minimum_sub_domains: 2, allow_display_text: false, ..Default::default() };
     std::str::from_utf8(value)
         .is_ok_and(|address| email_address::EmailAddress::parse_with_options(address, options).is_ok())
@@ -82,7 +92,10 @@ impl Email {
     /// [`Error::Parse`] for an empty address (or `"0"`), or one without
     /// exactly one `@` and something (not `"0"`) on both sides of it.
     ///
-    /// PHP: `new Email($email)`, up to `new Domain()` of its domain.
+    /// PHP: `new Email($email)`, up to `new Domain()` of its domain. That
+    /// constructor also refuses a domain that is a URL (`http://…`), a check
+    /// of `utopia-domains` that is not part of this parse: callers that need
+    /// it construct a `Domain` of [`Email::domain`] as the extension does.
     pub fn new(input: impl AsRef<[u8]>) -> Result<Self, Error> {
         let input = input.as_ref();
         let email = trimmed_lowercase(input);

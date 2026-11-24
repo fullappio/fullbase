@@ -96,6 +96,10 @@ impl DomainList {
         numeric.iter().any(|entry| value::loose_eq(&needle, &Value::String(entry.clone())))
     }
 
+    /// PHP's loose comparison compares two numeric strings as numbers, which
+    /// needs PHP's numeric-string syntax. Without `php-std` (its PCRE2 build is
+    /// native) a numeric needle never matches: the embedded lists hold no
+    /// numeric entries, so only a list given to [`Lists::parse`] can tell.
     #[cfg(all(target_family = "wasm", target_os = "unknown"))]
     fn contains_numeric(&self, _: &[u8]) -> bool {
         false

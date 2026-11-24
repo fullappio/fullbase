@@ -116,17 +116,12 @@ fn the_format_matrix_matches_the_reference_headers() {
         assert_eq!((canvas.width(), canvas.height()), (100, 100));
     }
     #[cfg(not(feature = "libheif"))]
-    assert_eq!(
-        Canvas::decode(&heic, Limits::default()).unwrap_err().to_string(),
-        "HEIC input is not available"
-    );
+    assert_eq!(Canvas::decode(&heic, Limits::default()).unwrap_err().to_string(), "HEIC input is not available");
 
     // AVIF is an output-only format without libheif; the error is typed.
     #[cfg(not(feature = "libheif"))]
     assert_eq!(
-        Canvas::decode(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1", Limits::default())
-            .unwrap_err()
-            .to_string(),
+        Canvas::decode(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1", Limits::default()).unwrap_err().to_string(),
         "AVIF input is not available"
     );
 }
@@ -147,7 +142,11 @@ fn cropping_keeps_the_gravity_the_reference_keeps() {
             .expect("crop")
             .encode(OutputFormat::Png, None)
             .expect("PNG");
-        assert_eq!(dominant(png_pixels(&Canvas::decode(&output, Limits::default()).unwrap()).get_pixel(1, 1).0), expected, "horizontal {gravity:?}");
+        assert_eq!(
+            dominant(png_pixels(&Canvas::decode(&output, Limits::default()).unwrap()).get_pixel(1, 1).0),
+            expected,
+            "horizontal {gravity:?}"
+        );
 
         let (source, expected) = match gravity {
             TopLeft | Top | TopRight => (&vertical, 'r'),
@@ -159,7 +158,11 @@ fn cropping_keeps_the_gravity_the_reference_keeps() {
             .expect("crop")
             .encode(OutputFormat::Png, None)
             .expect("PNG");
-        assert_eq!(dominant(png_pixels(&Canvas::decode(&output, Limits::default()).unwrap()).get_pixel(1, 1).0), expected, "vertical {gravity:?}");
+        assert_eq!(
+            dominant(png_pixels(&Canvas::decode(&output, Limits::default()).unwrap()).get_pixel(1, 1).0),
+            expected,
+            "vertical {gravity:?}"
+        );
     }
 }
 
@@ -198,7 +201,11 @@ fn a_derived_side_never_collapses_to_zero() {
             .encode(OutputFormat::Png, None)
             .expect("PNG");
         let image = Image::new(&output).unwrap();
-        assert_eq!((image.width() as u32, image.height() as u32), expected, "{width}x{height} to {target_width}x{target_height} {gravity:?}");
+        assert_eq!(
+            (image.width() as u32, image.height() as u32),
+            expected,
+            "{width}x{height} to {target_width}x{target_height} {gravity:?}"
+        );
     }
 }
 
@@ -252,9 +259,7 @@ fn rounded_corners_are_transparent_with_alpha_and_black_without() {
     // ImageMagick's DSTIN composite does with no alpha to cut.
     let mut rgb = Vec::new();
     let raw = vec![255u8; 8 * 8 * 3];
-    image::codecs::png::PngEncoder::new(&mut rgb)
-        .write_image(&raw, 8, 8, ExtendedColorType::Rgb8)
-        .unwrap();
+    image::codecs::png::PngEncoder::new(&mut rgb).write_image(&raw, 8, 8, ExtendedColorType::Rgb8).unwrap();
     let no_alpha = Canvas::decode(&rgb, Limits::default()).unwrap();
     let output = no_alpha
         .apply(Transform { radius: 3, ..Default::default() })
@@ -270,11 +275,8 @@ fn rounded_corners_are_transparent_with_alpha_and_black_without() {
 fn a_zero_radius_is_a_plain_rectangle() {
     let source = Canvas::blank(8, 8, "#ff0000", Limits::default()).unwrap();
     let unchanged = source.encode(OutputFormat::Png, None).unwrap();
-    let zero = source
-        .apply(Transform { radius: 0, ..Default::default() })
-        .unwrap()
-        .encode(OutputFormat::Png, None)
-        .unwrap();
+    let zero =
+        source.apply(Transform { radius: 0, ..Default::default() }).unwrap().encode(OutputFormat::Png, None).unwrap();
     assert_eq!(zero, unchanged);
 
     // The direct operation agrees, which a `roundRectangle(..., 0, 0)` is.
@@ -298,11 +300,8 @@ fn quarter_turns_map_pixels_exactly() {
     let source = RgbaImage::from_fn(3, 2, |x, y| Rgba(colours[(y * 3 + x) as usize]));
     let data = png(&source);
     // A = 0, B = 1, C = 2 / D = 3, E = 4, F = 5.
-    let expected: [(i64, u32, u32, [usize; 6]); 3] = [
-        (90, 2, 3, [3, 0, 4, 1, 5, 2]),
-        (180, 3, 2, [5, 4, 3, 2, 1, 0]),
-        (270, 2, 3, [2, 5, 1, 4, 0, 3]),
-    ];
+    let expected: [(i64, u32, u32, [usize; 6]); 3] =
+        [(90, 2, 3, [3, 0, 4, 1, 5, 2]), (180, 3, 2, [5, 4, 3, 2, 1, 0]), (270, 2, 3, [2, 5, 1, 4, 0, 3])];
     for (rotation, width, height, order) in expected {
         let mut image = Image::new(&data).unwrap();
         image.set_rotation(rotation).unwrap();
@@ -317,9 +316,8 @@ fn quarter_turns_map_pixels_exactly() {
 
 /// A 20x10 JPEG, red on the left and blue on the right, tagged with `orientation`.
 fn jpeg_with_orientation(orientation: u16) -> Vec<u8> {
-    let pixels = RgbaImage::from_fn(20, 10, |x, _| {
-        if x < 10 { Rgba([255, 0, 0, 255]) } else { Rgba([0, 0, 255, 255]) }
-    });
+    let pixels =
+        RgbaImage::from_fn(20, 10, |x, _| if x < 10 { Rgba([255, 0, 0, 255]) } else { Rgba([0, 0, 255, 255]) });
     let rgb: Vec<u8> = pixels.pixels().flat_map(|pixel| pixel.0[..3].to_vec()).collect();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100)
@@ -384,11 +382,8 @@ fn a_jpeg_keeps_its_own_quality_when_none_is_asked_for() {
 
 #[test]
 fn png_quality_is_the_fixed_reference_level_and_webp_is_lossless() {
-    let source = Canvas::decode(
-        &png_of(8, 8, |x, y| [x as u8 * 20, y as u8 * 20, 100, 255]),
-        Limits::default(),
-    )
-    .unwrap();
+    let source =
+        Canvas::decode(&png_of(8, 8, |x, y| [x as u8 * 20, y as u8 * 20, 100, 255]), Limits::default()).unwrap();
     // ImageMagick's PNG coder reads its level from the wand, so a quality
     // passed per image changes nothing.
     assert_eq!(
@@ -453,10 +448,7 @@ fn svg_is_rejected_from_its_signature_without_parsing_it() {
   <text>&xxe;</text>
 </svg>"#;
     assert_eq!(Format::detect(svg).unwrap_err().to_string(), "Unsupported image format");
-    assert_eq!(
-        Canvas::decode(svg, Limits::default()).unwrap_err().to_string(),
-        "Unsupported image format"
-    );
+    assert_eq!(Canvas::decode(svg, Limits::default()).unwrap_err().to_string(), "Unsupported image format");
     for data in [
         b"P3\n1 1\n255\n255 0 0\n".as_slice(),
         b"%PDF-1.7\n".as_slice(),
@@ -485,30 +477,21 @@ fn corrupt_headers_and_pixel_data_are_typed() {
     jpeg.truncate(900);
     let canvas = Canvas::decode(&jpeg, Limits::default()).expect("a readable JPEG header");
     assert!(matches!(canvas.encode(OutputFormat::Png, None), Err(Error::Corrupt(_))));
-    jpeg.truncate(2);
+    jpeg.truncate(3);
     assert!(matches!(Canvas::decode(&jpeg, Limits::default()), Err(Error::Corrupt(_))));
 }
 
 #[test]
 fn limits_bound_the_header_the_target_and_the_blank_canvas() {
     let png = png_of(100, 100, |_, _| [255, 0, 0, 255]);
-    assert!(matches!(
-        Canvas::decode(&png, Limits { width: 99, ..Limits::default() }),
-        Err(Error::LimitExceeded)
-    ));
-    assert!(matches!(
-        Canvas::decode(&png, Limits { memory: 39_999, ..Limits::default() }),
-        Err(Error::LimitExceeded)
-    ));
+    assert!(matches!(Canvas::decode(&png, Limits { width: 99, ..Limits::default() }), Err(Error::LimitExceeded)));
+    assert!(matches!(Canvas::decode(&png, Limits { memory: 39_999, ..Limits::default() }), Err(Error::LimitExceeded)));
     // The source's dimensions are readable for the error message even when the
     // canvas refuses them.
     assert_eq!(Canvas::source_dimensions(&png).unwrap(), (100, 100));
 
     let canvas = Canvas::decode(&png, Limits::default()).unwrap();
-    assert!(matches!(
-        canvas.apply(Transform { width: 16_001, ..Default::default() }),
-        Err(Error::LimitExceeded)
-    ));
+    assert!(matches!(canvas.apply(Transform { width: 16_001, ..Default::default() }), Err(Error::LimitExceeded)));
     assert!(matches!(Canvas::blank(16_001, 1, "#ffffff", Limits::default()), Err(Error::LimitExceeded)));
 }
 
@@ -545,16 +528,11 @@ fn a_hostile_path_is_refused_instead_of_panicking() {
         path("M0 0h4v4h-4Z", 0.0, 0.0, f64::INFINITY),
         path("M0 0h4v4h-4Z", 0.0, 0.0, 0.0),
     ] {
-        assert_eq!(
-            canvas.draw(drawing).unwrap_err().to_string(),
-            "Scale must be positive, and the offset finite"
-        );
+        assert_eq!(canvas.draw(drawing).unwrap_err().to_string(), "Scale must be positive, and the offset finite");
     }
     // A finite but enormous path has a mask no limit allows; it fails rather
     // than overflows zeno's buffer size.
-    let huge = canvas
-        .draw(path("M0 0H1000000000V1000000000H0Z", 0.0, 0.0, 1.0))
-        .expect("valid path data");
+    let huge = canvas.draw(path("M0 0H1000000000V1000000000H0Z", 0.0, 0.0, 1.0)).expect("valid path data");
     assert!(matches!(huge.encode(OutputFormat::Png, None), Err(Error::LimitExceeded)));
 
     // Empty path data is valid and draws nothing.

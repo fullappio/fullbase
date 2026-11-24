@@ -30,6 +30,18 @@
 //! | `JSON\FCM::isValid()` | [`FCM_REQUIRED`], [`FCM_OPTIONAL`], [`FCM_URL`], [`non_empty`], [`pem_private_key`], [`https_scheme`] |
 //! | `Globstar::matchGlobstar()` | [`globstar_regex`], [`exclusion`], [`wildcard`] |
 //!
+//! It also holds the checks Appwrite and `utopia-php/database` build on, whose messages the
+//! Worker exposes:
+//!
+//! | PHP | Rust |
+//! |---|---|
+//! | `Key`, `UID`, `CustomId`, `KeywordId`, `CompoundUID`, `ProjectId` | [`key`], [`uid`], [`custom_id`], [`keyword_id`], [`compound_uid`], [`project_id`] |
+//! | `Role::parse()`, `Permission::parse()`, `Permission::aggregate()` | [`parse_role`], [`parse_permission`], [`aggregate_permissions`] |
+//! | `Roles::isValid()`, `Permissions::isValid()` | [`roles`], [`permissions`] |
+//! | `Query\Filter::isValid()` | [`filter`] |
+//! | `Query\Limit`, `Query\Offset`, `Query\Cursor`, `Query\Order`, `Query\Select` | [`limit`], [`offset`], [`cursor`], [`order`], [`select`] |
+//! | `Attributes`, `Indexes`, `Attribute::resolve()` | [`attributes`], [`indexes`], [`resolve`] |
+//!
 //! The composing validators (`Nullable`, `ArrayList`, `AllOf`, `AnyOf`, `NoneOf`, `Multiple`)
 //! mostly ask the validators they wrap, which the extension does through the engine, as do the
 //! PHP functions whose state is observable (`json_decode()`, `json_encode()`, `preg_match()`,
@@ -74,17 +86,17 @@ pub use query::{
     cursor, cursor_document_message, filter, limit, offset, order, select,
 };
 pub use roles::{
-    PERMISSIONS_RULES, PERMISSION_TYPES, ParseError, Part, Permission, ROLES, ROLES_RULES, Role, RoleConfig, Rules,
-    USER_DIMENSIONS, aggregate_permissions, parse_permission, parse_role, permission_string, permissions, role_config,
-    role_string, roles, valid_role,
-};
-pub use structure::{
-    ARRAY_PARAMS_SIZE, ATTRIBUTE_TYPES, AttributeRules, IndexRules, INTERNAL_FILTERS, LENGTH_KEY, Resolved,
-    STRING_MAX_LENGTH, attributes, indexes, resolve,
+    PERMISSION_TYPES, PERMISSIONS_RULES, ParseError, Part, Permission, ROLES, ROLES_RULES, Role, RoleConfig, Rules,
+    USER_DIMENSIONS, aggregate_permissions, parse_permission, parse_role, permission_string, permissions,
+    permissions_value, role_config, role_string, roles, roles_value, valid_role,
 };
 pub use scalar::{
     Integer, IntegerError, boolean, float, hex_color, number_le, numeric, port, port_host, port_number, range,
     range_description, range_number,
+};
+pub use structure::{
+    ARRAY_PARAMS_SIZE, ATTRIBUTE_TYPES, AttributeRules, INTERNAL_FILTERS, IndexRules, LENGTH_KEY, Resolved,
+    STRING_MAX_LENGTH, attributes, indexes, resolve,
 };
 pub use text::{
     LABEL_DESCRIPTION, LABEL_MAX_LENGTH, WHITE_LIST_DESCRIPTION, ascii_lower, chars, contains, contains_description,

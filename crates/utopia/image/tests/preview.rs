@@ -120,7 +120,10 @@ fn a_heic_preview_is_a_typed_unsupported_format_without_libheif() {
 fn a_preview_of_a_corrupt_or_vector_file_is_rejected_before_it_is_decoded() {
     let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000000000\" height=\"1000000000\"/>";
     assert!(matches!(Canvas::decode(svg, Limits::default()), Err(Error::UnsupportedFormat(_))));
-    assert!(matches!(Canvas::decode(b"%!PS-Adobe-3.0\nshowpage\n", Limits::default()), Err(Error::UnsupportedFormat(_))));
+    assert!(matches!(
+        Canvas::decode(b"%!PS-Adobe-3.0\nshowpage\n", Limits::default()),
+        Err(Error::UnsupportedFormat(_))
+    ));
 
     let png = resource("resize/100x100.png");
     let canvas = Canvas::decode(&png[..200], Limits::default()).unwrap();
@@ -142,18 +145,9 @@ fn a_canvas_is_immutable_and_encodes_the_same_bytes_twice() {
 #[test]
 fn limits_refuse_an_oversized_source_or_target() {
     let data = resource("resize/100x100.png");
-    assert!(matches!(
-        Canvas::decode(&data, Limits { width: 99, ..Limits::default() }),
-        Err(Error::LimitExceeded)
-    ));
-    assert!(matches!(
-        Canvas::decode(&data, Limits { memory: 39_999, ..Limits::default() }),
-        Err(Error::LimitExceeded)
-    ));
+    assert!(matches!(Canvas::decode(&data, Limits { width: 99, ..Limits::default() }), Err(Error::LimitExceeded)));
+    assert!(matches!(Canvas::decode(&data, Limits { memory: 39_999, ..Limits::default() }), Err(Error::LimitExceeded)));
     let canvas = Canvas::decode(&data, Limits::default()).unwrap();
-    assert!(matches!(
-        canvas.apply(Transform { width: 16_001, ..Default::default() }),
-        Err(Error::LimitExceeded)
-    ));
+    assert!(matches!(canvas.apply(Transform { width: 16_001, ..Default::default() }), Err(Error::LimitExceeded)));
     assert_eq!(Canvas::source_dimensions(&data).unwrap(), (100, 100));
 }

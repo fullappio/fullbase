@@ -64,6 +64,16 @@ impl<'a> Json<'a> {
         }
     }
 
+    /// Whether the value is an array with no elements, which `json_decode()` gives for `[]`
+    /// and `{}`.
+    pub fn is_empty_array(self) -> bool {
+        match self {
+            Json::List(values) => values.is_empty(),
+            Json::Map(entries) => entries.is_empty(),
+            _ => false,
+        }
+    }
+
     /// The elements of a [`Json::List`].
     pub fn items(self) -> Option<&'a [Json<'a>]> {
         match self {
@@ -216,7 +226,7 @@ mod tests {
         assert_eq!(Json::Map(&entries()).debug_type(), "array");
     }
 
-    fn entries() -> [( &'static [u8], Json<'static>); 0] {
+    fn entries() -> [(&'static [u8], Json<'static>); 0] {
         []
     }
 
