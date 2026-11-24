@@ -482,4 +482,62 @@ assert.equal(probeSignal.result, "status_mismatch");
 assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_probe_signals WHERE project_id=? AND result<>'ok'").get(project).total, 1);
 pass("probe signal records a failing check");
 
+function evaluateProbe(monitorId, nowMs) {
+  const evaluatedAt = evalStamp(nowMs);
+  const monitor = db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(project, monitorId);
+  const signal = db.prepare(`
+    SELECT * FROM platform_monitor_probe_signals
+    WHERE project_id=? AND monitor_id=? AND checked_at_ms>=?
+    ORDER BY checked_at_ms DESC LIMIT 1
+  `).get(project, monitorId, nowMs - Math.max(monitor.interval_seconds * 3_000, 300_000));
+  if (!signal) {
+    db.prepare("UPDATE platform_monitors SET value=NULL,evaluated_at=? WHERE project_id=? AND id=?").run(evaluatedAt, project, monitorId);
+    return { opened: false, resolved: false };
+  }
+  if (signal.result !== "ok") {
+    return { ...ensureFiringAlert(monitor, 0, signal.result, evaluatedAt), resolved: false };
+  }
+  let resolved = false;
+  const open = db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND monitor_id=? AND status='firing' ORDER BY sequence DESC LIMIT 1").get(project, monitorId);
+  if (open) {
+    const update = db.prepare("UPDATE platform_monitor_alerts SET status='resolved',resolved_at=?,updated_at=? WHERE project_id=? AND id=? AND status='firing'").run(evaluatedAt, evaluatedAt, project, open.id);
+    if (update.changes) {
+      db.prepare(`
+        INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+        SELECT project_id,'','monitors.'||monitor_id||'.alerts.'||id||'.resolved','','',
+               json_object('$id',id,'status',status),?2
+        FROM platform_monitor_alerts WHERE project_id=?1 AND id=?3 AND changes()=1
+      `).run(project, evaluatedAt, open.id);
+      resolved = true;
+    }
+  }
+  db.prepare("UPDATE platform_monitors SET status='ok',evaluated_at=?,alert_id='',result=?,latency_ms=?,code=? WHERE project_id=? AND id=?")
+    .run(evaluatedAt, signal.result, signal.latency_ms, signal.code, project, monitorId);
+  return { opened: false, resolved };
+}
+
+const probeOpened = evaluateProbe("monitor-probe", evalEnd);
+assert.equal(probeOpened.opened, true);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result,metric,comparator FROM platform_monitor_alerts WHERE id=?").get(probeOpened.alertId) },
+  { status: "firing", result: "status_mismatch", metric: "", comparator: "" },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%firing'").get().total, 1);
+evaluateProbe("monitor-probe", evalEnd + 30_000);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-probe'").get().total, 1);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%firing'").get().total, 1);
+pass("probe evaluator opens once and is idempotent");
+
+db.prepare(`
+  INSERT INTO platform_monitor_probe_signals(project_id,monitor_id,checked_at_ms,result,latency_ms,code)
+  VALUES (?,?,?,?,?,?)
+`).run(project, "monitor-probe", evalEnd + 60_000, "ok", 12, 200);
+const probeResolved = evaluateProbe("monitor-probe", evalEnd + 60_000);
+assert.equal(probeResolved.resolved, true);
+assert.equal(db.prepare("SELECT status FROM platform_monitor_alerts WHERE id=?").get(probeOpened.alertId).status, "resolved");
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%resolved'").get().total, 1);
+evaluateProbe("monitor-probe", evalEnd + 90_000);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%resolved'").get().total, 1);
+pass("probe evaluator resolves once and is idempotent");
+
 console.log(`alerts-proof: ${passed.length} scenarios passed`);

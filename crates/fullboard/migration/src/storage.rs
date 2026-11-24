@@ -574,7 +574,7 @@ impl MediaBundle {
         let lines = self
             .objects
             .iter()
-            .map(serde_json::to_string)
+            .map(|object| serde_json::to_string(object))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let objects_body = if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) };
         fs::write(staged.path().join("objects.jsonl"), &objects_body)?;
@@ -1085,6 +1085,7 @@ struct RenditionMeta {
     status: String,
     revision: i64,
     updated_at: String,
+    size: u64,
     streams: BTreeSet<i64>,
 }
 
@@ -1135,9 +1136,10 @@ fn media_enum(
     match media_text_value(map, keys) {
         Some(value) if allowed.contains(&value.as_str()) => Ok(value),
         Some(_) => manifest_error(kind, record, format_args!("{label} must be one of: {}", allowed.join(", "))),
-        None => default.map(str::to_owned).ok_or_else(|| {
-            MediaFailure { code: 2, message: format!("{kind} record {record}: {label} is required") }.into()
-        }),
+        None => match default {
+            Some(default) => Ok(default.to_owned()),
+            None => manifest_error(kind, record, format_args!("{label} is required")),
+        },
     }
 }
 
@@ -1193,8 +1195,9 @@ fn read_video_catalog(input: &str) -> Result<VideoCatalog> {
             let status =
                 media_enum(&rendition, &["status"], RENDITION_STATUSES, Some("pending"), KIND, record, "status")?;
             let revision = media_integer(&rendition, &["revision", "$revision"]).unwrap_or(0);
-            if revision < 0 {
-                return manifest_error(KIND, record, "rendition revision must not be negative");
+            let size = media_integer(&rendition, &["size"]).unwrap_or(0);
+            if revision < 0 || size < 0 {
+                return manifest_error(KIND, record, "rendition revision and size must not be negative");
             }
             let (_, updated_at) = media_times(&rendition, KIND, record)?;
             let metadata = rendition.get("metadata").cloned().unwrap_or(Value::Null);
@@ -1203,6 +1206,7 @@ fn read_video_catalog(input: &str) -> Result<VideoCatalog> {
                 status,
                 revision,
                 updated_at,
+                size: u64::try_from(size).expect("non-negative size"),
                 streams: media_streams(&metadata),
             };
             if catalog.renditions.insert((project.clone(), id), meta).is_some() {
@@ -1838,7 +1842,7 @@ fn accept_artifact(
         path: input.blob,
         sha256: blob.sha256.clone(),
         size: blob.size,
-        mime_type: resolved.mime_type,
+        mime_type: resolved.mime_type.clone(),
         bucket: "FILES",
         family: input.family.as_str(),
         project_id: input.project,

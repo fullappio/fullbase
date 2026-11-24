@@ -1061,7 +1061,13 @@ async fn provider_json(
     let value = if text.trim().is_empty() {
         Value::Null
     } else {
-        serde_json::from_str(&text).map_err(|_| ProviderFailure::Invalid)?
+        match serde_json::from_str(&text) {
+            Ok(value) => value,
+            // A provider error page is not JSON; keep the status so the caller
+            // can map 404/redirects without turning them into parse failures.
+            Err(_) if status >= 400 => Value::Null,
+            Err(_) => return Err(ProviderFailure::Invalid),
+        }
     };
     Ok((status, value))
 }

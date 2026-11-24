@@ -10,8 +10,15 @@
 //! The Appwrite logo route is public, always answers the same SVG, and only
 //! touches D1 when a valid `notification_track` token is presented.
 //!
-//! Rows are produced by the reference notifications worker, which is not
-//! ported: the local Worker imports or seeds them and only serves them here.
+//! Rows are produced locally from the project events the Worker already
+//! records: [`producer`] turns deployment outcomes, monitor firing and
+//! resolution, team invitations, transfers and backup or usage-threshold
+//! outbox events into notifications for the project's confirmed console
+//! members. The producer is incremental, bounded and idempotent; a list
+//! request drains the next batch before reading, so the Console bell fills
+//! from real events without an import.
+
+mod producer;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -117,6 +124,9 @@ async fn list(request: &mut Request, env: &Env) -> Result<Response> {
         Err(response) => return Ok(response),
     };
     let db = env.d1("PLATFORM")?;
+    if let Err(error) = producer::drain(&db).await {
+        worker::console_error!("Failed to produce console notifications: {error}");
+    }
     let mut args: Vec<D1Type> = plan.values.iter().map(|value| D1Type::Text(value.as_str())).collect();
     args.insert(0, D1Type::Text(&user.user_id));
     args.insert(0, D1Type::Text("console"));

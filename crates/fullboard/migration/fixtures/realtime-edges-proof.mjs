@@ -1,8 +1,9 @@
 // Realtime edge-case proof.
 //
 // Exercises the limits, guest policy, minimum-factor enforcement, subscription
-// query validation, frame limits, presence release and console-tail refusals
-// that docs/e2e-coverage.md lists as missing realtime scenarios.
+// query validation, frame limits, presence release and the console live tail
+// (authorization, event families, payload shape and termination) that
+// docs/e2e-coverage.md lists as missing realtime scenarios.
 //
 // Usage, from the repository root:
 //
@@ -366,20 +367,130 @@ try {
   passed("minimum_factors_raised_mid_session");
 
   // -------------------------------------------------------------------------------------
-  // The console-tail contract has no termination proof: the Worker refuses every
-  // console.tail channel, so there is no authorized tail to revoke. Record the
-  // remaining gap explicitly instead of claiming termination coverage.
+  // Console live tail: metadata shape, event families, and termination when the
+  // membership behind the admin-mode socket goes away. The manifests above prove
+  // authorization, refusal and delivery; these checks need D1 mutations or frame
+  // assertions the manifest runner cannot express.
   // -------------------------------------------------------------------------------------
-  assert.equal(
-    (
-      await get(
-        "SELECT count(*) AS total FROM platform_outbox WHERE project_id=? AND event LIKE 'console.tail%'",
-        project,
-      )
-    ).total,
-    0,
+  const tailProject = "parity-realtime-tail";
+  const tailTeam = "parity-realtime-tail-org";
+  const tailCookie = "a_session_console=" + session("edge-console", "edge-console-secret");
+  const tailHeaders = { cookie: tailCookie, "x-appwrite-mode": "admin" };
+  const openTail = async () => {
+    const socket = await connect(runtime, "/v1/realtime?project=" + tailProject, tailHeaders);
+    const connected = await socket.next((frame) => frame.type === "connected");
+    assert.equal(connected.data.user.$id, "edge-console");
+    socket.send({
+      type: "subscribe",
+      data: [{ subscriptionId: "tail", channels: ["console.tail." + tailProject] }],
+    });
+    const response = await socket.next((frame) => frame.type === "response" && frame.data.to === "subscribe");
+    assert.equal(response.data.success, true);
+    assert.deepEqual(response.data.subscriptions[0].channels, ["console.tail." + tailProject]);
+    return socket;
+  };
+  const nextTail = (socket, event) =>
+    socket.next(
+      (frame) =>
+        frame.type === "event" &&
+        frame.data.events?.[0] === "console.tail" &&
+        frame.data.payload?.some((entry) => entry.event === event),
+    );
+  const createTailUser = async (id) =>
+    api(
+      tailProject,
+      "POST",
+      "/v1/users",
+      { userId: id, email: id + "@parity.test", password: "password" },
+      201,
+      { "x-appwrite-key": key },
+    );
+
+  const tail = await openTail();
+  await createTailUser("tail-shape-1");
+  const shapeFrame = await nextTail(tail, "users.tail-shape-1.create");
+  const shape = shapeFrame.data.payload.find((entry) => entry.event === "users.tail-shape-1.create");
+  assert.deepEqual(Object.keys(shape).sort(), [
+    "action",
+    "event",
+    "resourceId",
+    "timestamp",
+    "type",
+    "userId",
+  ]);
+  assert.equal(shape.type, "users");
+  assert.equal(shape.action, "create");
+  assert.equal(shape.resourceId, "tail-shape-1");
+  assert.equal(typeof shape.timestamp, "string");
+  const shapeText = JSON.stringify(shapeFrame);
+  for (const secret of ['"$permissions"', '"password"', '"hash"', '"secret"', '"email"']) {
+    assert.equal(shapeText.includes(secret), false, "tail metadata leaked " + secret);
+  }
+  passed("console_tail_metadata_shape");
+
+  await api(
+    tailProject,
+    "POST",
+    "/v1/databases/tail-db/collections/tail-items/attributes/string",
+    { key: "note", size: 64, required: false },
+    202,
+    { "x-appwrite-key": key },
   );
-  passed("console_tail_termination_not_implemented");
+  const schemaFrame = await nextTail(
+    tail,
+    "databases.tail-db.collections.tail-items.attributes.note.create",
+  );
+  const schema = schemaFrame.data.payload.find(
+    (entry) => entry.event === "databases.tail-db.collections.tail-items.attributes.note.create",
+  );
+  assert.equal(schema.type, "databases");
+  assert.equal(schema.action, "create");
+  assert.equal(schema.databaseId, "tail-db");
+  assert.equal(schema.collectionId, "tail-items");
+  assert.equal(schema.resourceId, null);
+  assert.equal(JSON.stringify(schemaFrame).includes('"size"'), false, "tail metadata copied the definition");
+  passed("console_tail_schema_family");
+  tail.close();
+
+  // A project transfer changes who may read it; the next delivery ends the tail.
+  const transferred = await openTail();
+  await stmt(
+    "UPDATE platform_projects SET project_metadata=json_set(project_metadata, '$.teamId', 'parity-realtime-tail-other') WHERE id=?",
+    tailProject,
+  ).run();
+  await createTailUser("tail-transfer-1");
+  const transferError = await transferred.next((frame) => frame.type === "error", 20_000);
+  assert.equal(transferError.data.code, 401);
+  await transferred.untilClosed();
+  assert.equal(transferred.state.closeCode, 1008);
+  await stmt(
+    "UPDATE platform_projects SET project_metadata=json_set(project_metadata, '$.teamId', ?) WHERE id=?",
+    tailTeam,
+    tailProject,
+  ).run();
+  passed("console_tail_ends_on_project_transfer");
+
+  // Removing the membership the admin-mode socket was granted for ends it too.
+  const revoked = await openTail();
+  await createTailUser("tail-revoke-1");
+  await nextTail(revoked, "users.tail-revoke-1.create");
+  await stmt(
+    "DELETE FROM platform_memberships WHERE (project_id,team_id,user_id)=(?,?,?)",
+    "console",
+    tailTeam,
+    "edge-console",
+  ).run();
+  await createTailUser("tail-revoke-2");
+  const revokedError = await revoked.next((frame) => frame.type === "error", 20_000);
+  assert.equal(revokedError.data.code, 401);
+  await revoked.untilClosed();
+  assert.equal(revoked.state.closeCode, 1008);
+  assert.equal(
+    revoked.inbox.some((frame) => frame.data?.events?.[0] === "console.tail"),
+    false,
+    "the tail kept streaming after its membership was removed",
+  );
+  passed("console_tail_ends_on_membership_loss");
 
   process.stdout.write(
     JSON.stringify({
@@ -388,7 +499,7 @@ try {
       status: "passed",
       scenarios: scenarioResults,
       residual: [
-        "console live tail termination: no /v1/realtime/tail contract and no console.tail registry in the Worker",
+        "console tail sampling: the Worker streams every pending outbox row and does not implement the reference's per-tail token bucket or `console.tail.stats` frames",
       ],
     }) + "\n",
   );

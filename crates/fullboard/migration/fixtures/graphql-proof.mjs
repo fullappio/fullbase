@@ -63,31 +63,11 @@ const ROUTE_NOT_FOUND =
 // handler that lands does not need a list update; a handler that disappears
 // does.
 const KNOWN_MISSING = new Set([
-  "monitorsDelete",
-  "monitorsCreateUsageMonitor",
-  "monitorsUpdateUsageMonitor",
-  "sitesListTemplates",
-  "sitesGetTemplate",
-  "sitesCreateTemplateDeployment",
-  "sitesCreateVcsDeployment",
-  "functionsListTemplates",
-  "functionsGetTemplate",
-  "functionsCreateTemplateDeployment",
-  "functionsCreateVcsDeployment",
-  "projectUpdateSMTP",
-  "projectCreateSMTPTest",
-  "projectUpdateLDAP",
-  "projectCreateLDAPTest",
-  "projectListVideoProfiles",
-  "projectGetVideoProfile",
-  "projectCreateVideoProfile",
-  "projectUpdateVideoProfile",
-  "projectDeleteVideoProfile",
-  "usersUpdateMFA",
-  "usersUpdateMfa",
-  "usersDeleteMFAAuthenticator",
-  "usersDeleteMfaAuthenticator",
-  "vcsUpdateExternalDeployments",
+  // The only advertised field whose REST route is not ported in this snapshot.
+  // The Console audit's 22 routes (monitors writes, site/function templates and
+  // template/VCS deployments, project SMTP/LDAP/video profiles, user MFA and
+  // VCS external deployments) now have handlers, so a regression there fails
+  // the sweep instead of being tolerated.
   "pingGet",
 ]);
 

@@ -101,10 +101,13 @@ function outbound(request) {
         createHash("sha256").update(gitlabVerifier).digest("base64url") === gitlabChallenge;
       return json({ access_token: "gloas_proof", refresh_token: "glrefresh_proof", expires_in: 3600 });
     }
-    if (path === "/api/v4/oauth/userinfo") {
+    if (path === "/oauth/userinfo" || path === "/api/v4/oauth/userinfo" || path === "/api/v4/user") {
       return json({ sub: "gl-user-1", preferred_username: "acme", name: "GitLab Proof" });
     }
-    if (path.startsWith("/api/v4/groups/acme/projects") || path === "/api/v4/projects") {
+    if (path.startsWith("/api/v4/groups/acme/projects")) {
+      return new Response("group not found", { status: 404 });
+    }
+    if (path === "/api/v4/projects") {
       const page = Number(url.searchParams.get("page") || "1");
       const perPage = Number(url.searchParams.get("per_page") || "20");
       const repo = (id, name, namespace) => ({
@@ -115,9 +118,6 @@ function outbound(request) {
         default_branch: "main",
         last_activity_at: "2026-01-02T00:00:00Z",
       });
-      if (path === "/api/v4/projects") {
-        return new Response("not found", { status: 404 });
-      }
       if (page === 1) {
         const items = [repo(9001, "gl-one", "acme")];
         for (let index = 1; index < perPage; index += 1) {
@@ -946,6 +946,7 @@ try {
     `/vcs/gitlab/installations/${gitlabInstallation.id}/providerRepositories?type=runtime&queries%5B%5D=` +
       encodeURIComponent(JSON.stringify({ method: "limit", values: [2] })),
   );
+  console.error("gitlab repos", gitlabRepositories.status, gitlabRepositories.body);
   assert.equal(gitlabRepositories.status, 200);
   assert.equal(gitlabRepositories.body.total, 3, "the total counts every matching namespace project");
   assert.deepEqual(

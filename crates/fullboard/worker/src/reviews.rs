@@ -3,10 +3,16 @@
 //! The surface follows `src/Appwrite/Platform/Modules/Reviews` and `Advisor`. Console routes
 //! answer a console admin or a project key holding the resource scope; the internal routes the
 //! review service (appwrite/hansi) reports through prove themselves with `_APP_REVIEWS_SECRET`
-//! and name the project in the call. The service itself is not part of this deployment: nothing
-//! here runs, resumes or completes an analysis, and reports/insights are only what an import
-//! wrote.
+//! and name the project in the call.
+//!
+//! A local, deterministic analysis engine (`reviews/engine.rs`) reads the project's collections,
+//! attributes, indexes and permissions. `POST /v1/reviews` turns its findings into a completed
+//! review, and `POST /v1/reports` turns the same findings into a `databaseAnalyzer` report with
+//! Advisor insights and index CTAs. The review service routes still accept an external service's
+//! reports through `_APP_REVIEWS_SECRET`; code-repository tokens and pull-request analysis remain
+//! explicit 501s because no GitHub App client is deployed.
 
+mod engine;
 mod learning;
 mod query;
 mod report;
@@ -33,6 +39,7 @@ pub(crate) const REVIEWS_WRITE: &[&str] = &["reviews.write"];
 pub(crate) const REPORTS_READ: &[&str] = &["reports.read"];
 pub(crate) const REPORTS_WRITE: &[&str] = &["reports.write"];
 pub(crate) const INSIGHTS_READ: &[&str] = &["insights.read"];
+pub(crate) const INSIGHTS_WRITE: &[&str] = &["insights.write"];
 
 const MAX_BODY: usize = 1_048_576;
 
@@ -58,6 +65,9 @@ pub(crate) enum Route<'a> {
     DeleteRepository(&'a str),
     UpdateInstallation(&'a str),
     ListReviews,
+    CreateReview,
+    UpdateReview(&'a str),
+    DeleteReview(&'a str),
     GetReview(&'a str),
     ListReviewEvents(&'a str),
     ListAuthors,
@@ -65,10 +75,12 @@ pub(crate) enum Route<'a> {
     ListLearnings,
     DeleteLearning(&'a str),
     ListReports,
+    CreateReport,
     GetReport(&'a str),
     DeleteReport(&'a str),
     ListInsights(&'a str),
     GetInsight(&'a str, &'a str),
+    UpdateInsightStatus(&'a str, &'a str),
     UpdateReviewStatus(&'a str),
     UpdateReviewTier(&'a str),
     CreateReviewEvents(&'a str),
@@ -96,6 +108,7 @@ impl<'a> Route<'a> {
             rest.strip_prefix('/').unwrap_or_default().split('/').filter(|s| !s.is_empty()).collect();
         Some(match (method, segments.as_slice()) {
             (Method::Get, []) => Self::ListReviews,
+            (Method::Post, []) => Self::CreateReview,
             (Method::Get, ["authors"]) => Self::ListAuthors,
             (Method::Get, ["categories"]) => Self::ListCategories,
             (Method::Get, ["learnings"]) => Self::ListLearnings,
@@ -115,6 +128,8 @@ impl<'a> Route<'a> {
             }
             (Method::Patch, ["installations", id]) => Self::UpdateInstallation(id),
             (Method::Get, [id]) => Self::GetReview(id),
+            (Method::Patch, [id]) => Self::UpdateReview(id),
+            (Method::Delete, [id]) => Self::DeleteReview(id),
             (Method::Get, [id, "events"]) => Self::ListReviewEvents(id),
             (Method::Post, [id, "events"]) => Self::CreateReviewEvents(id),
             (Method::Patch, [id, "status"]) => Self::UpdateReviewStatus(id),
@@ -129,10 +144,12 @@ impl<'a> Route<'a> {
             rest.strip_prefix('/').unwrap_or_default().split('/').filter(|s| !s.is_empty()).collect();
         Some(match (method, segments.as_slice()) {
             (Method::Get, []) => Self::ListReports,
+            (Method::Post, []) => Self::CreateReport,
             (Method::Get, [id]) => Self::GetReport(id),
             (Method::Delete, [id]) => Self::DeleteReport(id),
             (Method::Get, [id, "insights"]) => Self::ListInsights(id),
             (Method::Get, [id, "insights", insight]) => Self::GetInsight(id, insight),
+            (Method::Patch, [id, "insights", insight, "status"]) => Self::UpdateInsightStatus(id, insight),
             _ => return None,
         })
     }
@@ -151,10 +168,14 @@ impl<'a> Route<'a> {
             | Self::UpdateRepositoryStrength(_)
             | Self::DeleteRepository(_)
             | Self::UpdateInstallation(_)
-            | Self::DeleteLearning(_) => REVIEWS_WRITE,
+            | Self::DeleteLearning(_)
+            | Self::CreateReview
+            | Self::UpdateReview(_)
+            | Self::DeleteReview(_) => REVIEWS_WRITE,
             Self::ListReports | Self::GetReport(_) => REPORTS_READ,
-            Self::DeleteReport(_) => REPORTS_WRITE,
+            Self::CreateReport | Self::DeleteReport(_) => REPORTS_WRITE,
             Self::ListInsights(_) | Self::GetInsight(_, _) => INSIGHTS_READ,
+            Self::UpdateInsightStatus(_, _) => INSIGHTS_WRITE,
             Self::UpdateReviewStatus(_)
             | Self::UpdateReviewTier(_)
             | Self::CreateReviewEvents(_)

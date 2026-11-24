@@ -1,5 +1,6 @@
 // Run: node crates/fullboard/migration/fixtures/s3-gateway-proof.mjs <worker bundle directory> <local D1 persistence directory>
 import assert from "node:assert/strict";
+import net from "node:net";
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -259,6 +260,41 @@ async function storedObject(key) {
     bytes: Buffer.from(await stored.arrayBuffer()),
     contentType: stored.httpMetadata?.contentType,
   };
+}
+
+/**
+ * Sends a request that declares a 40 MiB body but only writes a kilobyte. The
+ * gateway must answer before the body arrives; a pre-authentication size check
+ * would read or wait for it instead.
+ */
+function rawRequest({ path, headers, bodyBytes = 1024, timeout = 5000 }) {
+  return new Promise((resolve, reject) => {
+    const [hostname, port] = host.split(":");
+    const socket = net.connect({ host: hostname, port: Number(port) }, () => {
+      const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
+      socket.write(`PUT ${path} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`);
+      socket.write(Buffer.alloc(bodyBytes, 0x61));
+    });
+    let data = "";
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(data);
+    };
+    timer = setTimeout(finish, timeout);
+    socket.on("data", (chunk) => {
+      data += chunk.toString("latin1");
+    });
+    socket.on("error", (error) => {
+      if (error.code === "EPIPE" || error.code === "ECONNRESET") {
+        finish();
+      } else {
+        reject(error);
+      }
+    });
+    socket.on("close", finish);
+  });
 }
 
 async function storage(method, path, { body, contentType, json, status = 200 } = {}) {
@@ -910,30 +946,40 @@ try {
   assert.equal(xmlValue(addedQuery.xml, "Code"), "AccessDenied");
   passed("signed_header_rules");
 
-  // Authentication happens before the body is buffered: a 33 MiB body with no
-  // credentials, or with a wrong signature, is refused by auth and never hits
-  // the single-request limit.
-  const largeBody = Buffer.alloc(33 * 1024 * 1024, 0x61);
-  const unauthenticated = await runtime.dispatchFetch(
-    `http://${host}/v1/s3/${bucket}/docs/large.txt`,
-    {
-      method: "PUT",
-      body: largeBody,
-      headers: { "content-type": "text/plain", "accept-encoding": "identity" },
+  // Authentication happens before the body is buffered: a request declaring a
+  // 40 MiB body is answered before more than a kilobyte is sent.
+  const declared = String(40 * 1024 * 1024);
+  const unauthRaw = await rawRequest({
+    path: `/v1/s3/${bucket}/docs/large.txt`,
+    headers: { Host: host, "Content-Length": declared, "Content-Type": "text/plain" },
+  });
+  assert.equal(Number(unauthRaw.split(" ")[1]), 403, unauthRaw);
+  assert.ok(unauthRaw.includes("<Code>AccessDenied</Code>"), unauthRaw);
+  const date = amzDate();
+  const badRaw = await rawRequest({
+    path: `/v1/s3/${bucket}/docs/large.txt`,
+    headers: {
+      Host: host,
+      "Content-Length": declared,
+      "Content-Type": "text/plain",
+      "x-amz-content-sha256": sha256(Buffer.alloc(0)),
+      "x-amz-date": date,
+      Authorization:
+        `AWS4-HMAC-SHA256 Credential=${accessKey}/${date.slice(0, 8)}/us-east-1/s3/aws4_request, ` +
+        `SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${"0".repeat(64)}`,
     },
-  );
-  assert.equal(unauthenticated.status, 403, await unauthenticated.clone().text());
-  assert.equal(xmlValue(await unauthenticated.text(), "Code"), "AccessDenied");
-  const badLarge = await signed({
+  });
+  assert.equal(Number(badRaw.split(" ")[1]), 403, badRaw);
+  assert.ok(badRaw.includes("Signature does not match."), badRaw);
+  assert.equal(await row("docs/large.txt"), null, "neither unauthenticated body is stored");
+  const badSmall = await signed({
     method: "PUT",
     path: `/v1/s3/${bucket}/docs/large.txt`,
-    body: largeBody,
-    headers: { "content-type": "text/plain" },
+    body: Buffer.from("small but unauthenticated"),
     key: "standard_wrong_large_secret",
     status: 403,
   });
-  assert.equal(xmlValue(badLarge.xml, "Message"), "Signature does not match.");
-  assert.equal(await row("docs/large.txt"), null, "neither unauthenticated body is stored");
+  assert.equal(xmlValue(badSmall.xml, "Message"), "Signature does not match.");
   passed("body_read_after_authentication");
 
   const staleDate = await signed({
@@ -1084,14 +1130,7 @@ try {
   assert.equal(xmlValue(notEmpty.xml, "Code"), "BucketNotEmpty");
   passed("bucket_delete");
 
-  // ---- Multipart is refused, not silently mishandled ---------------------
-  const multipart = await signed({
-    method: "POST",
-    path: `/v1/s3/${bucket}/docs/large.bin`,
-    query: [["uploads", ""]],
-    status: 501,
-  });
-  assert.equal(xmlValue(multipart.xml, "Code"), "NotImplemented");
+  // ---- Unsupported S3 subresources are refused, not mishandled -----------
   const unsupported = await signed({
     method: "GET",
     path: `/v1/s3/${bucket}/docs/hello.txt`,
@@ -1099,6 +1138,13 @@ try {
     status: 501,
   });
   assert.equal(xmlValue(unsupported.xml, "Code"), "NotImplemented");
+  const unsupportedPut = await signed({
+    method: "PUT",
+    path: `/v1/s3/${bucket}/docs/hello.txt`,
+    query: [["restore", ""]],
+    status: 501,
+  });
+  assert.equal(xmlValue(unsupportedPut.xml, "Code"), "NotImplemented");
   passed("unsupported_features_refused");
 
   process.stdout.write(

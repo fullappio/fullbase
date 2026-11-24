@@ -753,6 +753,45 @@ change can expose a Worker route that is only partially implemented.
 | S5 | Organization partners/API keys | 1 | `features.orgApiKeys` (false both) | `tokens` routes served (3 call sites) | Can enable later |
 | S6 | Native MongoDB | 0 routes (database create/list surface) | `isCloudProfile() && features.nativeDbsMongo` | No Mongo service in the Worker | Keep off; no self-hosted path |
 
+### 5.1 Profile feature matrix
+
+Every flag in `CONSOLE_PROFILES['self-hosted']` is listed here, including the
+ones that gate cards or controls rather than whole routes. `Off` means the
+self-hosted profile disables it. This is the completeness check for
+`console-ui-coverage.md` section 3.2.
+
+| Flag | Self-hosted | Surfaces it gates | Current gate | Gap |
+|---|---|---|---|---|
+| `billing` | Off | Account/org billing, `/upgrade`, plan curtains, support | `beforeLoad` on the routes; curtains check `features.billing` | None; `account.payments` double hop is cleanup |
+| `usageStats` | On, follows `_APP_USAGE_STATS` | Usage charts, overview chart | Runtime capability check | Unsourced metrics return empty series; data gap, not a gate |
+| `activity` | Off | Project/user/team activity | Route `beforeLoad`; helper lacks feature check | Tighten `canAccessProjectActivity` |
+| `init` | Off | `/init`, init promo banner | `isInitSurfaceEnabled()`; banner uses `getEnvProfileFeatures` | Profile resolver parity (6.1) |
+| `marketing` | Off | 42 marketing routes | Server middleware plus `beforeLoad` | None |
+| `partnersDocs` | Off | `/docs/partners` | `shouldBlockPartnersDocs()` | None |
+| `multiTenancy` | Off | Org switcher, create-org, transfer entry | Feature checks in header/overview/command center | None |
+| `orgRoles` | Off | 39 route loaders; `FULL_ACCESS` | `whenOrgRoles` returns full access | None by design |
+| `systemStatus` | Off | Header status link | Feature check | None |
+| `accountMfa`, `accountIdentities`, `accountOAuth`, `accountPasskeys`, `accountApplications` | Off | Account security cards, sign-in OAuth, passkeys, applications | Feature checks in account views and auth forms | None; no standalone route |
+| `compliance` | Off | Org compliance settings | `beforeLoad` | None |
+| `orgApiKeys` | Off | Org partners/API keys | `beforeLoad` plus RBAC | None; see S5 |
+| `agent` | Off | Agent org/project, MCP callbacks | Feature only in places | C2, C17 |
+| `notifications`, `browserAlerts` | Off | Account notifications, build alerts | Feature check | None; see S4 |
+| `databaseBackups` | Off | Backup tabs/modals | Feature check; backups route guarded | C8 replication only |
+| `databasePitrRestore` | Off | PITR restore controls | Feature check | None |
+| `databaseSpecifications` | Off | Specification tab and compute card | Loader check | C8 replication only |
+| `nativeDbsMongo` | Off | Mongo database surface | `isCloudProfile() && features.nativeDbsMongo` | None; see S6 |
+| `videos` | Off | 14 video routes | `beforeLoad` | None; see S3 |
+| `reviews` | Off | 6 review routes | `beforeLoad` plus `_APP_REVIEWS_ENABLED` | None; see S2 |
+| `alerts` | Off | 3 monitor routes | `beforeLoad` | None; see S1 |
+| `analytics` | Off | 5 analytics routes | `beforeLoad` | None; see C7 |
+| `projectEnvironments` | Off | Environment create route and project list filters | List filters use the flag; route does not | C18 |
+| `affiliates` | Off | Account affiliates, `/i/$linkId` | Account route guarded; short link not | C20 |
+| `multiRegion` | Off | Region picker/labels | Feature check | None; Cloud regions |
+| `edgeNetwork` | Off | Domain CNAME target | Feature check | None; Cloud edge |
+| `userVerification`, `cookieBanner` | Off | Post-signup verification, consent banner | Feature checks | None |
+| `blogDrafts` | Off | Draft blog content | Feature check | None |
+| `appwritePush` | On | Push provider wizard and QoS | Feature check | None |
+
 Note on `usageStats`: self-hosted keeps it on by default and follows
 `_APP_USAGE_STATS` at runtime (`lib/console-profiles.ts`,
 `resolveBackendUsageStatsAvailability`). Usage routes are served by
@@ -1142,8 +1181,8 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
 
 1. **Stop the dedicated SQL leak (C1).** Throw a redirect in both
    `$databaseId.tsx` layouts and make the dedicated query options
-   `enabled: isCloudProfile()`. This closes 49 broken deep links and the
-   largest source of Cloud API noise on self-hosted.
+   `enabled: isCloudProfile()`. This closes the 49-route family to self-hosted
+   deep links and removes the largest source of Cloud API noise.
 2. **Guard project environments (C18).** One `beforeLoad` closes a route that
    currently submits to a missing API and creates invisible records.
 3. **404 the OAuth2 protocol pages (C13).** Consent and device are not

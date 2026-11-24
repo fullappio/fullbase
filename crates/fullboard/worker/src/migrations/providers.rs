@@ -1,10 +1,11 @@
-use std::net::IpAddr;
+#[path = "../outbound.rs"]
+mod outbound;
 
 use serde_json::{Map, Value, json};
-use worker::{Request, Response, Result, d1::D1Database};
+use worker::{Request, Response, Result, Url, d1::D1Database};
 
 use super::jobs::{self, Draft};
-use super::{Grant, invalid_parameter, provider_error, query_lists, text, unsupported};
+use super::{Grant, invalid_parameter, provider_error, query_lists, response, text, unsupported};
 use crate::http;
 
 const APPWRITE_RESOURCES: &[&str] = &[
@@ -56,13 +57,45 @@ const NHOST_RESOURCES: &[&str] =
     &["user", "database", "table", "column", "index", "row", "document", "attribute", "collection", "bucket", "file"];
 const ON_DUPLICATE: &[&str] = &["fail", "skip", "overwrite"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Provider credentials and source parameters that must never travel in a URL: proxies,
+/// access logs and browser history keep query strings. They are accepted from the JSON
+/// request body (`create`) or from this header (`report`).
+const CREDENTIALS_HEADER: &str = "x-appwrite-migration-credentials";
+const SOURCE_PARAMS: &[&str] = &[
+    "endpoint",
+    "projectID",
+    "projectId",
+    "key",
+    "apiKey",
+    "serviceAccount",
+    "databaseHost",
+    "subdomain",
+    "region",
+    "adminSecret",
+    "database",
+    "username",
+    "password",
+    "port",
+];
+
+#[derive(Clone, Copy)]
 pub(super) enum Provider {
     Appwrite,
     Firebase,
     NHost,
     Supabase,
 }
+
+/// The names each surface uses for the source project and key: the SDK body names on
+/// `create`, the documented report names in the credentials header.
+#[derive(Clone, Copy)]
+struct Names {
+    project: &'static str,
+    key: &'static str,
+}
+
+const CREATE: Names = Names { project: "projectId", key: "apiKey" };
+const REPORT: Names = Names { project: "projectID", key: "key" };
 
 impl Provider {
     pub(super) const ALL: [Self; 4] = [Self::Appwrite, Self::Firebase, Self::NHost, Self::Supabase];
@@ -113,6 +146,9 @@ pub(super) async fn create(
     grant: &Grant,
     provider: Provider,
 ) -> Result<Response> {
+    if let Some(field) = query_source_param(request)? {
+        return Ok(query_source_param_error(field));
+    }
     let body = match super::body(request).await? {
         Ok(body) => body,
         Err(response) => return Ok(response),
@@ -121,89 +157,16 @@ pub(super) async fn create(
         Ok(resources) => resources,
         Err(response) => return Ok(response),
     };
+    if let Err(response) = validate(provider, &body, CREATE).await {
+        return Ok(response);
+    }
     let mut options = Map::new();
-    match provider {
-        Provider::Appwrite => {
-            let Some(endpoint) = text(&body, "endpoint", 1, 2048) else {
-                return invalid_parameter("endpoint");
-            };
-            if !public_url(&endpoint) {
-                return http::error(
-                    400,
-                    "general_argument_invalid",
-                    "The source endpoint must be a public http or https URL.",
-                );
-            }
-            if !text(&body, "projectId", 1, 36).is_some_and(|id| crate::databases::valid_id(&id)) {
-                return invalid_parameter("projectId");
-            }
-            if text(&body, "apiKey", 1, 512).is_none() {
-                return invalid_parameter("apiKey");
-            }
-            let on_duplicate = text(&body, "onDuplicate", 1, 16).unwrap_or_else(|| "fail".to_owned());
-            if !ON_DUPLICATE.contains(&on_duplicate.as_str()) {
-                return invalid_parameter("onDuplicate");
-            }
-            options.insert("onDuplicate".to_owned(), Value::String(on_duplicate));
+    if provider == Provider::Appwrite {
+        let on_duplicate = text(&body, "onDuplicate", 1, 16).unwrap_or_else(|| "fail".to_owned());
+        if !ON_DUPLICATE.contains(&on_duplicate.as_str()) {
+            return invalid_parameter("onDuplicate");
         }
-        Provider::Firebase => {
-            let Some(service_account) = text(&body, "serviceAccount", 1, 65536) else {
-                return invalid_parameter("serviceAccount");
-            };
-            if !valid_service_account(&service_account) {
-                return provider_error("Invalid Service Account JSON");
-            }
-        }
-        Provider::NHost | Provider::Supabase => {
-            if provider == Provider::Supabase {
-                let Some(endpoint) = text(&body, "endpoint", 1, 2048) else {
-                    return invalid_parameter("endpoint");
-                };
-                if !public_url(&endpoint) {
-                    return http::error(
-                        400,
-                        "general_argument_invalid",
-                        "The source endpoint must be a public http or https URL.",
-                    );
-                }
-                if text(&body, "apiKey", 1, 512).is_none() {
-                    return invalid_parameter("apiKey");
-                }
-                let Some(host) = text(&body, "databaseHost", 1, 512) else {
-                    return invalid_parameter("databaseHost");
-                };
-                if !public_host(&host) {
-                    return http::error(
-                        400,
-                        "general_argument_invalid",
-                        "The source database host must be a public hostname or address.",
-                    );
-                }
-            } else {
-                if text(&body, "subdomain", 1, 128).is_none() {
-                    return invalid_parameter("subdomain");
-                }
-                if text(&body, "region", 1, 128).is_none() {
-                    return invalid_parameter("region");
-                }
-                if text(&body, "adminSecret", 1, 512).is_none() {
-                    return invalid_parameter("adminSecret");
-                }
-                let database = text(&body, "database", 1, 63);
-                if database.is_none() {
-                    return invalid_parameter("database");
-                }
-            }
-            if text(&body, "username", 1, 512).is_none() {
-                return invalid_parameter("username");
-            }
-            if text(&body, "password", 1, 512).is_none() {
-                return invalid_parameter("password");
-            }
-            if !port(&body) {
-                return invalid_parameter("port");
-            }
-        }
+        options.insert("onDuplicate".to_owned(), Value::String(on_duplicate));
     }
     options.insert("scopes".to_owned(), if grant.is_key() { json!(grant.scopes) } else { Value::Null });
     let mut draft = Draft::new(provider.name(), "Appwrite");
@@ -214,76 +177,24 @@ pub(super) async fn create(
     Ok(http::json_response(&model)?.with_status(202))
 }
 
+/// The report takes the source parameters from [`CREDENTIALS_HEADER`], a JSON object, so a
+/// source key never reaches the request URL. Any source parameter in the query string is
+/// refused with the reference validation error instead of being read. Provider outbound
+/// access is disabled in this deployment, so a validated report still answers 501.
 pub(super) async fn report(request: &Request, _grant: &Grant, provider: Provider) -> Result<Response> {
     let resources = query_lists(request, "resources")?;
     if resources.iter().any(|resource| !provider.resources().contains(&resource.as_str())) {
         return invalid_parameter("resources");
     }
-    match provider {
-        Provider::Appwrite => {
-            let endpoint = query_text(request, "endpoint");
-            if !endpoint.as_deref().is_some_and(public_url) {
-                return http::error(
-                    400,
-                    "general_argument_invalid",
-                    "The source endpoint must be a public http or https URL.",
-                );
-            }
-            if !query_text(request, "projectID").is_some_and(|id| crate::databases::valid_id(&id)) {
-                return invalid_parameter("projectID");
-            }
-            if query_text(request, "key").is_none() {
-                return invalid_parameter("key");
-            }
-        }
-        Provider::Firebase => {
-            let Some(service_account) = query_text(request, "serviceAccount") else {
-                return invalid_parameter("serviceAccount");
-            };
-            if !valid_service_account(&service_account) {
-                return provider_error("Invalid Service Account JSON");
-            }
-        }
-        Provider::NHost | Provider::Supabase => {
-            if provider == Provider::Supabase {
-                if !query_text(request, "endpoint").as_deref().is_some_and(public_url) {
-                    return http::error(
-                        400,
-                        "general_argument_invalid",
-                        "The source endpoint must be a public http or https URL.",
-                    );
-                }
-                if query_text(request, "apiKey").is_none() {
-                    return invalid_parameter("apiKey");
-                }
-                let Some(host) = query_text(request, "databaseHost") else {
-                    return invalid_parameter("databaseHost");
-                };
-                if !public_host(&host) {
-                    return http::error(
-                        400,
-                        "general_argument_invalid",
-                        "The source database host must be a public hostname or address.",
-                    );
-                }
-            } else {
-                for field in ["subdomain", "region", "adminSecret", "database"] {
-                    if query_text(request, field).is_none() {
-                        return invalid_parameter(field);
-                    }
-                }
-            }
-            for field in ["username", "password"] {
-                if query_text(request, field).is_none() {
-                    return invalid_parameter(field);
-                }
-            }
-            if let Some(port) = query_text(request, "port")
-                && port.parse::<u16>().ok().is_none_or(|port| port == 0)
-            {
-                return invalid_parameter("port");
-            }
-        }
+    if let Some(field) = query_source_param(request)? {
+        return Ok(query_source_param_error(field));
+    }
+    let values = match credentials(request)? {
+        Ok(values) => values,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = validate(provider, &values, REPORT).await {
+        return Ok(response);
     }
     unsupported(
         "External migration provider reports (Appwrite, Firebase, NHost, Supabase) are unavailable in this deployment: \
@@ -291,18 +202,151 @@ pub(super) async fn report(request: &Request, _grant: &Grant, provider: Provider
     )
 }
 
+/// Validates the source parameters shared by `create` and `report`, and checks every
+/// destination the provider would connect to.
+async fn validate(provider: Provider, values: &Map<String, Value>, names: Names) -> std::result::Result<(), Response> {
+    match provider {
+        Provider::Appwrite => {
+            destination(values, "endpoint").await?;
+            if !text(values, names.project, 1, 36).is_some_and(|id| crate::databases::valid_id(&id)) {
+                return Err(response(invalid_parameter(names.project)));
+            }
+            if text(values, names.key, 1, 512).is_none() {
+                return Err(response(invalid_parameter(names.key)));
+            }
+        }
+        Provider::Firebase => {
+            let Some(service_account) = text(values, "serviceAccount", 1, 65536) else {
+                return Err(response(invalid_parameter("serviceAccount")));
+            };
+            if !valid_service_account(&service_account) {
+                return Err(response(provider_error("Invalid Service Account JSON")?));
+            }
+        }
+        Provider::NHost | Provider::Supabase => {
+            if provider == Provider::Supabase {
+                destination(values, "endpoint").await?;
+                if text(values, "apiKey", 1, 512).is_none() {
+                    return Err(response(invalid_parameter("apiKey")));
+                }
+                destination_host(values, "databaseHost").await?;
+            } else {
+                for field in ["subdomain", "region", "adminSecret"] {
+                    if text(values, field, 1, 128).is_none() {
+                        return Err(response(invalid_parameter(field)));
+                    }
+                }
+                if text(values, "database", 1, 63).is_none() {
+                    return Err(response(invalid_parameter("database")));
+                }
+            }
+            for field in ["username", "password"] {
+                if text(values, field, 1, 512).is_none() {
+                    return Err(response(invalid_parameter(field)));
+                }
+            }
+            if !port(values) {
+                return Err(response(invalid_parameter("port")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validates an endpoint URL and refuses a destination whose address is private or
+/// reserved. A name that does not resolve yet is accepted here, like the reference; the
+/// connection path calls [`outbound::pin`] again and refuses it there.
+async fn destination(values: &Map<String, Value>, field: &str) -> std::result::Result<Url, Response> {
+    let Some(value) = text(values, field, 1, 2048) else {
+        return Err(response(invalid_parameter(field)));
+    };
+    let Some(url) = outbound::public_url(&value) else {
+        return Err(response(http::error(
+            400,
+            "general_argument_invalid",
+            "The source endpoint must be a public http or https URL.",
+        )?));
+    };
+    match outbound::pin(&url).await {
+        Ok(outbound::Pinned { url: pinned, host }) => {
+            worker::console_debug!("Migration source {host} is pinned to {pinned}");
+            Ok(url)
+        }
+        Err(outbound::Refusal::Unresolved(_)) => Ok(url),
+        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message())?)),
+    }
+}
+
+/// Validates a host a provider dials without a URL (Supabase's Postgres host) and refuses
+/// a private or reserved address. An unresolved name is deferred to the connection, which
+/// must call [`outbound::resolve_address`] again.
+async fn destination_host(values: &Map<String, Value>, field: &str) -> std::result::Result<(), Response> {
+    let Some(host) = text(values, field, 1, 512) else {
+        return Err(response(invalid_parameter(field)));
+    };
+    if !outbound::public_host(&host) {
+        return Err(response(http::error(
+            400,
+            "general_argument_invalid",
+            "The source database host must be a public hostname or address.",
+        )?));
+    }
+    match outbound::resolve_address(&host).await {
+        Ok(address) => {
+            worker::console_debug!("Migration database host {host} is pinned to {address}");
+            Ok(())
+        }
+        Err(outbound::Refusal::Unresolved(_)) => Ok(()),
+        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message())?)),
+    }
+}
+
+/// The first source parameter found in the query string, if any.
+fn query_source_param(request: &Request) -> Result<Option<&'static str>> {
+    let url = request.url()?;
+    Ok(url
+        .query_pairs()
+        .map(|(key, _)| key)
+        .find_map(|key| SOURCE_PARAMS.iter().copied().find(|field| key == *field)))
+}
+
+fn query_source_param_error(field: &str) -> Response {
+    response(http::error(
+        400,
+        "general_argument_invalid",
+        &format!(
+            "Invalid `{field}` param. Migration provider credentials are accepted only in the request body or \
+             the `{CREDENTIALS_HEADER}` header, never in the query string."
+        ),
+    ))
+}
+
+fn credentials(request: &Request) -> Result<std::result::Result<Map<String, Value>, Response>> {
+    let Some(value) = request.headers().get(CREDENTIALS_HEADER)? else {
+        return Ok(Ok(Map::new()));
+    };
+    if value.len() > 65_536 {
+        return Ok(Err(invalid_credentials()));
+    }
+    match serde_json::from_str::<Value>(&value) {
+        Ok(Value::Object(values)) => Ok(Ok(values)),
+        _ => Ok(Err(invalid_credentials())),
+    }
+}
+
+fn invalid_credentials() -> Response {
+    response(http::error(
+        400,
+        "general_argument_invalid",
+        &format!(
+            "Invalid `{CREDENTIALS_HEADER}` header: expected a JSON object with the provider report parameters."
+        ),
+    ))
+}
+
 pub(super) async fn fail_job(db: &D1Database, project: &str, model: &mut Value) -> Result<()> {
     let errors = jobs::provider_error(model);
     jobs::finish(db, project, model, "failed", json!({}), json!({}), errors).await
-}
-
-fn query_text(request: &Request, field: &str) -> Option<String> {
-    let url = request.url().ok()?;
-    url.query_pairs()
-        .filter(|(key, _)| key == field)
-        .last()
-        .map(|(_, value)| value.into_owned())
-        .filter(|value| !value.is_empty() && value.chars().count() <= 65536)
 }
 
 fn port(body: &Map<String, Value>) -> bool {
@@ -321,68 +365,4 @@ fn valid_service_account(value: &str) -> bool {
     ["project_id", "client_email", "private_key"]
         .iter()
         .all(|field| account.get(field).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()))
-}
-
-fn public_url(value: &str) -> bool {
-    let Ok(url) = worker::Url::parse(value) else {
-        return false;
-    };
-    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
-        return false;
-    }
-    url.host_str().is_some_and(public_host)
-}
-
-fn public_host(value: &str) -> bool {
-    let host = value.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty()
-        || host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-    {
-        return false;
-    }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return public_address(ip);
-    }
-    if host.contains(':') {
-        return false;
-    }
-    host.contains('.')
-        && host
-            .split('.')
-            .all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-'))
-}
-
-fn public_address(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_unspecified()
-                && !ip.is_broadcast()
-                && !ip.is_multicast()
-                && !ip.is_documentation()
-        }
-        IpAddr::V6(ip) => {
-            if ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
-            {
-                return false;
-            }
-            // `::ffff:127.0.0.1` and `::ffff:7f00:1` must be judged as the
-            // IPv4 address they carry, otherwise a mapped loopback address
-            // passes the IPv6 checks. The deprecated IPv4-compatible `::/96`
-            // range is reserved and refused outright.
-            if let Some(mapped) = ip.to_ipv4_mapped() {
-                return public_address(IpAddr::V4(mapped));
-            }
-            !ip.segments()[..6].iter().all(|segment| *segment == 0)
-        }
-    }
 }

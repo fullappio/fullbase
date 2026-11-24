@@ -8,6 +8,8 @@
 //   * internal-file ownership failure and cross-project isolation
 //   * scope enforcement
 //   * explicit external-provider job failure and 501 report
+//   * provider destination policy: private/reserved/mapped destinations refused
+//   * provider credentials only in the POST body or the credentials header, never a query string
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -183,12 +185,16 @@ async function call(method, path, options = {}) {
     status = 200,
     projectId = project,
     apiKey = key,
+    headers: extraHeaders,
     raw = false,
     defer = false,
   } = options;
   const headers = { "x-appwrite-project": projectId };
   if (apiKey) {
     headers["x-appwrite-key"] = apiKey;
+  }
+  if (extraHeaders) {
+    Object.assign(headers, extraHeaders);
   }
   let body = inputBody;
   if (json !== undefined) {
@@ -571,17 +577,16 @@ try {
   const providerList = await listMigrations([query("equal", "status", ["failed"])]);
   assert.ok(providerList.migrations.some((migration) => migration.$id === provider.$id));
 
-  const report = await call(
-    "GET",
-    "/migrations/appwrite/report?" +
-      new URLSearchParams({
-        "resources[]": "user",
+  const report = await call("GET", "/migrations/appwrite/report?resources%5B%5D=user", {
+    status: 501,
+    headers: {
+      "x-appwrite-migration-credentials": JSON.stringify({
         endpoint: "https://source.example.com/v1",
         projectID: "source-project",
         key: "source-key",
-      }).toString(),
-    { status: 501 },
-  );
+      }),
+    },
+  });
   assert.equal(report.type, "general_service_unsupported");
   assert.match(report.message, /outbound network access/);
   passed("external_provider_status");

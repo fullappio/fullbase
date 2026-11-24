@@ -5,8 +5,14 @@ pub(super) const UNAUTHORIZED: &str = "The current user is not authorized to per
 pub(super) const RATE_LIMITED: &str =
     "Rate limit for the current endpoint has been exceeded. Please try again after some time.";
 
+/// Why a control packet could not be decoded. The distinction reaches the wire: a declared
+/// remaining length over the server maximum is `0x95` (packet too large), while a broken
+/// variable header is `0x81` (malformed packet).
 #[derive(Debug)]
-pub(super) struct Invalid;
+pub(super) enum Invalid {
+    Malformed,
+    Oversize,
+}
 
 type Read<T> = Result<T, Invalid>;
 
@@ -15,7 +21,7 @@ pub(super) fn frame(bytes: &[u8], maximum: usize) -> Read<Option<(usize, u8, &[u
     let Some((size, digits)) = length(&bytes[1..])? else { return Ok(None) };
     let end = 1 + digits + size;
     if end > maximum {
-        return Err(Invalid);
+        return Err(Invalid::Oversize);
     }
     Ok(bytes.get(1 + digits..end).map(|body| (end, header, body)))
 }
@@ -27,19 +33,19 @@ fn length(bytes: &[u8]) -> Read<Option<(usize, usize)>> {
         result |= usize::from(byte & 0x7f) << (7 * index);
         if byte & 0x80 == 0 {
             if index > 0 && byte == 0 {
-                return Err(Invalid);
+                return Err(Invalid::Malformed);
             }
             return Ok(Some((result, index + 1)));
         }
     }
-    Err(Invalid)
+    Err(Invalid::Malformed)
 }
 
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, size: usize) -> Read<&'a [u8]> {
-        let (bytes, tail) = self.0.split_at_checked(size).ok_or(Invalid)?;
+        let (bytes, tail) = self.0.split_at_checked(size).ok_or(Invalid::Malformed)?;
         self.0 = tail;
         Ok(bytes)
     }
@@ -64,15 +70,15 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self) -> Read<&'a str> {
-        let text = std::str::from_utf8(self.binary()?).map_err(|_| Invalid)?;
+        let text = std::str::from_utf8(self.binary()?).map_err(|_| Invalid::Malformed)?;
         if text.contains('\0') {
-            return Err(Invalid);
+            return Err(Invalid::Malformed);
         }
         Ok(text)
     }
 
     fn varint(&mut self) -> Read<usize> {
-        let (size, digits) = length(self.0)?.ok_or(Invalid)?;
+        let (size, digits) = length(self.0)?.ok_or(Invalid::Malformed)?;
         self.take(digits)?;
         Ok(size)
     }
@@ -83,7 +89,7 @@ impl<'a> Reader<'a> {
     }
 
     fn end(&self) -> Read<()> {
-        self.0.is_empty().then_some(()).ok_or(Invalid)
+        self.0.is_empty().then_some(()).ok_or(Invalid::Malformed)
     }
 }
 
@@ -111,7 +117,7 @@ impl<'a> Auth<'a> {
         while !properties.0.is_empty() {
             let property = properties.varint()?;
             if property != 0x26 && !fields.insert(property) {
-                return Err(Invalid);
+                return Err(Invalid::Malformed);
             }
             match property {
                 0x15 => auth.method = properties.text()?,
@@ -129,14 +135,14 @@ impl<'a> Auth<'a> {
                 0x21 if connect => {
                     let maximum = properties.word()?;
                     if maximum == 0 {
-                        return Err(Invalid);
+                        return Err(Invalid::Malformed);
                     }
                     auth.receive_maximum = Some(maximum);
                 }
                 0x27 if connect => {
                     let maximum = properties.long()?;
                     if maximum == 0 {
-                        return Err(Invalid);
+                        return Err(Invalid::Malformed);
                     }
                     auth.maximum_packet = Some(maximum);
                 }
@@ -145,17 +151,17 @@ impl<'a> Auth<'a> {
                 }
                 0x17 | 0x19 if connect => {
                     if properties.byte()? > 1 {
-                        return Err(Invalid);
+                        return Err(Invalid::Malformed);
                     }
                 }
                 0x1f if !connect => {
                     properties.text()?;
                 }
-                _ => return Err(Invalid),
+                _ => return Err(Invalid::Malformed),
             }
         }
         if !auth.credential.is_empty() && auth.method.is_empty() {
-            return Err(Invalid);
+            return Err(Invalid::Malformed);
         }
         Ok(auth)
     }
@@ -164,13 +170,13 @@ impl<'a> Auth<'a> {
 pub(super) fn connect(body: &[u8]) -> Read<Connect<'_>> {
     let mut input = Reader(body);
     if input.text()? != "MQTT" {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     let version = input.byte()?;
     let flags = input.byte()?;
     let will = flags & 4 != 0;
     if !matches!(version, 4 | 5) || flags & 1 != 0 || (!will && flags & 0x38 != 0) || flags & 0x18 == 0x18 {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     let keep_alive = input.word()?;
     let auth = if version == 5 { Auth::properties(input.properties()?, true)? } else { Auth::default() };
@@ -195,7 +201,7 @@ pub(super) fn connect(body: &[u8]) -> Read<Connect<'_>> {
 pub(super) fn authenticate(body: &[u8]) -> Read<Auth<'_>> {
     let mut input = Reader(body);
     if input.byte()? != 0x19 {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     let auth = Auth::properties(input.properties()?, false)?;
     input.end()?;
@@ -217,7 +223,7 @@ pub(super) fn subscribe(body: &[u8], limit: usize, version: u8) -> Read<(u16, Op
             match properties.varint()? {
                 0x0b if !identifier => {
                     if properties.varint()? == 0 {
-                        return Err(Invalid);
+                        return Err(Invalid::Malformed);
                     }
                     identifier = true;
                 }
@@ -225,12 +231,12 @@ pub(super) fn subscribe(body: &[u8], limit: usize, version: u8) -> Read<(u16, Op
                     properties.text()?;
                     properties.text()?;
                 }
-                _ => return Err(Invalid),
+                _ => return Err(Invalid::Malformed),
             }
         }
     }
     if input.0.is_empty() {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     let mut filters = Some(Vec::new());
     while !input.0.is_empty() {
@@ -238,7 +244,7 @@ pub(super) fn subscribe(body: &[u8], limit: usize, version: u8) -> Read<(u16, Op
         let options = input.byte()?;
         let qos = options & 3;
         if topic.is_empty() || qos > 2 || options & 0xc0 != 0 || (version >= 5 && (options >> 4) & 3 == 3) {
-            return Err(Invalid);
+            return Err(Invalid::Malformed);
         }
         if let Some(accepted) = &mut filters {
             if accepted.len() == limit {
@@ -258,7 +264,7 @@ pub(super) fn unsubscribe(body: &[u8], version: u8) -> Read<(u16, Vec<&str>)> {
         let mut properties = input.properties()?;
         while !properties.0.is_empty() {
             if properties.varint()? != 0x26 {
-                return Err(Invalid);
+                return Err(Invalid::Malformed);
             }
             properties.text()?;
             properties.text()?;
@@ -268,19 +274,19 @@ pub(super) fn unsubscribe(body: &[u8], version: u8) -> Read<(u16, Vec<&str>)> {
     while !input.0.is_empty() {
         let filter = input.text()?;
         if filter.is_empty() {
-            return Err(Invalid);
+            return Err(Invalid::Malformed);
         }
         filters.push(filter);
     }
     if filters.is_empty() {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     Ok((id, filters))
 }
 
 fn packet_id(input: &mut Reader<'_>) -> Read<u16> {
     let id = input.word()?;
-    (id != 0).then_some(id).ok_or(Invalid)
+    (id != 0).then_some(id).ok_or(Invalid::Malformed)
 }
 
 pub(super) fn puback(body: &[u8]) -> Read<u16> {
@@ -288,7 +294,7 @@ pub(super) fn puback(body: &[u8]) -> Read<u16> {
     let id = packet_id(&mut input)?;
     let reason = if input.0.is_empty() { 0 } else { input.byte()? };
     if !matches!(reason, 0 | 0x10 | 0x80 | 0x83 | 0x87 | 0x90 | 0x91 | 0x97 | 0x99) {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     if !input.0.is_empty() {
         input.properties()?;
@@ -302,7 +308,7 @@ pub(super) fn incoming_publish(header: u8, body: &[u8], version: u8) -> Read<()>
     let topic = input.text()?;
     let qos = (header >> 1) & 3;
     if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 {
-        return Err(Invalid);
+        return Err(Invalid::Malformed);
     }
     if qos > 0 {
         packet_id(&mut input)?;

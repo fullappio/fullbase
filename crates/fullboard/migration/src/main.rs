@@ -1300,6 +1300,19 @@ fn write_record(output: &mut impl Write, record: &impl Serialize) -> Result<()> 
     Ok(())
 }
 
+/// Runs a media object command and maps its typed failure to the CLI contract:
+/// `2` for malformed input, `1` for a rejected object whose bundle was written.
+fn media(result: Result<()>) -> Result<()> {
+    if let Err(error) = result {
+        if let Some(failure) = error.downcast_ref::<storage::MediaFailure>() {
+            eprintln!("fullboard-migration: {}", failure.message());
+            std::process::exit(failure.code());
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|mode| ops::handles(mode)) {

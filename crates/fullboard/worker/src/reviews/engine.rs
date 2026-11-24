@@ -352,13 +352,14 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
             let attribute_path = format!("{collection_path}/{}/{key}", family.attribute_noun());
             let attribute_type = family.attribute_noun();
             let attribute_label = family.attribute_label();
+            let emit_path = |path: &str| path.to_owned();
 
             if matches!(kind, "string" | "varchar" | "text" | "mediumtext" | "longtext")
                 && !encrypt
                 && sensitive_name(key)
             {
                 findings.push(Finding {
-                    path: attribute_path,
+                    path: emit_path(&attribute_path),
                     line,
                     severity: "critical",
                     category: "security",
@@ -380,7 +381,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
             }
             if matches!(kind, "string" | "varchar") && format.is_empty() && size > MAX_BOUNDED_STRING {
                 findings.push(Finding {
-                    path: attribute_path,
+                    path: emit_path(&attribute_path),
                     line,
                     severity: "minor",
                     category: "schema",
@@ -402,7 +403,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
             }
             if kind == "relationship" && !indexed.contains(key) {
                 findings.push(Finding {
-                    path: attribute_path,
+                    path: emit_path(&attribute_path),
                     line,
                     severity: "minor",
                     category: "performance",
@@ -423,7 +424,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
             }
             if format == "email" && !indexed.contains(key) {
                 findings.push(Finding {
-                    path: attribute_path,
+                    path: emit_path(&attribute_path),
                     line,
                     severity: "info",
                     category: "performance",
@@ -542,19 +543,23 @@ fn collection_path(family: Family, database_id: &str, collection_id: &str) -> St
 }
 
 fn index_cta(family: Family, database_id: &str, collection_id: &str) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("databaseId".to_owned(), Value::String(database_id.to_owned()));
+    params.insert(family.row_identifier().to_owned(), Value::String(collection_id.to_owned()));
     json!({
         "label": format!("Create an index on {collection_id}"),
         "service": family.cta_service(),
         "method": "createIndex",
-        "params": {
-            "databaseId": database_id,
-            family.row_identifier(): collection_id,
-        },
+        "params": params,
     })
 }
 
 fn sensitive_name(key: &str) -> bool {
-    let key: String = key.chars().filter(|character| character.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
+    let key: String = key
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
     ["password", "passwd", "secret", "token", "apikey", "privatekey", "credential"]
         .iter()
         .any(|marker| key.contains(marker))
