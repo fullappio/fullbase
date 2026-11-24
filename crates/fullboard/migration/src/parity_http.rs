@@ -244,6 +244,7 @@ pub fn append_scenario_ids(tests: &mut BTreeMap<String, Vec<String>>) -> Result<
         include_str!("../scenarios/database-transaction-bulk-creates.json"),
         include_str!("../scenarios/database-transaction-queries.json"),
         include_str!("../scenarios/database-transaction-bulk-upserts.json"),
+        include_str!("../scenarios/database-transaction-operations.json"),
         include_str!("../scenarios/console-bootstrap.json"),
         include_str!("../scenarios/project-platforms.json"),
         include_str!("../scenarios/http-origins.json"),

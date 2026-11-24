@@ -151,13 +151,16 @@ const CATALOG_WRITE_ACTIONS: &[&str] = &[
     "src/Appwrite/Platform/Modules/Databases/Http/TablesDB/Tables/Delete.php",
 ];
 
-fn transaction_lifecycle_action(source: &str) -> bool {
+fn transaction_action(source: &str) -> bool {
     source
         .strip_prefix("src/Appwrite/Platform/Modules/Databases/Http/")
         .and_then(|path| path.split_once("/Transactions/"))
         .is_some_and(|(family, action)| {
             matches!(family, "Databases" | "TablesDB" | "DocumentsDB" | "VectorsDB")
-                && matches!(action, "Create.php" | "XList.php" | "Get.php" | "Update.php" | "Delete.php")
+                && matches!(
+                    action,
+                    "Create.php" | "XList.php" | "Get.php" | "Update.php" | "Delete.php" | "Operations/Create.php"
+                )
         })
 }
 
@@ -801,7 +804,10 @@ fn port_target(source: &str) -> Option<&'static str> {
         path if RECORD_WRITE_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes.rs"),
         path if RECORD_UPSERT_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes/upsert.rs"),
         path if RECORD_NUMERIC_ACTIONS.contains(&path) => Some("crates/fullboard/worker/src/records/writes/numeric.rs"),
-        path if transaction_lifecycle_action(path) => Some("crates/fullboard/worker/src/transactions.rs"),
+        path if transaction_action(path) && path.ends_with("/Operations/Create.php") => {
+            Some("crates/fullboard/worker/src/transactions/operations.rs")
+        }
+        path if transaction_action(path) => Some("crates/fullboard/worker/src/transactions.rs"),
         path if RECORD_BATCH_UPSERT_ACTIONS.contains(&path) => {
             Some("crates/fullboard/worker/src/records/writes/bulk.rs")
         }
@@ -867,7 +873,7 @@ fn port_state(source: &str) -> &'static str {
             || RECORD_UPSERT_ACTIONS.contains(&path)
             || RECORD_BATCH_UPSERT_ACTIONS.contains(&path)
             || RECORD_NUMERIC_ACTIONS.contains(&path)
-            || transaction_lifecycle_action(path)
+            || transaction_action(path)
             || RECORD_QUERY_MUTATION_ACTIONS.contains(&path)
             || CATALOG_WRITE_ACTIONS.contains(&path)
             || schema_write_action(path)

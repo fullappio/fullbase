@@ -46,6 +46,7 @@ pub fn scenario_ids() -> Result<BTreeMap<String, Vec<String>>> {
         include_str!("../scenarios/realtime-database-transaction-bulk-creates.json"),
         include_str!("../scenarios/realtime-database-transaction-queries.json"),
         include_str!("../scenarios/realtime-database-transaction-bulk-upserts.json"),
+        include_str!("../scenarios/realtime-database-transaction-operations.json"),
     ] {
         let manifest: Manifest = serde_json::from_str(source)?;
         for scenario in manifest.scenarios {
