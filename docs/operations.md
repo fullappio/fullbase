@@ -228,7 +228,9 @@ npx wrangler d1 export fullboard-platform-local \
 The tracked database name is `fullboard-platform-local`
 (`wrangler.toml:18`). Replace it with the provisioned production name. Keep the
 `--compatibility=d1` dump: `sqlite3_cli_only` is not importable into D1
-(`wrangler d1 export --help`, Wrangler 4.166.0).
+(`wrangler d1 export --help`, Wrangler 4.166.0). This is a logical dump, not a
+physical snapshot; writes during the export can race it. Record the bookmark
+from `time-travel info` and treat the dump as an approximation of that point.
 
 A schema-only companion is useful for drift review:
 
@@ -624,7 +626,8 @@ The next cron tick publishes it. Watch `wrangler tail` and the outbox row.
 local-only and intentionally excludes events and messaging:
 
 ```sh
-# [repo] local D1 only; Engine always passes --local (crates/fullboard/migration/src/ops.rs:189-205)
+# [repo] from the repository root; local D1 only.
+# Engine always passes --local (crates/fullboard/migration/src/ops.rs:189-205)
 cargo +1.99.1 run --locked --offline -p fullboard-migration -- \
   queue-retry ./crates/fullboard/worker/node_modules/.bin/wrangler \
   crates/fullboard/worker/wrangler.toml \
@@ -1432,8 +1435,10 @@ been exported for evidence.
 
 ## Appendix A — command reference
 
-All paths assume `cd crates/fullboard/worker` unless stated. `[external]` means
-Cloudflare credentials or a third-party tool are required.
+All paths assume `cd crates/fullboard/worker` unless stated. The
+`fullboard-migration` rows run from the **repository root** and use paths
+relative to it. `[external]` means Cloudflare credentials or a third-party tool
+are required.
 
 | Task | Command |
 |---|---|

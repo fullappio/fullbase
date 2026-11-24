@@ -4,8 +4,10 @@
 suite under `tests/unit/` to the Rust unit tests that actually exist in
 `crates/utopia/**`, `crates/support/php-std/**` and the testable helper modules of
 `crates/fullboard/worker/**`. It is a path/feature map, not a line-coverage claim, and
-nothing here was executed. No Rust file, test, configuration, scenario, or RFC was
-modified to produce it; this document is the only added file.
+no test was executed. One `cargo test --no-run` compile check was attempted for the
+Worker and failed on the uncommitted working tree (see §6); all counts below are static.
+No Rust file, test, configuration, scenario, or RFC was modified to produce it; this
+document is the only added file.
 
 The working tree was under active edit during the audit (see `docs/deployment.md`, which
 records the same condition), so counts are a snapshot. Re-grep the cited paths if a
@@ -46,7 +48,8 @@ replaces with D1, Workers APIs or Miniflare; those are marked N/A rather than mi
 |---|---:|
 | Reference directories under `tests/unit/` | 52 |
 | PHP files under `tests/unit/` | 336 |
-| Test classes (`*Test.php`, including fakes/helpers in the same tree) | 289 |
+| Classes named `*Test` (including helper/fake classes in the same tree) | 289 |
+| PHP files named `*Test.php` | 283 |
 | Reference test methods | 2,000 |
 | Rust packages in scope | 11 (`utopia-*` ×8, `php-std`, `fullboard-worker`, `fullboard-migration`) |
 | Rust packages with at least one test | 10 |
@@ -94,7 +97,7 @@ The reference suite is concentrated in a few clusters:
 | `tests/unit/Network/` | 60 | DNS, origin, public host/URL, CORS, trusted proxies, fingerprint. |
 | `tests/unit/General/` | 26 | Config catalogues, scopes, PHP extensions, OAuth provider profiles. |
 
-The remaining 40 directories are smaller: 1–48 methods each. The 52-row table in §2
+The remaining 44 directories are smaller: 1–52 methods each. The 52-row table in §2
 lists every one.
 
 ## 2. Every reference area: status and Rust counterpart
@@ -350,6 +353,12 @@ extension build image (`.github/workflows/ci.yml:574`).
 
 Notes:
 
+- **Snapshot caveat:** at audit time the working tree's Worker sources do not compile as a
+  test target. `cargo +1.99.1 test -p fullboard-worker --no-run --offline` stopped on 24
+  errors (for example `crates/fullboard/worker/src/notifications.rs` and
+  `crates/fullboard/worker/src/project/compute/remote.rs`), so the 19 Worker tests were
+  counted statically and were not run. The command above is the intended one once the
+  tree compiles; the whole-workspace CI command is likewise blocked by that red target.
 - The extension crate is excluded from the workspace test because it is a PHP `cdylib`;
   its PHP parity corpus is `crates/extension/tests/run.sh` (not a Rust unit suite).
 - `fullboard-worker` tests are pure host-side helpers. The Worker itself is a `cdylib`

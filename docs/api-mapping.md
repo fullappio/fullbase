@@ -6,9 +6,10 @@ Read-only map of the reference HTTP actions under
 
 - **Reference:** `src/Appwrite/Platform/Modules/**` at the migration witness commit
   `f5ceb0b92ad128b13f81110b85f63d044d426654` (the commit `fullboard-migration` reads).
-- **Candidate:** working tree at audit time, HEAD `6c23a13169aa717d6318e3b5fc2e6de629288a4e`
-  plus the in-flight migration changes. The Worker tree did not build during this audit
-  (`worker-build` failed on unrelated in-flight edits), so **no route was exercised**.
+- **Candidate:** working tree at audit time, HEAD `63e538a062` plus the in-flight
+  migration changes. The build was not used as evidence; an earlier `worker-build` run
+  failed on unrelated in-flight edits, so **no route was exercised** here. New files that
+  are present but not declared in a route table are still counted as missing.
 - **In scope:** HTTP action declarations (`setHttpPath`, `httpAlias`, and the `Http::*`
   registrations in `Console/Http/Redirects`). Workers, CLI tasks, realtime and MQTT
   protocols, and the GraphQL schema internals are out of scope.
@@ -102,7 +103,7 @@ in `Modules/**`. See [Out of scope](#out-of-scope).
 | Avatars | 17 | 3 | partial | `fixtures/mock-routes-proof.mjs` (malformed fixtures only) |
 | Console | 8 (+7 redirects) | 0 | partial | `fixtures/console-admin-proof.mjs`; `scenarios/console-bootstrap.json` |
 | Databases | 207 | 6 | partial | `fixtures/database-families-proof.sql`; `scenarios/database-families.json` |
-| Functions | 34 | 5 | partial | `fixtures/compute-execution-proof.mjs`; `scenarios/function-sync.json` |
+| Functions | 34 | 0 | partial | `fixtures/compute-execution-proof.mjs`; `scenarios/function-sync.json` |
 | GraphQL | 3 | 0 | partial | `fixtures/graphql-proof.md`; `scenarios/graphql.json` |
 | Health | 15 | 0 | partial | `fixtures/health-proof.mjs` |
 | Locale | 8 | 0 | implemented | `fixtures/config-coverage-proof.mjs` (catalog; no route proof) |
@@ -117,12 +118,12 @@ in `Modules/**`. See [Out of scope](#out-of-scope).
 | Proxy | 12 | 0 | implemented | `scenarios/proxy-rules.json`; `fixtures/proxy-rules.jsonl` |
 | Reviews | 23 | 0 | partial | `fixtures/reviews-proof.mjs` |
 | S3 | 4 | 0 | partial | `fixtures/s3-gateway-proof.mjs` |
-| Sites | 27 | 4 | partial | `fixtures/static-sites-proof.mjs`; `scenarios/site-static.json` |
+| Sites | 27 | 0 | partial | `fixtures/static-sites-proof.mjs`; `scenarios/site-static.json` |
 | Storage | 14 | 0 | partial | `fixtures/storage-acl-proof.mjs`, `fixtures/storage-encryption-proof.mjs` |
 | Teams | 13 | 0 | partial | `fixtures/teams-lifecycle-proof.mjs`; `scenarios/teams.json` |
 | Tokens | 5 | 0 | partial | `fixtures/access-proof.mjs` (token scopes); no route proof |
 | Usage | 2 | 0 | partial | `fixtures/notifications-usage-proof.mjs` |
-| Users | 47 | 9 | partial | `fixtures/access-proof.mjs`; `scenarios/users.json` |
+| Users | 47 | 0 | partial | `fixtures/access-proof.mjs`; `scenarios/users.json` |
 | VCS | 26 | 0 | partial | `fixtures/vcs-proof.mjs` |
 | Videos | 25 | 0 | implemented | `fixtures/videos-api-proof.mjs` |
 | Webhooks | 12 | 6 | partial | `fixtures/webhooks-proof.mjs` |
@@ -248,22 +249,22 @@ dispatched, but six declarations have no arm, and the RFC records 501 responses 
 
 ## Functions
 
-34 declarations. **Partial**: function/deployment/execution CRUD is served, but the two
-template/VCS deployment routes, both template listing routes and the jobs-service
-callback have no arm. `project/compute.rs` explicitly returns `None` for `templates`,
-`runtimes` and `frameworks`; runtimes are served earlier by `project.rs`.
+34 declarations. **Partial**: the full route family is now dispatched, including
+templates, template/VCS deployments and the jobs-service callback. The remaining gap is
+behavioral: the Worker build pipeline is native, so a signed jobs event is acknowledged
+with `204` but does not apply a remote build result.
 
 | Method / path | Reference action files | Scope | Rust handler | Status |
 |---|---|---|---|---|
 | `POST /v1/functions`; `GET /v1/functions`; `GET`, `PUT`, `DELETE /v1/functions/:functionId`; `PATCH /v1/functions/:functionId/deployment` (6) | `Functions/{Create,XList,Get,Update,Delete,Deployment/Update}.php` | `functions.read`, `functions.write` | `worker/src/project/compute.rs`, `compute/mutations.rs`, `compute/activation.rs` | implemented |
 | Deployments: `POST .../deployments`; `GET` list; `GET`, `DELETE .../:deploymentId`; `GET .../:deploymentId/download`; `GET .../:deploymentId/build/download`; `POST .../deployments/duplicate`; `POST .../:deploymentId/build`; `POST .../:deploymentId/builds/:buildId`; `PATCH .../:deploymentId/status`; `PATCH .../:deploymentId/build`; `PATCH .../:deploymentId` (12) | `Functions/Deployments/{Create,XList,Get,Delete,Download/Get,Duplicate/Create,Status/Update,Update}.php` | `functions.read`, `functions.write` | `worker/src/project/compute/{uploads,downloads,duplicates,deployment_mutation,activation}.rs` | implemented |
-| `POST /v1/functions/:functionId/deployments/template`, `/vcs` (2) | `Deployments/{Template,Vcs}/Create.php` | `functions.write` | none — `compute::lookup` has no template/VCS arm | missing |
+| `POST /v1/functions/:functionId/deployments/template`, `/vcs` (2) | `Deployments/{Template,Vcs}/Create.php` | `functions.write` | `worker/src/project/compute.rs`, `compute/remote.rs` | implemented |
 | Executions: `POST`, `GET .../executions`; `GET`, `DELETE .../executions/:executionId` (4) | `Executions/{Create,XList,Get,Delete}.php` | `executions.read`, `executions.write` | `worker/src/project/function_executions.rs`, `function_executions/create.rs` | implemented |
 | Variables: `GET`, `POST .../variables`; `GET`, `PUT`, `DELETE .../variables/:variableId` (5) | `Variables/{XList,Create,Get,Update,Delete}.php` | `functions.read`, `functions.write` | `worker/src/project/compute/variables.rs` | implemented |
 | `GET /v1/functions/runtimes` | `Runtimes/XList.php` | `public` | `worker/src/runtimes.rs`, `project.rs` | implemented |
 | `GET /v1/functions/specifications` | `Specifications/XList.php` | `functions.read` | `worker/src/project/compute/descriptors.rs` | implemented |
-| `GET /v1/functions/templates`; `GET /v1/functions/templates/:templateId` (2) | `Templates/{XList,Get}.php` | `public` | none — no templates module | missing |
-| `POST /v1/jobs/event` | `Jobs/Event/Create.php` | `public` | none — no jobs callback handler | missing |
+| `GET /v1/functions/templates`; `GET /v1/functions/templates/:templateId` (2) | `Templates/{XList,Get}.php` | `public` | `worker/src/project/compute/templates.rs` | implemented |
+| `POST /v1/jobs/event` | `Jobs/Event/Create.php` | `public` | `worker/src/project/compute/jobs.rs` | implemented |
 
 ## GraphQL
 

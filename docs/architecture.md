@@ -339,11 +339,14 @@ R2 in §8).
 
 ### 5.2 Schema conventions
 
-The migration set at this snapshot creates **143 base tables** and **13 FTS5 virtual
-tables**, with **162 trigger definitions**. Conventions:
+The dedicated data-model reference,
+[`docs/data-model.md`](data-model.md), inventories the logical tables, views, FTS5 tables,
+triggers and indexes and explains the persistence conventions. This document does not
+duplicate those volatile counts: the migration files are canonical and the tree is under
+active edit. Conventions:
 
 - `STRICT` tables and `CHECK (json_valid(...) AND json_type(...))` are used for JSON
-  columns; 84 of the 113 migration files declare at least one `STRICT` table.
+  columns, with a small number of documented exceptions.
 - The public API model is stored as a JSON `response`/`document` column, while columns
   needed for ordering, lookup, expiry or scope are projected beside it. Examples:
   `platform_projects` (`auth_policy`, `services`, `project_metadata`),
@@ -376,6 +379,11 @@ tables**, with **162 trigger definitions**. Conventions:
 - Applying migrations before the Worker serves traffic is mandatory: routes and the Cron
   handler assume the current schema. If `0119_worker_jobs.sql` is missing, the scheduler
   logs failures on every tick until the migration is applied.
+- A clean replay must be verified before the first remote apply. At this snapshot
+  `0107_videos.sql` and `0111_project_platform.sql` both declare
+  `platform_video_profiles`, so a from-scratch replay fails on the second definition.
+  `docs/data-model.md` records a clean replay from an earlier state; the duplicate must
+  be resolved before deployment.
 
 ### 5.4 R2 buckets
 
@@ -549,16 +557,23 @@ before scopes are considered. Scope names are mapped to the project's published 
 catalog; `Scope::names()` allows aliases such as `rows.read` / `documents.read` and
 `tables.read` / `collections.read`.
 
+The S3-compatible gateway authenticates AWS Signature V4 with the project ID as the access
+key ID and a standard project key secret, opened from its sealed copy. It allows 15
+minutes of clock skew, caps presigned URLs at seven days, and enforces the storage scopes
+of the signing key on every operation.
+
 ### 6.4 Impersonation
 
 Impersonation is a console/admin feature, not a second login:
 
-- The caller's user profile must have `impersonator: true`.
+- Account and realtime impersonation require the caller's user profile to have
+  `impersonator: true`.
 - The target is selected by `X-Appwrite-Impersonate-User-Id`, `-Email` or `-Phone`
   (or the matching query parameter).
 - Account identity reads are scoped to the target; targeted account mutations are
   rejected with `user_impersonation_read_only` before they reach the handler.
-- Server-side user reads hide credentials while an impersonation header is present.
+- Server-side user reads redact credentials for session callers and for key callers
+  that present an impersonation user ID.
 - Realtime re-resolves the caller and target on every delivery. An admin-mode socket
   keeps the console membership roles it was opened with; if the target, membership, team
   or role set changes, the socket closes. A non-admin impersonated socket uses the target
@@ -732,9 +747,10 @@ with `docs/`.
 | R11 | Whole objects and archives are buffered in memory | Uploads, image transforms, builds and downloads load bytes into the isolate; a large file or archive can hit CPU/memory limits even within the nominal request size | `storage/files/upload.rs`; `compute_builds.rs`; `avatars/photo.rs` |
 | R12 | The Worker is a modular monolith with no per-service isolation | A route bug, a CPU-heavy image request or a Durable Object hot project shares the Worker and its secrets with every tenant; there is no separate service to fail over | `lib.rs`; `wrangler.toml`; `docs/deployment.md` |
 | R13 | Console UI, MQTT TCP ingress and observability are outside this Worker | The Worker serves console APIs/redirects but not the Bun UI; TCP MQTT needs Spectrum; failures are only in Worker logs, `platform_worker_jobs` and `wrangler tail` | `console/redirects.rs`; `mqtt/tcp.rs`; `docs/deployment.md` §10, §16 |
+| R14 | The migration set is not cleanly replayable at this snapshot | A fresh replay fails because `0107_videos.sql` and `0111_project_platform.sql` both create `platform_video_profiles`; the first remote apply cannot be trusted until the conflict is resolved and all 113 files replay | `migrations/0107_videos.sql`; `migrations/0111_project_platform.sql`; `docs/data-model.md` |
 
 Risks R1–R6 are architectural and should be addressed before treating the deployment as
-multi-tenant production. R7–R13 are deployment, operational or product gaps that the
+multi-tenant production. R7–R14 are deployment, operational or product gaps that the
 final local campaign must either prove or explicitly mark unproven.
 
 ---
@@ -745,8 +761,9 @@ final local campaign must either prove or explicitly mark unproven.
 |---|---|
 | [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md) | Delivery decision, reference commit, implementation log, final campaign and deployment plan |
 | [`docs/deployment.md`](deployment.md) | Binding matrix, compatibility pins, D1/Queue/R2/DO/Cron details, secrets, production commands and blockers |
-| [`docs/architecture.md` §5](#5-data-plane) and [`crates/fullboard/worker/migrations/`](../crates/fullboard/worker/migrations/) | Data-model overview and canonical schema. There is no standalone `docs/data-model.md` in this tree. |
+| [`docs/data-model.md`](data-model.md) and [`crates/fullboard/worker/migrations/`](../crates/fullboard/worker/migrations/) | Canonical data-model reference: logical tables, views, FTS5, triggers, indexes, retention and schema risks; migrations are the executable schema |
 | [`docs/migration-status.md`](migration-status.md) | Contract registry counts, committed batches, current wave and external blockers |
+| [`docs/operations.md`](operations.md) | Production runbook: service/failure map, SLOs, D1 backup/restore/time travel, R2 lifecycle, queue replay, secret rotation |
 | [`docs/config-coverage.md`](config-coverage.md) | Configuration/catalogue coverage proof and mismatch matrix |
 | [`docs/console-api-coverage.md`](console-api-coverage.md) | Console call sites served by the Worker and remaining gaps |
 | [`docs/e2e-coverage.md`](e2e-coverage.md) | Reference E2E suites mapped to Rust scenarios and proof artifacts |
