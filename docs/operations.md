@@ -582,7 +582,8 @@ function schedules, messaging plans and project outbox (`src/events.rs:195-274`)
 - A malformed message logs `Invalid platform event delivery` and is not
   explicitly acked or retried (`src/events.rs:286-289`). Treat it as dropped
   when the batch returns.
-- A discarded wake is recovered by the next cron tick, not by the queue:
+- A wake that exhausts its retries (or a malformed one) is recovered by the next
+  cron tick, not by the queue:
 
 | Wake | Recovery path |
 |---|---|
@@ -593,8 +594,9 @@ function schedules, messaging plans and project outbox (`src/events.rs:195-274`)
 | Function schedule | `recurring::scheduled` each cron |
 | Function execution | `function_executions::jobs::scheduled` each cron |
 
-This is the deliberate substitute for a DLQ. It is not a queue-level replay:
-the queue has no archive, and an acked message is gone.
+The recovery table remains authoritative even with the DLQ: the DLQ is a parking
+lot for exhausted messages, not a replay log. The queue has no archive, and an
+acked message is gone.
 
 ### 5.3 DLQ status
 
@@ -607,8 +609,9 @@ does not check the `dead_letter_queue` value, so a missing queue fails while the
 consumer is created, not at config validation.
 
 Do not treat the DLQ as the recovery path: the D1 outbox and the cron recovery
-in §5.2 remain authoritative. If a DLQ is introduced operationally, it needs its
-own consumer and alarm; this runbook does not cover that target state.
+in §5.2 remain authoritative. If the DLQ is promoted to an operational replay
+path, it needs its own consumer and alarm; this runbook does not cover that
+target state.
 
 ### 5.4 Replay procedures
 

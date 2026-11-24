@@ -24,23 +24,22 @@ configuration, scenarios, the RFC or any existing document.
 | Category | Items | Meaning |
 |---|---:|---|
 | **(a) True missing code, not previously documented** | **6** | Stubs or missing jobs found in source that no existing report lists as open |
-| **(b) Documented / intentional limits** | **21** | Open gaps already named by `api-mapping`, `data-import`, `security-review`, `error-consistency`, the RFC or a module note |
+| **(b) Documented / intentional limits** | **20** | Open gaps already named by `data-import`, `security-review`, `error-consistency`, the RFC or a module note. The former route-gap item (B1) closed during this review |
 | **(c) Cloud-only surfaces** | **15 services** | No HTTP route exists in this repository's PHP reference; cannot be implemented from it |
 | **(d) Unverified-but-implemented** | **8 areas** | Handlers/proofs exist but no reference A/B run or no registered parity scenario |
 
-Route-level result: **851 reference HTTP declarations; 845 have a dispatcher arm and a
-handler (99.3 %); 6 have no arm (0.7 %).** The 6 are counted once under (b) item B1.
-They are all in the DocumentsDB/VectorsDB index namespaces and the two
-`attributes/:key/relationship` aliases. The `/v1/projects/:projectId/webhooks` family
-and the `/v1/teams/:teamId/photo` aliases are now implemented
-(`webhooks.rs:99-121`, `avatars.rs:31-45`), so the 15-route table in the 22:05Z
-`api-mapping.md` is already stale for those 9 routes.
+Route-level result: **851 reference HTTP declarations; all 851 have a dispatcher arm and
+a handler (100 %).** The 22:05Z `api-mapping.md` still reports 15 missing; those 15
+landed before this snapshot: the `/v1/projects/:projectId/webhooks` family
+(`webhooks.rs:99-121`), the `/v1/teams/:teamId/photo` aliases (`avatars.rs:31-45`), and
+the DocumentsDB/VectorsDB index writes plus the two relationship aliases
+(`catalog_writes/indexes.rs:69-115`). No route gap remains.
 
-SDK-level result (derived here, not regenerated): **4 normal-build SDK methods still
-return 404** — `documentsDB.createIndex`, `documentsDB.deleteIndex`,
-`vectorsDB.createIndex`, `vectorsDB.deleteIndex`. The other published routes have a
-handler; that is a route-level statement, not a behavioural parity claim. The 26-method
-missing count in [`sdk-api-coverage.md`](sdk-api-coverage.md) is stale (see §7).
+SDK-level result (derived here, not regenerated): every locked SDK method now maps to a
+route arm, including `documentsDB.createIndex`/`deleteIndex` and
+`vectorsDB.createIndex`/`deleteIndex`. This is a route-level statement, not a behavioural
+parity claim. The 26-method missing count in
+[`sdk-api-coverage.md`](sdk-api-coverage.md) is stale (see §7).
 
 ---
 
@@ -168,11 +167,11 @@ documented limits. Each is a silent or misleading behaviour rather than an expli
 
 These are real gaps, but each is already named somewhere in the tree. They are kept in
 one place so the final campaign does not rediscover them as "new". "Docs" names the file
-that already records the gap.
+that already records the gap. **B1 (the 15 missing routes) closed during this review;
+all 851 declarations now have an arm, so it is reported in §9 instead of here.**
 
 | ID | Gap | Evidence | Docs |
 |---|---|---|---|
-| **B1** | **6 reference routes have no arm**: DocumentsDB/VectorsDB index create/delete (4) and `attributes/:key/relationship` / `columns/:key/relationship` aliases (2). Of these, 4 are normal SDK methods (`documentsDB.*Index`, `vectorsDB.*Index`). The 6 webhook aliases and 3 team-photo aliases are now implemented. | `schema_writes.rs:94-118` accepts only `databases`/`tablesdb` and only `attributes/{type}/:key`; no `documentsdb`/`vectorsdb` branch exists | `api-mapping.md` "Missing declarations" still lists 15; its webhook/photo rows are stale |
 | **B2** | **Import residual**: no object mode for avatar photo bytes or video R2 artifacts; `reviewChats` has no table; `alertsUnsubscribed` is dropped by the project importer. The 11 service importers (`webhooks-sql`, `videos-sql`, `schedules-sql`, `vcs-sql`, …) and `record-relations-sql` now exist. | `main.rs:1353` usage (no `avatars-objects`/`videos-objects`); `services.rs:3992-3999` writes photo metadata only; `services.rs` has no review-chat writer | `data-import.md` §6.2-§6.4, §9 (its "29 missing" count is stale) |
 | **B3** | **Console notifications are never created**: `platform_notifications` has read/update paths only; no `INSERT` in the Worker. | `notifications.rs` list/get/update; no `INSERT INTO platform_notifications` anywhere under `worker/src` | `data-model.md:1005` |
 | **B4** | **Monitors are never evaluated**: no evaluator job reads `platform_monitors`; the API can create a monitor but it cannot fire. | no `platform_monitor*` consumer in `workers/` or `events.rs` | `operations.md` §13.2 item 6 |
@@ -334,7 +333,7 @@ Ranking is by user impact first (broken flows, data loss, security), then by bre
 | 12 | Console notifications are never inserted (B3) | Doc | Notification centre is permanently empty after migration |
 | 13 | No video transcoder (B6) | Doc | Renditions stay pending; video feature is metadata-only |
 | 14 | `worker-stats-usage` has no writer (B7) | Doc | Usage-event charts are empty |
-| 15 | 6 missing reference routes; 4 are normal SDK methods (B1) | Doc | `documentsDB`/`vectorsDB` index create/delete and two relationship-update aliases 404 |
+| 15 | Function/Site deployment retention and screenshots are absent (B17) | Doc | Old deployments accumulate; screenshot fields never refresh |
 | 16 | Error contract mismatches: F-01, F-08, F-09, F-10 (B21) | Doc | 501 on `Authorization`, unknown `general_conflict`, cursor 404, file 400 vs 403 |
 | 17 | DB `regex`, joins, aggregates and random order return 501 (B10) | Doc | Console offers operators that fail |
 | 18 | Storage `zstd` and antivirus return 501 (B11) | Doc | A bucket can be configured into a state that rejects uploads |
@@ -348,12 +347,15 @@ Ranking is by user impact first (broken flows, data loss, security), then by bre
 Areas checked exhaustively enough to say "no undiscovered code gap" at this snapshot
 (route-level, not behavioural parity):
 
-1. **HTTP route dispatch.** 851 declarations were compared with the current route tables.
-   The only missing arms are the 6 in B1. All 79 Account, 47 Users, 132 Project,
+1. **HTTP route dispatch.** 851 declarations were compared with the current route tables;
+   all 851 have a dispatcher arm and a handler. All 79 Account, 47 Users, 132 Project,
    34 Functions, 27 Sites, 52 Messaging, 14 Storage, 13 Teams, 16 Organization,
-   8 Locale, 15 Health, 19 Mock, 12 Proxy and 25 Videos declarations now have a handler.
+   8 Locale, 15 Health, 19 Mock, 12 Proxy and 25 Videos declarations are served.
    The previously missing SMTP/LDAP/video-profile/user MFA/passkeys/templates/jobs,
-   project-webhook and team-photo families were verified in the working tree.
+   project-webhook, team-photo and DocumentsDB/VectorsDB index families were verified in
+   the working tree (`project/{smtp,ldap,videos}.rs`, `account/users/{mfa,passkeys}.rs`,
+   `project/compute/{templates,jobs,remote}.rs`, `webhooks.rs:99-121`,
+   `avatars.rs:31-45`, `catalog_writes/indexes.rs:69-115`).
 2. **SDK surface.** Every locked method except the four `documentsDB`/`vectorsDB` index
    methods maps to a route arm. The 26-method count in `sdk-api-coverage.md` is stale.
 3. **SDK-visible create/delete statuses.** Spot checks of account, session, team, bucket,

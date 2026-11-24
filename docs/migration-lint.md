@@ -44,8 +44,8 @@ Trigger density is high: `platform_users` has 18 triggers, `platform_proxy_rules
 ## 2. Numbering, naming and collisions
 
 - **Duplicates:** none. `0001` … `0131` contains no duplicate number.
-- **Gaps:** `0102`, `0104`, `0113`, `0115`, `0116`, `0117` are missing. `git log --diff-filter=D -- 'crates/fullboard/worker/migrations/*.sql'` returns no deleted file, so these are authoring gaps, not removed history. Wrangler tracks applied files by filename; do not renumber.
-- **Documentation drift:** `docs/deployment.md` still says 112 files and seven gaps including `0103`. The current tree has 115 files and six gaps (`0103` exists). This is not a migration defect and no existing document was edited here.
+- **Gaps:** `0102`, `0104`, `0113`, `0115`, `0116`, `0117`, and the whole `0120`–`0129` block are missing. `git log --diff-filter=D -- 'crates/fullboard/worker/migrations/*.sql'` returns no deleted file, so these are authoring gaps, not removed history. Wrangler tracks applied files by filename; do not renumber.
+- **Documentation drift:** `docs/deployment.md` still says 112 files and seven gaps including `0103`. The current tree has 115 files, `0103` exists, and the gaps are the six listed above plus `0120`–`0129`. This is not a migration defect and no existing document was edited here.
 - **Stale local state:** `.wrangler/state/v3/d1/.../*.sqlite` has 99 applied migrations, newest `0099_list_cache.sql`; 16 current files are not applied locally. Routes using later tables will fail until `wrangler d1 migrations apply` runs. `docs/deployment.md` already describes this class of drift.
 - **Current collisions:** none. The final schema has no duplicate table, view, index, or trigger name; no trigger points at a missing relation.
 - **Redefinitions:** 41 object names are defined more than once. All are intentional replacements preceded by `DROP`/`DROP VIEW` or by a table rebuild: `0025`→`0026`→`0027` email/account tokens, `0028` contact trigger, `0030` session trigger, `0036`/`0037` proxy hostname objects, `0046`/`0051` function-job triggers, `0048`/`0049` compute variables, `0066`/`0067`/`0101` messaging targets view, `0069`/`0100` messaging triggers, `0074`/`0076`/`0097` realtime ACL trigger, and the 26 outbox-writing triggers plus three outbox indexes that `0130` drops and recreates. This is safe when applied once in order, but fragile under any replay mechanism that re-executes files or statements without the Wrangler ledger.
@@ -209,7 +209,7 @@ M-21 from an earlier revision (non-`STRICT` `platform_record_relations`) is clos
 | ID | Finding | Where | Impact / Fix |
 |---|---|---|---|
 | L-01 | Replay is not idempotent outside Wrangler | `0026`, `0027`, `0029`, `0049` rename/drop/recreate; seed `INSERT`s in `0001`, `0018`, `0019`, `0034`, `0048`, `0057` | Expected under `d1_migrations`, but a custom re-apply/splitter will fail or lose data. Always use `wrangler d1 migrations apply`; add a test that rejects a changed filename for an applied migration |
-| L-02 | Numbering gaps and stale docs | `0102`, `0104`, `0113`, `0115`–`0117`; `docs/deployment.md` says 112/7 incl `0103` | Harmless for Wrangler because it tracks names. Do not renumber. Confirm remote `d1_migrations` has no rows for missing numbers before a production apply |
+| L-02 | Numbering gaps and stale docs | `0102`, `0104`, `0113`, `0115`–`0117`, `0120`–`0129`; `docs/deployment.md` says 112/7 incl `0103` | Harmless for Wrangler because it tracks names. Do not renumber. Confirm remote `d1_migrations` has no rows for missing numbers before a production apply |
 | L-03 | FTS shadow storage | All 13 FTS5 tables; 65 shadow tables | Duplicates indexed text on top of the source rows. Fine for small tenants; include in the 10 GB budget and monitor `platform_*_search*` growth |
 | L-04 | Global random object keys are not tenant-prefixed | `0013_storage.sql:11-20`; `storage/files/upload.rs:239` (`fullboard/files/{random}`) | Random keys avoid collisions and authorization always checks `project_id`, but an operator cannot tell the tenant from the object key; a leaked key is a bearer locator. Prefix with the project ID if operations need tenant attribution |
 | L-05 | `platform_event_log` has no cascade | `0005_event_delivery.sql:1-4` | Maintenance deletes it before the outbox, and the FK is `NO ACTION`. Any future outbox delete path must repeat the order. Add `ON DELETE CASCADE` in a rebuild or document the ordering |
@@ -232,6 +232,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 | `ALTER TABLE ... RENAME` rebuilds | Supported; all 799 statements pass with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
 | `unixepoch('subsec')` | Requires SQLite ≥ 3.42; 15 uses in 9 files; local SQLite 3.45.1 | The repository does not pin the D1 SQLite version. Verify on the target D1 before promotion; if unavailable, replace with `CAST(strftime('%s','now') AS INTEGER)*1000` |
 | `WITH ... MATERIALIZED`, window functions, `ON CONFLICT ... WHERE` | Supported by modern SQLite | Fine |
+| `CREATE TABLE ... AS SELECT` (0130 scratch tables) | SQLite core; not called out in the D1 SQL-statements page | Verify on a remote staging database; if D1 rejects it, replace the seven scratch copies with explicit `CREATE TABLE` + `INSERT ... SELECT` |
 | `PRAGMA`, `VACUUM`, `ATTACH`, savepoints | Not used | Fine |
 | 100 KB SQL statement limit | Largest statement 3,419 bytes | Fine |
 | 100 columns per table | Maximum 43 | Fine |

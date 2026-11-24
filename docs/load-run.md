@@ -283,6 +283,11 @@ because the harness event loop is saturated, the verdict is `harness-limited`
 and the run must not be reported as a Worker failure (`docs/performance.md`
 §6.2).
 
+The default run uses both seeded tenants. A single `--project/--key` or a custom
+`--tenant` set with a different count than the profile's `tenantShares` is
+allowed; the harness falls back to equal shares and reports a warning in the dry
+run and in the report.
+
 ---
 
 ## 5. Profiles

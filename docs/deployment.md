@@ -220,9 +220,9 @@ delayed function schedule (`:235`), messaging plans (`:245`), project outbox
 Notes:
 
 - The consumer retries a message on any handler error (`message.retry()` in every branch). After five failed attempts Cloudflare moves the body to
-  `fullboard-events-dlq-local`; neither the DLQ nor its consumer exists yet, so
-  create it before deploying. The outbox and the recovery cron remain the
-  authoritative re-publish path (`crates/fullboard/worker/src/events.rs:248-277`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs:120-175`).
+  `fullboard-events-dlq-local`; neither queue exists yet, and the DLQ has no
+  consumer by design, so create both before deploying. The outbox and the
+  recovery cron remain the authoritative re-publish path (`crates/fullboard/worker/src/events.rs:248-277`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs:120-175`).
 - Delays stay inside the queue limit: schedules are planned 60 s ahead (`crates/fullboard/worker/src/project/function_executions/recurring.rs:12,123-125`) and messaging wakes use a one-cron window (`crates/fullboard/worker/src/messaging/dispatch.rs:40-46`).
 - `max_batch_size = 20` × one D1 batch per message is well inside the subrequest budget; keep it small if D1 latency rises.
 

@@ -252,7 +252,7 @@ cd crates/fullboard/worker
 
 The D1 command printed `migrations: 99` and `projects: 2` for the tracked local
 state when this document was written. The R2 command returned the original
-bytes for a fixture bucket in the round-trip test.
+bytes and custom metadata for a local fixture state during validation.
 
 To run the Worker against the restored state:
 
@@ -443,10 +443,10 @@ These are inherent to the local state and the harness, not bugs:
 | Output directory not empty | Exit 1; choose a new directory |
 | Output inside the state (or vice versa) | Exit 1; prevents recursive copies |
 | `PRAGMA integrity_check` fails | Exit 1; the source or snapshot is corrupt |
-| Missing R2 blob | Backup completes with a warning; `verify` and `restore` fail |
+| Missing R2 blob | Backup records a warning; the default auto-verify (or any later `verify`/`restore`) fails |
 | Backup checksum mismatch | `verify` exits 1 and names the file |
 | Target state not empty | `restore` exits 1 unless `--force` |
-| `--force` target is `/`, `$HOME` or a symlink | Exit 1 |
+| `--force` target is `/`, `$HOME`, a working directory or a symlink | Exit 1 |
 | Wrangler export fails | Warns; the SQLite snapshot remains valid |
 | Missing Python or `sqlite3` module | Exit 1 before touching any file |
 
@@ -473,7 +473,7 @@ It then:
 1. backs the state up and verifies the backup;
 2. compares `tables` output with the expected counts;
 3. checks the manifest's row count, migration drift and R2 inventory;
-4. restores into a fresh directory and compares table counts, the D1 SHA-256,
+4. restores into a fresh directory and compares table counts, the D1 bytes,
    blob bytes and R2 custom metadata;
 5. confirms the DO state was **not** restored;
 6. confirms a second restore without `--force` is refused and `--force` works;
@@ -499,7 +499,7 @@ This harness is intentionally local-only. The production positions in
 
 | Need | Local harness | Production |
 |---|---|---|
-| D1 logical backup | `d1/database.sqlite` + optional Wrangler export | `wrangler d1 export <name> --remote --compatibility=d1` (§3.2) |
+| D1 backup artifact | `d1/database.sqlite` + optional Wrangler export | `wrangler d1 export <name> --remote --compatibility=d1` (§3.2) |
 | D1 point-in-time | Not available | `wrangler d1 time-travel` within 30 days (§3.5) |
 | R2 objects + metadata | Raw miniflare tree | S3-compatible copy with `--metadata`, or `copy-object --metadata-directive COPY` (§4) |
 | Restore scope | Whole local state | Scratch database or whole-database Time Travel |
