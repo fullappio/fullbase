@@ -155,9 +155,12 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 ## Vérification
 
 - La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
-  passe au dernier relevé (23:24 UTC, 45 avertissements, 0 erreur). Elle n'a pas été
-  rejouée ici : plusieurs `worker-build` tournaient en parallèle pendant ce
-  rafraîchissement.
+  est **verte** sur l'arbre courant (`edc2cb675d` puis correctifs de preuve) : sortie 0,
+  145 avertissements, 0 erreur.
+- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 02:44:49,
+  `index_bg.wasm` de 30 288 526 octets (SHA-256 `316822148c…`), `index.js` de 44 439 octets.
+- La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
+  0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
   24 novembre (22:10–22:32 UTC) : **399 tests passés, 4 échecs** sur 403 cas.
   `utopia-validators` échoue 1 test sur 38, `utopia-image` 3 sur 36 ; `utopia-auth`,
