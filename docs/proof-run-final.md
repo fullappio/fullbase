@@ -629,3 +629,28 @@ are not counted as passed.** Full per-file reasons are in
 6. Counts describe this inventory only. Re-derive with
    `crates/fullboard/migration/run-local-campaign.sh --list`.
 
+
+## Post-run targeted reruns (build15/17, 04:15–04:17Z)
+
+The final5 run used bundle build15. Two additional bundles were built afterwards to
+carry fixes found while triaging the failures, and a targeted rerun selected the
+previously failing proofs:
+
+- Bundle build17: `index_bg.wasm` SHA-256 `ddef6725332925a1…`, 30,288,583 bytes, 04:12Z.
+- Command: `run-local-campaign.sh … --keep-going --only <8 proofs>`.
+- Result: **2 passed, 6 failed** on that selected set.
+
+| Proof | Targeted result | First failure |
+|---|---|---|
+| `database-relation-integrity-proof.mjs` | **passed** | — (the `relationType` parameter is now accepted) |
+| `database-relation-join-proof.mjs` | failed | attribute create rejected a missing `required`; fixed in build18 and pending re-run |
+| `database-query-operators-proof.mjs` | failed | `distanceLessThan` returned `400 general_query_invalid` |
+| `messaging-dispatch-proof.mjs` | failed | `unexpected MQTT packet 4 !== 13` (the delivery CTE `project_id` bug is fixed, the MQTT frame assertion still fails) |
+| `messaging-delivery-hardening-proof.mjs` | failed | see its log |
+| `compute-runtime-proof.mjs` | failed | `no such table: platform_catalog_sequences` in the proof's own migration splitter |
+| `compute-models-proof.mjs` | failed | created function `$createdAt` is not ISO 8601 |
+| `avatars-proof.mjs` | failed | `PUT /v1/teams/:teamId/photo` returns `404 general_route_not_found` |
+
+These reruns do **not** change the final5 pass/fail counts above; they are recorded so
+that the fixes already landed are not reported as still failing. The candidate is not
+parity evidence and none of the 150 registered parity manifests was executed.
