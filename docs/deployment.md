@@ -685,8 +685,8 @@ removing an old version makes those objects unreadable.
 | F11 | `APP_PROXY_*` variables break the `_APP_` prefix convention used by every other setting. | `crates/fullboard/worker/src/project/proxy/edge.rs:50-93` | Naming |
 | F12 | `_APP_AUTOGRAVITY_HOST` is dead: it exists only in an error message; auto-gravity returns 400. | `crates/fullboard/worker/src/storage/files/preview.rs:152-156` | Stale name |
 | F13 | `_APP_DOMAIN_ENABLED`, `_APP_REVIEWS_ENABLED`, `_APP_VCS_ENABLED`, `_APP_VCS_PROVIDERS*`, `_APP_DB_ADAPTER` are response keys, not inputs. | `crates/fullboard/worker/src/console.rs:222-232` | Stale name |
-| F14 | Local D1 is 30 migrations behind; the cron lease, schedules, recent routes and the 0131–0140 guards are not active until applied. | local `d1_migrations` = 99 rows (re-checked 2026-11-25) | Ops |
-| F15 | Build artifacts predate 224 source files (bundle 20:49, sources later); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
+| F14 | Local D1 was reset during the audit: 0 of 131 migrations applied. Apply them before any local run. | re-checked 2026-11-25 | Ops |
+| F15 | **Resolved** — the bundle was rebuilt at 02:44:49Z, newer than every `src/**/*.rs` and migration; SHA-256 prefix `316822148c…`. | `crates/fullboard/worker/build/index_bg.wasm` | Ops |
 | F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore`, root `.gitignore`, `git ls-files .env` | Security hygiene |
 | F17 | **Resolved in config** — `[observability]` enables Workers Logs and traces (10% sampling, query strings redacted); persistence requires Workers Paid and there is still no alerting or external destination. | `crates/fullboard/worker/wrangler.toml:16-32` | Ops |
 | F18 | **Configured** — `max_retries = 5` and a DLQ name; both queues must be created before deploy, and the outbox remains the authoritative recovery. | `crates/fullboard/worker/wrangler.toml:73-80` | Resilience |

@@ -89,29 +89,25 @@ tagging, le versioning et les sous-ressources non modélisées restent refusés.
 
 `crates/fullboard/worker/migrations` compte **129 fichiers** au commit, de
 `0001_platform.sql` à `0142_sql_hot_path_indexes.sql`. Les numéros `0102`,
-`0115`–`0117` et `0120`–`0129` ne sont pas utilisés (14 numéros absents) ; `0113` et
-`0135` existent, et `0132` ne nomme plus que `0132_record_search_index.sql`. Les derniers
-ajouts sont l'outbox monotone (`0130`), l'intégrité puis la validation des relations
-(`0131`, `0134`), l'index de recherche (`0132`), l'instantané de ligne précédente
+`0115`–`0117`, `0120`–`0129` et `0141` ne sont pas utilisés (15 numéros absents) ; `0113`
+et `0135` existent, et `0132` ne nomme plus que `0132_record_search_index.sql`. Les
+derniers ajouts sont l'outbox monotone (`0130`), l'intégrité puis la validation des
+relations (`0131`, `0134`), l'index de recherche (`0132`), l'instantané de ligne précédente
 (`0133`), les index de nettoyage (`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron
 (`0137`), les schedules (`0138`), les identifiants projet (`0139`), l'index de recherche
-des déploiements (`0140`), les secrets de métadonnées projet et la rétention (`0141`) et
-les index de chemin chaud SQL (`0142`). **`0141` est utilisé deux fois** :
-`0141_project_metadata_secrets.sql` et `0141_retention.sql`.
+des déploiements (`0140`), les index de chemin chaud SQL (`0142`), les clés de compte
+(`0143`), les secrets de métadonnées projet (`0144`), la rétention (`0145`) et les
+événements de jobs (`0200`).
 
-**Replay bloqué.** La fixture `migrations-replay-proof.mjs` épingle encore les comptes de
-l'instantané à 123 migrations ; avec ce compte corrigé à 129, elle s'arrête sur
-`migration numbers are unique` (`128 !== 129`) à cause du doublon `0141`. Aucun replay
-complet des 129 fichiers n'est donc revendiqué pour ce commit, et le doublon doit être
-renuméroté avant le gel. Le dernier replay complet réussi portait sur les 126 fichiers de
-`533b2fd54e` : 152 tables, 13 tables FTS5 avec 64 tables d'ombre, 21 vues, 178
-déclencheurs et 198 index explicites. Wrangler appliquerait les deux `0141` dans l'ordre
-lexical, mais l'unicité des numéros reste la règle du dépôt.
+**Replay vert.** `migrations-replay-proof.mjs` passe **22/22** sur les 131 fichiers :
+233 tables, 183 déclencheurs, 22 vues et 224 index explicites. Les anciens doublons
+`0141` ont été renumérotés en `0144_project_metadata_secrets` et `0145_retention`, et
+`0141_jobs_events` en `0200_jobs_events`, ce qui rend la numérotation unique.
 
 **État local.** Le dépôt ne contient plus de base locale : `.wrangler/` n'abrite que
 `cache/cf.json`, sans `state/`. Un état à 99 migrations appliquées (`0099_list_cache.sql`)
 subsiste uniquement hors dépôt, dans `/tmp/opencode/wrangler-state` ; il est périmé face
-aux 129 fichiers. Les instantanés 116 et 123 fichiers de
+aux 131 fichiers. Les instantanés 116 et 123 fichiers de
 [`migration-lint.md`](migration-lint.md) et de [`sbom.md`](sbom.md) décrivent des arbres
 antérieurs.
 

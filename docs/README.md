@@ -141,19 +141,19 @@ and the coverage tables to judge a surface.
 
 The following documents cite counts that no longer match the tree. They remain useful for
 their analysis, but re-run the cited comparison before quoting a number. Current anchors:
-**131 migration files** (`0001`–`0145`, one file per number), **1,510
+**131 migration files** (`0001`–`0145` then `0200_jobs_events.sql`, unique numbers), **1,510
 contracts**, **851/851 routes**, **789 SDK methods**, **1,011/1,011 Console call sites**,
 **164 E2E manifests / 3,197 scenarios**.
 
 | Document | Stale claim | Current state |
 |---|---|---|
-| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 130 migration files, `0001`–`0142` (`0141` twice) |
-| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 130 files, latest `0142`; 152 tables |
-| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 130 migration files; write-path counts still as audited |
+| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 131 migration files, `0001`–`0200` (numbering unique) |
+| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 131 files, latest `0200`; 233 tables |
+| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 131 migration files; write-path counts still as audited |
 | [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 130 migration files |
-| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 130 migration files; regenerate the bundle and SBOM before quoting hashes |
-| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 130 migration files, last `0142`; the drill result itself stands for its 124-file input |
-| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 130 migration files; campaign inventory is 40/94 |
+| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 131 migration files; regenerate the bundle and SBOM before quoting hashes |
+| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 131 migration files, last `0200`; the drill result itself stands for its 124-file input |
+| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 131 migration files; campaign inventory is 88 automated / 81 manual / 3 seeds |
 | [e2e-coverage.md](e2e-coverage.md) | 158 manifests / 3,118 scenarios / 9 candidate-only at 23:34Z | 164 manifests / 3,197 scenarios / 15 candidate-only |
 | [api-mapping.md](api-mapping.md) | 15 routes missing at the 22:00Z candidate snapshot | All 15 now have handlers (final-gaps §7) |
 | [config-coverage.md](config-coverage.md) | Two open catalogue mismatches (`rows.read`, `documents.read`, `war`) | Fixed in source; proof not rerun |
