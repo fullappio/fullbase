@@ -34,7 +34,7 @@ documents this report does not own.
 | Harness validation | 14 bundle-independent proofs executed: **11 pass, 3 fail**; 4 non-inventory harnesses pass; 118 pending; 1 blocked | [`harness-validation.md`](harness-validation.md) at 23:33Z — **verified execution at that date** |
 | Foundation tests | **399 passed, 4 failed** of 403 across nine crates; `fullboard-migration` compiles with no tests | [`test-run.md`](test-run.md) 22:10–22:32Z — **snapshot, re-derive** (the two failing crates were edited at 23:42/23:46) |
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
-| Migrations | **131** files, `0001_platform.sql` → `0145_retention.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 225 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
+| Migrations | **131** files, `0001_platform.sql` → `0145_retention.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 224 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
 | Worker check | `cargo check` passed with 45 warnings, 0 errors at `1cfa019f8f`; not re-run on the current tree | [`migration-status.md`](migration-status.md) / [`deployment.md`](deployment.md) — **snapshot, re-derive** |
 | Worker bundle | **Stale**: built 20:49Z, at least 201 `src/**/*.rs` newer; the build was not completed | [`deployment.md`](deployment.md) §16, `build/index.js` mtime — **verified from source at 00:00Z** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **candidate freeze** (no manifest; `freeze-candidate` never run on a clean revision), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
@@ -191,9 +191,9 @@ describe what they will check.
   was blocked by contention.
 - **Migration replay**: les 131 fichiers s'appliquent depuis une base vide ;
   `migrations-replay-proof.mjs` passe **22/22** avec 233 tables, 183 triggers,
-  22 vues et 225 index. Les trois anciens `0141` ont été renumérotés en
+  22 vues et 224 index. Les trois anciens `0141` ont été renumérotés en
   `0141_jobs_events`, `0144_project_metadata_secrets` et `0145_retention`, et
-  les constantes de la fixture ont été mises à jour (131/233/183/22/225).
+  les constantes de la fixture ont été mises à jour (131/233/183/22/224).
 - **Type check**: `cargo check -p fullboard-worker` passed with 45 warnings at
   23:24Z (`1cfa019f8f`). Not re-run: several `worker-build` processes were
   running in parallel during this pass.
@@ -381,7 +381,7 @@ crates/fullboard/migration/run-local-campaign.sh \
 Exit 0 means every executed proof passed; manual proofs and state seeds do not
 fail the run. This is **not** A/B parity and does not execute the 149 registered
 manifests. `migrations-replay-proof.mjs` passe sur l'arbre courant : 131 migrations,
-233 tables, 183 triggers, 22 vues, 225 index (constantes de la fixture incluses).
+233 tables, 183 triggers, 22 vues, 224 index (constantes de la fixture incluses).
 
 **10.5 Candidate freeze.** Prepare a directory outside the repository containing
 only release artifacts, then freeze from a clean committed revision:
