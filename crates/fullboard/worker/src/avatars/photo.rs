@@ -254,7 +254,9 @@ async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fa
                 .get("cookie")?
                 .is_some_and(|cookie| cookie.contains("a_session_"))
                 || request.headers().get("x-appwrite-session")?.is_some_and(|value| !value.is_empty());
-            if matches!(action, Action::Get) && response.status_code() == 401 && carries_session {
+            let project = access::request_project(request)?;
+            let admin = access::admin_mode(request, &project)?;
+            if matches!(action, Action::Get) && response.status_code() == 401 && carries_session && !admin {
                 return Ok(team_missing()?);
             }
             return Ok(response);
