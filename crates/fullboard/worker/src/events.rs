@@ -464,7 +464,7 @@ fn log_batch(env: &Env, queue: &str, messages: usize, started: u64, outcome: Que
 /// `-dlq` queue is only logged and acknowledged: replay never re-executes the
 /// original wake.
 #[event(queue)]
-pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context) -> Result<()> {
+pub async fn consume(batch: MessageBatch<serde_json::Value>, env: Env, _context: Context) -> Result<()> {
     let queue = batch.queue();
     let started = Date::now().as_millis();
     let mut messages = 0_usize;
@@ -475,10 +475,12 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
         for raw in batch.raw_iter() {
             messages += 1;
             let message = safe_label(&raw.id());
-            let kind = match worker::Message::<Delivery>::try_from(raw) {
-                Ok(message) => message.body().kind(),
-                Err(_) => "invalid",
-            };
+            let kind = worker::js_sys::JSON::stringify(&raw.body())
+                .ok()
+                .and_then(|text| text.as_string())
+                .and_then(|text| serde_json::from_str::<Delivery>(&text).ok())
+                .map(|body| body.kind().to_owned())
+                .unwrap_or_else(|| "invalid".to_owned());
             worker::console_error!(
                 "Dead-lettered platform delivery {message} ({kind}) from queue {queue}; the D1 outbox or owning job table is the replay source"
             );
@@ -490,18 +492,24 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
 
     let db = env.d1("PLATFORM")?;
     let mut signaled = BTreeSet::new();
-    for raw in batch.raw_iter() {
+    for message in batch.messages()? {
         messages += 1;
-        let message_id = safe_label(&raw.id());
-        let Ok(message) = worker::Message::<Delivery>::try_from(raw) else {
-            dropped = true;
-            worker::console_error!(
-                "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
-                &message_id
-            );
-            continue;
+        let message_id = safe_label(&message.id());
+        // A body that is valid JSON but not a Delivery (a string, an unrelated
+        // object) must be acknowledged. An unacked message is retried forever
+        // and stalls every message behind it in the local queue.
+        let body: Delivery = match serde_json::from_value(message.body().clone()) {
+            Ok(body) => body,
+            Err(_) => {
+                dropped = true;
+                message.ack();
+                worker::console_error!(
+                    "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
+                    &message_id
+                );
+                continue;
+            }
         };
-        let body = message.body();
         if let Some(wake) = &body.message_plan {
             match dispatch::consume(&env, &db, wake).await {
                 Ok(()) => message.ack(),

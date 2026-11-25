@@ -58,14 +58,20 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 // Capture the Worker's console output. Miniflare's `log` is the only sink the
 // Rust `console_log!`/`console_error!` calls reach.
 const lines = [];
-// Miniflare forwards the Worker's console output to stderr; the Log subclass
-// below only receives Miniflare's own events. Capture both so the DLQ guard and
-// its redaction assertions can read the Worker's lines.
+// Miniflare forwards the Worker's console output to stdout (queue batches) and
+// stderr (errors); the Log subclass below only receives Miniflare's own events.
+// Capture both streams so the batch counter, the DLQ guard and the redaction
+// assertions read the Worker's actual lines.
 const output = [];
 const stderrWrite = process.stderr.write.bind(process.stderr);
 process.stderr.write = (chunk, ...args) => {
   output.push(String(chunk));
   return stderrWrite(chunk, ...args);
+};
+const stdoutWrite = process.stdout.write.bind(process.stdout);
+process.stdout.write = (chunk, ...args) => {
+  output.push(String(chunk));
+  return stdoutWrite(chunk, ...args);
 };
 const stripAnsi = (value) => value.replace(/\u001b\[[0-9;]*m/g, "");
 class CaptureLog extends Log {
@@ -186,7 +192,8 @@ try {
   // carries a nonce; the consumer only reads `id`.
   const sendEvent = (id) => send({ id: String(id), nonce: Math.random().toString(16).slice(2) });
   const queueLines = () =>
-    lines
+    output
+      .flatMap((chunk) => String(chunk).split("\n"))
       .flatMap((line) => {
         const start = line.indexOf('{"event":"queue_batch"');
         if (start < 0) return [];
@@ -225,8 +232,59 @@ try {
        VALUES(?,?,'crashed-run',?,1)`,
       "delivery-message-schedule", now - 60_000, now + 300_000,
     ),
+    // A settled event with no function subscription, used by the burst below
+    // before any failing job exists on the queue.
+    statement(
+      `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
+       VALUES(7200,?,'','proof.settled','','','{}',?,?)`,
+      project, stamp(now - 60_000), stamp(now - 60_000),
+    ),
+    statement("INSERT INTO platform_event_log(outbox_id,received_at) VALUES(7200,?)", stamp(now - 60_000)),
   ]);
   passed("seed");
+
+  // ---- Malformed body: acknowledged as dropped, with no durable change. ----
+  await producer.send("not-a-delivery");
+  await waitFor(
+    async () => output.some((line) => line.includes("Dropped malformed platform delivery")),
+    "the malformed body to be dropped",
+  );
+  await waitFor(
+    async () => queueLines().some((line) => line.outcome === "dropped"),
+    "a dropped queue_batch line",
+  );
+  assert.equal(
+    await count("SELECT count(*) AS total FROM platform_outbox WHERE id=7200 AND dispatched_at IS NOT NULL"),
+    1,
+    "a malformed body changes no durable state",
+  );
+  passed("malformed_body_dropped");
+
+  // ---- Bounded batches. ----
+  const batchesBefore = queueLines().length;
+  const messagesBefore = queueLines().reduce((total, line) => total + line.messages, 0);
+  for (let index = 0; index < 25; index += 1) await sendEvent(7200);
+  await waitFor(
+    async () => queueLines().reduce((total, line) => total + line.messages, 0) - messagesBefore >= 25,
+    "25 bounded duplicate deliveries",
+  );
+  const batches = queueLines().slice(batchesBefore);
+  assert.ok(batches.length >= 2, "25 messages span at least two batches at max_batch_size=20");
+  assert.ok(
+    batches.every((line) => line.messages <= 20),
+    "no queue batch may exceed max_batch_size",
+  );
+  assert.ok(
+    batches.every((line) => line.event === "queue_batch" && typeof line.duration_ms === "number"),
+    "every batch records the structured queue_batch line",
+  );
+  assert.equal(
+    await count("SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", project, "delivery-fn"),
+    0,
+    "a settled event with no subscriber dispatches nothing",
+  );
+  passed("bounded_duplicate_deliveries");
+
 
   // ---- Lease expiry: a live claim skips, an expired claim is reclaimed. ----
   await scheduled();
@@ -482,46 +540,6 @@ try {
   );
   passed("delivered_outbox_retention_and_payload_restrict");
 
-  // ---- Poison body and bounded batches. ----
-  await producer.send("not-a-delivery");
-  await waitFor(
-    async () => output.some((line) => line.includes("Dropped malformed platform delivery")),
-    "the malformed body to be dropped",
-  );
-  await waitFor(
-    async () => queueLines().some((line) => line.outcome === "dropped"),
-    "a dropped queue_batch line",
-    60_000,
-  );
-  assert.equal(
-    await count("SELECT count(*) AS total FROM platform_outbox WHERE id=7101"),
-    1,
-    "a malformed body changes no durable state",
-  );
-
-  const batchesBefore = queueLines().length;
-  const messagesBefore = queueLines().reduce((total, line) => total + line.messages, 0);
-  for (let index = 0; index < 25; index += 1) await sendEvent(7101);
-  await waitFor(
-    async () => queueLines().reduce((total, line) => total + line.messages, 0) - messagesBefore >= 25,
-    "25 bounded duplicate deliveries",
-  );
-  const batches = queueLines().slice(batchesBefore);
-  assert.ok(batches.length >= 2, "25 messages span at least two batches at max_batch_size=20");
-  assert.ok(
-    batches.every((line) => line.messages <= 20),
-    "no queue batch may exceed max_batch_size",
-  );
-  assert.ok(
-    batches.every((line) => line.event === "queue_batch" && typeof line.duration_ms === "number"),
-    "every batch records the structured queue_batch line",
-  );
-  assert.equal(
-    await count("SELECT count(*) AS total FROM platform_function_executions WHERE (project_id,function_id)=(?,?)", project, "delivery-fn"),
-    2,
-    "bounded duplicates of a settled event still do not dispatch",
-  );
-  passed("poison_body_dropped_and_batches_bounded");
 
   process.stdout.write(
     JSON.stringify({
