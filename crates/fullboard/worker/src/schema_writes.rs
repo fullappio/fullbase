@@ -192,12 +192,20 @@ impl<'a> Route<'a> {
                 // so an invalid body wins over a key that already exists. The
                 // duplicate check therefore runs after the definition is built.
                 let definition = if let Some(kind) = self.attribute_type {
-                    if !body.get("required").is_some_and(Value::is_boolean) {
-                        return http::error(
-                            400,
-                            "general_argument_invalid",
-                            "Invalid `required` param: Expected a boolean",
-                        );
+                    // `required` is optional in the reference and defaults to
+                    // false; when present it must be a boolean.
+                    match body.get("required") {
+                        None | Some(Value::Null) => {
+                            body.insert("required".to_owned(), Value::Bool(false));
+                        }
+                        Some(Value::Bool(_)) => {}
+                        Some(_) => {
+                            return http::error(
+                                400,
+                                "general_argument_invalid",
+                                "Invalid `required` param: Expected a boolean",
+                            );
+                        }
                     }
                     body.insert("type".to_owned(), Value::from(kind));
                     schema::attribute(&body, 0, &now)

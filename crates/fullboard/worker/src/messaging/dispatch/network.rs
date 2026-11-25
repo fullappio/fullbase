@@ -52,7 +52,7 @@ const MAX_ERROR_CHARS: usize = 512;
 const INSTANCE: &str = "(project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))";
 
 const SOURCE: &str = "WITH job AS (
-    SELECT p.default_provider_id,p.default_provider_sequence,m.provider_type,m.data
+    SELECT p.project_id,p.message_id,p.message_sequence,p.default_provider_id,p.default_provider_sequence,m.provider_type,m.data
     FROM platform_messaging_delivery_plans p
     JOIN platform_messaging_messages m
       ON (m.project_id,m.id,m.sequence)=(p.project_id,p.message_id,p.message_sequence)
