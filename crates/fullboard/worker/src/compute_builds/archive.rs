@@ -86,7 +86,9 @@ impl Source {
     fn without_root(self) -> Result<Self, String> {
         let mut root = None;
         let mut shared = true;
-        for path in self.files.keys().chain(self.directories.iter()) {
+        // The top-level directory entry itself has no slash; only the file
+        // paths decide whether a single hosted root wraps the checkout.
+        for path in self.files.keys() {
             let Some((first, _)) = path.split_once('/') else {
                 shared = false;
                 break;
@@ -211,11 +213,6 @@ impl Source {
 /// re-encodes the bounded archive for the existing upload/build pipeline.
 pub(super) fn normalize_remote(bytes: &[u8], root_directory: &str) -> Result<Vec<u8>, String> {
     let source = Source::decode(bytes)?.without_root()?;
-    worker::console_log!(
-        "normalize root={root_directory:?} files={:?} dirs={:?}",
-        source.files.keys().take(5).collect::<Vec<_>>(),
-        source.directories.iter().take(5).collect::<Vec<_>>()
-    );
     let (files, directories) = source.into_output(root_directory)?;
     Source { files, directories }.encode()
 }
