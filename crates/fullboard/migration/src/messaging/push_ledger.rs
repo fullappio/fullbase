@@ -53,7 +53,7 @@ impl PushLedger {
             integer(message_sequence),
             literal(&payload),
             literal(&self.document.created_at),
-            literal(&self.document.updated_at),
+            literal(self.document.updated_at()),
             created_at_ms.to_string(),
         ]
         .join(",");

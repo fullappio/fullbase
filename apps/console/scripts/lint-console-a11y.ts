@@ -803,6 +803,7 @@ function isNonRenderedLiteral(
   if (/(?:===|!==|==|!=|<=|>=|\bin\b|\bcase\b)\s*$/.test(before)) return true
   if (/^\s*(?:===|!==|==|!=|<=|>=|\bin\b)/.test(after)) return true
   if (/[\w$)\]]\(\s*$/.test(before)) return true
+  if (/[\w$]+\([^()]*$/.test(before)) return true
   if (/(?:\.|\[)\s*$/.test(before)) return true
   if (/^\s*\]/.test(after)) return true
   return false
@@ -1045,6 +1046,9 @@ function isTechnicalCopy(text: string): boolean {
   if (/^\d+(\.\d+)?\s?(ms|s|m|h|d|kb|mb|gb|px|%|B|KB|MB|GB)$/i.test(value)) return true
   if (/^(?:\d+\s*)?(?:mCPU|CPU|MB|GB)(?:\s*RAM)?[,.]?$/i.test(value)) return true
   if (/^(?:CPU|RAM|MB RAM|GB RAM)$/i.test(value)) return true
+  if (/^\d{3,4}p$/i.test(value)) return true
+  if (/^(?:h26[45]|hevc|av1|vp9|kbps|mbps|fps)$/i.test(value)) return true
+  if (/^[\w./-]+\s+on\s+(?:GitHub|GitLab)$/i.test(value)) return true
   if (value.includes('=>') || value.includes('</') || /^[a-z]+\([^)]*\)$/.test(value)) return true
   return false
 }
@@ -1100,6 +1104,7 @@ function isCodeLike(tag: JsxTag): boolean {
   while (current) {
     if (SKIP_TEXT_TAGS.has(current.name)) return true
     if (/\bfont-mono\b/.test(classText(current))) return true
+    if (hasAttribute(current, 'data-code-example')) return true
     current = current.parent
   }
   return false
@@ -1109,6 +1114,17 @@ function offsetInsideTag(tag: JsxTag, offset: number): boolean {
   const end = tag.closeEnd ?? tag.openEnd
   if (offset >= tag.start && offset <= end) return true
   return tag.children.some((child) => offsetInsideTag(child, offset))
+}
+
+/**
+ * Wrappers that only stop a click from bubbling to a clickable parent are not
+ * controls of their own.
+ */
+function isPropagationOnlyClick(tag: JsxTag): boolean {
+  const onClick = attribute(tag, 'onClick')
+  if (!onClick || onClick.expression === null) return false
+  const expression = onClick.expression.replace(/\s+/g, ' ')
+  return /^(?:\(?[\w$]+\)?\s*=>\s*)?[\w$]+\.stopPropagation\(\)$/.test(expression)
 }
 
 // ---------------------------------------------------------------------------
@@ -1161,7 +1177,7 @@ function checkMissingTranslation(
     for (const expression of tag.expressions) {
       if (expression.raw.trim().startsWith('/*')) continue
       for (const literal of stringLiterals(expression.raw)) {
-        const value = literalSegments(literal.value).trim()
+        const value = literalSegments(literal.raw).trim()
         if (!hasLetters(value) || isTechnicalCopy(value)) continue
         if (isWrappedInTranslate(expression.raw, literal.start)) continue
         if (isNonRenderedLiteral(expression.raw, literal)) continue
@@ -1197,7 +1213,7 @@ function checkMissingTranslation(
       }
       if (attr.expression !== null) {
         for (const literal of stringLiterals(attr.expression)) {
-          const value = literalSegments(literal.value).trim()
+          const value = literalSegments(literal.raw).trim()
           if (!hasLetters(value) || isTechnicalCopy(value)) continue
           if (isWrappedInTranslate(attr.expression, literal.start)) continue
           if (isNonRenderedLiteral(attr.expression, literal)) continue
@@ -1531,6 +1547,7 @@ function checkAriaAndRoles(document: JsxDocument, file: string, issues: Issue[])
     if (
       (tag.name === 'div' || tag.name === 'span' || tag.name === 'li' || tag.name === 'section' || tag.name === 'article') &&
       hasAttribute(tag, 'onClick') &&
+      !isPropagationOnlyClick(tag) &&
       !hasAttribute(tag, 'role') &&
       !isHiddenFromAccessibility(tag)
     ) {
@@ -1556,7 +1573,7 @@ function checkFocusVisible(document: JsxDocument, file: string, issues: Issue[])
     const interactive =
       NATIVE_INTERACTIVE.has(tag.name) ||
       (role !== null && ROLE_INTERACTIVE.has(role)) ||
-      (rawElement && hasAttribute(tag, 'onClick'))
+      (rawElement && hasAttribute(tag, 'onClick') && !isPropagationOnlyClick(tag))
 
     if (!interactive) continue
     if (isHiddenFromAccessibility(tag)) continue

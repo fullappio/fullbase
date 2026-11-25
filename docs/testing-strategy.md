@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, its foundation crates, and the migration harness in `crates/fullboard/migration` |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | `HEAD b836f9f5c6`, 2026-11-25; working tree dirty (65 changed/untracked paths), under active edit |
+| Snapshot | 2026-11-25; tree under active edit, commits landed concurrently during the work. Counts are point-in-time; re-run the inventory commands before quoting a number |
 | Reference | Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654` |
 | Status | Strategy and status map. Counts move with the tree; re-run the inventory commands before quoting a number |
 

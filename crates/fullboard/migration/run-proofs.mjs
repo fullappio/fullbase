@@ -946,9 +946,16 @@ async function main() {
     binary: isFile(BINARY) ? BINARY : null,
     wrangler: isFile(WRANGLER) && isFile(WRANGLER_CONFIG) ? WRANGLER : null,
     cargoBuild: resolveBuildOut(),
+    workerBuild: bundleFreshness(join(WORKER, "build")),
   };
 
   const freshness = bundleFreshness(options.bundle);
+  if (prerequisites.workerBuild?.stale) {
+    process.stderr.write(
+      `warning: crates/fullboard/worker/build is older than ${prerequisites.workerBuild.newerSourceFiles} ` +
+        `source/migration files; proofs that boot the source build are skipped until it is rebuilt\n`,
+    );
+  }
   if (freshness?.stale) {
     process.stderr.write(
       `warning: the bundle is older than ${freshness.newerSourceFiles} Worker source/migration files ` +
@@ -1179,8 +1186,14 @@ function planEntry(entry, options, prerequisites, runRoot) {
   if ((entry.needs ?? []).includes("cargo-build") && !prerequisites.cargoBuild) {
     missing.push("cargo build output (cargo check -p fullboard-worker --offline)");
   }
-  if ((entry.needs ?? []).includes("worker-build") && !hasWorkerBuild()) {
-    missing.push("Worker build tree (entry.mjs, build/index.js, build/worker/shim.mjs)");
+  if ((entry.needs ?? []).includes("worker-build")) {
+    if (!hasWorkerBuild()) {
+      missing.push("Worker build tree (entry.mjs, build/index.js, build/worker/shim.mjs)");
+    } else if (prerequisites.workerBuild?.stale) {
+      missing.push(
+        `fresh Worker build (crates/fullboard/worker/build is older than ${prerequisites.workerBuild.newerSourceFiles} source/migration files; rebuild it)`,
+      );
+    }
   }
   return {
     entry,
@@ -1368,6 +1381,7 @@ function writeReport(results, options, context) {
       binary: context.prerequisites.binary,
       wrangler: context.prerequisites.wrangler,
       cargoBuild: context.prerequisites.cargoBuild,
+      workerBuild: context.prerequisites.workerBuild,
     },
     bundleFreshness: context.freshness,
     stateDirectory: options.dryRun ? null : context.runRoot,
@@ -1436,6 +1450,12 @@ function renderMarkdown(report, options) {
   lines.push(`- Migration binary: \`${report.prerequisites.binary ?? "<missing>"}\``);
   lines.push(`- Wrangler: \`${report.prerequisites.wrangler ?? "<missing>"}\``);
   lines.push(`- Cargo build output: \`${report.prerequisites.cargoBuild ?? "<missing>"}\``);
+  if (report.prerequisites.workerBuild) {
+    lines.push(
+      `- Source Worker build: ${report.prerequisites.workerBuild.stale ? "**stale**" : "current"} ` +
+        `(${report.prerequisites.workerBuild.newerSourceFiles} newer source/migration files)`,
+    );
+  }
   if (report.bundleFreshness) {
     lines.push(
       `- Bundle freshness: ${report.bundleFreshness.stale ? "**stale**" : "current"} ` +

@@ -138,17 +138,17 @@ impl DeliveryPlan {
         ] {
             optional_sequence(value, label)?;
         }
-        for (label, value) in [
-            ("default provider", self.default_provider.as_deref()),
-            ("cursor", Some(self.cursor.as_str())),
-        ] {
+        for (label, value) in
+            [("default provider", self.default_provider.as_deref()), ("cursor", Some(self.cursor.as_str()))]
+        {
             if value.is_some_and(|value| value.contains('\0')) {
                 return Err(format!("invalid delivery plan {label}").into());
             }
         }
         let touched = self.touched()?;
         let default_provider_id = nullable(self.default_provider_id.as_deref());
-        let default_provider_sequence = integer(optional_sequence(&self.default_provider_sequence, "default provider sequence")?);
+        let default_provider_sequence =
+            integer(optional_sequence(&self.default_provider_sequence, "default provider sequence")?);
         let default_provider = nullable(self.default_provider.as_deref());
         let appwrite_provider_id = nullable(self.appwrite_provider_id.as_deref());
         let appwrite_provider_sequence =
@@ -227,10 +227,13 @@ impl DeliveryRecipient {
         self.validate(phase)?;
         match self.delivery_key.as_deref() {
             Some(key) if !key.is_empty() => Ok(key.to_owned()),
-            _ if self.kind.starts_with("mqtt-") => Ok(json!([self.kind, self.destination]).to_string()),
+            _ if self.kind.starts_with("mqtt-") => {
+                Ok(json!([self.kind.as_str(), self.destination.as_str()]).to_string())
+            }
             _ => {
                 let source = if self.topic_id.is_empty() { phase } else { self.topic_id.as_str() };
-                Ok(json!([self.kind, source, self.provider_id, self.destination]).to_string())
+                Ok(json!([self.kind.as_str(), source, self.provider_id.as_str(), self.destination.as_str()])
+                    .to_string())
             }
         }
     }

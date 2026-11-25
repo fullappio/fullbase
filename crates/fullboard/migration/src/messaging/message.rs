@@ -12,6 +12,7 @@ pub(super) struct Message {
     #[serde(flatten)]
     pub(super) document: Document,
     provider_type: String,
+    #[serde(default = "draft", alias = "messageStatus")]
     status: String,
     data: Value,
     topics: Option<Vec<String>>,
@@ -25,6 +26,10 @@ pub(super) struct Message {
     delivered_total: i64,
     delivery_errors: Option<Vec<String>>,
     description: Option<String>,
+}
+
+fn draft() -> String {
+    "draft".into()
 }
 
 impl Message {
@@ -52,10 +57,16 @@ impl Message {
             if values.iter().any(|id| !identifier(id)) {
                 return Err(format!("invalid message {field} ID").into());
             }
+            if values.iter().collect::<std::collections::BTreeSet<_>>().len() != values.len() {
+                return Err(format!("duplicate message {field} ID").into());
+            }
             recipients.push(serde_json::to_string(values)?);
         }
         let scheduled_at = self.scheduled_at.as_deref().filter(|date| !date.is_empty());
         let scheduled_at_ms = scheduled_at.map(timestamp).transpose().map_err(|_| "invalid scheduled date")?;
+        if self.status == "scheduled" && scheduled_at.is_none() {
+            return Err("scheduled messages require a scheduled date".into());
+        }
         let delivered_at = self.delivered_at.as_deref().filter(|date| !date.is_empty());
         delivered_at.map(timestamp).transpose().map_err(|_| "invalid delivery date")?;
         let errors = self.delivery_errors.as_ref().map(|errors| json!(errors).to_string());
@@ -65,7 +76,7 @@ impl Message {
             literal(&self.document.id),
             integer(sequence),
             literal(&self.document.created_at),
-            literal(&self.document.updated_at),
+            literal(self.document.updated_at()),
             literal(&self.provider_type),
             literal(&self.status),
             literal(&data.to_string()),

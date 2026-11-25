@@ -261,7 +261,12 @@ pub(crate) async fn filtered_delete(
             Effect::Restrict(_) | Effect::DetachJunction { .. } | Effect::Cascade => {}
         }
     }
-    Ok(FilteredDelete { active: !effects.is_empty(), guards: guards(database, collection, &effects)?, detaches, unsupported })
+    Ok(FilteredDelete {
+        active: !effects.is_empty(),
+        guards: guards(database, collection, &effects)?,
+        detaches,
+        unsupported,
+    })
 }
 
 /// The captured rows of a query delete as depth-0 plan entries, one per selected row. Binds

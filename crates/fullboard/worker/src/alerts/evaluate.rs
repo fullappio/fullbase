@@ -136,6 +136,14 @@ pub async fn evaluate(env: &Env) -> Result<Evaluation> {
     Ok(evaluation)
 }
 
+/// The `workers::run` entry point: the number of rows the run observed, so the
+/// Cron matrix can record the task in `platform_worker_jobs`. The detailed
+/// counts stay in [`Evaluation`] for logs and proofs.
+pub async fn scheduled(env: &Env) -> Result<usize> {
+    let evaluation = evaluate(env).await?;
+    Ok(evaluation.evaluated + evaluation.opened + evaluation.resolved)
+}
+
 /// A monitor is due when its last evaluation is at least one cadence old. A
 /// missing or malformed timestamp is due: it was never evaluated here.
 fn due(at: Option<&str>, now: i64, interval_ms: i64) -> bool {

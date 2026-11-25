@@ -107,11 +107,12 @@ pub fn load_local(args: &[String]) -> Result<()> {
         return Err("usage: fullboard-migration worker-bundle-local BUNDLE WRANGLER CONFIG LOCAL-STATE".into());
     };
     let bundle = fs::canonicalize(bundle)?;
+    check_bundle_entries(&bundle)?;
     let object = bundle.join("worker.json");
-    let manifest: Publication = serde_json::from_reader(File::open(bundle.join("bundle.json"))?)?;
+    let manifest: Publication = serde_json::from_reader(bundle_file(&bundle, "bundle.json")?)?;
     manifest.validate(&bundle_bytes(&object)?)?;
     let sql = manifest.sql();
-    if fs::read_to_string(bundle.join("publish.sql"))? != sql {
+    if std::io::read_to_string(bundle_file(&bundle, "publish.sql")?)? != sql {
         return Err("compute publication SQL is inconsistent with its manifest".into());
     }
     let wrangler = LocalWrangler::new(wrangler, config, state)?;
@@ -137,10 +138,29 @@ pub fn load_local(args: &[String]) -> Result<()> {
 }
 
 fn bundle_bytes(path: &Path) -> Result<Vec<u8>> {
+    if !fs::metadata(path)?.is_file() {
+        return Err("compute bundle source is not a file".into());
+    }
     let mut bytes = Vec::new();
     File::open(path)?.take(MAX_BUNDLE_SIZE as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_BUNDLE_SIZE {
         return Err("compute bundle exceeds the artifact size limit".into());
     }
     Ok(bytes)
+}
+
+fn bundle_file(dir: &Path, name: &str) -> Result<File> {
+    File::open(dir.join(name)).map_err(|error| format!("compute bundle is missing {name}: {error}").into())
+}
+
+fn check_bundle_entries(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("compute bundle entry name is not UTF-8")?;
+        if !matches!(name, "worker.json" | "bundle.json" | "publish.sql") || !entry.file_type()?.is_file() {
+            return Err(format!("compute bundle contains an unsupported entry: {name}").into());
+        }
+    }
+    Ok(())
 }

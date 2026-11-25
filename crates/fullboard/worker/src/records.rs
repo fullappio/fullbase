@@ -396,7 +396,8 @@ impl<'a> Route<'a> {
             && transaction.is_none()
             && relations.is_empty()
             && encrypted.is_empty()
-            && !plan.post_filtered();
+            && !plan.post_filtered()
+            && !plan.random;
         let expansion = RelationExpansion {
             db: &db,
             env,

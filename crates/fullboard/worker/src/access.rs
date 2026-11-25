@@ -16,6 +16,8 @@ use crate::{
 const JWT_MAX_AGE: u64 = 3600;
 /// A token dated slightly ahead of this instance is not forged, just early.
 const JWT_CLOCK_SKEW: u64 = 60;
+/// A key without an expiry satisfies `ACTIVE_ACCOUNT` with a deadline that never arrives.
+const NO_EXPIRY_MS: u64 = 253_402_300_799_000;
 
 #[derive(Clone, Copy)]
 pub enum Scope {
@@ -224,6 +226,7 @@ pub enum Denial {
     JwtInvalid,
     JwtAndSession,
     KeyExpired,
+    AccountKeyExpired,
     ProjectHeaderRequired,
     ApiDisabled,
     ServiceDisabled,
@@ -272,6 +275,11 @@ impl Denial {
                 401,
                 "project_key_expired",
                 "The project key has expired. Please generate a new key using the Appwrite console.",
+            ),
+            Self::AccountKeyExpired => http::error(
+                401,
+                "account_key_expired",
+                "The account API key has expired. Please generate a new key using the Appwrite console.",
             ),
             Self::ProjectHeaderRequired => http::error(
                 403,
@@ -533,6 +541,107 @@ fn organization_session(project: &str, team: &str) -> SessionUser {
     }
 }
 
+#[derive(Deserialize)]
+struct AccountKeyRow {
+    user_id: String,
+    scopes: String,
+    expires_at_ms: Option<i64>,
+    enabled: u8,
+    password_reset_required: u8,
+    minimum_factors: u8,
+    prefs: String,
+    account_profile: String,
+    membership_roles: String,
+}
+
+/// An account key is a user credential stored for one project. It resolves to
+/// the key's owner, so the account routes run as that user, but it is limited
+/// to the account API: `keys.read`/`keys.write` must not become a way to manage
+/// project keys, and no account scope reaches another project's data. The
+/// reference additionally binds the key with `X-Appwrite-User`; when that
+/// header is present it must name the key's owner.
+async fn account_access(
+    request: &Request,
+    db: &D1Database,
+    settings: &Project,
+    scope: Scope,
+    project: &str,
+    service: &str,
+    secret: &str,
+) -> Result<Access> {
+    if service != "account" {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    }
+    let digest = format!("{:x}", Sha256::digest(secret.as_bytes()));
+    let row = db
+        .prepare(
+            "SELECT k.user_id,k.scopes,k.expires_at_ms,u.enabled,u.password_reset_required,u.minimum_factors,
+                    u.prefs,u.account_profile,
+                    (SELECT json_group_array(role) FROM platform_team_role_grants g
+                     WHERE (g.project_id, g.user_id) = (u.project_id, u.id)) AS membership_roles
+             FROM platform_account_keys k
+             JOIN platform_users u ON u.project_id = k.project_id AND u.id = k.user_id
+             WHERE k.project_id = ?1 AND k.secret_digest = ?2",
+        )
+        .bind_refs([&D1Type::Text(project), &D1Type::Text(&digest)].into_iter())?
+        .first::<AccountKeyRow>(None)
+        .await?;
+    let Some(row) = row else { return Ok(Access::Denied(Denial::Unauthorized)) };
+    if let Some(expected) = request.headers().get("x-appwrite-user")?.filter(|value| !value.is_empty())
+        && expected != row.user_id
+    {
+        return Ok(Access::Denied(Denial::Unauthorized));
+    }
+    if row.expires_at_ms.is_some_and(|expiry| expiry < Date::now().as_millis() as i64) {
+        return Ok(Access::Denied(Denial::AccountKeyExpired));
+    }
+    if let Some(denial) = project_enabled(settings, scope, service)? {
+        return Ok(Access::Denied(denial));
+    }
+    let scopes: Vec<String> = serde_json::from_str(&row.scopes)?;
+    let permitted = match scope {
+        Scope::Account => scopes.iter().any(|name| name == "account"),
+        Scope::KeysRead => scopes.iter().any(|name| name == "keys.read"),
+        Scope::KeysWrite => scopes.iter().any(|name| name == "keys.write"),
+        _ => false,
+    };
+    if !permitted {
+        return Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "users" }));
+    }
+    if row.enabled == 0 {
+        return Ok(Access::Denied(Denial::Blocked));
+    }
+    if row.password_reset_required != 0 {
+        return Ok(Access::Denied(Denial::PasswordResetRequired));
+    }
+    let expiry = row.expires_at_ms.map_or(NO_EXPIRY_MS, |expiry| expiry.saturating_add(1) as u64);
+    Ok(Access::Granted {
+        project: project.to_owned(),
+        session: Some(SessionUser {
+            project_id: project.to_owned(),
+            user_id: row.user_id,
+            session_id: String::new(),
+            digest: digest.clone(),
+            enabled: row.enabled,
+            password_reset_required: row.password_reset_required,
+            minimum_factors: row.minimum_factors,
+            // An API key is not a sign-in and never carries MFA factors; it
+            // already satisfies the account's minimum on its own.
+            factors: u32::from(row.minimum_factors),
+            prefs: row.prefs,
+            membership_roles: row.membership_roles,
+            account_profile: row.account_profile,
+            // `ACTIVE_ACCOUNT` admits a sessionless grant only while this
+            // deadline is in the future. The key's own expiry is checked above
+            // with the reference's `< now` rule, so keep the dispatch deadline
+            // one millisecond later.
+            jwt_expires_at_ms: Some(expiry),
+            impersonated_by: None,
+        }),
+        key_digest: Some(digest),
+    })
+}
+
 pub async fn require_project(request: &Request, env: &Env, scope: Scope, project: &str) -> Result<Access> {
     let headers = request.headers();
     let db = env.d1("PLATFORM")?;
@@ -547,8 +656,24 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
     let path = request.path();
     let service = path.split('/').nth(2).unwrap_or_default();
 
-    if headers.get("authorization")?.is_some_and(|value| !value.is_empty()) {
+    if let Some(authorization) = headers.get("authorization")?.filter(|value| !value.is_empty()) {
+        // An account key is a bearer credential as well as an
+        // `x-appwrite-key`. Other bearer tokens and every other authorization
+        // scheme stay unsupported, as before.
+        if let Some(token) = authorization
+            .split_once(' ')
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .map(|(_, token)| token.trim())
+            .filter(|token| token.starts_with("account_"))
+        {
+            return account_access(request, &db, &settings, scope, project, service, token).await;
+        }
         return Ok(Access::Denied(Denial::UnsupportedCredentials));
+    }
+    // Account keys are resolved before admin mode: they are user credentials,
+    // not the console session admin mode expects.
+    if let Some(secret) = headers.get("x-appwrite-key")?.filter(|key| key.starts_with("account_")) {
+        return account_access(request, &db, &settings, scope, project, service, &secret).await;
     }
     if admin_mode(request, project)? {
         // Admin mode is a console session acting on the project; a project key
@@ -585,12 +710,6 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
                 return Ok(Access::Denied(Denial::Unauthorized));
             }
             return organization_access(request, &db, scope, project, &secret).await;
-        }
-        if secret.starts_with("account_") {
-            // Account keys are stored on the user record, which this port does
-            // not import; the reference refuses them outside the console
-            // project with this exact error, so do the same instead of a 501.
-            return Ok(Access::Denied(Denial::Unauthorized));
         }
         let sdk = crate::project::keys::sdk(headers.get("x-sdk-name")?.unwrap_or_default());
         let (digest, key) = match resolve_key(env, &db, headers, project, &secret, &sdk).await? {
@@ -664,6 +783,11 @@ pub async fn require_project(request: &Request, env: &Env, scope: Scope, project
         | Scope::PresencesRead
         | Scope::PresencesWrite
         | Scope::ExecutionsRead => session.is_some(),
+        // Account keys are managed through the account API. A session may
+        // always manage its own keys; the account-key credential path enforces
+        // `keys.read`/`keys.write` itself. A project session must not reach the
+        // same names on `/v1/project/keys`, which is why the path is checked.
+        Scope::KeysRead | Scope::KeysWrite => session.is_some() && service == "account",
         Scope::UserDiscovery => session.as_ref().is_some_and(|user| {
             user.impersonated_by.is_some()
                 || serde_json::from_str::<serde_json::Value>(&user.account_profile)

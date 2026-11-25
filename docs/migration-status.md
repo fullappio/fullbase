@@ -17,8 +17,8 @@ migrations et les états de registre antérieurs (99/720/570/112, puis 504/336/5
 sont retirés : le registre est relu à 1 510 contrats et 551/343/570/37/8/1, et le
 répertoire de migrations à 129 fichiers, dont le doublon `0141`. La base D1 locale « 99 appliquées » n'existe plus dans
 l'arbre (`.wrangler/state` est absent) ; le fait est remplacé par l'état réel des
-répertoires de preuve. Les constats de sécurité passent à **17 corrigés,
-3 partiels, 0 ouvert**, conformément à [`security-verification.md`](security-verification.md).
+répertoires de preuve. Les constats de sécurité passent à **16 corrigés,
+4 partiels, 0 ouvert**, conformément à [`security-verification.md`](security-verification.md).
 Les schedules de projet ne sont plus « non consommés » : `workers/schedules.rs` les
 traite. La recherche et les filtres géographiques ne sont plus décrits comme « en
 cours » : le compilateur D1 les traduit, sans preuve de lot ni comparaison.
@@ -133,7 +133,7 @@ antérieurs.
 | Temps réel : bords | 33/33 (dernier run enregistré) |
 | Tâches planifiées D1/R2 | 11/11 Miniflare |
 | Runtimes et spécifications | 15/15 Miniflare |
-| Sécurité des modules portés | 20 constats vérifiés : **17 corrigés, 3 partiels, 0 ouvert** ([`security-verification.md`](security-verification.md)) |
+| Sécurité des modules portés | 20 constats vérifiés : **16 corrigés, 4 partiels, 0 ouvert** ([`security-verification.md`](security-verification.md)) |
 
 Les comptes de scénarios sont ceux imprimés lors du dernier run enregistré de chaque
 preuve ; ce rafraîchissement ne les a pas rejoués. Les preuves de service (avatars,
@@ -249,13 +249,14 @@ trois défauts sont corrigés dans l'arbre :
   (`crates/fullboard/worker/src/s3/auth.rs:132,168-169,557`).
 
 [`security-verification.md`](security-verification.md) a revu 20 constats :
-**17 corrigés, 3 partiels, 0 ouvert**.
+**16 corrigés, 4 partiels, 0 ouvert**.
 
 - **Partiels** : capture avatar et SSRF de sous-ressources, redirects et plafond de débit
-  (constat 4, High conditionnel) ; résolution DNS et épinglage des destinations sortantes
-  (constat 10, Medium conditionnel — `outbound.rs` est branché pour migrations, webhooks et
-  avatars restant à raccorder) ; quota et budget de décodage avatar sans plafond de
-  concurrence ni cache (constat 17, Low).
+  (constat 4, High conditionnel) ; prédicat de session VCS `$permissions` plus faible que
+  `project::GRANTED` (constat 7, Medium) ; résolution DNS et épinglage des destinations
+  sortantes (constat 10, Medium conditionnel — `outbound.rs` n'est branché que pour les
+  migrations) ; quota et budget de décodage avatar sans plafond de concurrence ni cache
+  (constat 17, Low).
 - **Corrigés avec réserve d'exécution** : SigV4 (constat 3, « runtime pending ») et
   redirections VCS / `exp` du receipt (constat 9, receipt non testé).
 - **Résiduels bas** : export de migration en clair si la clé a été retirée après création du

@@ -4357,6 +4357,11 @@ impl D1 {
             .output()
             .map_err(|_| "cannot execute the local Wrangler binary")?;
         if !output.status.success() {
+            if let Ok(value) = serde_json::from_slice::<Value>(&output.stdout)
+                && let Some(text) = value.pointer("/error/text").and_then(Value::as_str)
+            {
+                return Err(format!("local D1 command failed: {}", text.chars().take(400).collect::<String>()).into());
+            }
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stderr = stderr.trim();
             return Err(if stderr.is_empty() {
@@ -4421,7 +4426,7 @@ fn table_columns(d1: &D1, table: &str) -> Result<Vec<(String, i64)>> {
         .collect())
 }
 
-fn observe(d1: &D1, table: &str, project: Option<&str>, checksum: bool) -> Result<Observation> {
+fn observe(d1: &D1, table: &str, project: Option<&str>, expected_count: Option<i64>) -> Result<Observation> {
     manifest_table(table)?;
     manifest_project(project)?;
     let columns = table_columns(d1, table)?;
@@ -4438,7 +4443,7 @@ fn observe(d1: &D1, table: &str, project: Option<&str>, checksum: bool) -> Resul
         .and_then(|row| row.get("count"))
         .and_then(Value::as_i64)
         .ok_or_else(|| format!("D1 did not return a row count for {table}"))?;
-    if !checksum {
+    if expected_count.is_some_and(|expected| expected != count) {
         return Ok(Observation { count, checksum: None });
     }
     let mut primary = columns.iter().filter(|(_, position)| *position > 0).collect::<Vec<_>>();
@@ -4499,7 +4504,7 @@ fn freeze_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
         return Err("import-manifest expects at least one {table, projectId?} skeleton on stdin".into());
     }
     for filter in entries {
-        let observation = observe(&d1, &filter.table, filter.project_id.as_deref(), true)?;
+        let observation = observe(&d1, &filter.table, filter.project_id.as_deref(), None)?;
         let checksum = observation.checksum.ok_or("import-manifest did not compute a checksum")?;
         write_record(
             output,
@@ -4552,7 +4557,7 @@ fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
     for entry in &entries {
         let filter = entry.project_id.as_deref();
         let expected = entry.checksum.to_ascii_lowercase();
-        let observation = match observe(&d1, &entry.table, filter, true) {
+        let observation = match observe(&d1, &entry.table, filter, Some(entry.count)) {
             Ok(observation) => observation,
             Err(error) => {
                 mismatches += 1;
@@ -4572,10 +4577,9 @@ fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
                 continue;
             }
         };
-        let observed = observation.checksum.unwrap_or_default();
         let status = if observation.count != entry.count {
             "count_mismatch"
-        } else if observed != expected {
+        } else if observation.checksum.as_deref() != Some(expected.as_str()) {
             "checksum_mismatch"
         } else {
             "ok"
@@ -4592,7 +4596,7 @@ fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
                 expected_count: entry.count,
                 observed_count: observation.count,
                 expected_checksum: &expected,
-                observed_checksum: Some(observed),
+                observed_checksum: observation.checksum,
                 detail: None,
             },
         )?;

@@ -252,7 +252,7 @@ const indexSql = (db, name) => {
   return row?.sql?.replace(/\s+/g, " ").trim();
 };
 
-const control = openDatabase(files.filter((name) => name !== migration));
+const control = openDatabase(files.filter((name) => name < migration));
 const db = openDatabase();
 
 for (const expected of expectedIndexes) {

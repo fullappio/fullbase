@@ -8,6 +8,7 @@ use super::{GRANTED, Grant, authorize_named, model::Format, private_json};
 use crate::{
     access::Scope,
     account::{input_named_fields, invalid_parameter, iso},
+    compat,
     database_queries::pagination,
     http,
 };
@@ -95,11 +96,18 @@ impl<'a> Route<'a> {
         let format = Format::read(request, env)?;
         match self {
             Self::List => list(request, db, &grant).await,
-            Self::Get { template, locale } => get(request, env, db, &grant, template, locale).await,
+            Self::Get { template, locale } => get(request, env, db, &grant, template, locale, format).await,
             Self::Update { template, locale } => update(request, env, db, &grant, template, locale, format).await,
             Self::Delete { template, locale } => delete(request, env, db, &grant, template, locale).await,
         }
     }
+}
+
+/// A private (uncached) JSON response with the selected legacy response filters.
+fn private_shaped(format: Format, model: &str, data: &Value) -> Result<Response> {
+    let mut response = http::json_response_shaped(format.selection(), model, &compat::Context::default(), data)?;
+    response.headers_mut().set("Cache-Control", "private, no-store")?;
+    Ok(response)
 }
 
 fn error_response(status: u16, kind: &str, message: &str) -> Response {
@@ -186,6 +194,7 @@ async fn get(
     grant: &Grant<'_>,
     template: Option<&str>,
     locale: Option<&str>,
+    format: Format,
 ) -> Result<Response> {
     let template = match template {
         Some(template) => match parse_template(template) {
@@ -203,7 +212,7 @@ async fn get(
     };
     let metadata: Value = serde_json::from_str(&project.project_metadata)?;
     let stored = metadata["templates"][key(template, &locale)].clone();
-    private_json(&view(template, &locale, &stored))
+    private_shaped(format, "emailTemplate", &view(template, &locale, &stored))
 }
 
 async fn update(
@@ -213,11 +222,22 @@ async fn update(
     grant: &Grant<'_>,
     route_template: Option<&str>,
     route_locale: Option<&str>,
-    _format: Format,
+    format: Format,
 ) -> Result<Response> {
     let input = match input_named_fields(
         request,
-        &["templateId", "locale", "subject", "message", "senderName", "senderEmail", "replyToEmail", "replyToName"],
+        &[
+            "templateId",
+            "locale",
+            "subject",
+            "message",
+            "senderName",
+            "senderEmail",
+            "replyToEmail",
+            "replyToName",
+            "type",
+            "replyTo",
+        ],
         10 * 1024 * 1024 + 16_384,
     )
     .await?
@@ -225,6 +245,15 @@ async fn update(
         Ok(input) => input,
         Err(response) => return Ok(response),
     };
+    let mut input = input;
+    if let Err(error) = compat::shape_request(
+        &http::format_plan(request, env)?,
+        "project.updateEmailTemplate",
+        &mut input,
+        &compat::Context::default(),
+    ) {
+        return http::request_error(error);
+    }
     let template = match route_template.or_else(|| input.get("templateId").and_then(Value::as_str)) {
         Some(template) => match parse_template(template) {
             Ok(template) => template,
@@ -306,7 +335,7 @@ async fn update(
             .results::<Value>()?
             .is_empty()
         {
-            return private_json(&view(template, &locale, &metadata["templates"][&name]));
+            return private_shaped(format, "emailTemplate", &view(template, &locale, &metadata["templates"][&name]));
         }
     }
     http::error(409, "general_conflict", "The project settings changed concurrently. Retry the request.")

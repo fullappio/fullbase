@@ -104,6 +104,8 @@ COMPOSE_FILE=""
 COMPOSE_PROFILE="${FULLBOARD_PARITY_COMPOSE_PROFILE:-separate}"
 REFERENCE_PORT="${FULLBOARD_PARITY_REFERENCE_PORT:-8080}"
 CANDIDATE_PORT="${FULLBOARD_PARITY_CANDIDATE_PORT:-8787}"
+REFERENCE_MQTT_PORT="${FULLBOARD_PARITY_MQTT_PORT:-9883}"
+REFERENCE_MQTT_WSS_PORT="${FULLBOARD_PARITY_MQTT_WSS_PORT:-9084}"
 REFERENCE_URL=""
 CANDIDATE_URL=""
 SEED_PLAN=""
@@ -516,6 +518,37 @@ load_seed_entries() {
   done <"$file"
 }
 
+validate_seed_importers() {
+  local file="$1"
+  local line importer fixture ok=0 failed=0
+  local error_file="$TMP_DIR/seed-importer.err"
+  if [ ! -x "$BINARY" ] || [ -z "$PARITY_KEY" ]; then
+    return 0
+  fi
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      ''|'#'*)
+        continue
+        ;;
+    esac
+    importer="${line%%:*}"
+    fixture="${line#*:}"
+    : >"$error_file"
+    if _APP_OPENSSL_KEY_V1="$PARITY_KEY" _APP_OPENSSL_KEY_CURRENT=1 "$BINARY" "$importer" \
+      <"$FIXTURES_DIR/$fixture" >/dev/null 2>"$error_file"; then
+      ok=$((ok + 1))
+    else
+      failed=$((failed + 1))
+      add_missing "seed importer $importer rejects $fixture: $(head -1 "$error_file" | tr -d '\r')"
+    fi
+  done <"$file"
+  if [ "$failed" -eq 0 ] && [ "$ok" -gt 0 ]; then
+    finding ok "seed importers: $ok fixture(s) accepted"
+  fi
+  return 0
+}
+
 # ---------------------------------------------------------------------------
 # Compose
 # ---------------------------------------------------------------------------
@@ -533,6 +566,8 @@ compose_cmd() {
     env \
       _APP_HTTP_PORT="$REFERENCE_PORT" \
       _APP_HTTPS_PORT="$REFERENCE_HTTPS_PORT" \
+      _APP_MQTT_PORT="$REFERENCE_MQTT_PORT" \
+      _APP_MQTT_WSS_PORT="$REFERENCE_MQTT_WSS_PORT" \
       _APP_DOMAIN="127.0.0.1" \
       _APP_CONSOLE_DOMAIN="127.0.0.1" \
       _APP_CONSOLE_URL="http://127.0.0.1:$REFERENCE_PORT/console" \
@@ -810,12 +845,22 @@ check_managed() {
   if port_is_free "$REFERENCE_PORT"; then
     finding ok "reference port: $REFERENCE_PORT free"
   else
-    add_missing "reference port $REFERENCE_PORT is already in use"
+    add_missing "reference port $REFERENCE_PORT is already in use (choose --reference-port)"
   fi
   if port_is_free "$CANDIDATE_PORT"; then
     finding ok "candidate port: $CANDIDATE_PORT free"
   else
-    add_missing "candidate port $CANDIDATE_PORT is already in use"
+    add_missing "candidate port $CANDIDATE_PORT is already in use (choose --candidate-port)"
+  fi
+  if port_is_free "$REFERENCE_MQTT_PORT"; then
+    finding ok "reference MQTT port: $REFERENCE_MQTT_PORT free"
+  else
+    add_missing "reference MQTT port $REFERENCE_MQTT_PORT is already in use (set FULLBOARD_PARITY_MQTT_PORT)"
+  fi
+  if port_is_free "$REFERENCE_MQTT_WSS_PORT"; then
+    finding ok "reference MQTT WebSocket port: $REFERENCE_MQTT_WSS_PORT free"
+  else
+    add_missing "reference MQTT WebSocket port $REFERENCE_MQTT_WSS_PORT is already in use (set FULLBOARD_PARITY_MQTT_WSS_PORT)"
   fi
   if compose_ready; then
     running_ids=$(compose_cmd ps --status running -q 2>/dev/null | tr -d '[:space:]')
@@ -878,10 +923,11 @@ check_managed() {
   fi
 
   if [ "$SKIP_SEED" -eq 0 ]; then
+    local hook
+    local plan_for_check
     if [ -z "$REFERENCE_SEED_COMMAND" ]; then
       add_missing "reference seed command not set (--reference-seed-command or FULLBOARD_REFERENCE_SEED_COMMAND; see docs/ab-parity.md)"
     else
-      local hook
       hook=$(find_existing_path "$REFERENCE_SEED_COMMAND")
       if [ -z "$hook" ]; then
         add_missing "reference seed command not found: $REFERENCE_SEED_COMMAND"
@@ -895,12 +941,13 @@ check_managed() {
       fi
     fi
     if [ -n "$SEED_PLAN" ]; then
-      validate_seed_plan "$SEED_PLAN"
+      plan_for_check="$SEED_PLAN"
     else
-      local default_plan="$TMP_DIR/default-seed-plan.txt"
-      generate_default_seed_plan "$default_plan"
-      validate_seed_plan "$default_plan"
+      plan_for_check="$TMP_DIR/default-seed-plan.txt"
+      generate_default_seed_plan "$plan_for_check"
     fi
+    validate_seed_plan "$plan_for_check"
+    validate_seed_importers "$plan_for_check"
   else
     finding skip "seeding: disabled by --skip-seed"
   fi

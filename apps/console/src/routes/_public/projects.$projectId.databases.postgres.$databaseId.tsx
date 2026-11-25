@@ -17,14 +17,21 @@ export const Route = createFileRoute(
 )({
   head: () => ({ meta: [{ title: pageTitle('PostgreSQL', 'Databases') }] }),
   beforeLoad: async ({ params, context, location }) => {
-    if (typeof window === 'undefined') return
-
     const { projectId, databaseId } = params
-    const { queryClient } = context
 
+    // Cloud-only managed database. Throw before any loader or child loader can
+    // call the dedicated PostgreSQL service, which the self-hosted API does not
+    // serve.
     if (!isCloudProfile()) {
-      return
+      throw redirect({
+        to: '/projects/$projectId/databases',
+        params: { projectId },
+        replace: true,
+      })
     }
+
+    if (typeof window === 'undefined') return
+    const { queryClient } = context
 
     await queryClient.ensureQueryData(projectQueryOptions(projectId))
     const database = await queryClient.ensureQueryData(

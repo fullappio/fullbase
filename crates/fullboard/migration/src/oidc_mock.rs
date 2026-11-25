@@ -143,11 +143,6 @@ impl Default for Config {
 }
 
 impl Config {
-    /// A single confidential client with one registered redirect URI.
-    pub fn for_client(id: &str, secret: &str, redirect_uri: &str) -> Self {
-        Self { clients: vec![Client::confidential(id, secret, &[redirect_uri])], ..Self::default() }
-    }
-
     fn validate(&self) -> Result<()> {
         if self.clients.is_empty() {
             return Err("the mock OIDC provider needs at least one client".into());
@@ -193,10 +188,6 @@ impl Server {
     /// Absolute URL for a provider path such as [`AUTHORIZE_PATH`].
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.origin)
-    }
-
-    pub fn discovery_url(&self) -> String {
-        self.url(DISCOVERY_PATH)
     }
 
     pub fn stop(&mut self) {

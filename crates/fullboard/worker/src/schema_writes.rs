@@ -144,12 +144,9 @@ impl<'a> Route<'a> {
         // typed attribute updates still reject it through their `required`
         // check, exactly like a body that omits the field.
         let bodyless = || -> Result<bool> {
-            Ok(request.inner().body().is_none()
-                || request.headers().get("content-length")?.as_deref() == Some("0"))
+            Ok(request.inner().body().is_none() || request.headers().get("content-length")?.as_deref() == Some("0"))
         };
-        let mut body = if self.operation == Operation::Delete
-            || (self.operation == Operation::Update && bodyless()?)
-        {
+        let mut body = if self.operation == Operation::Delete || (self.operation == Operation::Update && bodyless()?) {
             Map::new()
         } else {
             match request.json::<Map<String, Value>>().await {
@@ -212,6 +209,16 @@ impl<'a> Route<'a> {
                             (column.key, schema::KnownAttribute { array: column.array != 0, kind: column.kind })
                         })
                         .collect::<BTreeMap<_, _>>();
+                    // An attribute that exists but is still provisioning is a
+                    // different failure from one that does not exist: the
+                    // reference answers `*_not_available` so a client can retry.
+                    if let Some(pending) = pending_attribute(&db, [args[0], args[1], args[2]], &body).await? {
+                        return self.error(
+                            400,
+                            "not_available",
+                            &format!("The requested attribute or column '{pending}' is not yet available."),
+                        );
+                    }
                     for field in ["orders", "lengths"] {
                         if body.get(field).and_then(Value::as_array).is_some_and(Vec::is_empty) {
                             body.remove(field);
@@ -464,16 +471,18 @@ impl<'a> Route<'a> {
                      AND p.kind='attribute' AND p.key=?8 AND p.mutation_token=?7)
                  ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING",
             )
-            .bind_refs([project, database, related, &two_way_key, &child_payload].map(D1Type::Text).iter().chain(
-                [
-                    child_validation.as_deref().map_or(D1Type::Null, D1Type::Text),
-                    D1Type::Text(&token),
-                    D1Type::Text(&key),
-                    D1Type::Text(collection),
-                ]
-                .iter(),
-            ))?;
-        let event = parent.event("create", &key, &token)?;
+            .bind_refs(
+                [project, database, related, &two_way_key, &child_payload].map(D1Type::Text).iter().chain(
+                    [
+                        child_validation.as_deref().map_or(D1Type::Null, D1Type::Text),
+                        D1Type::Text(&token),
+                        D1Type::Text(&key),
+                        D1Type::Text(collection),
+                    ]
+                    .iter(),
+                ),
+            )?;
+        let event = parent.event("create", &key, &key, &token)?;
         let results = db.batch(vec![parent_insert, child_insert, event]).await?;
         let event = results.get(2).ok_or_else(missing_result)?.results::<Event>()?.pop();
         let Some(event) = event else {
@@ -520,6 +529,28 @@ impl<'a> Route<'a> {
     fn error(&self, status: u16, suffix: &str, message: &str) -> Result<Response> {
         http::error(status, &format!("{}_{suffix}", self.model().2), message)
     }
+}
+
+/// The first attribute of `body` that exists in the collection but is not
+/// `available` yet. The dedicated index route counts it as unavailable rather
+/// than unknown.
+async fn pending_attribute(db: &D1Database, args: [&str; 3], body: &Map<String, Value>) -> Result<Option<String>> {
+    let names = body.get("attributes").or_else(|| body.get("columns")).and_then(Value::as_array);
+    let Some(names) = names.filter(|names| !names.is_empty()) else {
+        return Ok(None);
+    };
+    let names = serde_json::to_string(names)?;
+    let [project, database, collection] = args;
+    db.prepare(
+        "SELECT key FROM platform_collection_schema
+         WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
+           AND coalesce(json_extract(definition, '$.status'), 'available') <> 'available'
+           AND key IN (SELECT value FROM json_each(?4))
+         LIMIT 1",
+    )
+    .bind_refs([project, database, collection, &names].map(D1Type::Text).iter())?
+    .first::<String>(Some("key"))
+    .await
 }
 
 async fn snapshot(db: &D1Database, args: [&str; 5]) -> Result<Option<Snapshot>> {
@@ -602,7 +633,7 @@ impl Mutation<'_> {
 
     async fn create_available(&self, definition: schema::Definition) -> Result<Response> {
         let (insert, token) = self.available_insert(definition)?;
-        let event = self.event("create", self.args[4], &token)?;
+        let event = self.event("create", self.args[4], self.args[4], &token)?;
         let results = self.db.batch(vec![insert, event]).await?;
         let event = results.get(1).ok_or_else(missing_result)?.results::<Event>()?.pop();
         let Some(event) = event else {
@@ -937,7 +968,7 @@ impl Mutation<'_> {
                     )?,
             );
         }
-        statements.push(self.event("update", next, &token)?);
+        statements.push(self.event("update", next, next, &token)?);
         let results = self.db.batch(statements).await?;
         if let Some(event) = results.last().ok_or_else(missing_result)?.results::<Event>()?.pop() {
             return http::json_response(&self.relationship_payload(serde_json::from_str::<Value>(&event.payload)?));
@@ -966,7 +997,7 @@ impl Mutation<'_> {
                      WHERE {ENTRY} AND mutation_token = ?6"),
             [id, D1Type::Text(action), D1Type::Integer(i32::from(self.route.tables)), D1Type::Text(self.now)],
         )?;
-        let event = self.event(action, self.args[4], &token)?;
+        let event = self.event(action, self.args[4], self.args[4], &token)?;
         let mut statements = mutations;
         statements.push(job);
         statements.push(event);
@@ -1122,7 +1153,7 @@ impl Mutation<'_> {
                     )?,
             );
         }
-        statements.push(self.event("update", next, &token)?);
+        statements.push(self.event("update", next, next, &token)?);
         let results = self.db.batch(statements).await?;
         if let Some(event) = results.last().ok_or_else(missing_result)?.results::<Event>()?.pop() {
             return http::json_response(&serde_json::from_str::<Value>(&event.payload)?);
@@ -1160,7 +1191,7 @@ impl Mutation<'_> {
         self.concurrent_change().await
     }
 
-    fn event(&self, operation: &str, key: &str, token: &str) -> Result<D1PreparedStatement> {
+    fn event(&self, operation: &str, key: &str, bound: &str, token: &str) -> Result<D1PreparedStatement> {
         let (parents, group, entity, _) = self.route.model();
         let [_, database, collection, _, _, ..] = self.args;
         let event = format!("databases.{database}.{parents}.{collection}.{group}.{key}.{operation}");
@@ -1176,7 +1207,8 @@ impl Mutation<'_> {
             .prepare(format!(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
              SELECT ?1, '', ?7, ?8, ?9, {payload}, ?10 FROM platform_collection_schema
-             WHERE {ENTRY} AND mutation_token = ?6 RETURNING payload",
+             WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = ?4 AND key = ?11
+               AND mutation_token = ?6 RETURNING payload",
         ))
             .bind_refs(
                 [
@@ -1184,12 +1216,13 @@ impl Mutation<'_> {
                     self.args[1],
                     self.args[2],
                     self.args[3],
-                    key,
+                    bound,
                     token,
                     &event,
                     &audit,
                     &resource,
                     self.now,
+                    bound,
                 ]
                 .map(D1Type::Text)
                 .iter(),

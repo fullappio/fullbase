@@ -162,13 +162,13 @@ impl LogConfig {
     pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Self {
         let level = ["APP_LOG_LEVEL", "_APP_LOG_LEVEL"]
             .into_iter()
-            .find_map(&var)
-            .and_then(|value| LogLevel::parse(&value))
+            .filter_map(&var)
+            .find_map(|value| LogLevel::parse(&value))
             .unwrap_or(LogLevel::Info);
         let trace_sample = ["APP_TRACE_SAMPLE_RATE", "_APP_TRACE_SAMPLE_RATE"]
             .into_iter()
-            .find_map(&var)
-            .and_then(|value| Sampler::from_percent(&value))
+            .filter_map(&var)
+            .find_map(|value| Sampler::from_percent(&value))
             .unwrap_or(Sampler::DEFAULT_HEAD);
         Self { level, trace_sample }
     }
@@ -680,6 +680,16 @@ mod tests {
             _ => None,
         });
         assert_eq!(invalid, LogConfig::DEFAULT);
+
+        let salvaged = LogConfig::from_env(|name| match name {
+            "APP_LOG_LEVEL" => Some("loud".to_owned()),
+            "_APP_LOG_LEVEL" => Some("debug".to_owned()),
+            "APP_TRACE_SAMPLE_RATE" => Some("1e2".to_owned()),
+            "_APP_TRACE_SAMPLE_RATE" => Some("0.05".to_owned()),
+            _ => None,
+        });
+        assert_eq!(salvaged.level(), LogLevel::Debug);
+        assert_eq!(salvaged.trace_sample().basis_points(), 5);
     }
 
     #[test]

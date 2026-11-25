@@ -153,31 +153,36 @@ both.
 
 ### 2.2 Request filter matrix
 
-| Bound | Filter | Endpoint mappings | Worker status |
-|---|---|---|---|
-| `< 1.4.0` | `V16` | 3 | **Missing** (`functions.create`, `functions.update`, `functions.createExecution`) |
-| `< 1.5.0` | `V17` | 27 | **Missing** — old query strings and `passwordAgain` |
-| `< 1.6.0` | `V18` | 2 | **Missing** |
-| `< 1.7.0` | `V19` | 10 | **Partial** — variables response only; no request mapping |
-| `< 1.8.0` | `V20` | 2 | **Missing** — default relationship select |
-| `< 1.9.0` | `V21` | 22 | **Partial** — platform create/update only |
-| `< 1.9.1` | `V22` | 8 | **Partial** — key scopes, controls; webhooks missing |
-| `< 1.9.2` | `V23` | 10 | **Partial** — auth/service controls; policies/templates missing |
-| `< 1.9.3` | `V24` | 1 | **Partial** — `keyId` default missing |
-| `< 1.9.4` | `V25` | 2 | **Missing** — `variableId` default |
-| `< 1.9.5` | `V26` | 1 | **Effectively okay** — extra project-create metadata is ignored |
-| `< 2.0.0` | `V27` | 5 (`match`, not `case`) | **Partial** — `users.createJWT` `recent` only; migrations missing |
+Every mapping in this matrix is implemented in `compat.rs::shape_request` and
+covered by the proof at the module level. The status column records whether a
+route applies it today; only `projects.create` wires `shape_request`.
 
-Only six request sites read the format header; the other service modules never
-see it:
+| Bound | Filter | Endpoint mappings | Worker wired status |
+|---|---|---|---|
+| `< 1.4.0` | `V16` | 3 | **Not wired** (`functions.create`, `functions.update`, `functions.createExecution`) |
+| `< 1.5.0` | `V17` | 27 | **Not wired** — old query strings and `passwordAgain` |
+| `< 1.6.0` | `V18` | 2 | **Not wired** |
+| `< 1.7.0` | `V19` | 10 | **Not wired** — variables response only; no request mapping |
+| `< 1.8.0` | `V20` | 2 | **Not wired** — default relationship select |
+| `< 1.9.0` | `V21` | 22 | **Not wired** |
+| `< 1.9.1` | `V22` | 8 | **Not wired** — key scopes, controls, webhooks |
+| `< 1.9.2` | `V23` | 10 | **Not wired** — auth/service controls, policies/templates |
+| `< 1.9.3` | `V24` | 1 | **Not wired** — `keyId` default |
+| `< 1.9.4` | `V25` | 2 | **Not wired** — `variableId` default |
+| `< 1.9.5` | `V26` | 1 | **Wired** for `projects.create` (extra metadata ignored) |
+| `< 2.0.0` | `V27` | 5 (`match`, not `case`) | **Not wired** — `users.createJWT` `recent` and migrations |
+
+Seven `Format::read` calls in six files read the format header (plus
+`account/jwts.rs`, which reads the header directly for the legacy `sessionId:
+recent` spelling):
 
 ```text
-crates/fullboard/worker/src/project.rs:289,329
+crates/fullboard/worker/src/project.rs:326,367
 crates/fullboard/worker/src/project/compute/variables.rs:115
-crates/fullboard/worker/src/project/directory.rs:181
-crates/fullboard/worker/src/project/directory/transfers.rs:69
-crates/fullboard/worker/src/project/templates.rs:87
-crates/fullboard/worker/src/project/model.rs:48
+crates/fullboard/worker/src/project/directory.rs:236
+crates/fullboard/worker/src/project/directory/transfers.rs:72
+crates/fullboard/worker/src/project/templates.rs:95
+crates/fullboard/worker/src/project/model.rs:49
 ```
 
 `account/jwts.rs:191` reads the header separately for the legacy `sessionId:
@@ -232,7 +237,7 @@ whole legacy chain if they are used.
 | Surface | Reference | Rust Worker | Result |
 |---|---|---|---|
 | `X-Appwrite-Project` | header or `project` param, then path alias | query then header, default `console` (`access.rs:299-310`) | Works; body-param precedence differs |
-| `X-Appwrite-Key` | `standard_`, `ephemeral_`, `dynamic_`, `account_`, `organization_`, or unprefixed | `standard_`, `ephemeral_`, `dynamic_`, or unprefixed (`access.rs:506-520`) | `account_` / `organization_` rejected with 501 |
+| `X-Appwrite-Key` | `standard_`, `ephemeral_`, `dynamic_`, `account_`, `organization_`, or unprefixed | `standard_`, `ephemeral_`, `dynamic_`, `organization_`, or unprefixed (`access.rs:587-590`); `account_` is answered `401` | Organization keys authenticate; account keys are not decoded |
 | `X-Appwrite-JWT` | HS256, current + older `_APP_OPENSSL_KEY_V*` | same (`jwt.rs`, `access.rs:625-645`) | Works, including legacy no-`projectId` session-bound tokens |
 | `X-Appwrite-Session` | SSR session header | same (`session.rs:254`) | Works |
 | `X-Fallback-Cookies` | JSON cookie map | same (`session.rs:192-204, 258-275`) | Works |
@@ -241,9 +246,9 @@ whole legacy chain if they are used.
 | `a_session_<project>_legacy` | legacy cookie twin | same (`session.rs:230,256`) | Works |
 | `a_jwt_console` | preview JWT cookie | same (`static_sites/preview.rs:10`) | Works |
 | `a_oauth2_<project>` | OAuth2 nonce cookie | same (`account/oauth2/start.rs:266,283`) | Works |
-| `X-Appwrite-Mode: admin` | console session acts on a target project | rejected with 501 on routes that call `access::require` (`access.rs:340`) | **Broken on many routes** (R5) |
+| `X-Appwrite-Mode: admin` | console session acts on a target project | console proof + project `GRANTED` (`access.rs:347-371`) | Works for project scopes; account scopes still denied |
 | `X-Appwrite-User` | account API key binding | not read | **Missing** (R13) |
-| `X-Appwrite-Organization` | organization API key binding | only directory team selection (`project/directory.rs:159`) | **Partial** (R13) |
+| `X-Appwrite-Organization` | organization API key binding | required for `organization_` keys (`access.rs:467-518`) | Works for organization keys |
 | `X-Appwrite-Reason` | percent-decoded, validated, recorded on audit | not read | **Missing** (R14) |
 | `X-Appwrite-ID` | upload/deployment pre-generated ID | same (`storage/files/upload.rs`, `compute/uploads.rs`) | Works |
 | `X-Appwrite-Timestamp` | transaction conflict guard | same (`records/writes.rs`) | Works |
@@ -288,12 +293,12 @@ reference can import:
 Email/password login rehashes a non-current hash to Argon2id
 (`account/authenticate.rs:317-339`). The imported-hash proof in
 `crates/fullboard/migration/fixtures/users-admin-proof.mjs:250-340` exercises
-all seven algorithms. The one incompatibility is the verification cap: the
-reference accepts Argon2 memory up to 262144 KiB and parallelism up to 16
-(`src/Appwrite/Auth/Validator/Hash/Argon2.php:12-16`), while Rust rejects
-`m_cost × 1024 > 64 MiB` or `p_cost > 8`
-(`crates/fullboard/worker/src/account/password.rs:20,106`). Hashes between
-64 MiB and 256 MiB, or with 9–16 lanes, become unloginable (R19).
+all seven algorithms. The verification cap now matches the import maximum:
+Argon2 memory is accepted up to 256 MiB, `t_cost` up to 10 and `p_cost` up to 8
+(`crates/fullboard/worker/src/account/password.rs:22-24,106`). The reference
+accepts memory up to 262144 KiB and parallelism up to 16
+(`src/Appwrite/Auth/Validator/Hash/Argon2.php:12-16`), so a hash with 9–16 lanes
+still cannot log in (R19). The 64–256 MiB memory gap is closed.
 
 ### 4.4 Unprefixed and legacy keys
 
@@ -304,14 +309,20 @@ reference accepts Argon2 memory up to 262144 KiB and parallelism up to 16
   (`access.rs:506`), matching `Key.php:223`.
 - A standard key must be sent with a matching `X-Appwrite-Project`
   (`access.rs:523-526`), matching the reference `PROJECT_ID_MISSING` check.
-- `account_…` and `organization_…` are the two missing types (R13).
+- `organization_…` keys authenticate through `access.rs::organization_access`
+  when the request carries `x-appwrite-organization`; the organization scope
+  catalog is still absent from key creation (R13).
+- `account_…` keys are answered `401 general_unauthorized` rather than `501`
+  (`access.rs:589-594`); the account binding is not decoded (R13).
 
 ## 5. Deprecated routes, models, fields, and scopes
 
 ### 5.1 Route aliases
 
 There are 77 `httpAlias` declarations (76 literal patterns plus the S3
-wildcard). The Worker covers all but two patterns:
+wildcard). The Worker covers all 57 unique alias patterns; the two
+relationship-update aliases that used to 404 are rewritten to the canonical
+route.
 
 | Alias pattern | Reference | Worker |
 |---|---|---|
@@ -325,8 +336,8 @@ wildcard). The Worker covers all but two patterns:
 | `/v1/proxy/rules/:ruleId/verification` | `Proxy/Http/Rules/Status/Update.php` | served (`project/proxy.rs:51-57`) |
 | `/v1/teams/:teamId/photo` | `Avatars/Http/Teams/Photo/*` | served (`avatars.rs:27-54`, `avatars/photo.rs:83-90`) |
 | `/v1/vcs/github/installations/:id/providerRepositories/:repoId/detection` | `VCS/Http/Installations/...` | served (`vcs.rs:287-305`) |
-| `/v1/databases/:databaseId/collections/:collectionId/attributes/:key/relationship` | `.../Attributes/Relationship/Update.php:43` | **404** (`schema_writes.rs:92-122` only accepts `relationship/:key`) |
-| `/v1/tablesdb/:databaseId/tables/:tableId/columns/:key/relationship` | `.../Columns/Relationship/Update.php:38` | **404** (same lookup) |
+| `/v1/databases/:databaseId/collections/:collectionId/attributes/:key/relationship` | `.../Attributes/Relationship/Update.php:43` | served — `catalog_writes/indexes.rs::Route::Alias` rewrites to the canonical `.../attributes/relationship/:key` |
+| `/v1/tablesdb/:databaseId/tables/:tableId/columns/:key/relationship` | `.../Columns/Relationship/Update.php:38` | served — same rewrite |
 
 ### 5.2 Deprecated methods
 
@@ -336,9 +347,10 @@ mostly the legacy `Databases` service replaced by `TablesDB`, the legacy
 Worker serves the deprecated `/v1/databases` family through `Family::Legacy` in
 `records.rs`, `catalog_writes.rs`, `schema_writes.rs`, and `transactions.rs`,
 so the deprecated **route families** are present. [`sdk-api-coverage.md`](sdk-api-coverage.md)
-still lists 26 missing SDK methods across all services, so “deprecated” does not
-imply every individual method is served. Their **format compatibility** is a
-separate problem: they return current models under old filters (R1/R8).
+now records 0 missing normal methods (731 fully served, 14 partial at its
+23:34Z snapshot), so “deprecated” is a metadata state, not a routing gap. Their
+**format compatibility** is a separate problem: unwired families still return
+current models under old filters (R1/R8).
 
 ### 5.3 Deprecated fields
 
@@ -378,11 +390,13 @@ deprecated scope authorize the replacement route:
 | `policies.read/write` | `PoliciesRead/Write` |
 | `assistant.read` | accepted in key creation; no Assistant service exists |
 
-The organization catalog is not in the Worker: `organization.projects.keys.read`,
-`organization.projects.keys.write`, `projects.read`, and `projects.write` are
-missing from `scopes.rs` (R13). The account catalog (`account`,
-`teams.read`, `teams.write`) is also absent because account keys are not
-decoded.
+The organization catalog is still not accepted at key creation: the four
+scopes `organization.projects.keys.read`, `organization.projects.keys.write`,
+`projects.read`, and `projects.write` are absent from
+`project/keys/scopes.rs::PROJECT_SCOPES`, so a create/update that names them is
+rejected even though an `organization_` key that already holds them
+authenticates. The account catalog (`account`, `teams.read`, `teams.write`) is
+also absent because account keys are not decoded.
 
 ## 6. GraphQL
 
@@ -412,15 +426,16 @@ Severity is impact on a client migrating from the reference to this Worker, not
 security severity. “Affected SDK/version” names the oldest contract a client
 would be sending, based on the changelog corpus.
 
-### R1 — Response formats are not applied outside project settings and compute variables
+### R1 — Response formats are applied to project responses only
 
 | | |
 |---|---|
 | **Reference** | `app/controllers/general.php:1123-1177` registers `V30`…`V16`; filters in `src/Appwrite/Utopia/Response/Filters/`; release rule in `docs/releases.md:188` |
-| **Rust** | `crates/fullboard/worker/src/project/model.rs:48-95`; only 6 `Format::read` call sites (`project.rs`, `directory.rs`, `transfers.rs`, `templates.rs`, `compute/variables.rs`, `model.rs`) |
-| **Affected SDK/version** | Every SDK sending `1.8.0` or lower — the 1.x/2.x lines recorded in every platform changelog (including the 1.9.5 entries) and the checked-in 1.0.0 snapshots. Current 2.5–2.7.2 clients are not affected by this row. |
-| **Impact** | 32 of 44 versioned model constants keep the 2.7.2 shape. Renames become missing fields (`functionId`→`resourceId`, `responseStatusCode`→`statusCode`, `buildLogs`→`buildStdout`, `size`→`sourceSize`, `security`→`tls`, `jwt`→`secret`). Removals become extra fields. Typed SDKs throw on missing required keys or silently read empty values. |
-| **Fix** | Add a central response shaper (likely in `http::json_response` or a response wrapper in `lib.rs`) keyed by `Format`, and port `V16`–`V27` from `src/Appwrite/Utopia/Response/Filters/`. Keep the current `project/model.rs` `legacy_project` as the project-specific part. Add a matrix test that runs the same fixture through every bound, mirroring `tests/unit/Utopia/Response/Filters/`. |
+| **Rust** | `crates/fullboard/worker/src/compat.rs` implements all 15 bounds for the 44-model union; `project/model.rs:107-117` and `project/directory.rs:590-686` call `shape_response_selected`; `lib.rs:114-130` negotiates and emits the warning |
+| **Status** | **Open for every non-project family.** Project list/get/create/update now shape through `V16`–`V30` |
+| **Affected SDK/version** | Every SDK sending `1.8.0` or lower for a non-project response — the 1.x/2.x lines recorded in every platform changelog (including the 1.9.5 entries) and the checked-in 1.0.0 snapshots. Current 2.5–2.7.2 clients are not affected by this row. |
+| **Impact** | 32 of 44 model constants still keep the 2.7.2 shape on the wire. Renames become missing fields (`functionId`→`resourceId`, `responseStatusCode`→`statusCode`, `buildLogs`→`buildStdout`, `size`→`sourceSize`, `security`→`tls`, `jwt`→`secret`). Removals become extra fields. Typed SDKs throw on missing required keys or silently read empty values. |
+| **Fix** | Route the remaining families through `http::json_response_shaped` (defined, no caller) or a response wrapper keyed by the negotiated `Format`, passing the reference model name per endpoint. Keep the project paths as they are. Add a matrix test that runs one fixture per family through every bound, mirroring `tests/unit/Utopia/Response/Filters/`. |
 
 ### R2 — The SDK generator still pins `X-Appwrite-Response-Format: 1.8.0`
 
@@ -432,36 +447,36 @@ would be sending, based on the changelog corpus.
 | **Impact** | Regenerated SDKs would request 1.8.0 and receive current shapes for functions, sites, deployments, users, sessions, memberships, webhooks, migrations, and ephemeral keys. Even if the downstream generator overrides this value, the repository’s release task and release documentation disagree, so the next regeneration is unsafe. |
 | **Fix** | Replace the literal with `APP_VERSION_STABLE` (or remove `setDefaultHeaders` and let the generator derive it from `setVersion($language['version'])`), then assert the emitted client header in the SDK generation test. |
 
-### R3 — Project list/create/update/get responses skip the `< 1.9.5` legacy expansion
+### R3 — Project list/create/update/get previously skipped the `< 1.9.5` legacy expansion — **closed**
 
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Response/Filters/V26.php:21-36` applies to `MODEL_PROJECT` and `MODEL_PROJECT_LIST`; registered at `general.php:1138` |
-| **Rust** | `crates/fullboard/worker/src/project/directory.rs:334-340` calls `project.view` + `format.shape` only; `legacy_project` lives only in `project/model.rs:82-101,218-295` and is called for `Self::Get` in `project.rs:389` |
-| **Affected SDK/version** | Any client of `/v1/projects`, `/v1/projects/:projectId`, create/update project, project team/mocks with format `< 1.9.5` — notably old Console and 1.x SDKs. |
-| **Impact** | Missing `authLimit`, `authDuration`, `authSessionsLimit`, password/session policy booleans, `keys`, `platforms`, `webhooks`, `oAuthProviders` (or `providers` below 1.5), description/legal fields, and `domains` below 1.4. Old project settings screens render empty or fail to deserialize. |
-| **Fix** | Make `legacy_project` reusable (or move it to `Project::response`) and call it from `project_model` for `< 1.9.5`, loading platforms/keys/webhooks as `Project::response` already does. Apply the same to the `directory/write.rs`, `directory/team.rs`, `directory/mocks.rs`, and `transfers.rs` responses. |
+| **Rust** | `project/directory.rs:590-604` (`project_model`) and `:648-686` (`project_response`) call `compat::shape_response_selected` with `ProjectRaw` for `format.before((1,9,5))`; `project/model.rs:107-117` does the same for `/v1/project`. `assets()` loads platforms, webhooks and keys. |
+| **Status** | **Closed** for `/v1/project`, `/v1/projects`, project create/update and the project list. The old `legacy_project` branch is gone; `V26` is the only `< 1.9.5` expansion. |
+| **Residual** | The conversion depends on `project_metadata`, `auth_policy`, platforms, webhooks and keys being loaded; a failed asset read fails the response rather than returning a partial legacy model. No proof exercises a `< 1.9.5` project list end to end; `compat-proof.sh` covers `V26` at the value level only. |
 
-### R4 — Request filters are mostly missing
+### R4 — Request filters are mostly unwired
 
 | | |
 |---|---|
 | **Reference** | `app/controllers/general.php:1062-1099`; 12 filters, 77 endpoint mappings |
-| **Rust** | no generic request shaper. Existing partials: `project/controls.rs:51-76`, `project/keys.rs:221-223`, `project/platforms.rs:91-107`, `project/compute/variables.rs:476-485`, `account/jwts.rs:188-204` |
+| **Rust** | `compat.rs::shape_request` ports all 12 filters and 77 mappings; only `project/directory/write.rs:51` calls `shape_request_selected` (`projects.create`). Per-route code still handles some old spellings by hand (`project/controls.rs`, `project/platforms.rs`, `project/compute/variables.rs`, `account/jwts.rs`). |
+| **Status** | **Open.** The sub-cases below describe the route behaviour today. |
 | **Affected SDK/version** | Per sub-case below, SDKs from `< 1.4` to `< 2.0` |
 | **Impact** | 400s or silent data changes for old writes. The high-value sub-cases: |
 
 | Old client sends | Reference mapping | Rust today |
 |---|---|---|
-| `POST /v1/project/keys` without `keyId` (SDK `< 1.9.3`) | `V24.php:21-26` fills `unique()` | `project/keys.rs:226-230` → 400 `keyId` |
-| `POST /v1/functions/:id/variables` without `variableId` (SDK `< 1.9.4`) | `V25.php:18-21` fills `unique()` | `project/compute/variables.rs:151-158` → 400 |
-| Migrations with `resourceId: "db:collection"` (SDK 1.9.5) | `V27.php:39-53` splits into `databaseId`/`collectionId` | `migrations/transfer.rs:103` and `:173` require `databaseId`/`collectionId` |
-| Email template `type`/`replyTo` (SDK `< 1.9.2`) | `V23.php:91-105` renames | `project/templates.rs:208` receives `_format` and ignores it; expects `templateId`/`replyToEmail` |
-| Webhook `security`/`httpUser`/`httpPass` (SDK `< 1.9.1`) | `V22.php:53-71` renames | `webhooks.rs:479,653` reads `tls`/`authUsername`/`authPassword`; old keys are ignored |
-| Variables without `secret` (SDK `< 1.7`) | `V19.php:32-37` forces `secret=false` | `project/compute/variables.rs:466` defaults `secret=true`; value is hidden and cannot be unset later |
-| Legacy `GET .../build/download` (SDK `< 1.7`) | `V19.php:38-43` forces `type=output` | route maps to `downloads.rs:50-53`, whose default is `source`; wrong artifact |
-| `functions.createExecution` with `data` (SDK `< 1.4`) | `V16.php:12-21` maps `data`→`body` | `function_executions/create.rs:34-40` has `body` only |
-| `queries[]=equal("x","y")` (SDK `< 1.5`) | `V17.php:20-100` parses the old grammar | `database_queries.rs:535` accepts JSON query strings only |
+| `POST /v1/project/keys` without `keyId` (SDK `< 1.9.3`) | `V24.php:21-26` fills `unique()` | `project/keys.rs::create` still requires `keyId` → 400 |
+| `POST /v1/functions/:id/variables` without `variableId` (SDK `< 1.9.4`) | `V25.php:18-21` fills `unique()` | `project/compute/variables.rs` requires `variableId` → 400 |
+| Migrations with `resourceId: "db:collection"` (SDK 1.9.5) | `V27.php:39-53` splits into `databaseId`/`collectionId` | `migrations/transfer.rs` requires `databaseId`/`collectionId` |
+| Email template `type`/`replyTo` (SDK `< 1.9.2`) | `V23.php:91-105` renames | `project/templates.rs::update` reads only current fields; `_format` is unused |
+| Webhook `security`/`httpUser`/`httpPass` (SDK `< 1.9.1`) | `V22.php:53-71` renames | `webhooks.rs` reads `tls`/`authUsername`/`authPassword`; old keys are ignored |
+| Variables without `secret` (SDK `< 1.7`) | `V19.php:32-37` forces `secret=false` | `project/compute/variables.rs::fields` defaults `secret=true`; value is hidden and cannot be unset later |
+| Legacy `GET .../build/download` (SDK `< 1.7`) | `V19.php:38-43` forces `type=output` | `project/compute/downloads.rs` defaults to `source`; wrong artifact |
+| `functions.createExecution` with `data` (SDK `< 1.4`) | `V16.php:12-21` maps `data`→`body` | `project/function_executions/create.rs` has `body` only |
+| `queries[]=equal("x","y")` (SDK `< 1.5`) | `V17.php:20-100` parses the old grammar | `database_queries.rs::QueryPlan::parse` accepts JSON query strings only |
 
 **Fix:** add a request-normalization step before dispatch (or per-module on the
 six missing families), porting `V16`–`V27`; start with `keyId`, `variableId`,

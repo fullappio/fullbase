@@ -59,6 +59,13 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if !matches!(presence.source.as_str(), "rest" | "graphql" | "realtime") {
             return Err(invalid("unsupported presence source").into());
         }
+        if presence.status.as_ref().is_some_and(|status| status.is_empty() || status.len() > 2048 || status.contains('\0'))
+        {
+            return Err(invalid("presence status must be between 1 and 2048 bytes").into());
+        }
+        if presence.permissions.len() > 100 || presence.permissions.iter().any(|permission| !permission_string(permission)) {
+            return Err(invalid("invalid presence permission").into());
+        }
         let sequence = parse_sequence(&presence.sequence).map_err(|_| invalid("invalid sequence"))?;
         if sequence.is_some_and(|sequence| sequence <= 0) {
             return Err(invalid("sequence must be positive").into());
@@ -112,4 +119,64 @@ fn identifier(value: &str) -> bool {
     (1..=36).contains(&value.len())
         && value.as_bytes()[0].is_ascii_alphanumeric()
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn permission_string(value: &str) -> bool {
+    let Some((kind, role)) = value.split_once('(').and_then(|(kind, rest)| rest.strip_suffix(')').map(|role| (kind, role)))
+    else {
+        return false;
+    };
+    matches!(kind, "read" | "update" | "delete" | "write")
+        && !role.is_empty()
+        && role.len() <= 256
+        && !role.contains(['\0', '\n', '\r'])
+}
+
+/// Presence projection shared by the reference and candidate parity harness.
+///
+/// The reference removes its storage attributes from the response, but historical rows and
+/// event payloads can still carry internal fields (`$sequence`, `hostname`, `connections`, …).
+/// Comparing only the published contract, with permissions in a stable order, keeps the diff
+/// on the fields both implementations promise instead of on storage details.
+pub fn contract_view(presence: &Value) -> Result<Value> {
+    let Some(mut view) = presence.as_object().cloned() else {
+        return Err("presence payload is not an object".into());
+    };
+    for attribute in ["$sequence", "$collection", "$tenant", "hostname", "permissionsHash", "userInternalId"] {
+        view.remove(attribute);
+    }
+    if let Some(Value::Array(permissions)) = view.get_mut("$permissions") {
+        if permissions.iter().all(Value::is_string) {
+            permissions.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+        }
+    }
+    Ok(Value::Object(view))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contract_view_strips_internal_attributes_and_orders_permissions() {
+        let presence = json!({
+            "$id": "presence", "$sequence": 3, "$collection": "presences", "hostname": "worker-1",
+            "$permissions": ["update(\"user:one\")", "read(\"any\")"], "userId": "one",
+            "source": "rest", "status": "online", "expiresAt": "2099-01-01T00:00:00.000+00:00",
+        });
+        let view = contract_view(&presence).unwrap();
+        assert_eq!(view["$id"], json!("presence"));
+        assert_eq!(view["$permissions"], json!(["read(\"any\")", "update(\"user:one\")"]));
+        assert!(view.get("$sequence").is_none());
+        assert!(view.get("hostname").is_none());
+    }
+
+    #[test]
+    fn permission_strings_follow_the_database_grammar() {
+        assert!(permission_string("read(\"any\")"));
+        assert!(permission_string("write(\"team:one/member\")"));
+        assert!(!permission_string("read(any)"));
+        assert!(!permission_string("execute(\"any\")"));
+        assert!(!permission_string("read(\"\")"));
+    }
 }

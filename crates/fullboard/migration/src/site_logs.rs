@@ -9,6 +9,12 @@ use serde_json::{Value, json};
 
 use crate::{Result, compute, databases::Sequence, projects::literal};
 
+const SQL_STATEMENT_BYTES: usize = 100_000;
+const MAX_PERMISSIONS: usize = 100;
+const MAX_PERMISSION_BYTES: usize = 256;
+const MAX_TRIGGER_BYTES: usize = 255;
+const MAX_PATH_BYTES: usize = 4096;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
@@ -107,9 +113,17 @@ fn write_compute_logs(
             || (!log.deployment_id.is_empty() && !compute::id(&log.deployment_id))
             || log.resource_type != kind
             || !matches!(log.status.as_str(), "waiting" | "processing" | "completed" | "failed" | "scheduled")
+            || !log.duration.is_finite()
             || log.duration < 0.0
             || log.response_status_code > 599
             || !identities.insert((project_id.clone(), log.id.clone()))
+            || log.permissions.len() > MAX_PERMISSIONS
+            || log.permissions.iter().any(|permission| {
+                permission.is_empty() || !valid_text(permission, MAX_PERMISSION_BYTES)
+            })
+            || !valid_text(&log.trigger, MAX_TRIGGER_BYTES)
+            || !valid_method(&log.request_method)
+            || !valid_text(&log.request_path, MAX_PATH_BYTES)
         {
             return Err(invalid().into());
         }
@@ -145,7 +159,7 @@ fn write_compute_logs(
         let id = literal(&log.id);
         let created = created_at.timestamp_millis();
         let document = literal(&document.to_string());
-        statements.push(format!(
+        let statement = format!(
             r#"INSERT INTO {table}(project_id,{resource}_id,{resource}_sequence,id,created_at_ms,source_order,response)
                VALUES ({project},{resource_id},{resource_sequence},{id},{created},{sequence},{document})
                ON CONFLICT(project_id,id) DO UPDATE SET
@@ -154,7 +168,15 @@ fn write_compute_logs(
                                           THEN {resource}_sequence ELSE NULL END,
                  response=CASE WHEN json_extract(excluded.response,'$."$updatedAt"')>=json_extract(response,'$."$updatedAt"')
                                  THEN excluded.response ELSE response END;"#
-        ));
+        );
+        if statement.len() > SQL_STATEMENT_BYTES {
+            return Err(format!(
+                "{kind} log record {}: SQL statement exceeds {SQL_STATEMENT_BYTES} bytes after escaping",
+                index + 1
+            )
+            .into());
+        }
+        statements.push(statement);
     }
     for statement in statements {
         writeln!(output, "{statement}")?;
@@ -168,4 +190,12 @@ fn stamp(date: DateTime<Utc>) -> String {
 
 fn parse_date(date: &str) -> std::result::Result<DateTime<Utc>, chrono::ParseError> {
     DateTime::parse_from_rfc3339(date).map(|date| date.with_timezone(&Utc))
+}
+
+fn valid_text(value: &str, max: usize) -> bool {
+    value.len() <= max && !value.chars().any(char::is_control)
+}
+
+fn valid_method(value: &str) -> bool {
+    value.is_empty() || matches!(value, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD")
 }

@@ -272,12 +272,12 @@ async fn write(
     } else {
         let secret = format!("{PREFIX}{}", identifiers::random_hex::<128>()?);
         let profile = json!({
-            "$id": id,
-            "$createdAt": stamp,
-            "$updatedAt": stamp,
-            "name": name,
-            "description": description.unwrap_or_default(),
-            "expire": rendered_expire,
+            "$id": &id,
+            "$createdAt": &stamp,
+            "$updatedAt": &stamp,
+            "name": &name,
+            "description": description.as_deref().unwrap_or_default(),
+            "expire": &rendered_expire,
             "accessedAt": "",
             "sdks": [],
         })

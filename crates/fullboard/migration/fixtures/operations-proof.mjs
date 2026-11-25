@@ -7,11 +7,16 @@
 // concurrently on this branch. It checks:
 //
 // - queue counts over the webhook, VCS, function, messaging and outbox ledgers;
-// - bounded, idempotent queue retry;
+// - bounded, idempotent queue retry, its type filter and a non-mutating dry run;
 // - bounded, idempotent maintenance (expiry, uploads, settled outbox) without
 //   deleting a payload-referenced event;
-// - resource gauges and usage summaries over real D1 rows;
-// - vars/doctor output never contains a configured secret value;
+// - retention dry-run/apply with per-table counts, family filtering and bounded
+//   replay;
+// - resource gauges, a bounded project-range rebuild and usage summaries;
+// - usage verification, including orphan-project and invalid-row findings;
+// - an R2 orphan report over the deletion ledgers;
+// - vars/doctor output never contains a configured secret value, and
+//   `doctor --json` stays a stable machine-readable object;
 // - every command is safe and correctly reported on a database with no schema.
 //
 // Usage:

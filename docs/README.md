@@ -1,7 +1,7 @@
 # Documentation index — Rust/Cloudflare migration
 
-Entry point to the migration and operations documentation. The set is **55 Markdown
-files at the top level of `docs/`**: this index plus 54 documents. Each document is an
+Entry point to the migration and operations documentation. The set is **64 Markdown
+files at the top level of `docs/`**: this index plus 63 documents. Each document is an
 audit, guide, plan, report or proof log written against the working tree on 2026-11-24/25
 and states its own snapshot commit. The tree moved while they were written, so counts and
 line numbers drift: treat the cited code, scenarios and proof artifacts as authoritative
@@ -47,6 +47,7 @@ and the coverage tables to judge a surface.
 | [architecture.md](architecture.md) | reference | snapshot | Worker entry, request lifecycle, D1/R2/Durable Objects/Queue/Cron roles, module layout, trust boundaries, delivery risks. Cites 113 migrations. |
 | [api-mapping.md](api-mapping.md) | reference | snapshot | Static map of every reference HTTP action to its Rust module and route table. Its 15-route missing table is now closed in source. |
 | [api-compatibility.md](api-compatibility.md) | audit | snapshot | Legacy API surface: response-format filters, credential headers/cookies, `/v1` aliases, deprecated models, fields and scopes, GraphQL; 20 ranked risks. |
+| [api-versioning.md](api-versioning.md) | reference | current | How the Worker reproduces `X-Appwrite-Response-Format`: the `V16`–`V30` axis, `V16`–`V27` request filters, the compatibility policy, what is wired at runtime, and the proof. |
 | [realtime-protocol.md](realtime-protocol.md) | audit | snapshot | Realtime and MQTT wire contract: frames, packets, limits, auth, close codes; five divergence areas tagged by deployment dependence. |
 | [extension.md](extension.md) | audit | snapshot | The `utopia` PHP extension in `crates/extension`: 48 registered classes mapped to Rust crates, stubs and tests. Not built. |
 
@@ -54,11 +55,14 @@ and the coverage tables to judge a surface.
 
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
-| [deployment.md](deployment.md) | audit | current | Readiness audit of `wrangler.toml`: bindings, 129 migrations, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. |
-| [provisioning.md](provisioning.md) | runbook | current | Executable `provision-cloudflare.sh` runbook: validate, create D1/R2/queue/DLQ, apply, set secrets, build, deploy. Only `--check`/`--dry-run` were run. |
-| [operations.md](operations.md) | runbook | current | Target-state on-call runbook: service map, SLOs and alerts, D1/R2/Queue/DO recovery, key rotation, incident procedure. |
+| [deployment.md](deployment.md) | audit | current | Readiness audit of `wrangler.toml`: bindings, migrations, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. |
+| [deployment-config-audit.md](deployment-config-audit.md) | audit | current | Standalone read-only validation of the Worker deployment configuration: bindings, resource names, warnings and the config surfaces that differ from a production setup. Independent of deployment.md's runbook sections. |
+| [provisioning.md](provisioning.md) | runbook | current | Executable `provision-cloudflare.sh` runbook: validate, create D1/R2/queue/DLQ, apply, set secrets, build, deploy. Only `--check`/`--dry-run` were run; nothing was created in any account. |
+| [operations.md](operations.md) | runbook | current | Target-state on-call runbook: service map, SLOs and alerts, D1/R2/Queue/DO recovery, cron matrix, key rotation, incident procedure, local operator CLI. |
+| [disaster-recovery.md](disaster-recovery.md) | runbook | current | Disaster-recovery plan for the Cloudflare target: failure domains, RPO/RTO, D1/R2/queue/DO recovery paths and the local harness, with what has and has not been executed. |
+| [release-checklist.md](release-checklist.md) | runbook | current | End-to-end ship checklist: freeze, prove locally, provision, deploy once, verify, roll back. Checklist only; no step was executed. |
 | [observability.md](observability.md) | reference | current | Workers Logs, trace events and queue retry/DLQ settings added to the Worker config; config only, not deployed. |
-| [observability-code.md](observability-code.md) | change record | snapshot | Correlation-id and redacted 5xx JSON log helper: module and unit tests landed; wiring into `lib.rs`/`http.rs`/`cors.rs` not applied. |
+| [observability-code.md](observability-code.md) | change record | snapshot | Correlation-id and redacted 5xx JSON log helper: module and unit tests landed. The document says the wiring into `lib.rs`/`http.rs` is not applied, but the tree now calls it — `fetch` emits `x-request-id` and `http_error` lines (see operations §10.1). Treat the code as authoritative. |
 | [capacity.md](capacity.md) | audit | snapshot | Capacity and cost model from published Cloudflare limits plus local schema measurements; every figure is platform, measured or estimate. |
 | [performance.md](performance.md) | plan | plan | Local performance and resilience gates with diagnostic envelopes; no command was executed and no result is claimed. |
 | [ci.md](ci.md) | reference | snapshot | `.github/workflows/rust-worker.yml`: foundation crate tests plus a Worker bundle and health proof on fresh local D1; no credentials, no deploy. Says 113 migrations. |
@@ -70,6 +74,7 @@ and the coverage tables to judge a surface.
 |---|---|---|---|
 | [data-model.md](data-model.md) | reference | snapshot | D1 schema and persistence reference: migration set, logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. Written against 123 migrations. |
 | [migration-lint.md](migration-lint.md) | audit | current | Lints the 129-file D1 migration set: numbering, D1 compatibility, tenant keys; 129/129 replay, 152 tables, 182 triggers, 22 views, open findings M-03/M-04/M-05/M-10 and residual M-08. |
+| [sql-audit.md](sql-audit.md) | audit | current | Read-only index audit of hot REST routes and Cron sweeps; it lands one additive migration, `0142_sql_hot_path_indexes.sql`, which adds indexes only (no column, table, trigger, FK or row is dropped or rewritten). |
 | [data-import.md](data-import.md) | audit | current | What the 29 `*-sql` importers, 6 artifact modes and 2 manifest modes load into D1 versus what 129 migrations created; coverage, residual gaps, import order, validation bar. |
 | [media-import.md](media-import.md) | plan | current | Media object import contract: R2 keys, digests, manifests and the `avatars-objects`/`videos-objects` prepare commands. The commands are registered; the upload applier is not. |
 | [retention.md](retention.md) | audit | snapshot | What is kept, how long and by what: 44 Cron entries, per-table matrix, R2 orphans, deletion gaps, 15 retention risks, unbounded tables. |
@@ -90,6 +95,7 @@ and the coverage tables to judge a surface.
 
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
+| [api-route-matrix.md](api-route-matrix.md) | generated matrix | current | Route coverage matrix generated by `crates/fullboard/migration/fixtures/route-matrix.mjs` from the reference contracts and the candidate route tables; regenerate after a route-table change. |
 | [sdk-api-coverage.md](sdk-api-coverage.md) | audit | current | Published SDK surface (789 locked methods) against Worker routes: 731 served, 14 partial, 0 missing normal methods, 44 preview-only; refreshed 23:34Z. |
 | [console-api-coverage.md](console-api-coverage.md) | audit | current | Console call sites against Worker routes: 1,011/1,011 in scope served, 0 missing, 554 Cloud-only; refreshed 23:34Z. |
 | [e2e-coverage.md](e2e-coverage.md) | audit | current | Reference E2E suites to migration scenarios: 158 manifests, 3,118 scenarios, 3,063 registered (3,017 HTTP + 46 realtime), 9 candidate-only manifests at its 23:34Z snapshot; the tree now has 164 / 3,197, 149 registered / 15 candidate-only. |
@@ -98,6 +104,7 @@ and the coverage tables to judge a surface.
 | [console-cloud-parity.md](console-cloud-parity.md) | plan | current | Per-family plan for Cloud-only, frontend-only and self-hosted-gated Console surfaces: current behaviour, correct gate, Worker support, ship prerequisites. Replaces the pending “console-feature-parity” request. |
 | [console-feature-gaps.md](console-feature-gaps.md) | change record | snapshot | Console feature gaps closed and remaining for the screens the Worker now serves, verified against `api-mapping`. |
 | [console-fixes.md](console-fixes.md) | change record | snapshot | Console source fixes for the highest-impact audit findings: contrast tokens, accessible names, dialogs/focus, tabs and rows, route guards. Not built or browser-tested. |
+| [console-route-guards.md](console-route-guards.md) | check | current | The static route-guard check `apps/console/scripts/check-console-route-guards.mjs`: self-hosted guards and user-detail tab resolution, runnable with plain Node (no Bun, no installed dependencies). |
 | [console-i18n-fixes.md](console-i18n-fixes.md) | change record | snapshot | Duplicate translation keys removed and missing-key fallbacks added in the Console dictionaries; static checks only, no Bun build. |
 | [config-coverage.md](config-coverage.md) | audit | snapshot | What each `app/config` catalogue feeds in the Worker and how `config-coverage-proof.mjs` verifies it. Its two open mismatches are fixed in source. |
 | [unit-test-coverage.md](unit-test-coverage.md) | audit | snapshot | Reference `tests/unit` areas mapped to Rust unit tests with covered/partial/missing/proof-only status; no test was executed. |
@@ -110,6 +117,10 @@ and the coverage tables to judge a surface.
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
 | [sbom.md](sbom.md) | report | snapshot | Generated SBOM for the Worker: 569 components (436 Cargo crates + 133 npm packages), licences, wasm/native split, toolchain, 123-file migration set. The recorded bundle is stale. |
+| [sbom-report.md](sbom-report.md) | report | current | Narrative SBOM and licence report for the Worker and the migration CLI: scope, component counts, licences and the generation command. |
+| [changelog.md](changelog.md) | report | snapshot | Changelog generated from branch history (288 commits ahead of the pinned reference), grouped by domain, with the generation command. Not a release announcement. |
+| [sbom-report.md](sbom-report.md) | report | current | Narrative SBOM and licence report generated 2026-11-25T00:35Z from `Cargo.lock` (436 packages) and the Worker `package-lock.json`, with the tree snapshot it was written against. |
+| [changelog.md](changelog.md) | generated changelog | current | Changelog generated from `git log` on the branch at commit `b836f9f5c6` (2026-11-25T00:45Z), 288 commits ahead of the reference; not a release announcement and carries no release date. |
 | [release-notes.md](release-notes.md) | report | snapshot | Candidate-side release notes by domain, commit map, known limitations, external blockers and verification index. Registry and coverage counts predate the 23:34Z refreshes. |
 | [releases.md](releases.md) | reference | reference | Appwrite self-hosted stable and nightly release process. Outside the migration set and not maintained by it. |
 
@@ -123,13 +134,15 @@ and the coverage tables to judge a surface.
 | [backup-drill.md](backup-drill.md) | proof log | proof log | Executed backup/restore drill on seeded local state: exact round trip, `--force`, non-empty guard and corrupted-manifest negatives. Recorded 124 migrations. |
 | [load-run.md](load-run.md) | harness guide | proof log | HTTP load harness (`nominal`, `peak`, `noisy`) with deterministic two-tenant seeding; `--dry-run` and a 300-request smoke only. The campaigns are unrun. |
 | [test-run.md](test-run.md) | proof log | proof log | Executed foundation test run: 399 passed, 4 failed of 403, with exact commands and exit codes. |
+| [testing-strategy.md](testing-strategy.md) | plan | current | Test strategy for the Worker, its foundation crates and the migration harness: what each tier is expected to catch, what exists, and what stays manual or unexecuted. |
 
 ## Known stale snapshots
 
 The following documents cite counts that no longer match the tree. They remain useful for
 their analysis, but re-run the cited comparison before quoting a number. Current anchors:
-**129 migrations** (`0001`–`0142`, `0141` twice), **1,510 contracts**, **851/851 routes**, **789 SDK
-methods**, **1,011/1,011 Console call sites**, **164 E2E manifests / 3,197 scenarios**.
+**130 migration files** (`0001`–`0142`, `0141` twice; 129 distinct numbers), **1,510
+contracts**, **851/851 routes**, **789 SDK methods**, **1,011/1,011 Console call sites**,
+**164 E2E manifests / 3,197 scenarios**.
 
 | Document | Stale claim | Current state |
 |---|---|---|
@@ -162,12 +175,10 @@ not merely unlinked; the closest existing coverage is given so a reader is not b
 
 | Missing document | Topic | Covered today by |
 |---|---|---|
-| `deployment-config-audit.md` | Standalone audit of deployment configuration | [deployment.md](deployment.md), [provisioning.md](provisioning.md) |
 | `proof-run.md` | Per-run proof log for the final campaign | [harness-validation.md](harness-validation.md), [local-campaign.md](local-campaign.md) |
 | `proof-runner.md` | Runner design and invocation | [local-campaign.md](local-campaign.md) |
 | `load-results.md` | Measured nominal/peak/noisy results | [load-run.md](load-run.md) — campaigns unrun, no results exist |
 | `ab-parity.md` | PHP-vs-Rust A/B parity results | No PHP/Docker on this machine; the campaign has not run (see [known-limitations.md](known-limitations.md)) |
-| `sbom-report.md` | Narrative SBOM report | [sbom.md](sbom.md) is the generated report |
 | `candidate-freeze.md` | Frozen candidate manifest: commit, tree hash, migration aggregate, bundle hash, scenarios, proof commands | Not written; [known-limitations.md](known-limitations.md) LIM-84 and [final-report.md](final-report.md) §10 track the gap |
 | `console-feature-parity.md` | Console parity plan | Superseded by [console-cloud-parity.md](console-cloud-parity.md) and [console-feature-gaps.md](console-feature-gaps.md) |
 

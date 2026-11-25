@@ -17,7 +17,7 @@
   +394,887 / −4,947 lines. Commits landed after the anchor and the uncommitted
   working tree are not included.
 - **Dates** are commit author dates (UTC), not release dates. The branch records
-  work on 2026-11-23 (128 commits), 2026-11-24 (154) and 2026-11-25 (6) up to the
+  work on 2026-11-23 (128 commits), 2026-11-24 (150) and 2026-11-25 (10) up to the
   anchor.
 - **Proofs.** `proof` names a checked-in script or decision record; `recorded`
   means a pass count is written in `docs/release-notes.md` or the proof's own
@@ -25,7 +25,7 @@
   Proofs are candidate-side (Miniflare, local D1/R2, standalone Rust harness),
   not an A/B comparison against the reference.
 - **Narrative source.** [`release-notes.md`](release-notes.md) covers the branch
-  through `f2aeff84f8`; 75 commits landed between that snapshot and this anchor.
+  through `f2aeff84f8`; 76 commits landed between that snapshot and this anchor.
   This file re-dates and extends that material rather than repeating its
   long-form limits sections.
 - **Regenerate:**
@@ -143,8 +143,9 @@
   `a73235fe66`). Numeric increments/decrements, operator validation, filter
   updates and operator replay in transactions, including nested objects.
   Proofs: `database-query-operators-proof.mjs`,
-  `database-operator-*.proof.sql` (campaign scenarios in
-  `scenarios/database-*.json`).
+  `database-transaction-operators-proof.sql`,
+  `database-transaction-upsert-operators-proof.sql`,
+  `record-filter-operators-proof.sql`, `record-nested-operators-proof.sql`.
 - **2026-11-24 · String encryption and deferred-encryption gaps**
   (`ddd84f9732`, `62c4b75d9d`). The legacy AES-128-GCM database envelope covers
   immediate, deferred and bulk paths; encrypted collections bypass the list
@@ -212,7 +213,8 @@
 - **2026-11-23 – 2026-11-24 · Messaging catalogue on D1** (`bbd64c748c`,
   `62c4b75d9d`). Topics, subscribers, targets, push subscriptions, providers,
   messages, delivery plans, the push ledger and delivery metrics. Proofs:
-  `messaging-*-proof.sql`, `messaging-import-proof.mjs`.
+  `messaging-message-import-proof.sql`, `messaging-target-proof.sql`,
+  `messaging-provider-proof.sql`, `messaging-push-ledger-import-proof.sql`.
 - **2026-11-24 – 2026-11-25 · Dispatch, retries and DLQ** (`62c4b75d9d`,
   `85b63327b4`). Dispatch runs through the `EVENTS` queue with MQTT
   finalisation, APNs wake accounting, bounded errors and a `sent` transition.

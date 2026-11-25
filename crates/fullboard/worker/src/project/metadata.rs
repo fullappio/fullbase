@@ -94,7 +94,9 @@ impl Project {
 
 fn labels(value: Option<Value>) -> Option<Value> {
     let mut labels = match value {
-        None | Some(Value::Null) => Vec::new(),
+        // An absent parameter defaults to an empty list; an explicit `null` is not a
+        // valid ArrayList in the reference and must be rejected like any other type.
+        None => Vec::new(),
         Some(Value::Array(labels)) if labels.len() <= 1_000 => labels,
         _ => return None,
     };

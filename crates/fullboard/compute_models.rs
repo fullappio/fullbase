@@ -10,6 +10,12 @@
 //! reference default is `null` (`interval`, `adapter`, `fallbackFile`). Response
 //! shaping only emits keys present in the table, so importer data cannot leak a
 //! `$permissions`, `$sequence` or other internal field into a response.
+//!
+//! The specification table and the field validators are the canonical contract
+//! for the compute writes; the route handlers and plan descriptors still carry
+//! their inline copies, so a few shared helpers have no caller in this tree
+//! yet. They are kept warning-free until those call sites adopt them.
+#![allow(dead_code)]
 
 use std::sync::LazyLock;
 
@@ -773,10 +779,8 @@ mod tests {
         );
         assert_eq!(default_specification(Some(&[]), 0.0, 0, DEFAULT_SPECIFICATION, false), DEFAULT_SPECIFICATION);
         assert_eq!(default_specification(None, 1.0, 1024, DEFAULT_SPECIFICATION, false), "s-1vcpu-1gb");
-        assert_eq!(default_specification(None, 0.0, 0, "unknown", true), DEFAULT_SPECIFICATION_LAST);
+        assert_eq!(default_specification(None, 0.0, 0, "unknown", true), "s-8vcpu-8gb");
     }
-
-    const DEFAULT_SPECIFICATION_LAST: &str = "s-8vcpu-8gb";
 
     #[test]
     fn runtime_size_uses_the_default_for_missing_or_unknown_slugs() {
@@ -792,7 +796,7 @@ mod tests {
             validate_name(&json!("")),
             Err(ValidationError::parameter("name", "Value must be a valid string between 1 and 128 chars"))
         );
-        assert_eq!(validate_name(&json!("a".repeat(129))).is_err(), true);
+        assert!(validate_name(&json!("a".repeat(129))).is_err());
         assert!(validate_name(&json!("a".repeat(128))).is_ok());
         assert_eq!(
             validate_text("description", &json!("a".repeat(1025)), DESCRIPTION_MAX),

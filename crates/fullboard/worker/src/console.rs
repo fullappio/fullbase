@@ -167,6 +167,11 @@ async fn require_console(request: &Request, env: &Env, scope: Scope) -> Result<A
         Err(Denial::Unauthorized) if matches!(scope, Scope::Public) => {
             Ok(Access::Granted { project: "console".to_owned(), session: None, key_digest: None })
         }
+        // An authenticated console route names `projects.read`; without a
+        // session the caller is a guest, exactly as in the default path.
+        Err(Denial::Unauthorized) => {
+            Ok(Access::Denied(Denial::Scope { names: scope.names(), role: "guests" }))
+        }
         Err(denial) => Ok(Access::Denied(denial)),
     }
 }

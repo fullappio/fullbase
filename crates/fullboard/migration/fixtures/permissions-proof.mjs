@@ -9,7 +9,8 @@
 //   * the rejected forms: wildcard, the removed role: prefix, unknown names,
 //     missing identifiers, forbidden dimensions and malformed label identifiers;
 //   * the label identifier cap (36 alphanumeric chars) and the role dimension cap
-//     (81 key chars);
+//     (81 key chars); the 63-char `Utopia\Validator\Label` is the DNS label, not
+//     the role label, and is checked separately in the grammar tests;
 //   * the 100-entry cap on a record ACL and on a team membership role list;
 //   * write() aggregation, duplicate removal and input order;
 //   * the ACL matrix for a guest, a verified user, an unverified user, a team

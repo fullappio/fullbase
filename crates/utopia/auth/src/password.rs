@@ -1,6 +1,6 @@
 //! The password validators of `Appwrite\Auth\Validator`, with PHP's byte semantics:
 //! `Password`, `PasswordStrength`, `PasswordDictionary`, `PersonalData` and
-//! `PasswordHistory`.
+//! `PasswordHistory`, plus `Utopia\Auth\Proofs\Password::generate()`.
 //!
 //! | PHP | Rust |
 //! |---|---|
@@ -9,20 +9,44 @@
 //! | `PasswordDictionary::isValid()` | [`blocked_by_dictionary`] |
 //! | `PersonalData::isValid()` | [`PersonalData::is_valid`] |
 //! | `PasswordHistory::isValid()` | [`matches_history`] |
+//! | `Proofs\Password::generate()` | [`generate`] |
 //!
 //! Lengths are `strlen()`: bytes, not characters. `PasswordStrength` reads `[A-Z]`,
 //! `[a-z]` and `\d` without `/u`, so those checks are ASCII; its symbol class is
 //! `[^\p{L}\p{N}\s]` with `/u`, so letters and numbers are Unicode and `\s` is the
-//! ASCII whitespace PCRE matches unless `PCRE2_UCP` is set. Rust's
-//! [`char::is_alphabetic`] follows the Alphabetic property, which also includes a
-//! few combining marks that `\p{L}` excludes; every other character is classified
-//! as PHP classifies it.
+//! ASCII whitespace PCRE matches unless `PCRE2_UCP` is set. [`is_letter`] is
+//! PCRE2's `\p{L}`: the standard library's `char::is_alphabetic` is the wider
+//! `Alphabetic` property, whose `Other_Alphabetic` characters are listed in
+//! [`other_alphabetic`].
+
+mod other_alphabetic;
 
 /// `Password`: the shortest accepted password, in bytes.
 pub const MIN_LENGTH: usize = 8;
 
 /// `Password`: the longest accepted password, in bytes.
 pub const MAX_LENGTH: usize = 256;
+
+/// `Password::getDescription()`.
+pub const DESCRIPTION: &str = "Password must be between 8 and 256 characters long.";
+
+/// `PasswordDictionary::getDescription()`.
+pub const DICTIONARY_DESCRIPTION: &str =
+    "Password must be between 8 and 256 characters long, and must not be a common or custom blocked password.";
+
+/// `PersonalData::getDescription()`.
+pub const PERSONAL_DATA_DESCRIPTION: &str =
+    "Password must not include any personal data like your name, email, phone number, or custom blocked terms.";
+
+/// `PasswordHistory::getDescription()`.
+pub const HISTORY_DESCRIPTION: &str = "Password shouldn't be in the history.";
+
+/// `Proofs\Password::$defaultLength`: generated passwords are 16 characters.
+pub const GENERATED_LENGTH: usize = 16;
+
+/// `Proofs\Password::$defaultCharset`.
+pub const GENERATED_CHARSET: &str =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:,.<>?";
 
 /// `Password::isValid()`: between [`MIN_LENGTH`] and [`MAX_LENGTH`] bytes, or the
 /// empty string when `allow_empty` is set.
@@ -106,7 +130,46 @@ impl Strength {
 
 /// `[^\p{L}\p{N}\s]` with `/u`: not a letter, a number, or PCRE's ASCII whitespace.
 fn is_symbol(value: char) -> bool {
-    !(value.is_alphabetic() || value.is_numeric() || matches!(value, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}'))
+    !(is_letter(value) || value.is_numeric() || is_space(value))
+}
+
+/// `\p{L}`, PCRE2's General_Category `Letter`.
+fn is_letter(value: char) -> bool {
+    value.is_alphabetic() && !other_alphabetic::contains(value as u32)
+}
+
+/// `\s` without `PCRE2_UCP`: space, `\t`, `\n`, `\r`, `\f` and `\v`.
+fn is_space(value: char) -> bool {
+    matches!(value, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}')
+}
+
+/// `Proofs\Password::generate()`: `length` characters drawn uniformly from
+/// `charset` by byte index, as the reference indexes the string.
+///
+/// `None` where the reference throws: `length` below 8 (`setLength()`) or a
+/// charset shorter than 10 bytes (`setCharset()`). A charset whose bytes do not
+/// form valid UTF-8 is also refused, where PHP would return a malformed string.
+#[must_use]
+pub fn generate(length: usize, charset: &str) -> Option<String> {
+    if length < MIN_LENGTH || charset.len() < 10 {
+        return None;
+    }
+    let alphabet = charset.as_bytes();
+    let mut password = Vec::with_capacity(length);
+    while password.len() < length {
+        for byte in crate::random_bytes(64) {
+            // `random_int(0, count - 1)` by rejection sampling, so no byte of
+            // the charset is more likely than another.
+            let limit = 256 - (256 % alphabet.len());
+            if usize::from(byte) < limit {
+                password.push(alphabet[usize::from(byte) % alphabet.len()]);
+                if password.len() == length {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8(password).ok()
 }
 
 /// `PasswordDictionary::isValid()`: an exact, case-sensitive match against the

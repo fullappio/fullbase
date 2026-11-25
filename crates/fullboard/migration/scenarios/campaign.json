@@ -108,6 +108,20 @@
       "manifests": []
     },
     {
+      "name": "adversarial-query-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 0,
+      "manifests": [],
+      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+    },
+    {
       "name": "alerts-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -240,9 +254,9 @@
       "mode": "auto",
       "prerequisites": {
         "bundle": false,
-        "d1": "wrangler",
+        "d1": "self",
         "binary": false,
-        "wrangler": true,
+        "wrangler": false,
         "worker_build": true
       },
       "expected_checks": 15,
@@ -306,6 +320,20 @@
       "manifests": [
         "console-bootstrap.json"
       ]
+    },
+    {
+      "name": "console-redirects-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 6,
+      "manifests": [],
+      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
     },
     {
       "name": "cors-proof.mjs",
@@ -495,6 +523,20 @@
       "manifests": [
         "http-origins.json"
       ]
+    },
+    {
+      "name": "http-hardening-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 19,
+      "manifests": [],
+      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
     },
     {
       "name": "impersonation-proof.mjs",
@@ -866,7 +908,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 5,
+      "expected_checks": 6,
       "manifests": []
     },
     {
@@ -1276,6 +1318,20 @@
       "manifests": [
         "vcs-installations.json"
       ]
+    },
+    {
+      "name": "vectorsdb-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 35,
+      "manifests": [],
+      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
     },
     {
       "name": "videos-api-proof.mjs",

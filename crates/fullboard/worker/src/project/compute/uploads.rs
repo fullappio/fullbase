@@ -99,8 +99,10 @@ pub(super) async fn respond(
         return http::error(400, "storage_file_empty", "No file sent");
     };
     let name = file.name();
-    if name.rsplit_once('.').is_none_or(|(_, ext)| !ext.eq_ignore_ascii_case("gz") && !ext.eq_ignore_ascii_case("gzip"))
-    {
+    // `Utopia\Storage\Validator\FileExt` lowercases the extension and the
+    // deployment routes allow only `gz`; `.gzip` is rejected like any other
+    // unsupported extension.
+    if name.rsplit_once('.').is_none_or(|(_, ext)| !ext.eq_ignore_ascii_case("gz")) {
         return http::error(400, "storage_file_type_unsupported", "The given file extension is not supported.");
     }
     let length = file.size() as u64;

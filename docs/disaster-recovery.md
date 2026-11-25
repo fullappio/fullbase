@@ -4,7 +4,7 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker` (D1 `PLATFORM`, five R2 buckets, `EVENTS` queue, `REALTIME`/`MQTT` Durable Objects, cron) and the local recovery harness in `crates/fullboard/migration` |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | `HEAD b836f9f5c6`, 2026-11-25; working tree dirty (65 changed/untracked paths) |
+| Snapshot | 2026-11-25; tree under active edit, commits landed concurrently during the work. Counts are point-in-time; re-count the migration directory and re-run the campaign inventory before quoting a number |
 | Status | **Target-state runbook.** The tracked configuration is local-only: placeholder D1 id, `-local` resource names, no route, no remote state. Every `[remote]` command is a template to run after provisioning. No production RTO has been measured. |
 | Related | [`docs/operations.md`](operations.md), [`docs/backup-restore.md`](backup-restore.md), [`docs/backup-drill.md`](backup-drill.md), [`docs/retention.md`](retention.md), [`docs/deployment.md`](deployment.md), [`docs/provisioning.md`](provisioning.md) |
 

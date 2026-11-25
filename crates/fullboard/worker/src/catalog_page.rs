@@ -332,9 +332,10 @@ fn over_limit(request: &Request) -> bool {
         }
         let Ok(wire) = serde_json::from_str::<Value>(&value) else { return false };
         wire.get("method").and_then(Value::as_str) == Some("limit")
-            && wire.get("values").and_then(Value::as_array).is_some_and(|values| {
-                values.len() == 1 && values[0].as_i64().is_some_and(|limit| limit > MAX)
-            })
+            && wire
+                .get("values")
+                .and_then(Value::as_array)
+                .is_some_and(|values| values.len() == 1 && values[0].as_i64().is_some_and(|limit| limit > MAX))
     })
 }
 

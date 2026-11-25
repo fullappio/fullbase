@@ -399,13 +399,35 @@ try {
   passed("cookie_flags_domain_secure_and_clearing_twin");
   console.log("checkpoint: cookie flags");
 
+  // -------------------------------------------------------- server creation
+  const serverSession = await call("POST", "/users/refresh-user/sessions", { key, status: 201 });
+  assert.ok(serverSession.body.secret, "a project key reveals the credential of a server-created session");
+  assert.equal(serverSession.body.provider, "server");
+  assert.equal(serverSession.body.userId, "refresh-user");
+  await call("GET", "/account", {
+    headers: { "x-appwrite-session": serverSession.body.secret },
+    status: 200,
+  });
+  assert.equal(
+    await count(
+      "SELECT count(*) AS total FROM platform_sessions WHERE project_id=? AND user_id=? AND secret_digest=?",
+      project,
+      "refresh-user",
+      serverSession.body.secret,
+    ),
+    0,
+    "the database stores a digest, never the encoded credential",
+  );
+  passed("server_session_creation_returns_the_secret_once_and_stores_a_digest");
+  console.log("checkpoint: creation");
+
   // ------------------------------------------------------- expiry and refresh
   await register("refresh-user", "refresh@proof.test");
   const refreshed = await login("refresh@proof.test");
   const refreshCookie = sessionCookie(refreshed);
   const refreshSession = await db
-    .prepare("SELECT id,created_at_ms,expires_at_ms FROM platform_sessions WHERE project_id=? AND user_id=?")
-    .bind(project, "refresh-user")
+    .prepare("SELECT id,created_at_ms,expires_at_ms FROM platform_sessions WHERE project_id=? AND user_id=? AND id=?")
+    .bind(project, "refresh-user", refreshed.body.$id)
     .first();
   assert.ok(refreshSession);
   const createdExpires = Date.parse(

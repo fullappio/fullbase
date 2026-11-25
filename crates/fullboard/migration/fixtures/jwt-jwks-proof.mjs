@@ -297,8 +297,8 @@ async function seed() {
   const operator = profile("jwt-operator", { email: "jwt-operator@example.test" });
   await db
     .prepare(
-      "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile,
-        membership_roles,email) VALUES('console','jwt-operator',1,0,1,'{}',?1,'[]','jwt-operator@example.test')",
+      "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile," +
+        "membership_roles,email) VALUES('console','jwt-operator',1,0,1,'{}',?1,'[]','jwt-operator@example.test')",
     )
     .bind(JSON.stringify(operator))
     .run();

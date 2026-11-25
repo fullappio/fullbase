@@ -30,17 +30,17 @@ file and the missing text, so it can be a CI step without extra tooling.
 Every Cloud-only entrance must resolve its profile before a child loader can
 call a Cloud control-plane API:
 
-| Entrance | Expected guard |
-|---|---|
-| `/projects/$projectId/stores` and children | `isCloudProfile()` → project overview |
-| `/domains/continue` | `isCloudProfile()` → `/account` |
-| `/_public/organizations/$orgId/domains/continue` | redirect to `/domains/continue` |
-| Organization domains buy, transfer-in, marketplace, apps, OAuth apps | `isCloudProfile()` |
-| Project firewall, settings firewall, function/site firewall | `isCloudProfile()` |
-| Dedicated MySQL/PostgreSQL database routes | `isCloudProfile()` |
-| Project OAuth2 server index and apps | `canAccessProjectOAuth2Server` |
-| Project settings domains and site domains loaders | organization-domain read gated by `isCloudProfile()` |
-| `SelfHostedRouteRedirect` | uses `isSelfHostedAllowedPath`; `projects` is an allowed area |
+| Entrance                                                             | Expected guard                                                |
+| -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `/projects/$projectId/stores` and children                           | `isCloudProfile()` → project overview                         |
+| `/domains/continue`                                                  | `isCloudProfile()` → `/account`                               |
+| `/_public/organizations/$orgId/domains/continue`                     | redirect to `/domains/continue`                               |
+| Organization domains buy, transfer-in, marketplace, apps, OAuth apps | `isCloudProfile()`                                            |
+| Project firewall, settings firewall, function/site firewall          | `isCloudProfile()`                                            |
+| Dedicated MySQL/PostgreSQL database routes                           | `isCloudProfile()`                                            |
+| Project OAuth2 server index and apps                                 | `canAccessProjectOAuth2Server`                                |
+| Project settings domains and site domains loaders                    | organization-domain read gated by `isCloudProfile()`          |
+| `SelfHostedRouteRedirect`                                            | uses `isSelfHostedAllowedPath`; `projects` is an allowed area |
 
 The organization-domain query itself also has `enabled: !!organizationId &&
 isCloudProfile()`, so a stray component read cannot reach

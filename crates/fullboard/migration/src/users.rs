@@ -523,25 +523,141 @@ fn credentials(user: &User, line: usize) -> Result<Credentials> {
         value => value.to_owned(),
     };
     let error = |field| format!("user record {line}: invalid {field} field");
-    if !hash.is_empty()
-        && !matches!(algorithm.as_str(), "argon2" | "bcrypt" | "md5" | "sha" | "scrypt" | "scryptMod" | "phpass")
-    {
+    if !hash.is_empty() && !valid_algorithm(&algorithm) {
         return Err(error("hash algorithm").into());
     }
     let options = match fields.get("hashOptions") {
-        None | Some(Value::Null) => "{}".to_owned(),
-        Some(Value::Array(items)) if items.is_empty() => "{}".to_owned(),
-        Some(value @ Value::Object(_)) => serde_json::to_string(value)?,
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(Value::Array(items)) if items.is_empty() => Value::Object(Map::new()),
+        Some(value @ Value::Object(_)) => value.clone(),
         _ => return Err(error("hashOptions").into()),
     };
+    if !hash.is_empty() && !password_hash(&hash, &algorithm, &options) {
+        return Err(format!(
+            "user record {line}: password is not a {algorithm} hash; plaintext secrets are refused"
+        )
+        .into());
+    }
     let history = match fields.get("passwordHistory") {
         None | Some(Value::Null) => "[]".to_owned(),
-        Some(Value::Array(values)) if values.iter().all(Value::is_string) => serde_json::to_string(values)?,
+        Some(Value::Array(values)) if values.iter().all(Value::is_string) => {
+            for (index, value) in values.iter().enumerate() {
+                let value = value.as_str().expect("checked string array");
+                if !looks_hashed(value) {
+                    return Err(format!(
+                        "user record {line}: passwordHistory[{index}] is not a hash; plaintext secrets are refused"
+                    )
+                    .into());
+                }
+            }
+            serde_json::to_string(values)?
+        }
         _ => return Err(error("passwordHistory").into()),
     };
+    let options = serde_json::to_string(&options)?;
     let date = string_field(fields, "passwordUpdate", line)?;
     let changed_at = if date.is_empty() { None } else { Some(timestamp(date).map_err(|_| error("passwordUpdate"))?) };
     Ok(Credentials { email, hash, algorithm, options, changed_at, history })
+}
+
+fn valid_algorithm(algorithm: &str) -> bool {
+    matches!(algorithm, "argon2" | "bcrypt" | "md5" | "sha" | "scrypt" | "scryptMod" | "phpass")
+}
+
+fn password_hash(hash: &str, algorithm: &str, options: &Value) -> bool {
+    match algorithm {
+        "argon2" => argon2_hash(hash),
+        "bcrypt" => bcrypt_hash(hash),
+        "md5" => hex_hash(hash, 32),
+        "sha" => {
+            let version = options.get("version").and_then(Value::as_str).unwrap_or("sha256");
+            let length = match version {
+                "sha1" => 40,
+                "sha224" | "sha512/224" | "sha3-224" => 56,
+                "sha256" | "sha512/256" | "sha3-256" => 64,
+                "sha384" | "sha3-384" => 96,
+                "sha512" | "sha3-512" => 128,
+                _ => return false,
+            };
+            hex_hash(hash, length)
+        }
+        "scrypt" => {
+            let length = options.get("length").and_then(Value::as_u64).unwrap_or(64);
+            (16..=128).contains(&length) && hex_hash(hash, length as usize * 2)
+        }
+        "scryptMod" => base64_hash(hash),
+        "phpass" => phpass_hash(hash) || bcrypt_hash(hash),
+        _ => false,
+    }
+}
+
+fn looks_hashed(value: &str) -> bool {
+    argon2_hash(value)
+        || bcrypt_hash(value)
+        || phpass_hash(value)
+        || base64_hash(value)
+        || ((32..=256).contains(&value.len())
+            && value.len() % 2 == 0
+            && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+fn hex_hash(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn base64_hash(value: &str) -> bool {
+    STANDARD_PAD_INDIFFERENT.decode(value).is_ok_and(|bytes| (16..=128).contains(&bytes.len()))
+}
+
+fn argon2_hash(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('$').collect();
+    if parts.len() != 6
+        || !parts[0].is_empty()
+        || !matches!(parts[1], "argon2i" | "argon2id")
+        || !matches!(parts[2], "v=16" | "v=19")
+    {
+        return false;
+    }
+    let costs: Vec<&str> = parts[3].split(',').collect();
+    if costs.len() != 3
+        || !costs.iter().all(|cost| {
+            cost.split_once('=')
+                .is_some_and(|(key, value)| matches!(key, "m" | "t" | "p") && !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+    {
+        return false;
+    }
+    base64_part(parts[4], 8) && base64_part(parts[5], 4)
+}
+
+fn base64_part(value: &str, minimum: usize) -> bool {
+    !value.is_empty()
+        && value.len() % 4 != 1
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+        && value.len() * 3 / 4 >= minimum
+}
+
+fn bcrypt_hash(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 60
+        || !matches!(&bytes[..4], b"$2a$" | b"$2b$" | b"$2y$")
+        || !bytes[4].is_ascii_digit()
+        || !bytes[5].is_ascii_digit()
+        || bytes[6] != b'$'
+    {
+        return false;
+    }
+    let cost = u32::from(bytes[4] - b'0') * 10 + u32::from(bytes[5] - b'0');
+    (4..=31).contains(&cost)
+        && bytes[7..].iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
+}
+
+fn phpass_hash(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 34
+        && matches!(&bytes[..3], b"$P$" | b"$H$")
+        && ITOA64[7..=16].contains(&bytes[3])
+        && bytes[4..].iter().all(|byte| ITOA64.contains(byte))
 }
 
 fn session_response(session: &Session, line: usize) -> Result<String> {
@@ -607,7 +723,8 @@ fn memberships(user: &User, line: usize) -> Result<Vec<MembershipRow>> {
     for membership in &user.memberships {
         if !role_part(&membership.id)
             || !role_part(&membership.team_id)
-            || !membership.roles.iter().all(|role| role_part(role))
+            || membership.roles.len() > 100
+            || !membership.roles.iter().all(|role| valid_role(role))
             || !teams.insert(&membership.team_id)
         {
             return Err(format!("user record {line}: invalid or duplicate membership for a team").into());
@@ -624,26 +741,41 @@ fn memberships(user: &User, line: usize) -> Result<Vec<MembershipRow>> {
             }
             Ok(value.to_owned())
         };
-        let digest =
-            membership.secret.as_ref().filter(|secret| !secret.is_null()).map(secrets::decoded_text).transpose()?;
-        if digest.as_deref().is_some_and(|digest| {
-            !digest.is_empty() && (digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        }) {
-            return Err(format!("user record {line}: invalid membership digest").into());
-        }
+        let digest = membership
+            .secret
+            .as_ref()
+            .filter(|secret| !secret.is_null() && secret.as_str() != Some(""))
+            .map(secrets::decoded_digest)
+            .transpose()
+            .map_err(|_| {
+                format!("user record {line}: invalid membership digest; plaintext secrets are refused")
+            })?;
+        let created = date(membership.created_at.as_deref().or(membership.invited.as_deref()))?;
+        let invited = date(membership.invited.as_deref().filter(|value| !value.is_empty()).or(Some(&created)))?;
+        let updated = date(
+            membership
+                .updated_at
+                .as_deref()
+                .or(membership.joined.as_deref())
+                .or(membership.invited.as_deref())
+                .or(Some(&created)),
+        )?;
         rows.push(MembershipRow {
             id: membership.id.clone(),
             team: membership.team_id.clone(),
             roles: serde_json::to_string(&membership.roles)?,
             confirmed: membership.confirm,
-            created: date(membership.created_at.as_deref().or(membership.invited.as_deref()))?,
-            updated: date(
-                membership.updated_at.as_deref().or(membership.joined.as_deref()).or(membership.invited.as_deref()),
-            )?,
-            invited: date(membership.invited.as_deref())?,
-            joined: membership.joined.as_deref().map(|joined| date(Some(joined))).transpose()?,
+            created,
+            updated,
+            invited,
+            joined: membership
+                .joined
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(|joined| date(Some(joined)))
+                .transpose()?,
             sequence,
-            digest: digest.filter(|value| !value.is_empty()).map(|value| value.to_ascii_lowercase()),
+            digest,
         });
     }
     rows.sort_by(|a, b| {
@@ -661,6 +793,12 @@ fn role_part(value: &str) -> bool {
     !value.is_empty() && !value.contains([':', '/', '"', '\\']) && !value.chars().any(char::is_control)
 }
 
+fn valid_role(value: &str) -> bool {
+    (1..=81).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && !id.contains('\0')
 }
@@ -676,6 +814,12 @@ fn profile(user: &User, prefs: Map<String, Value>, line: usize) -> Result<Value>
     });
     for name in ["$createdAt", "$updatedAt", "name", "registration", "passwordUpdate", "email", "phone", "accessedAt"] {
         let value = string_field(&user.fields, name, line)?;
+        if matches!(name, "$createdAt" | "$updatedAt" | "registration" | "passwordUpdate" | "accessedAt")
+            && !value.is_empty()
+            && timestamp(value).is_err()
+        {
+            return Err(format!("user record {line}: invalid {name} date").into());
+        }
         profile[name] = Value::from(value);
     }
     if let Some(labels) = user.fields.get("labels").filter(|value| !value.is_null()) {
@@ -716,37 +860,80 @@ fn profile(user: &User, prefs: Map<String, Value>, line: usize) -> Result<Value>
     }
     let targets = match user.fields.get("targets") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(targets)) => targets.iter().map(|item| target(item, line)).collect::<Result<_>>()?,
+        Some(Value::Array(targets)) => {
+            targets.iter().map(|item| target(item, &user.id, line)).collect::<Result<_>>()?
+        }
         _ => return Err(format!("user record {line}: invalid account targets").into()),
     };
     profile["targets"] = Value::Array(targets);
     Ok(profile)
 }
 
-fn target_sessions(user: &User, line: usize) -> Result<Vec<(String, String)>> {
+fn target_sessions(user: &User, session_ids: &BTreeSet<String>, line: usize) -> Result<Vec<(String, String)>> {
     let mut bindings = Vec::new();
     let mut ids = BTreeSet::new();
     for target in user.fields.get("targets").and_then(Value::as_array).into_iter().flatten() {
-        let Some(fields) = target.as_object() else { continue };
+        let Some(fields) = target.as_object() else {
+            return Err(format!("user record {line}: invalid target document").into());
+        };
+        let target = string_field(fields, "$id", line)?;
+        let owner = string_field(fields, "userId", line)?;
+        if !valid_id(target) || !ids.insert(target) {
+            return Err(format!("user record {line}: duplicate target identifier").into());
+        }
+        if !owner.is_empty() && owner != user.id {
+            return Err(format!("user record {line}: target belongs to another user").into());
+        }
         let session = string_field(fields, "sessionId", line)?;
         if session.is_empty() {
             continue;
         }
-        let target = string_field(fields, "$id", line)?;
-        if !valid_id(target) || !valid_id(session) || !ids.insert(target) {
-            return Err(format!("user record {line}: invalid or duplicate target session binding").into());
+        if !valid_id(session) || !session_ids.contains(session) {
+            return Err(format!(
+                "user record {line}: target {target} is bound to a session owned by another user"
+            )
+            .into());
         }
         bindings.push((target.to_owned(), session.to_owned()));
     }
     Ok(bindings)
 }
 
-fn target(value: &Value, line: usize) -> Result<Value> {
+fn target(value: &Value, user_id: &str, line: usize) -> Result<Value> {
     let Some(fields) = value.as_object() else {
         return Err(format!("user record {line}: invalid target document").into());
     };
+    let id = string_field(fields, "$id", line)?;
+    if !valid_id(id) {
+        return Err(format!("user record {line}: invalid target identifier").into());
+    }
+    let owner = string_field(fields, "userId", line)?;
+    if !owner.is_empty() && owner != user_id {
+        return Err(format!("user record {line}: target {id} belongs to another user").into());
+    }
+    let provider = string_field(fields, "providerType", line)?;
+    if !matches!(provider, "email" | "sms" | "push") {
+        return Err(format!("user record {line}: invalid target provider type").into());
+    }
+    let identifier = string_field(fields, "identifier", line)?;
+    if identifier.is_empty() || identifier.contains('\0') {
+        return Err(format!("user record {line}: invalid target identifier").into());
+    }
+    let created = string_field(fields, "$createdAt", line)?;
+    if created.is_empty() || timestamp(created).is_err() {
+        return Err(format!("user record {line}: invalid target creation date").into());
+    }
+    let mut updated = string_field(fields, "$updatedAt", line)?;
+    if updated.is_empty() {
+        updated = created;
+    } else {
+        timestamp(updated).map_err(|_| format!("user record {line}: invalid target update date"))?;
+    }
     let mut public = Map::new();
-    for name in ["$id", "$createdAt", "$updatedAt", "name", "userId", "providerType", "identifier"] {
+    public.insert("$id".to_owned(), Value::from(id));
+    public.insert("$createdAt".to_owned(), Value::from(created));
+    public.insert("$updatedAt".to_owned(), Value::from(updated));
+    for name in ["name", "userId", "providerType", "identifier"] {
         public.insert(name.to_owned(), Value::from(string_field(fields, name, line)?));
     }
     // The reference orders recipients by this project-wide sequence; the target triggers record it.

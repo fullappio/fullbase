@@ -166,7 +166,9 @@ export function View({ projectId }: { projectId: string }) {
   const pausedRef = useRef(false)
   const pausedEventsRef = useRef(0)
   const revokedRef = useRef(false)
-  const connectRef = useRef<() => void>(() => {})
+  const connectRef = useRef<(options?: { preserveAttempts?: boolean }) => void>(
+    () => {},
+  )
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -175,81 +177,89 @@ export function View({ projectId }: { projectId: string }) {
     }
   }, [])
 
-  const connect = useCallback(() => {
-    if (!projectId) return
-    const generation = ++generationRef.current
-    clearReconnectTimer()
-    sessionRef.current?.close()
-    sessionRef.current = null
+  const connect = useCallback(
+    (options?: { preserveAttempts?: boolean }) => {
+      if (!projectId) return
+      const generation = ++generationRef.current
+      clearReconnectTimer()
+      sessionRef.current?.close()
+      sessionRef.current = null
 
-    revokedRef.current = false
-    reconnectAttemptRef.current = 0
-    setReconnectAttempt(0)
-    setErrorMessage(null)
-    setConnection('connecting')
-
-    const session = createConsoleTailSession(projectId, {
-      onConnected: () => {
-        if (generation !== generationRef.current) return
+      revokedRef.current = false
+      if (!options?.preserveAttempts) {
         reconnectAttemptRef.current = 0
         setReconnectAttempt(0)
-        setErrorMessage(null)
-        setConnection('connected')
-      },
-      onEvents: (incoming) => {
-        if (generation !== generationRef.current) return
-        if (pausedRef.current) {
-          pausedEventsRef.current += incoming.length
-          setPausedEvents(pausedEventsRef.current)
-          return
-        }
-        setEvents((current) =>
-          [...incoming].reverse().concat(current).slice(0, CONSOLE_TAIL_MAX_EVENTS),
-        )
-      },
-      onStats: (next) => {
-        if (generation !== generationRef.current) return
-        setStats((current) => ({
-          delivered: current.delivered + next.delivered,
-          dropped: current.dropped + next.dropped,
-        }))
-      },
-      onError: (error) => {
-        if (generation !== generationRef.current) return
-        setErrorMessage(error.message)
-        if (error.revoked) {
-          revokedRef.current = true
-          setConnection('revoked')
-        }
-      },
-      onClose: (info) => {
-        if (generation !== generationRef.current) return
-        sessionRef.current = null
-        if (revokedRef.current || info.revoked) {
-          setConnection('revoked')
-          return
-        }
+      }
+      setErrorMessage(null)
+      setConnection(options?.preserveAttempts ? 'reconnecting' : 'connecting')
 
-        const attempt = reconnectAttemptRef.current
-        if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-          setConnection('error')
-          return
-        }
-
-        reconnectAttemptRef.current = attempt + 1
-        setReconnectAttempt(attempt + 1)
-        setConnection('reconnecting')
-        const delay = Math.min(1000 * 2 ** attempt, 8000)
-        reconnectTimerRef.current = window.setTimeout(() => {
-          if (generation === generationRef.current) {
-            connectRef.current()
+      const session = createConsoleTailSession(projectId, {
+        onConnected: () => {
+          if (generation !== generationRef.current) return
+          reconnectAttemptRef.current = 0
+          setReconnectAttempt(0)
+          setErrorMessage(null)
+          setConnection('connected')
+        },
+        onEvents: (incoming) => {
+          if (generation !== generationRef.current) return
+          if (pausedRef.current) {
+            pausedEventsRef.current += incoming.length
+            setPausedEvents(pausedEventsRef.current)
+            return
           }
-        }, delay)
-      },
-    })
+          setEvents((current) =>
+            [...incoming]
+              .reverse()
+              .concat(current)
+              .slice(0, CONSOLE_TAIL_MAX_EVENTS),
+          )
+        },
+        onStats: (next) => {
+          if (generation !== generationRef.current) return
+          setStats((current) => ({
+            delivered: current.delivered + next.delivered,
+            dropped: current.dropped + next.dropped,
+          }))
+        },
+        onError: (error) => {
+          if (generation !== generationRef.current) return
+          setErrorMessage(error.message)
+          if (error.revoked) {
+            revokedRef.current = true
+            setConnection('revoked')
+          }
+        },
+        onClose: (info) => {
+          if (generation !== generationRef.current) return
+          sessionRef.current = null
+          if (revokedRef.current || info.revoked) {
+            setConnection('revoked')
+            return
+          }
 
-    sessionRef.current = session
-  }, [clearReconnectTimer, projectId])
+          const attempt = reconnectAttemptRef.current
+          if (attempt >= MAX_RECONNECT_ATTEMPTS) {
+            setConnection('error')
+            return
+          }
+
+          reconnectAttemptRef.current = attempt + 1
+          setReconnectAttempt(attempt + 1)
+          setConnection('reconnecting')
+          const delay = Math.min(1000 * 2 ** attempt, 8000)
+          reconnectTimerRef.current = window.setTimeout(() => {
+            if (generation === generationRef.current) {
+              connectRef.current({ preserveAttempts: true })
+            }
+          }, delay)
+        },
+      })
+
+      sessionRef.current = session
+    },
+    [clearReconnectTimer, projectId],
+  )
 
   connectRef.current = connect
 
@@ -366,7 +376,10 @@ export function View({ projectId }: { projectId: string }) {
                 aria-hidden
               />
             )}
-            {t(statusLabel(connection, isPaused, reconnectAttempt))}
+            {t(statusLabel(connection, isPaused))}
+            {connection === 'reconnecting' && reconnectAttempt > 0
+              ? ` (${reconnectAttempt})`
+              : ''}
           </Badge>
         }
         hideToolbar
@@ -381,6 +394,11 @@ export function View({ projectId }: { projectId: string }) {
                 <Badge variant="outline" className="text-[10px]">
                   {events.length}/{CONSOLE_TAIL_MAX_EVENTS}
                 </Badge>
+                {hasFilters ? (
+                  <Badge variant="outline" className="text-[10px]">
+                    {filteredEvents.length}/{events.length}
+                  </Badge>
+                ) : null}
                 {stats.dropped > 0 ? (
                   <Badge variant="warning" className="text-[10px]">
                     {t('Dropped')}: {stats.dropped}
@@ -471,12 +489,12 @@ export function View({ projectId }: { projectId: string }) {
                   {t('Disconnect')}
                 </Button>
               ) : connection === 'revoked' || connection === 'error' ? (
-                <Button size="sm" onClick={connect}>
+                <Button size="sm" onClick={() => connect()}>
                   <RotateCcw className="h-3.5 w-3.5" />
                   {t('Reconnect')}
                 </Button>
               ) : (
-                <Button size="sm" onClick={connect}>
+                <Button size="sm" onClick={() => connect()}>
                   <Plug className="h-3.5 w-3.5" />
                   {t('Connect')}
                 </Button>
@@ -634,13 +652,6 @@ export function View({ projectId }: { projectId: string }) {
             </TableBody>
           </Table>
         )}
-      </div>
-
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-[11px] text-muted-foreground sm:px-6">
-        <span>{t('Compact metadata only. Payload bodies are never shown.')}</span>
-        <span className="font-mono tabular-nums">
-          {filteredEvents.length}/{events.length}
-        </span>
       </div>
     </div>
   )

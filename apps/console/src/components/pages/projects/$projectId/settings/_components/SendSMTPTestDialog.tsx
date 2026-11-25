@@ -10,13 +10,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { InputTags } from '@/components/ui/input-tags'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useTestSMTP, type SmtpUpdateData } from '@/lib/react-query/hooks'
+import { isWorkerUnsupportedError } from '@/lib/utils/error-formatting'
 import { useT } from '@/lib/i18n/translate'
 
 const MAX_TEST_EMAILS = 10
 
-type DialogPhase = 'form' | 'sending' | 'success' | 'error'
+type DialogPhase = 'form' | 'sending' | 'success' | 'error' | 'unsupported'
 
 interface SendSMTPTestDialogProps {
   open: boolean
@@ -74,7 +75,7 @@ export function SendSMTPTestDialog({
       setErrorMessage(
         error instanceof Error ? error.message : t('Failed to send test email'),
       )
-      setPhase('error')
+      setPhase(isWorkerUnsupportedError(error) ? 'unsupported' : 'error')
     }
   }
 
@@ -144,6 +145,27 @@ export function SendSMTPTestDialog({
               <AlertCircle className="h-4 w-4" />
               <AlertDescription className="text-[13px]">
                 {errorMessage}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {phase === 'unsupported' ? (
+            <Alert className="border-amber-500/30 bg-amber-500/5">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              <AlertTitle className="text-[13px] font-medium">
+                {t('SMTP test is not available on this server')}
+              </AlertTitle>
+              <AlertDescription className="space-y-2 text-[13px]">
+                <p>
+                  {t(
+                    'The server answered 501 Not Implemented for POST /v1/project/smtp/tests. This Worker runtime has no SMTP transport, so the test cannot run.',
+                  )}
+                </p>
+                {errorMessage ? (
+                  <p className="font-mono text-[12px] break-words">
+                    {errorMessage}
+                  </p>
+                ) : null}
               </AlertDescription>
             </Alert>
           ) : null}

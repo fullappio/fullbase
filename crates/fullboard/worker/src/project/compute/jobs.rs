@@ -114,8 +114,8 @@ pub(super) async fn respond(request: &mut Request, env: &Env) -> Result<Response
     match event_type {
         "orchestrator.job.log" => log(&db, &project, &deployment, event_id, data).await?,
         "orchestrator.job.artifact" => artifact(env, &db, &project, &deployment, data).await?,
-        "orchestrator.job.exit" => exit(&db, &project, &deployment, data).await?,
-        "orchestrator.job.complete" => complete(&db, &project, &deployment).await?,
+        "orchestrator.job.exit" => exit(env, &db, &project, &deployment, data).await?,
+        "orchestrator.job.complete" => complete(env, &db, &project, &deployment).await?,
         // `orchestrator.job.start`, `orchestrator.deployment.response` and
         // future event types have no build-state effect here.
         _ => (),
@@ -218,7 +218,7 @@ async fn log(db: &D1Database, project: &str, deployment: &Deployment, event: &st
     Ok(())
 }
 
-async fn exit(db: &D1Database, project: &str, deployment: &Deployment, data: &Value) -> Result<()> {
+async fn exit(env: &Env, db: &D1Database, project: &str, deployment: &Deployment, data: &Value) -> Result<()> {
     if deployment.status == "ready" || deployment.status == "canceled" {
         return Ok(());
     }
@@ -248,12 +248,12 @@ async fn exit(db: &D1Database, project: &str, deployment: &Deployment, data: &Va
     if let Some(message) = message {
         fail(db, project, deployment, &message).await?;
     } else {
-        ready(db, project, deployment).await?;
+        ready(env, db, project, deployment).await?;
     }
     Ok(())
 }
 
-async fn complete(db: &D1Database, project: &str, deployment: &Deployment) -> Result<()> {
+async fn complete(env: &Env, db: &D1Database, project: &str, deployment: &Deployment) -> Result<()> {
     if terminal(&deployment.status) {
         return Ok(());
     }
@@ -265,7 +265,7 @@ async fn complete(db: &D1Database, project: &str, deployment: &Deployment) -> Re
     .bind_refs([D1Type::Text(project), D1Type::Text(&deployment.id), D1Type::Real(now as f64)].iter())?
     .run()
     .await?;
-    ready(db, project, deployment).await
+    ready(env, db, project, deployment).await
 }
 
 async fn artifact(env: &Env, db: &D1Database, project: &str, deployment: &Deployment, data: &Value) -> Result<()> {
@@ -335,7 +335,7 @@ async fn artifact(env: &Env, db: &D1Database, project: &str, deployment: &Deploy
         _ if failed => return fail(db, project, deployment, &artifact_message(deployment, data)).await,
         _ => (),
     }
-    ready(db, project, deployment).await
+    ready(env, db, project, deployment).await
 }
 
 fn artifact_message(deployment: &Deployment, data: &Value) -> String {
@@ -557,7 +557,7 @@ async fn stored_output(db: &D1Database, project: &str, deployment: &str) -> Resu
 /// Attempts the success join: an exit (started timestamp), a complete (ended
 /// timestamp) and a stored output are all required. Whichever callback lands
 /// last drives the deployment to `ready`.
-async fn ready(db: &D1Database, project: &str, deployment: &Deployment) -> Result<()> {
+async fn ready(env: &Env, db: &D1Database, project: &str, deployment: &Deployment) -> Result<()> {
     let Some(current) = load(db, project, &deployment.id).await? else { return Ok(()) };
     if terminal(&current.status) {
         return Ok(());
@@ -600,7 +600,7 @@ async fn ready(db: &D1Database, project: &str, deployment: &Deployment) -> Resul
                    '$.$updatedAt',?6)
              WHERE (project_id,id)=(?1,?2) AND status NOT IN ('ready','failed','canceled')
              RETURNING document",
-        )
+        )?
         .bind_refs(
             [
                 D1Type::Text(project),
@@ -638,7 +638,7 @@ async fn fail(db: &D1Database, project: &str, deployment: &Deployment, message: 
                    '$.$updatedAt',?6)
              WHERE (project_id,id)=(?1,?2) AND status NOT IN ('ready','failed','canceled')
              RETURNING document",
-        )
+        )?
         .bind_refs(
             [
                 D1Type::Text(project),

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, Read, Write},
     path::Path,
@@ -42,15 +43,15 @@ struct Part {
 
 impl Manifest {
     fn validate(&self) -> Result<()> {
-        if ![&self.project, &self.resource, &self.deployment].into_iter().all(|id| compute::id(id))
-            || ![&self.resource_sequence, &self.deployment_sequence]
-                .into_iter()
-                .all(|sequence| compute::sequence(&Sequence::Text(sequence.clone())).as_ref() == Some(sequence))
-            || !matches!(self.resource_kind.as_str(), "function" | "site")
-            || !matches!(self.kind.as_str(), "source" | "output")
-        {
-            return Err("Invalid archive owner, resource kind or archive type.".into());
-        }
+        validate_owner(
+            &self.project,
+            &self.resource_kind,
+            &self.resource,
+            &self.resource_sequence,
+            &self.deployment,
+            &self.deployment_sequence,
+            &self.kind,
+        )?;
         if self.filename.is_empty()
             || self.filename.len() > 255
             || !self.filename.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
@@ -202,10 +203,10 @@ pub fn load_local(args: &[String]) -> Result<()> {
         return Err("usage: fullboard-migration compute-archive-local BUNDLE WRANGLER CONFIG LOCAL-STATE".into());
     };
     let dir = fs::canonicalize(bundle)?;
-    let manifest: Manifest = serde_json::from_reader(File::open(dir.join("archive.json"))?)?;
+    let manifest: Manifest = serde_json::from_reader(bundle_file(&dir, "archive.json")?)?;
     manifest.validate()?;
-    let statement = dir.join("publish.sql");
-    if fs::read_to_string(&statement)? != manifest.sql() {
+    check_bundle_entries(&dir, manifest.parts.len())?;
+    if io::read_to_string(bundle_file(&dir, "publish.sql")?)? != manifest.sql() {
         return Err("Deployment archive SQL does not match its manifest.".into());
     }
     let mut archive_digest = Sha256::new();
@@ -254,6 +255,58 @@ fn read_part(path: &Path, expected: &Part) -> Result<Vec<u8>> {
         .into());
     }
     Ok(bytes)
+}
+
+fn bundle_file(dir: &Path, name: &str) -> Result<File> {
+    File::open(dir.join(name))
+        .map_err(|error| format!("Deployment archive bundle is missing {name}: {error}").into())
+}
+
+fn check_bundle_entries(dir: &Path, parts: usize) -> Result<()> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("Deployment archive bundle entry name is not UTF-8.")?;
+        if matches!(name, "archive.json" | "publish.sql") {
+            if !entry.file_type()?.is_file() {
+                return Err(format!("Deployment archive bundle entry {name} is not a regular file.").into());
+            }
+            continue;
+        }
+        let number = name.strip_suffix(".part").and_then(|value| value.parse::<usize>().ok());
+        let Some(number) = number.filter(|number| (1..=parts).contains(number)) else {
+            return Err(format!("Deployment archive bundle contains an unsupported entry: {name}").into());
+        };
+        if !entry.file_type()?.is_file() || !found.insert(number) {
+            return Err(format!("Deployment archive bundle contains an unsupported part: {name}").into());
+        }
+    }
+    if found.len() != parts {
+        return Err("Deployment archive bundle is missing a part file.".into());
+    }
+    Ok(())
+}
+
+fn validate_owner(
+    project: &str,
+    resource_kind: &str,
+    resource: &str,
+    resource_sequence: &str,
+    deployment: &str,
+    deployment_sequence: &str,
+    kind: &str,
+) -> Result<()> {
+    let sequence = |value: &str| compute::sequence(&Sequence::Text(value.to_owned())).as_deref() == Some(value);
+    if ![project, resource, deployment].into_iter().all(compute::id)
+        || !sequence(resource_sequence)
+        || !sequence(deployment_sequence)
+        || !matches!(resource_kind, "function" | "site")
+        || !matches!(kind, "source" | "output")
+    {
+        return Err("Invalid archive owner, resource kind or archive type.".into());
+    }
+    Ok(())
 }
 
 fn is_digest(value: &str) -> bool {

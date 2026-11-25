@@ -838,6 +838,9 @@ try {
     assert.deepEqual(pngSize(exact.bytes), { width: 64, height: 64 });
     const wide = await request("GET", "/avatars/teams/photo-team/photo?width=0&height=32", { session });
     assert.deepEqual(pngSize(wide.bytes), { width: 256, height: 32 }, "a team photo follows the same zero-side rule");
+    const webp = await request("GET", "/avatars/teams/photo-team/photo?output=webp", { session });
+    assert.equal(webp.headers.get("content-type"), "image/webp");
+    assert.equal((await request("GET", "/avatars/teams/photo-team/photo?output=gif", { session })).status, 400);
     const neighbor = await request("GET", "/avatars/teams/photo-team/photo", {
       session: { id: "photo-neighbor", secret: "neighbor-session-secret" },
     });

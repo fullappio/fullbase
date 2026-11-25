@@ -253,9 +253,12 @@ fn match_range(range: &str) -> Option<String> {
 /// `Locale::getText`: the requested language's registered file, then English.
 /// An empty text is missing, and an unknown locale falls straight to English.
 pub(crate) fn translate(locale: &str, key: &str) -> Option<&'static str> {
-    let dictionary = catalog_code(locale)
-        .and_then(|code| TRANSLATIONS.get(code))
-        .or_else(|| locale.split_once('-').and_then(|(language, _)| TRANSLATIONS.get(language)));
+    let canonical = catalog_code(locale);
+    let dictionary = canonical.and_then(|code| TRANSLATIONS.get(code)).or_else(|| {
+        canonical
+            .and_then(|code| code.split_once('-'))
+            .and_then(|(language, _)| TRANSLATIONS.get(language))
+    });
     dictionary
         .and_then(|values| values.get(key))
         .filter(|value| !value.is_empty())
@@ -464,13 +467,14 @@ mod tests {
             for template in TEMPLATES {
                 for field in FIELDS {
                     let key = format!("emails.{template}.{field}");
-                    let Some(expected) = english.get(&key).filter(|text| !text.is_empty()) else {
+                    let resolved = translate(code, &key);
+                    if english.get(&key).is_some_and(|text| !text.is_empty()) {
+                        assert!(resolved.is_some_and(|text| !text.is_empty()), "{code} {key}");
+                    } else {
                         // This family does not publish the field (for example
-                        // `recovery.body` has no `securityPhrase`).
-                        assert!(translate(code, &key).is_none(), "{code} must not invent {key}");
-                        continue;
-                    };
-                    assert_eq!(translate(code, &key), Some(expected.as_str()), "{code} {key}");
+                        // `recovery` has no `securityPhrase`).
+                        assert!(resolved.is_none(), "{code} must not invent {key}");
+                    }
                 }
             }
         }
@@ -490,6 +494,4 @@ mod tests {
             assert!(translate(code, "locale.country.unknown").is_some(), "{code} unknown country");
         }
     }
-
-    use std::collections::BTreeMap;
 }

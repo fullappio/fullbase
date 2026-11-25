@@ -1,20 +1,20 @@
 # Final report — Rust/Cloudflare migration
 
-**Status: consolidated, read-only, measured 2026-11-25T00:30Z.** This document
+**Status: consolidated, read-only, measured 2026-11-25T00:45Z.** This document
 adds no code, configuration, scenario, RFC text or proof result; every figure is
 cited to a source file, a command run during this pass, or a recorded run.
 
-**The tree is still moving.** At the measurement HEAD was `2bef6fc8cd`, 44 dirty
-entries, 286 commits since the reference. Another commit (`afde8ac100`, 287)
-landed while this paragraph was written. Migration files moved from 126 to
-129 during the pass, and a further E2E manifest batch appeared. §11 lists every
-count that changed and every contradiction left in documents this report does
-not own.
+**The tree is still moving.** At the first measurement HEAD was `2bef6fc8cd`, 44
+dirty entries, 286 commits since the reference; later reads were at
+`afde8ac100` (287). Migration files moved from 126 to 131 during the pass
+(three `0141_*` files, `0142`, `0143`), and a further E2E manifest batch
+appeared. §11 lists every count that changed and every contradiction left in
+documents this report does not own.
 
 | | |
 |---|---|
 | Reference | Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654` |
-| Branch | `work/migration-rust-cloudflare` — 286 commits since the reference at 00:30Z (287 at 00:40Z) |
+| Branch | `work/migration-rust-cloudflare` — 286 commits since the reference at the first measurement (287 at the last read) |
 | Verification level | Static audits + candidate-side D1/Miniflare/SQL proofs; **no PHP reference, no A/B run, no Cloudflare deployment, no Console build** |
 | Rule of precedence | The cited source file wins over prose, including this table; every row below carries its own measurement time |
 
@@ -34,7 +34,7 @@ not own.
 | Harness validation | 14 bundle-independent proofs executed: **11 pass, 3 fail**; 4 non-inventory harnesses pass; 118 pending; 1 blocked | [`harness-validation.md`](harness-validation.md) at 23:33Z — **verified execution at that date** |
 | Foundation tests | **399 passed, 4 failed** of 403 across nine crates; `fullboard-migration` compiles with no tests | [`test-run.md`](test-run.md) 22:10–22:32Z — **snapshot, re-derive** (the two failing crates were edited at 23:42/23:46) |
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
-| Migrations | **129** files measured at 00:30Z (`0001`–`0142`); replay of 129 is **blocked by a duplicate `0141`** (`128 !== 129`), last successful replay 126 | `ls migrations/*.sql \| wc -l`, RFC 00:44Z — **verified from source; renumber `0141` before freeze** |
+| Migrations | **131** files measured at 00:52Z (`0001`–`0143`, including three `0141_*`); replay is **blocked by duplicate `0141`**, last successful replay 126 | `find migrations -name '*.sql' \| wc -l`, RFC — **verified from source; renumber `0141` before freeze** |
 | Worker check | `cargo check` passed with 45 warnings, 0 errors at `1cfa019f8f`; not re-run on the current tree | [`migration-status.md`](migration-status.md) / [`deployment.md`](deployment.md) — **snapshot, re-derive** |
 | Worker bundle | **Stale**: built 20:49Z, at least 201 `src/**/*.rs` newer; the build was not completed | [`deployment.md`](deployment.md) §16, `build/index.js` mtime — **verified from source at 00:00Z** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **candidate freeze** (no manifest; `freeze-candidate` never run on a clean revision), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
@@ -193,11 +193,11 @@ describe what they will check.
   and again without schema drift: 152 tables, 13 FTS5 tables with 64 shadow
   tables, 21 views, 178 triggers, 198 explicit indexes. The committed fixture
   still pins 123 migrations / 151 tables / 190 indexes and fails on its first
-  assertion. With the count corrected to 129, it fails on `migration numbers
-  are unique` (`128 !== 129`) because `0141` is used twice
-  (`0141_project_metadata_secrets.sql`, `0141_retention.sql`). `0141` must be
-  renumbered and the 129 files replayed before a freeze; no complete replay of
-  129 is claimed.
+  assertion. With the count corrected to 129, it failed on `migration numbers
+  are unique` (`128 !== 129`); the tree has since added `0141_jobs_events.sql`
+  and `0143_account_keys.sql`, so three files now use `0141`. `0141` must be
+  renumbered and the whole directory replayed before a freeze; no complete
+  replay of the current 131 files is claimed.
 - **Type check**: `cargo check -p fullboard-worker` passed with 45 warnings at
   23:24Z (`1cfa019f8f`). Not re-run: several `worker-build` processes were
   running in parallel during this pass.
@@ -293,8 +293,8 @@ review/proxy/usage/organization/console/advisor routes without an abuse counter.
 - no DLQ replay consumer (the `-dlq` queue is parked/acked, not replayed), no
   video R2 GC, no admin-facing credential redaction for every read;
 - 0130's outbox rebuild drops the `0137` `platform_outbox_delivered` index when
-  applied last; `migrations-replay-proof.mjs` pins stale counts and the
-  129-file tree has a duplicate `0141` that blocks replay;
+  applied last; `migrations-replay-proof.mjs` pins stale counts and the tree's
+  duplicate `0141` (three files) blocks replay;
 - error-contract mismatches F-01, F-08, F-09, F-10, F-12, F-20 remain.
 
 Closed in source since the earlier report, but **not A/B-proven**: messaging
@@ -469,6 +469,9 @@ These were **not** executed here; Bun and `node_modules` are absent.
 | Commits since reference | 265 | **286** at 00:30Z (287 at 00:40Z) |
 
 ### 11.2 Contradictions left in documents this report does not edit
+
+The documents below were also being edited while this report was written; each
+item is as read at 00:46Z and may be fixed by a concurrent refresh.
 
 - **`rfc/migration-rust-cloudflare.md`** now has 129 migrations, the duplicate
   `0141`, 163 manifests and the blocked replay, but its summary table and

@@ -34,7 +34,7 @@
 //     and are one-shot: a second run drops the indexes 0137/0141 add to the
 //     outbox and the triggers 0134 adds to the relation table, and 0130 resets
 //     a webhook delivery's claim token;
-//   * an upgrade database stopped before 0130 and then finished with 0130-0142
+//   * an upgrade database stopped before 0130 and then finished with 0130-0143
 //     produces the same schema as a fresh apply, keeps outbox ids and ledgers,
 //     and shows the two documented data losses (0130 clears `claim_token`,
 //     0131 drops an orphan edge);
@@ -44,9 +44,9 @@
 //   * every direct project foreign key cascades, and a fully seeded project
 //     leaves no tenant row behind after `DELETE FROM platform_projects`.
 //
-// Counts re-measured on 2026-11-25 after 0141-0142: 130 migrations, 154
-// logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 182 triggers
-// and 224 explicit indexes. The tree currently ships three files numbered 0141
+// Counts re-measured on 2026-11-25 after 0141-0143: 131 migrations, 155
+// logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 183 triggers
+// and 225 explicit indexes. The tree currently ships three files numbered 0141
 // (`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`,
 // `0141_retention.sql`); all apply in filename order, and the
 // filename-numbering scenario reports the collision.
@@ -64,19 +64,19 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-25 over the 130 migrations in the tree. `platform_record_search`
+// Measured on 2026-11-25 over the 131 migrations in the tree. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 130,
-  plainTables: 154,
+  migrations: 131,
+  plainTables: 155,
   ftsTables: 13,
   shadowTables: 64,
   views: 22,
-  triggers: 182,
-  indexes: 224,
+  triggers: 183,
+  indexes: 225,
 };
 
 // Migrations whose statements are written to survive a second application:
@@ -288,13 +288,16 @@ pass(`all ${migrationFiles.length} migrations are ordered and define each object
 // Wrangler records a migration by filename, so two files may share a numeric
 // prefix without breaking the apply order; the numbering convention still
 // promises one file per number, and a collision hides an easy renumbering
-// mistake. This scenario reports independently because it is about delivery
-// hygiene, not about whether the SQL replays.
-check("migration filenames and numeric prefixes are unique", () => {
+// mistake. These scenarios report independently because they are about
+// delivery hygiene, not about whether the SQL replays.
+check("migration filenames are unique and well-formed", () => {
   const lower = migrationFiles.map((file) => file.toLowerCase());
   assert.equal(new Set(lower).size, lower.length, "migration filenames are unique (case-insensitive)");
   const malformed = migrationFiles.filter((file) => !/^\d{4}_[a-z0-9_]+\.sql$/.test(file));
   assert.deepEqual(malformed, [], "migration filenames follow NNNN_snake_case.sql");
+});
+
+check("migration numeric prefixes are used once", () => {
   const byNumber = new Map();
   for (const file of migrationFiles) {
     const number = file.slice(0, 4);
@@ -561,9 +564,10 @@ check("d1_migrations applies each filename once and records only committed files
 
 // ---------------------------------------------------------------------------
 // Upgrade path. A database that stopped before 0130 (the local `.wrangler`
-// ledger is at 0099) applies 0001-0129, holds tenant data, and then receives
-// 0130-0142. The tail must land on the same schema as a fresh apply and keep
-// the outbox high-water mark; the two known data losses are asserted.
+// ledger is at 0099) applies every file before 0130, holds tenant data, and
+// then receives 0130-0143. The tail must land on the same schema as a fresh
+// apply and keep the outbox high-water mark; the two known data losses are
+// asserted.
 // ---------------------------------------------------------------------------
 const preOutbox = sources.filter(({ file }) => file < "0130_outbox_autoincrement.sql");
 const fromOutbox = sources.filter(({ file }) => file >= "0130_outbox_autoincrement.sql");

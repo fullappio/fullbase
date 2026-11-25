@@ -365,7 +365,7 @@ impl<'a> Route<'a> {
             Self::Jobs => private_json(&jobs::list(&db, &caller.project).await?),
             Self::Job(id) => {
                 if query_flag(request, "refresh") {
-                    if let Err(error) = jobs::refresh(env).await {
+                    if let Err(error) = jobs::refresh(env, &caller.project).await {
                         worker::console_error!("Failed to consume or prune VCS jobs: {error}");
                     }
                 }

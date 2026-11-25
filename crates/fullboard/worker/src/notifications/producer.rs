@@ -36,6 +36,10 @@ const OUTBOX_CURSOR: &str = "notifications.outbox";
 const ALERT_CURSOR: &str = "notifications.alerts";
 const BATCH: usize = 32;
 const RECIPIENTS: usize = 100;
+/// The outbox is a high-volume journal. A run inspects at most this many ids,
+/// so an install whose outbox has millions of unrelated events still answers
+/// in bounded time; the cursor skips an empty window without a full scan.
+const OUTBOX_WINDOW: i64 = 16_384;
 const TEXT_LIMIT: usize = 512;
 
 const INSERT_NOTICE: &str = "INSERT INTO platform_notifications(
@@ -120,6 +124,16 @@ enum Event {
 
 async fn drain_outbox(db: &D1Database) -> Result<usize> {
     let previous = cursor(db, OUTBOX_CURSOR).await?;
+    let floor = previous.parse::<i64>().unwrap_or_default();
+    let highest = db
+        .prepare("SELECT coalesce(max(id),0) AS highest FROM platform_outbox")
+        .first::<i64>(Some("highest"))
+        .await?
+        .unwrap_or_default();
+    let ceiling = floor.saturating_add(OUTBOX_WINDOW).min(highest);
+    if ceiling <= floor {
+        return Ok(0);
+    }
     let rows = db
         .prepare(
             "SELECT id,project_id,actor_id,event,audit_event,created_at,
@@ -137,17 +151,21 @@ async fn drain_outbox(db: &D1Database) -> Result<usize> {
                     CAST(json_extract(payload,'$.threshold') AS REAL) AS threshold,
                     CAST(json_extract(payload,'$.value') AS REAL) AS value
              FROM platform_outbox
-             WHERE id>CAST(?1 AS INTEGER) AND realtime_only=0 AND project_id<>''
+             WHERE id>?1 AND id<=?2 AND realtime_only=0 AND project_id<>''
                AND (audit_event IN ('deployment.update','membership.create','transfer.create','transfer.update',
                                     'session.create')
                     OR substr(audit_event,1,7)='backup.' OR substr(audit_event,1,6)='usage.')
-             ORDER BY id LIMIT ?2",
+             ORDER BY id LIMIT ?3",
         )
-        .bind_refs([&D1Type::Text(&previous), &D1Type::Integer(BATCH as i32)])?
+        .bind_refs([&D1Type::Text(&previous), &D1Type::Real(ceiling as f64), &D1Type::Integer(BATCH as i32)])?
         .all()
         .await?
         .results::<OutboxRow>()?;
 
+    // A short page means the window was scanned completely, so its tail holds
+    // nothing relevant and the cursor can step to the window end. A full page
+    // stops at the last processed id and resumes from the remaining matches.
+    let complete = rows.len() < BATCH;
     let mut produced = 0;
     let mut last = previous.clone();
     for row in rows {
@@ -155,6 +173,9 @@ async fn drain_outbox(db: &D1Database) -> Result<usize> {
         if let Some(event) = classify(row) {
             produced += emit(db, event).await?;
         }
+    }
+    if complete {
+        last = ceiling.to_string();
     }
     if last != previous {
         advance(db, OUTBOX_CURSOR, &previous, &last).await?;

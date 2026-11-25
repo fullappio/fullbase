@@ -88,6 +88,23 @@ export function isHttpForbiddenError(error: unknown): boolean {
 }
 
 /**
+ * True when the Worker answered `501 general_service_unsupported`.
+ *
+ * The Rust Worker dispatches a route but has no runtime transport for it (for
+ * example the SMTP and LDAP test routes). Screens must render this as an
+ * explicit unsupported state instead of a generic failure toast.
+ */
+export function isWorkerUnsupportedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const e = error as { code?: number; status?: number; type?: string }
+  return (
+    e.code === 501 ||
+    e.status === 501 ||
+    e.type === 'general_service_unsupported'
+  )
+}
+
+/**
  * How a failed VCS call should be explained to the user.
  *
  * - `reconnect` - the installation's stored OAuth token is dead and cannot be

@@ -206,8 +206,9 @@ fn validate(input: &Map<String, Value>) -> std::result::Result<Map<String, Value
         let Some(port) = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())) else {
             return Err("Param \"port\" must be a valid integer".to_owned());
         };
-        if !(1..=65535).contains(&port) {
-            return Err("Param \"port\" must be between 1 and 65535".to_owned());
+        // Zero means "no port configured"; a custom server needs a real one.
+        if !(0..=65535).contains(&port) {
+            return Err("Param \"port\" must be between 0 and 65535".to_owned());
         }
         changes.insert("port".to_owned(), json!(port));
     }

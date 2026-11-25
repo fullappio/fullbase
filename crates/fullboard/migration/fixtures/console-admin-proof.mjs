@@ -381,10 +381,11 @@ try {
   const scopesAdmin = await request(apiHost, "/v1/console/scopes/project?mode=admin");
   const scopeCatalogue = await expectStatus(scopesAdmin, 200, "project scopes in admin mode");
   assert.ok(scopeCatalogue.total > 0);
-  assert.ok(scopeCatalogue.scopes.some((scope) => scope.$id === "projects.read"));
+  assert.ok(scopeCatalogue.scopes.some((scope) => scope.$id === "project.read"));
   const scopesUncounted = await request(apiHost, "/v1/console/scopes/organization?mode=admin&total=false");
   const organizationScopes = await expectStatus(scopesUncounted, 200, "organization scopes without a total");
   assert.equal(organizationScopes.total, 0);
+  assert.ok(organizationScopes.scopes.some((scope) => scope.$id === "projects.read"));
   const providers = await expectStatus(
     await request(apiHost, "/v1/console/oauth2-providers?mode=admin"),
     200,

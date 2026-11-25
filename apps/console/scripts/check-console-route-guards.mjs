@@ -213,9 +213,10 @@ check('security tab is linked from the user detail tabs', () => {
     'src/components/pages/projects/$projectId/auth/users/View.tsx',
     '<SecurityTab',
   )
-  includes(
+  matches(
     'src/components/pages/projects/$projectId/auth/users/View.tsx',
-    "'sessions', 'security'",
+    /\[\s*'memberships',\s*'identities',\s*'targets',\s*'sessions',\s*'security',\s*\]\.includes\(tabFromPath\)/,
+    'the active-tab list includes the security segment',
   )
 })
 

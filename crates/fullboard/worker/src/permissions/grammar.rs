@@ -636,7 +636,7 @@ mod tests {
     fn evaluates_the_record_acl_matrix() {
         let guest: &[&str] = &["any", "guests"];
         let verified: &[&str] =
-            ["any", "user:perm-verified", "users", "user:perm-verified/verified", "users/verified", "label:admin"];
+            &["any", "user:perm-verified", "users", "user:perm-verified/verified", "users/verified", "label:admin"];
         let member: &[&str] = &[
             "any",
             "user:perm-member",

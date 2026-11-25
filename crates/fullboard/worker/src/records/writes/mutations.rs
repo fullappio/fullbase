@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate, url::Url};
 
 use super::{
-    ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, cascade, create_target, deletes, invalid_data,
-    object_data, record_event_namespace, records, same_schema, same_unique_values, schema, unsupported,
+    ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, cascade, create_target, deletes, invalid_data, object_data,
+    record_event_namespace, records, same_schema, same_unique_values, schema, unsupported,
 };
 use crate::{
     access::Denial,
@@ -166,9 +166,11 @@ impl Target<'_> {
         let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), fixed_parameters) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
-            Err(QueryError::Unsupported) => return unsupported(
-                "REGEXP filters are evaluated in the Worker for reads and have no D1 form for a bulk mutation.",
-            ),
+            Err(QueryError::Unsupported) => {
+                return unsupported(
+                    "REGEXP filters are evaluated in the Worker for reads and have no D1 form for a bulk mutation.",
+                );
+            }
         };
         if plan.cursor.is_some() {
             return http::error(
@@ -357,7 +359,9 @@ impl Target<'_> {
             for depth in 0..cascade::CLOSURE_STEPS {
                 statements.push(
                     self.db
-                        .prepare(cascade::expand(&format!("src.project_id=?1 AND src.scope_id=?2 AND src.depth={depth}")))
+                        .prepare(cascade::expand(&format!(
+                            "src.project_id=?1 AND src.scope_id=?2 AND src.depth={depth}"
+                        )))
                         .bind_refs([D1Type::Text(project), D1Type::Text(&token)].iter())?,
                 );
             }

@@ -1,11 +1,11 @@
 -- Composite access paths for the hot list routes and the Cron sweeps.
 --
 -- `0140` covered the deployment listing by function/site. This migration
--- closes the remaining statements that `EXPLAIN QUERY PLAN` still answered
--- with `SCAN <table>`: the migration claim, the notification producer cursor,
--- the project-deletion queue, the delivery-recovery sweeps, the passkey prune,
--- the proxy-hostname lease sweep and the console monitor lookup. It also adds
--- the child index the schema-job foreign key was missing.
+-- closes the statements that `EXPLAIN QUERY PLAN` still answered with
+-- `SCAN <table>`: the migration claim, the notification producer cursor, the
+-- project-deletion queue, the delivery-recovery sweeps, the passkey prune, the
+-- proxy-hostname lease sweep, the console monitor lookup and the messaging
+-- `ready` dispatch. It also adds the three missing child/FK indexes.
 --
 -- Each index is named after the statement that uses it. None replaces or
 -- duplicates an existing access path; `sql-index-proof.mjs` compares every

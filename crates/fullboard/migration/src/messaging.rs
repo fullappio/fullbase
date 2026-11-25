@@ -1,12 +1,15 @@
+mod delivery_plan;
 mod message;
 mod push_ledger;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
+    env,
     io::{BufRead, Write},
 };
+use utopia_auth::secrets::{Sealed, associated_data};
 
 use crate::{
     Result,
@@ -15,6 +18,7 @@ use crate::{
     users::secrets::{decoded_text, seal},
 };
 
+use delivery_plan::DeliveryPlan;
 use message::Message;
 use push_ledger::PushLedger;
 
@@ -33,7 +37,10 @@ enum Item {
     Subscriber(Subscriber),
     Provider(Provider),
     Message(Message),
+    DeliveryPlan(DeliveryPlan),
     PushLedger(PushLedger),
+    Target(Value),
+    MessageTarget(Value),
 }
 
 #[derive(Deserialize)]
@@ -45,7 +52,13 @@ struct Document {
     #[serde(rename = "$createdAt")]
     created_at: String,
     #[serde(rename = "$updatedAt")]
-    updated_at: String,
+    updated_at: Option<String>,
+}
+
+impl Document {
+    fn updated_at(&self) -> &str {
+        self.updated_at.as_deref().unwrap_or(&self.created_at)
+    }
 }
 
 #[derive(Deserialize)]
@@ -82,6 +95,7 @@ struct Provider {
     name: String,
     #[serde(rename = "type")]
     channel: String,
+    #[serde(default = "enabled")]
     enabled: bool,
     #[serde(default)]
     credentials: Value,
@@ -89,12 +103,16 @@ struct Provider {
     options: Value,
 }
 
+fn enabled() -> bool {
+    true
+}
+
 struct Prepared {
     project: String,
     sequence: Option<i64>,
     created: i64,
     id: String,
-    sql: String,
+    statements: Vec<String>,
 }
 
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
@@ -102,10 +120,12 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut subscribers = Vec::new();
     let mut providers = Vec::new();
     let mut messages = Vec::new();
+    let mut plans = Vec::new();
     let mut ledger = Vec::new();
     let mut ids = BTreeSet::new();
     let mut sequences = BTreeSet::new();
     let mut memberships = BTreeSet::new();
+    let mut plan_keys = BTreeSet::new();
     for (index, line) in input.lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() {
@@ -113,32 +133,64 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         }
         let invalid = |reason| format!("messaging record {}: {reason}", index + 1);
         let record: Record = serde_json::from_str(&line).map_err(|_| invalid("invalid messaging document"))?;
-        let (kind, document) = match &record.item {
-            Item::Topic(topic) => ("topic", &topic.document),
-            Item::Subscriber(subscriber) => ("subscriber", &subscriber.document),
-            Item::Provider(provider) => ("provider", &provider.document),
-            Item::Message(message) => ("message", &message.document),
-            Item::PushLedger(entry) => ("pushLedger", &entry.document),
-        };
         let project = &record.project_id;
-        if !identifier(project)
-            || !identifier(&document.id)
-            || !ids.insert((kind, project.clone(), document.id.clone()))
-        {
-            return Err(invalid("invalid or duplicate document ID").into());
+        if !identifier(project) {
+            return Err(invalid("invalid project ID").into());
         }
-        let sequence = parse_sequence(&document.sequence).map_err(|_| invalid("invalid sequence"))?;
-        if sequence.is_some_and(|value| value <= 0 || !sequences.insert((kind, project.clone(), value))) {
-            return Err(invalid("sequence must be positive and unique within its project and collection").into());
-        }
-        let created = timestamp(&document.created_at).map_err(|_| invalid("invalid creation date"))?;
-        timestamp(&document.updated_at).map_err(|_| invalid("invalid update date"))?;
-        let quoted_project = literal(project);
-        let id = literal(&document.id);
-        let created_at = literal(&document.created_at);
-        let updated_at = literal(&document.updated_at);
-        let sql_sequence = integer(sequence);
-        let sql = match &record.item {
+        let mut document_keys = |kind: &str, document: &Document| -> Result<(Option<i64>, i64)> {
+            if !identifier(&document.id) || !ids.insert((kind, project.clone(), document.id.clone())) {
+                return Err(invalid("invalid or duplicate document ID").into());
+            }
+            let sequence = parse_sequence(&document.sequence).map_err(|_| invalid("invalid sequence"))?;
+            if sequence.is_some_and(|value| value <= 0 || !sequences.insert((kind, project.clone(), value))) {
+                return Err(invalid("sequence must be positive and unique within its project and collection").into());
+            }
+            let created = timestamp(&document.created_at).map_err(|_| invalid("invalid creation date"))?;
+            timestamp(document.updated_at()).map_err(|_| invalid("invalid update date"))?;
+            Ok((sequence, created))
+        };
+        let (kind, id, sequence, created) = match &record.item {
+            Item::Topic(topic) => {
+                let (sequence, created) = document_keys("topic", &topic.document)?;
+                ("topic", topic.document.id.clone(), sequence, created)
+            }
+            Item::Subscriber(subscriber) => {
+                let (sequence, created) = document_keys("subscriber", &subscriber.document)?;
+                ("subscriber", subscriber.document.id.clone(), sequence, created)
+            }
+            Item::Provider(provider) => {
+                let (sequence, created) = document_keys("provider", &provider.document)?;
+                ("provider", provider.document.id.clone(), sequence, created)
+            }
+            Item::Message(message) => {
+                let (sequence, created) = document_keys("message", &message.document)?;
+                ("message", message.document.id.clone(), sequence, created)
+            }
+            Item::PushLedger(entry) => {
+                let (sequence, created) = document_keys("pushLedger", &entry.document)?;
+                ("pushLedger", entry.document.id.clone(), sequence, created)
+            }
+            Item::DeliveryPlan(plan) => {
+                let sequence = plan.sequence().map_err(|error| invalid(&format!("invalid delivery plan: {error}")))?;
+                if !identifier(&plan.message_id)
+                    || !plan_keys.insert((project.clone(), plan.message_id.clone(), sequence))
+                {
+                    return Err(invalid("invalid or duplicate delivery plan identity").into());
+                }
+                let touched = plan.touched().map_err(|error| invalid(&format!("invalid delivery plan: {error}")))?;
+                ("deliveryPlan", plan.message_id.clone(), Some(sequence), touched)
+            }
+            Item::Target(_) => {
+                return Err(invalid(
+                    "target documents are carried inside their user; run users-sql before messaging-sql",
+                )
+                .into());
+            }
+            Item::MessageTarget(_) => {
+                return Err(invalid("message targets are the targets array of a message record").into());
+            }
+        };
+        let statements = match &record.item {
             Item::Topic(topic) => {
                 if topic.name.is_empty()
                     || topic.name.chars().count() > 128
@@ -161,23 +213,33 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 let qos = integer(topic.qos);
                 let expiry = integer(topic.expiry);
                 let tail = topic.delivery_sequence;
-                format!(
+                vec![format!(
                     "INSERT INTO platform_messaging_topics (project_id,id,sequence,name,description,subscribe,qos,expiry,delivery_sequence,created_at,updated_at) VALUES
-                    ({quoted_project},{id},{sql_sequence},{name},{description},{roles},{qos},{expiry},{tail},{created_at},{updated_at})
+                    ({project},{id},{sequence},{name},{description},{roles},{qos},{expiry},{tail},{created},{updated})
                     ON CONFLICT(project_id,id) DO UPDATE SET sequence=coalesce(excluded.sequence,sequence),name=excluded.name,
                       description=excluded.description,subscribe=excluded.subscribe,qos=excluded.qos,expiry=excluded.expiry,
-                      delivery_sequence=excluded.delivery_sequence,created_at=excluded.created_at,updated_at=excluded.updated_at;"
-                )
+                      delivery_sequence=excluded.delivery_sequence,created_at=excluded.created_at,updated_at=excluded.updated_at;",
+                    project = literal(project),
+                    id = literal(&topic.document.id),
+                    sequence = integer(sequence),
+                    created = literal(&topic.document.created_at),
+                    updated = literal(topic.document.updated_at()),
+                )]
             }
-            Item::Provider(provider) => {
-                provider.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?
+            Item::Provider(provider) => vec![
+                provider.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?,
+            ],
+            Item::Message(message) => vec![
+                message.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?,
+            ],
+            Item::DeliveryPlan(plan) => {
+                plan.sql(project).map_err(|error| format!("messaging record {}: {error}", index + 1))?
             }
-            Item::Message(message) => {
-                message.sql(project, sequence).map_err(|error| format!("messaging record {}: {error}", index + 1))?
-            }
-            Item::PushLedger(entry) => entry
-                .sql(project, sequence, created)
-                .map_err(|error| format!("messaging record {}: {error}", index + 1))?,
+            Item::PushLedger(entry) => vec![
+                entry
+                    .sql(project, sequence, created)
+                    .map_err(|error| format!("messaging record {}: {error}", index + 1))?,
+            ],
             Item::Subscriber(subscriber) => {
                 if ![&subscriber.topic_id, &subscriber.target_id, &subscriber.user_id].iter().all(|id| identifier(id))
                     || !matches!(subscriber.provider_type.as_str(), "email" | "sms" | "push")
@@ -185,32 +247,41 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 {
                     return Err(invalid("invalid or duplicate topic and target binding").into());
                 }
-                let topic = literal(&subscriber.topic_id);
-                let target = literal(&subscriber.target_id);
-                let user = literal(&subscriber.user_id);
-                let provider = literal(&subscriber.provider_type);
-                format!(
+                vec![format!(
                     "INSERT INTO platform_messaging_subscribers (project_id,id,sequence,topic_id,target_id,user_id,provider_type,created_at,updated_at) VALUES
-                    ({quoted_project},{id},{sql_sequence},{topic},{target},{user},{provider},{created_at},{updated_at})
+                    ({project},{id},{sequence},{topic},{target},{user},{provider},{created},{updated})
                     ON CONFLICT(project_id,id) DO UPDATE SET sequence=coalesce(excluded.sequence,sequence),
                       topic_id=excluded.topic_id,target_id=excluded.target_id,user_id=excluded.user_id,
-                      provider_type=excluded.provider_type,created_at=excluded.created_at,updated_at=excluded.updated_at;"
-                )
+                      provider_type=excluded.provider_type,created_at=excluded.created_at,updated_at=excluded.updated_at;",
+                    project = literal(project),
+                    id = literal(&subscriber.document.id),
+                    sequence = integer(sequence),
+                    topic = literal(&subscriber.topic_id),
+                    target = literal(&subscriber.target_id),
+                    user = literal(&subscriber.user_id),
+                    provider = literal(&subscriber.provider_type),
+                    created = literal(&subscriber.document.created_at),
+                    updated = literal(subscriber.document.updated_at()),
+                )]
             }
+            Item::Target(_) | Item::MessageTarget(_) => unreachable!(),
         };
-        if sql.len() > 100_000 {
-            return Err(invalid("SQL statement exceeds 100000 bytes after escaping").into());
+        for statement in &statements {
+            if statement.len() > 100_000 {
+                return Err(invalid("SQL statement exceeds 100000 bytes after escaping").into());
+            }
         }
         let group = match kind {
             "provider" => &mut providers,
             "topic" => &mut topics,
             "message" => &mut messages,
+            "deliveryPlan" => &mut plans,
             "pushLedger" => &mut ledger,
             _ => &mut subscribers,
         };
-        group.push(Prepared { project: record.project_id, sequence, created, id: document.id.clone(), sql });
+        group.push(Prepared { project: record.project_id, sequence, created, id, statements });
     }
-    for group in [&mut providers, &mut topics, &mut subscribers, &mut messages, &mut ledger] {
+    for group in [&mut providers, &mut topics, &mut subscribers, &mut messages, &mut plans, &mut ledger] {
         group.sort_by(|a, b| {
             (&a.project, a.sequence.is_none(), a.sequence, a.created, &a.id).cmp(&(
                 &b.project,
@@ -221,7 +292,9 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             ))
         });
         for record in group {
-            writeln!(output, "{}", record.sql)?;
+            for statement in &record.statements {
+                writeln!(output, "{statement}")?;
+            }
         }
     }
     output.flush()?;
@@ -238,16 +311,16 @@ impl Provider {
         {
             return Err("invalid messaging provider metadata".into());
         }
-        let credentials = if self.credentials.get("version").is_some() && self.credentials.get("data").is_some()
-            || self.credentials.as_str().is_some()
-        {
-            let opened =
-                decoded_text(&self.credentials).map_err(|_| "could not open messaging provider credentials")?;
-            serde_json::from_str::<Value>(&opened).map_err(|_| "messaging provider credentials are not valid JSON")?
-        } else {
-            self.credentials.clone()
+        let expected = match self.provider.as_str() {
+            "bird" => None,
+            provider => Some(provider_channel(provider).ok_or("unknown messaging provider")?),
         };
-        let credentials = object(credentials)?;
+        if expected.is_some_and(|channel| channel != self.channel)
+            || (self.provider == "bird" && !matches!(self.channel.as_str(), "email" | "sms"))
+        {
+            return Err("messaging provider channel does not match its provider type".into());
+        }
+        let credentials = self.credentials(project)?;
         let options = object(self.options.clone())?;
         let bundle = if self.provider == "apns" {
             credentials["bundle"]
@@ -271,7 +344,7 @@ impl Provider {
             literal(&self.channel),
             literal(&self.name),
             literal(&self.document.created_at),
-            literal(&self.document.updated_at),
+            literal(self.document.updated_at()),
             literal(&options.to_string()),
         );
         let enabled = u8::from(self.enabled);
@@ -284,13 +357,59 @@ impl Provider {
                options=excluded.options,sealed_credentials=excluded.sealed_credentials,apns_bundle=excluded.apns_bundle,sandbox=excluded.sandbox;"
         ))
     }
+
+    fn credentials(&self, project: &str) -> Result<Value> {
+        let value = match &self.credentials {
+            Value::Null => return Ok(json!({})),
+            Value::String(raw) if raw.trim().is_empty() => return Ok(json!({})),
+            Value::String(raw) => {
+                serde_json::from_str::<Value>(raw).map_err(|_| "messaging provider credentials are not valid JSON")?
+            }
+            Value::Array(items) if items.is_empty() => return Ok(json!({})),
+            value @ Value::Object(_) => value.clone(),
+            _ => return Err("messaging provider credentials must be an object or an encrypted envelope".into()),
+        };
+        let value = object(value)?;
+        let fields = value.as_object().expect("provider credentials are an object");
+        if fields.contains_key("method") {
+            let opened = decoded_text(&value).map_err(|_| "could not open messaging provider credentials")?;
+            return serde_json::from_str::<Value>(&opened)
+                .map_err(|_| "messaging provider credentials are not valid JSON".into());
+        }
+        if fields.contains_key("nonce") && fields.contains_key("data") {
+            return open_platform_envelope(project, &self.document.id, &value);
+        }
+        Ok(value)
+    }
+}
+
+fn provider_channel(provider: &str) -> Option<&'static str> {
+    match provider {
+        "apns" | "appwrite" | "fcm" => Some("push"),
+        "mailgun" | "resend" | "sendgrid" | "ses" | "smtp" => Some("email"),
+        "msg91" | "telesign" | "textmagic" | "twilio" | "vonage" => Some("sms"),
+        _ => None,
+    }
+}
+
+fn open_platform_envelope(project: &str, id: &str, value: &Value) -> Result<Value> {
+    let envelope: Sealed = serde_json::from_value(value.clone()).map_err(|_| "invalid platform sealed envelope")?;
+    let key = env::var(format!("_APP_OPENSSL_KEY_V{}", envelope.version))
+        .map_err(|_| format!("missing platform encryption key version {}", envelope.version))?;
+    if key.is_empty() {
+        return Err("a configured instance key is required for provider credentials".into());
+    }
+    let context = associated_data(project, "", "messaging-provider", id);
+    let opened = envelope.open(&key, &context).ok_or("could not open provider credentials with their platform key")?;
+    let opened = String::from_utf8(opened.to_vec()).map_err(|_| "invalid provider credential encoding")?;
+    serde_json::from_str(&opened).map_err(|_| "messaging provider credentials are not valid JSON".into())
 }
 
 fn object(value: Value) -> Result<Value> {
     match value {
         Value::Object(_) => Ok(value),
-        Value::Null => Ok(serde_json::json!({})),
-        Value::Array(items) if items.is_empty() => Ok(serde_json::json!({})),
+        Value::Null => Ok(json!({})),
+        Value::Array(items) if items.is_empty() => Ok(json!({})),
         _ => Err("provider settings must be objects".into()),
     }
 }

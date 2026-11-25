@@ -13,6 +13,7 @@ use super::jobs::{self, Draft};
 use super::{Grant, invalid_parameter, query_invalid};
 use crate::{
     access::Denial,
+    compat,
     database_queries::{Catalog, QueryPlan},
     databases::{Family, valid_id},
     http, identifiers, permissions, records,
@@ -77,15 +78,21 @@ struct AttributeRow {
 
 pub(super) async fn create_import(
     request: &mut Request,
-    _env: &Env,
+    env: &Env,
     db: &D1Database,
     grant: &Grant,
     format: Format,
 ) -> Result<Response> {
-    let body = match super::body(request).await? {
+    let plan = http::format_plan(request, env)?;
+    let mut body = match super::body(request).await? {
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
+    if let Err(error) =
+        compat::shape_request(&plan, migration_action(format, true), &mut body, &compat::Context::default())
+    {
+        return http::request_error(error);
+    }
     let Some(bucket_id) = super::text(&body, "bucketId", 1, 36).filter(|id| valid_id(id)) else {
         return invalid_parameter("bucketId");
     };
@@ -148,20 +155,27 @@ pub(super) async fn create_import(
     draft.destination_resource_type = draft.parent_resource_type.clone();
     draft.options = options;
     let model = jobs::create(db, &grant.project, draft).await?;
-    Ok(http::json_response(&model)?.with_status(202))
+    Ok(http::json_response_shaped(plan.selection(), "migration", &compat::Context::default(), &model)?
+        .with_status(202))
 }
 
 pub(super) async fn create_export(
     request: &mut Request,
-    _env: &Env,
+    env: &Env,
     db: &D1Database,
     grant: &Grant,
     format: Format,
 ) -> Result<Response> {
-    let body = match super::body(request).await? {
+    let plan = http::format_plan(request, env)?;
+    let mut body = match super::body(request).await? {
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
+    if let Err(error) =
+        compat::shape_request(&plan, migration_action(format, false), &mut body, &compat::Context::default())
+    {
+        return http::request_error(error);
+    }
     let Some(database_id) = super::text(&body, "databaseId", 1, 36).filter(|id| valid_id(id)) else {
         return invalid_parameter("databaseId");
     };
@@ -264,7 +278,18 @@ pub(super) async fn create_export(
     draft.parent_resource_type = parent_type.to_owned();
     draft.options = options;
     let model = jobs::create(db, &grant.project, draft).await?;
-    Ok(http::json_response(&model)?.with_status(202))
+    Ok(http::json_response_shaped(plan.selection(), "migration", &compat::Context::default(), &model)?
+        .with_status(202))
+}
+
+/// The reference action id a transfer uses in the request filters.
+fn migration_action(format: Format, import: bool) -> &'static str {
+    match (format, import) {
+        (Format::Csv, true) => "migrations.createCSVImport",
+        (Format::Json, true) => "migrations.createJSONImport",
+        (Format::Csv, false) => "migrations.createCSVExport",
+        (Format::Json, false) => "migrations.createJSONExport",
+    }
 }
 
 const BATCH_ROWS: u32 = 100;

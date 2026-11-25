@@ -53,15 +53,23 @@ const ARCHIVE_HARD_LIMIT: u64 = 128 * 1024 * 1024;
 /// Consume a bounded batch and prune expired rows.
 pub(crate) async fn scheduled(env: &Env) -> Result<()> {
     let db = env.d1("PLATFORM")?;
-    process(&db, env).await?;
-    prune(&db).await
+    process(&db, env, None).await?;
+    prune(&db, None).await
+}
+
+/// Consume the caller's project only. The status route uses this so a console
+/// session cannot advance work in another tenant.
+pub(crate) async fn refresh(env: &Env, project: &str) -> Result<()> {
+    let db = env.d1("PLATFORM")?;
+    process(&db, env, Some(project)).await?;
+    prune(&db, Some(project)).await
 }
 
 /// Claim `BATCH` pending or lease-expired rows and apply each outcome.
-async fn process(db: &D1Database, env: &Env) -> Result<()> {
+async fn process(db: &D1Database, env: &Env, project: Option<&str>) -> Result<()> {
     let now = now_ms();
     let lease = identifiers::random_hex::<16>()?;
-    let claimed = claim(db, &lease, now).await?;
+    let claimed = claim(db, &lease, now, project).await?;
     for job in claimed {
         let outcome = match job.kind.as_str() {
             // The delivery marker only proves the webhook was recorded.
@@ -74,20 +82,21 @@ async fn process(db: &D1Database, env: &Env) -> Result<()> {
     Ok(())
 }
 
-async fn claim(db: &D1Database, lease: &str, now: i64) -> Result<Vec<ClaimedJob>> {
-    db.prepare(
+async fn claim(db: &D1Database, lease: &str, now: i64, project: Option<&str>) -> Result<Vec<ClaimedJob>> {
+    let scope = if project.is_some() { " AND project_id=?6" } else { "" };
+    db.prepare(format!(
         "UPDATE platform_vcs_jobs
          SET status='processing', lease=?1, lease_until_ms=?2, attempts=attempts+1, updated_at=?3
          WHERE (project_id,id) IN (
            SELECT project_id,id FROM platform_vcs_jobs
-           WHERE (status='pending' AND available_at_ms<=?4)
-              OR (status='processing' AND lease_until_ms<?4)
+           WHERE ((status='pending' AND available_at_ms<=?4)
+              OR (status='processing' AND lease_until_ms<?4)){scope}
            ORDER BY available_at_ms, created_at_ms, project_id, id
            LIMIT ?5
          )
          RETURNING project_id,id,provider,kind,event,delivery_id,installation_id,provider_repository_id,
-                   resource_type,resource_id,payload,attempts,created_at_ms",
-    )
+                   resource_type,resource_id,payload,attempts,created_at_ms"
+    ))
     .bind_refs(
         [
             D1Type::Text(lease),
@@ -95,6 +104,7 @@ async fn claim(db: &D1Database, lease: &str, now: i64) -> Result<Vec<ClaimedJob>
             D1Type::Text(&stamp()?),
             D1Type::Real(now as f64),
             D1Type::Integer(BATCH as i32),
+            D1Type::Text(project.unwrap_or_default()),
         ]
         .iter(),
     )?
@@ -852,10 +862,6 @@ pub(crate) async fn status(db: &D1Database, project: &str, id: &str) -> Result<O
     }
 }
 
-pub(crate) async fn refresh(env: &Env) -> Result<()> {
-    scheduled(env).await
-}
-
 async fn model(db: &D1Database, row: &JobRow) -> Result<Value> {
     let mut value = json!({
         "$id": &row.id,
@@ -891,37 +897,54 @@ async fn model(db: &D1Database, row: &JobRow) -> Result<Value> {
 // Retention
 // ---------------------------------------------------------------------------
 
-async fn prune(db: &D1Database) -> Result<()> {
+async fn prune(db: &D1Database, project: Option<&str>) -> Result<()> {
     let now = now_ms();
+    let scope = " AND (?4='' OR project_id=?4)";
+    let oauth_scope = " AND (?3='' OR project_id=?3)";
     db.batch(vec![
-        db.prepare(
+        db.prepare(format!(
             "DELETE FROM platform_vcs_jobs WHERE rowid IN (
                SELECT rowid FROM platform_vcs_jobs
-               WHERE (status IN ('done','failed') AND finished_at_ms IS NOT NULL AND finished_at_ms < ?1)
-                  OR (status IN ('pending','processing') AND created_at_ms < ?3)
+               WHERE ((status IN ('done','failed') AND finished_at_ms IS NOT NULL AND finished_at_ms < ?1)
+                  OR (status IN ('pending','processing') AND created_at_ms < ?3)){scope}
                ORDER BY created_at_ms, project_id, id LIMIT ?2
-             )",
-        )
+             )"
+        ))
         .bind_refs(
             [
                 D1Type::Real((now - TERMINAL_RETENTION_MS) as f64),
                 D1Type::Integer(PRUNE_BATCH),
                 D1Type::Real((now - BUILD_TTL_MS) as f64),
+                D1Type::Text(project.unwrap_or_default()),
             ]
             .iter(),
         )?,
-        db.prepare(
+        db.prepare(format!(
             "DELETE FROM platform_vcs_pkce WHERE rowid IN (
-               SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
-             )",
-        )
-        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(PRUNE_BATCH)].iter())?,
-        db.prepare(
+               SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms < ?1{oauth_scope} ORDER BY expires_at_ms LIMIT ?2
+             )"
+        ))
+        .bind_refs(
+            [
+                D1Type::Real(now as f64),
+                D1Type::Integer(PRUNE_BATCH),
+                D1Type::Text(project.unwrap_or_default()),
+            ]
+            .iter(),
+        )?,
+        db.prepare(format!(
             "DELETE FROM platform_vcs_state_locks WHERE rowid IN (
-               SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
-             )",
-        )
-        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(PRUNE_BATCH)].iter())?,
+               SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms < ?1{oauth_scope} ORDER BY expires_at_ms LIMIT ?2
+             )"
+        ))
+        .bind_refs(
+            [
+                D1Type::Real(now as f64),
+                D1Type::Integer(PRUNE_BATCH),
+                D1Type::Text(project.unwrap_or_default()),
+            ]
+            .iter(),
+        )?,
     ])
     .await?;
     Ok(())

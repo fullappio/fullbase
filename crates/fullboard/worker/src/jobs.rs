@@ -1097,7 +1097,11 @@ fn log_chunk(data: &Map<String, Value>) -> Option<String> {
 
 fn content_size(data: &Map<String, Value>) -> Option<u64> {
     match data.get("content") {
-        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::Number(number)) => {
+            number.as_u64().or_else(|| {
+                number.as_f64().filter(|value| value.is_finite() && *value >= 0.0).map(|value| value as u64)
+            })
+        }
         Some(Value::String(value)) => value.parse().ok(),
         _ => None,
     }
