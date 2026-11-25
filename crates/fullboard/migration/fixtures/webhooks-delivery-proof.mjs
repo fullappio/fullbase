@@ -388,7 +388,13 @@ try {
   });
   const profile = await dispatch(projectA, "POST", "/v1/project/videos/profiles", {
     status: 201,
-    body: JSON.stringify({ name: "Delivery Profile" }),
+    body: JSON.stringify({
+      name: "Delivery Profile",
+      videoBitRate: 1000,
+      audioBitRate: 128,
+      width: 1280,
+      height: 720,
+    }),
   });
   assert.ok(profile.body.$id);
 

@@ -88,6 +88,7 @@ function options() {
     queueProducers: { EVENTS: "presence-mqtt-proof-events" },
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     bindings: {
+      APP_LOCALE: "en",
       _APP_OPENSSL_KEY_V1: "synthetic-presence-mqtt-fixture-key",
       _APP_OPTIONS_ABUSE: "enabled",
       _APP_LIMIT_MQTT_CONNECTIONS: "4",

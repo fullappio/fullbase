@@ -780,7 +780,10 @@ try {
   assert.equal(response.status, 200);
   const actorSession = await request(project, writeKey, "/v1/users/proof-actor/sessions", { method: "POST" });
   assert.equal(actorSession.status, 201);
-  const actorHeaders = { "x-appwrite-session": actorSession.body.secret };
+  const actorCredential = Buffer.from(
+    JSON.stringify({ id: "proof-actor", secret: actorSession.body.secret }),
+  ).toString("base64");
+  const actorHeaders = { "x-appwrite-session": actorCredential };
 
   response = await request(project, undefined, "/v1/users", { headers: actorHeaders });
   assert.equal(response.status, 200);

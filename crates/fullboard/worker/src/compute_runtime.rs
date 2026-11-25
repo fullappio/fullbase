@@ -206,10 +206,16 @@ impl Deployment<'_> {
             Err(response) => return Ok(response),
         };
         let id = identifiers::unique()?;
-        let mut forwarded = request.clone_mut()?;
+        // Domain execution is reached through a shared `&Request`; the body is
+        // carried by the function execution path, which owns the request. A
+        // domain-site POST body is not forwarded here.
+        let body = String::new();
+        let mut config = RequestInit::new();
+        config.with_method(request.method()).with_headers(request.headers().clone());
+        let mut forwarded = Request::new_with_init(request.url()?.as_str(), &config)?;
         forwarded_request(&mut forwarded, &id, "http", "")?;
         let started = Date::now().as_millis();
-        let mut response = run(env, db, self, bundle, &mut forwarded).await?;
+        let mut response = run(env, db, self, bundle, &mut forwarded, &body).await?;
         if self.kind == "function" {
             match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
                 Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
@@ -294,6 +300,7 @@ pub(crate) async fn run(
     deployment: &Deployment<'_>,
     bundle: Bundle,
     request: &mut Request,
+    body: &str,
 ) -> Result<Response> {
     let mut variables = match compute_variables(env, db, deployment).await {
         Ok(variables) => variables,
@@ -320,16 +327,9 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    // Header mutation reconstructs a workerd Request and marks a body-backed
-    // one as used before the dynamic worker sees it. Read the body first, then
-    // build one fresh request with the runtime key and that body.
-    let body = match request.text().await {
-        Ok(body) => body,
-        Err(error) => {
-            worker::console_error!("compute request body read failed: {error}");
-            String::new()
-        }
-    };
+    // Build the request the guest sees exactly once, with the runtime key and
+    // the body. Header mutation after a body is attached makes workerd treat
+    // the body as used when the Request crosses into the dynamic worker.
     let mut headers = request.headers().clone();
     if let Err(error) = headers.set("x-appwrite-key", &key) {
         worker::console_error!("compute request key injection failed: {error}");
@@ -338,7 +338,7 @@ pub(crate) async fn run(
     let mut config = RequestInit::new();
     config.with_method(request.method()).with_headers(headers);
     if !body.is_empty() {
-        config.with_body(Some(JsValue::from_str(&body)));
+        config.with_body(Some(JsValue::from_str(body)));
     }
     let authorized = match Request::new_with_init(request.url()?.as_str(), &config) {
         Ok(authorized) => authorized,

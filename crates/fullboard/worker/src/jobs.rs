@@ -1048,7 +1048,7 @@ async fn publish(db: &D1Database, project: &str, id: &str, row: &DeploymentRow, 
     let resource = format!("{}/{}", row.resource_kind, row.resource_id);
     db.prepare(
         "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-         SELECT ?1,'',?4,'deployment.update',?5,document,?6
+         SELECT ?1,'',?3,'deployment.update',?4,document,?5
          FROM platform_compute_deployments WHERE project_id=?1 AND id=?2",
     )
     .bind_refs([

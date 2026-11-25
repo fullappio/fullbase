@@ -178,7 +178,7 @@ pub(super) async fn respond(
     let id = identifiers::unique()?;
     let caller = proof["member"].as_str().unwrap_or_default();
     let trigger = if scheduled.is_some() { "schedule" } else { "http" };
-    let mut request = runtime_request(method.clone(), path, body, headers, &id, trigger, caller)?;
+    let mut request = runtime_request(method.clone(), path, headers, &id, trigger, caller)?;
     let began = Date::now().as_millis();
     let stamp = timestamp(began)?;
     let acl = if caller.is_empty() { Vec::new() } else { vec![permissions::format("read", &format!("user:{caller}"))] };
@@ -230,7 +230,7 @@ pub(super) async fn respond(
         return Denial::Unauthorized.response();
     }
     let task = async {
-        let mut response = compute_runtime::run(env, db, &deployment, bundle, &mut request).await?;
+        let mut response = compute_runtime::run(env, db, &deployment, bundle, &mut request, body).await?;
         let body = response_text(&mut response).await?;
         Ok::<_, worker::Error>((response, body))
     };
@@ -287,17 +287,16 @@ pub(super) fn parse_method(value: &str) -> Option<Method> {
 pub(super) fn runtime_request(
     method: Method,
     path: &str,
-    body: &str,
     headers: Headers,
     id: &str,
     trigger: &str,
     user: &str,
 ) -> Result<Request> {
+    // Headers are applied while the request has no body: workerd marks a
+    // body-backed Request as used when it is reconstructed for header changes.
+    // The body is attached once, after the runtime key, by `compute_runtime::run`.
     let mut config = RequestInit::new();
     config.with_method(method).with_headers(headers);
-    if !body.is_empty() {
-        config.with_body(Some(JsValue::from_str(body)));
-    }
     let mut request = Request::new_with_init(&format!("https://function.invalid{path}"), &config)?;
     compute_runtime::forwarded_request(&mut request, id, trigger, user)?;
     Ok(request)

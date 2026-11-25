@@ -748,10 +748,11 @@ try {
   // ------------------------------------------------------- bulk invalidation
   await addUser(project, "bulk-user", "bulk@proof.test");
   const bulk = await request("POST", "/users/bulk-user/sessions", { key, status: 201 });
-  await request("GET", "/account", { cookie: cookie(project, bulk.body.secret) });
+  const bulkCredential = Buffer.from(JSON.stringify({ id: "bulk-user", secret: bulk.body.secret })).toString("base64");
+  await request("GET", "/account", { cookie: cookie(project, bulkCredential) });
   const revoke = await request("DELETE", "/project/sessions", { key, status: 204 });
   assert.equal(revoke.body, null);
-  await request("GET", "/account", { cookie: cookie(project, bulk.body.secret), status: 401 });
+  await request("GET", "/account", { cookie: cookie(project, bulkCredential), status: 401 });
   const invalidated = await db
     .prepare("SELECT sessions_invalidated_at_ms FROM platform_projects WHERE id=?")
     .bind(project)

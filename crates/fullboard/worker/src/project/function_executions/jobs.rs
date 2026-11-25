@@ -274,7 +274,7 @@ async fn invoke(
     if trigger != input.trigger {
         return Err("function job trigger does not match".into());
     }
-    let mut request = create::runtime_request(method, &input.path, &input.body, headers, id, trigger, &input.user)?;
+    let mut request = create::runtime_request(method, &input.path, headers, id, trigger, &input.user)?;
     if let Some(event) = event_name {
         request.headers_mut()?.set("x-appwrite-event", &event)?;
     }
@@ -287,7 +287,7 @@ async fn invoke(
         sequence,
     };
     let bundle = target.prepare(env, db).await?.map_err(|_| "function bundle is unavailable")?;
-    let mut response = compute_runtime::run(env, db, &target, bundle, &mut request).await?;
+    let mut response = compute_runtime::run(env, db, &target, bundle, &mut request, &input.body).await?;
     let headers = public_headers(response.headers(), create::RESPONSE_HEADERS);
     let _ = create::response_text(&mut response).await?;
     Ok(Outcome { status: response.status_code(), headers, deployment: deployment.clone() })
