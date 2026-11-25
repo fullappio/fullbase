@@ -257,7 +257,7 @@ async function seed(db) {
     statements.push(
       db
         .prepare("INSERT INTO platform_data_records(project_id,database_id,collection_id,id,response) VALUES(?,?,?,?,?)")
-        .bind(target, "txn-db", collectionId, id, JSON.stringify({ $id: id, ...body })),
+        .bind(target, "txn-db", collectionId, id, JSON.stringify({ $id: id, $createdAt: stamp, $updatedAt: stamp, ...body })),
     );
   }
   await db.batch(statements);
@@ -547,8 +547,8 @@ try {
     .prepare("UPDATE platform_transactions SET expires_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)-120000 WHERE project_id=? AND id=?")
     .bind(project, expired)
     .run();
-  const scheduled = await runtime.dispatchFetch("http://127.0.0.1/cdn-cgi/local/scheduled?format=json");
-  assert.ok(scheduled.status < 500, "the scheduled handler runs");
+  const scheduled = await (await runtime.getWorker()).scheduled({ scheduledTime: Date.now(), cron: "* * * * *" });
+  assert.equal(scheduled.outcome, "ok", "the scheduled handler runs");
   assert.equal(
     await count(db, "SELECT count(*) AS n FROM platform_transactions WHERE project_id=? AND id=?", project, expired),
     0,

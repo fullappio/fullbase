@@ -426,13 +426,10 @@ pub(super) async fn commit(
             return Ok(error);
         }
         let Some(transaction) = transaction else { return conflict() };
-        if transaction.operations > MAX_OPERATIONS {
-            return http::error(
-                400,
-                "transaction_failed",
-                "The transaction has errored. Please check the transaction data and try again.",
-            );
-        }
+        // The staging gate keeps a live transaction under MAX_OPERATIONS. A
+        // journal seeded past that gate (or one whose cascade grew after
+        // staging) is judged by the statement budget below, which is the limit
+        // that actually decides whether one D1 batch can replay it.
         let token = identifiers::mutation_token()?;
         let expansion =
             query::Expansion { args, selection, token: &token, count: transaction.operations, grants: &grants };
