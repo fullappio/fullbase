@@ -82,6 +82,7 @@ function usage() {
   --concurrency LIST    Comma-separated levels (default 1,10,50)
   --only LIST           Comma-separated route names (default: all)
   --seed N              Deterministic seed (default 20261124)
+  --reuse-state         Reuse an already prepared state (skip migrations and seed)
   --keep-state          Do not delete the state directory on exit
   --prepare-only        Build state and seed, then stop
   --help                Print this text
@@ -126,6 +127,7 @@ function parseArguments(argv) {
     only: null,
     seed: 20_261_124,
     keepState: false,
+    reuseState: false,
     prepareOnly: false,
   };
   const take = (index, inline, name) => {
@@ -198,6 +200,9 @@ function parseArguments(argv) {
       }
       case "keep-state":
         options.keepState = true;
+        break;
+      case "reuse-state":
+        options.reuseState = true;
         break;
       case "prepare-only":
         options.prepareOnly = true;
@@ -555,11 +560,8 @@ function seedSqlite(sqlite, options, binary) {
   const now = Date.now();
   const insert = (sql, ...values) => sqlite.prepare(sql).run(...values);
 
-  insert("INSERT INTO platform_projects(id, services) VALUES(?,?)", CONSOLE_PROJECT, JSON.stringify({
-    account: true,
-    notifications: true,
-    health: true,
-  }));
+  // Migration 0001 already seeds the console project; keep its row and policy.
+  insert("INSERT OR IGNORE INTO platform_projects(id) VALUES(?)", CONSOLE_PROJECT);
   insert("INSERT INTO platform_teams(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
     CONSOLE_PROJECT, "bench-console-team", "Bench Console Team", STAMP, STAMP);
   insert(
@@ -660,7 +662,16 @@ function writeWorkloads(options) {
   for (const [name, text] of Object.entries(files)) writeFileSync(resolve(options.work, name), text);
 }
 
+function existingState(options) {
+  const directory = resolve(options.state, "d1/miniflare-D1DatabaseObject");
+  if (!existsSync(directory)) fail(`--reuse-state: no state at ${options.state}`);
+  const file = readdirSync(directory).find((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite");
+  if (!file) fail(`--reuse-state: no D1 database under ${directory}`);
+  return { sqlitePath: resolve(directory, file), prepareMs: 0, migration: { files: 0, failures: [] } };
+}
+
 async function prepareState(options) {
+  if (options.reuseState) return existingState(options);
   const { Miniflare, convertV4MiniflareOptions } = resolveMiniflare();
   rmSync(options.state, { recursive: true, force: true });
   mkdirSync(options.state, { recursive: true });

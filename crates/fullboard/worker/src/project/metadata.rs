@@ -44,7 +44,7 @@ impl Field {
                 labels
             }
             Self::Preferences => match value {
-                Some(Value::Object(prefs)) if !prefs.is_empty() => Value::Object(prefs),
+                Some(Value::Object(prefs)) => Value::Object(prefs),
                 Some(Value::Array(values)) if values.is_empty() => json!({}),
                 None => return http::error(400, "general_argument_invalid", "Param \"prefs\" is not optional."),
                 _ => return invalid_parameter("prefs", "Value must be a valid object."),

@@ -229,7 +229,7 @@ async fn remove(
     let stage = db
         .prepare(format!(
             "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-         SELECT ?1,?7,?8,'','',l.response,?9
+         SELECT ?1,?7,?8,'executions.delete','function/'||?4,l.response,?9
          FROM platform_function_executions l JOIN {PARENT}
          WHERE {EXACT} AND l.id=?6 AND {audience}
            AND (json_extract(l.response,'$.status') IN ('completed','failed') OR
@@ -249,7 +249,12 @@ async fn remove(
            AND function_sequence=?3 AND id=?4 AND changes()=1 RETURNING id",
         )
         .bind_refs([scope[0], scope[3], scope[4], id].map(D1Type::Text).iter())?;
-    let result = db.batch(vec![stage, delete]).await?;
+    // A scheduled execution with a job that never started has no queue message
+    // yet; remove the job too so the scheduler does not announce a deleted row.
+    let cancel = db
+        .prepare("DELETE FROM platform_function_jobs WHERE project_id=?1 AND execution_id=?2 AND changes()=1")
+        .bind_refs([scope[0], id].map(D1Type::Text).iter())?;
+    let result = db.batch(vec![stage, delete, cancel]).await?;
     if result[1].results::<Value>()?.is_empty() {
         let present = db
             .prepare(format!(

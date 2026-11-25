@@ -35,22 +35,22 @@ const MAX_RECEIPT_CHARS: usize = 256;
 const DEFAULT_SUBJECT: &str = "Test message";
 const DEFAULT_CONTENT: &str = "This is a test message from Appwrite.";
 
-pub(super) struct Message<'a> {
-    pub to: &'a str,
-    pub subject: &'a str,
-    pub content: &'a str,
-    pub html: bool,
-    pub cc: Vec<String>,
-    pub bcc: Vec<String>,
-    pub reply_to: Option<&'a str>,
+pub(crate) struct Message<'a> {
+    pub(crate) to: &'a str,
+    pub(crate) subject: &'a str,
+    pub(crate) content: &'a str,
+    pub(crate) html: bool,
+    pub(crate) cc: Vec<String>,
+    pub(crate) bcc: Vec<String>,
+    pub(crate) reply_to: Option<&'a str>,
     /// The push payload. Email and SMS adapters ignore it.
-    pub push: Option<&'a Map<String, Value>>,
+    pub(crate) push: Option<&'a Map<String, Value>>,
     /// Stable provider-side deduplication key for adapters that support one.
-    pub idempotency_key: Option<&'a str>,
+    pub(crate) idempotency_key: Option<&'a str>,
 }
 
 impl<'a> Message<'a> {
-    pub(super) fn simple(to: &'a str, subject: &'a str, content: &'a str) -> Self {
+    pub(crate) fn simple(to: &'a str, subject: &'a str, content: &'a str) -> Self {
         Self {
             to,
             subject,
@@ -65,7 +65,7 @@ impl<'a> Message<'a> {
     }
 }
 
-pub(super) enum Failure {
+pub(crate) enum Failure {
     /// The provider refused the request; repeating it gets the same answer.
     Permanent(String),
     /// The provider or the network did not answer; the request may succeed later.
@@ -75,14 +75,14 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn message(&self) -> &str {
+    pub(crate) fn message(&self) -> &str {
         match self {
             Self::Permanent(message) | Self::Transient(message) | Self::Unsupported(message) => message,
         }
     }
 }
 
-pub(super) async fn send(
+pub(crate) async fn send(
     env: &Env,
     provider: &Selection,
     credentials: &Map<String, Value>,
@@ -113,7 +113,7 @@ pub(super) fn defaults<'a>(input: &'a Map<String, Value>) -> (&'a str, &'a str) 
 /// Stable key for providers that deduplicate retries themselves (Resend's
 /// `Idempotency-Key`). It is scoped by message and recipient so two messages
 /// with the same destination never collapse into one delivery.
-pub(super) fn idempotency(message: &str, recipient: &str) -> String {
+pub(crate) fn idempotency(message: &str, recipient: &str) -> String {
     format!("{:x}", Sha256::digest(format!("{message}:{recipient}").as_bytes()))
 }
 

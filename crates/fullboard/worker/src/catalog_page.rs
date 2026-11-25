@@ -46,7 +46,11 @@ pub async fn first(
     let conditions = conditions(&plan);
     let sql = format!("SELECT response FROM ({source}) WHERE {conditions} AND cursor_key = ?{parameter}");
     let row = db.prepare(sql).bind_refs(args.iter())?.first::<CatalogRow>(None).await?;
-    let documents = row.into_iter().map(|row| project(row, &plan)).collect::<Result<Vec<_>>>()?;
+    let documents = row
+        .into_iter()
+        .filter(|row| plan.matches_response(&row.response))
+        .map(|row| project(row, &plan))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Page::Rows { total: documents.len() as u32, documents })
 }
 
@@ -86,6 +90,9 @@ pub async fn read_mapped(
         Ok(plan) => plan,
         Err(error) => return rejected(error),
     };
+    if plan.post_filtered() {
+        return read_filtered(db, plan, source, fixed_args, model).await;
+    }
     let mut where_clause = conditions(&plan);
 
     let dynamic: Vec<_> = plan.values.iter().map(|value| D1Type::Text(value)).collect();
@@ -139,15 +146,7 @@ pub async fn read_mapped(
         page_args.push(binding);
     }
 
-    let order = plan
-        .order
-        .iter()
-        .map(|item| {
-            let direction = if item.descending != before { "DESC" } else { "ASC" };
-            format!("{} {direction}", item.field.sql())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let order = order_clause(&plan, before);
     let limit_parameter = page_args.len() + 1;
     let offset_parameter = limit_parameter + 1;
     let limit = D1Type::Integer(plan.limit);
@@ -185,6 +184,103 @@ pub async fn read_mapped(
 
 fn conditions(plan: &QueryPlan<'_>) -> String {
     std::iter::once("eligible").chain(plan.predicates.iter().map(String::as_str)).collect::<Vec<_>>().join(" AND ")
+}
+
+fn order_clause(plan: &QueryPlan<'_>, before: bool) -> String {
+    let mut parts = Vec::with_capacity(plan.order.len() + usize::from(plan.random));
+    if plan.random {
+        parts.push("RANDOM()".to_owned());
+    }
+    for item in &plan.order {
+        let direction = if item.descending != before { "DESC" } else { "ASC" };
+        parts.push(format!("{} {direction}", item.field.sql()));
+    }
+    parts.join(", ")
+}
+
+/// A read with at least one `regex` filter. D1 has no `REGEXP` function, so
+/// the plan's SQL predicates (including a literal prefilter per pattern) pick
+/// candidates and the patterns decide the rows here. The reference counts and
+/// pages the filtered rows; this scan is bounded to the 5000 rows the
+/// reference reports as its total cap, which is also why the count is exact up
+/// to that cap.
+async fn read_filtered(
+    db: &D1Database,
+    plan: QueryPlan<'_>,
+    source: &str,
+    fixed_args: &[D1Type<'_>],
+    model: impl Fn(&str) -> Result<Map<String, Value>>,
+) -> Result<Page> {
+    let where_clause = conditions(&plan);
+    let dynamic: Vec<_> = plan.values.iter().map(|value| D1Type::Text(value)).collect();
+    let args: Vec<_> = fixed_args.iter().chain(dynamic.iter()).collect();
+    let total = if plan.include_total {
+        let rows = db
+            .prepare(format!("SELECT response FROM ({source}) WHERE {where_clause} LIMIT 5000"))
+            .bind_refs(args.iter().copied())?
+            .all()
+            .await?
+            .results::<CatalogRow>()?;
+        rows.iter().filter(|row| plan.matches_response(&row.response)).count() as u32
+    } else {
+        0
+    };
+    let before = plan.cursor.as_ref().is_some_and(|cursor| cursor.before);
+    let mut where_clause = where_clause;
+    let mut page_args = args;
+    let mut cursor_values = None;
+    if let Some(cursor) = &plan.cursor {
+        let attributes = plan.order.iter().map(|item| item.field.sql()).collect::<Vec<_>>().join(", ");
+        let cursor_parameter = fixed_args.len() + 1;
+        let values = db
+            .prepare(format!(
+                "SELECT json_array({attributes}) AS sort FROM ({source}) WHERE cursor_key = ?{cursor_parameter}"
+            ))
+            .bind_refs(fixed_args.iter().chain([&D1Type::Text(&cursor.id)]))?
+            .first::<String>(Some("sort"))
+            .await?;
+        let Some(values) = values else {
+            return Ok(Page::Rejected(http::error(
+                400,
+                "general_cursor_not_found",
+                "Cursor not found.",
+            )?));
+        };
+        let value: Vec<Value> = serde_json::from_str(&values)?;
+        if value.iter().any(Value::is_null) {
+            return Ok(Page::Rejected(http::error(
+                400,
+                "database_query_order_null",
+                "Cursor pagination requires non-null order values.",
+            )?));
+        }
+        cursor_values = Some(values);
+        let cursor_parameter = page_args.len() + 1;
+        where_clause.push_str(" AND ");
+        where_clause.push_str(&cursor_gate(&plan.order, cursor_parameter, before));
+    }
+    let cursor_binding = cursor_values.as_deref().map(D1Type::Text);
+    if let Some(binding) = &cursor_binding {
+        page_args.push(binding);
+    }
+    let order = order_clause(&plan, before);
+    let rows = db
+        .prepare(format!("SELECT response FROM ({source}) WHERE {where_clause} ORDER BY {order} LIMIT 5000"))
+        .bind_refs(page_args)?
+        .all()
+        .await?
+        .results::<CatalogRow>()?;
+    let mut documents = rows
+        .into_iter()
+        .filter(|row| plan.matches_response(&row.response))
+        .skip(usize::try_from(plan.offset).unwrap_or(usize::MAX))
+        .take(usize::try_from(plan.limit).unwrap_or(0))
+        .map(|row| project(row, &plan))
+        .collect::<Result<Vec<_>>>()?;
+    if before {
+        documents.reverse();
+    }
+    Ok(Page::Rows { total, documents })
 }
 
 fn project(row: CatalogRow, plan: &QueryPlan<'_>) -> Result<Map<String, Value>> {

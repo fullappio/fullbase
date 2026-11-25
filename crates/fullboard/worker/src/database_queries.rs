@@ -599,7 +599,13 @@ impl<'a> QueryPlan<'a> {
     }
 
     pub fn mutation(filters: &[String], catalog: Catalog<'a>, fixed_parameters: usize) -> Result<Self, QueryError> {
-        Self::parse_pairs(filters.iter().map(|filter| ("queries", filter.as_str())), catalog, fixed_parameters, -1)
+        let plan = Self::parse_pairs(filters.iter().map(|filter| ("queries", filter.as_str())), catalog, fixed_parameters, -1)?;
+        // A bulk mutation compiles its filters straight to SQL; a pattern has no
+        // SQL form in D1, so it cannot decide which rows the write touches.
+        if !plan.regex.is_empty() {
+            return Err(QueryError::Unsupported);
+        }
+        Ok(plan)
     }
 
     fn parse_pairs<K: AsRef<str>, V: AsRef<str>>(
@@ -1263,6 +1269,11 @@ impl<'a> QueryPlan<'a> {
                 .and_then(Value::as_str)
                 .is_some_and(|value| filter.pattern.is_match(value))
         })
+    }
+
+    /// Whether a serialized record matches every `regex` filter of this plan.
+    pub fn matches_response(&self, response: &str) -> bool {
+        serde_json::from_str::<Map<String, Value>>(response).is_ok_and(|document| self.matches(&document))
     }
 
     /// Whether the read must evaluate patterns in the Worker after the SQL
@@ -2759,32 +2770,35 @@ pub fn reject(error: QueryError, request: &Request, catalog: Catalog<'_>) -> wor
 }
 
 /// The reason a record query method has no D1 implementation, when the request
-/// names one. D1 exposes no `regexp()` function, and the join/random-order
-/// shapes do not fit the single-table read plan.
+/// names one. Every method the reference accepts is evaluated somewhere; these
+/// are the shapes the single-table read plan cannot express.
 fn unsupported_reason(request: &Request) -> Option<String> {
     for (_, value) in request.url().ok()?.query_pairs() {
         let Ok(wire) = serde_json::from_str::<Wire>(&value) else { continue };
         match wire.method.as_str() {
             "regex" => {
                 return Some(
-                    "REGEXP is not available in D1: SQLite does not provide a regular expression function and D1 does not allow registering one."
+                    "REGEXP filters are evaluated in the Worker for list and single-record reads; a pattern nested in and/or, or used as a bulk-mutation filter, has no D1 form."
                         .to_owned(),
                 );
             }
-            "join" | "innerJoin" | "leftJoin" | "rightJoin" | "fullOuterJoin" | "crossJoin" | "naturalJoin" => {
+            "rightJoin" | "fullOuterJoin" | "crossJoin" | "naturalJoin" => {
                 return Some(
-                    "Join queries are not supported by the D1 record read plan yet; select relationships with `select=<key>.*` instead."
+                    "Only inner equality joins (join, innerJoin) and leftJoin are evaluated by the D1 record read plan; this join type needs joined-row projection."
                         .to_owned(),
                 );
             }
             "orderRandom" => {
-                return Some(
-                    "Random ordering cannot be combined with the stable sequence/cursor pagination this runtime uses."
-                        .to_owned(),
-                );
+                return Some("orderRandom cannot be combined with this query shape.".to_owned());
             }
             method if method.starts_with("groupByTimeBucket") => {
                 return Some("groupByTimeBucket is not supported by the D1 query compiler.".to_owned());
+            }
+            "select" if wire.values.iter().any(|value| value.as_str().is_some_and(|name| name.contains('.'))) => {
+                return Some(
+                    "Selecting a joined column (`alias.attribute`) needs joined-row projection, which the D1 record read plan does not implement."
+                        .to_owned(),
+                );
             }
             _ => {}
         }

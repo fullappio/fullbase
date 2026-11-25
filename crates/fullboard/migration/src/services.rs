@@ -4300,6 +4300,8 @@ struct VerifyRecord<'a> {
     observed_count: i64,
     expected_checksum: &'a str,
     observed_checksum: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -4567,9 +4569,9 @@ fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
                         observed_count: 0,
                         expected_checksum: &expected,
                         observed_checksum: None,
+                        detail: Some(error.to_string()),
                     },
                 )?;
-                writeln!(output, "# {}: {error}", entry.table)?;
                 continue;
             }
         };
@@ -4594,6 +4596,7 @@ fn verify_manifest(args: &[String], output: &mut impl Write) -> Result<()> {
                 observed_count: observation.count,
                 expected_checksum: &expected,
                 observed_checksum: Some(observed),
+                detail: None,
             },
         )?;
     }

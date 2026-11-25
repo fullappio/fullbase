@@ -43,7 +43,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{
     Date, Env, Method, Request, Response, Result,
-    d1::{D1Database, D1PreparedStatement, D1Type},
+    d1::{D1Database, D1Type},
 };
 
 use crate::{
@@ -60,6 +60,10 @@ mod evaluate;
 mod outbound;
 mod probe;
 
+// The Cron entry point. `events.rs` owns the scheduled handler and calls it as
+// `workers::run(&env, ..., "alerts.monitors", workers::MINUTE, alerts::evaluate(&env))`;
+// wiring it there is outside this module's file scope.
+#[allow(unused_imports)]
 pub use evaluate::{Evaluation, evaluate};
 
 const ALERTS_READ: &[&str] = &["alerts.read"];

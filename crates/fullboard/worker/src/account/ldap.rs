@@ -45,10 +45,7 @@ pub(super) async fn respond(request: &mut Request, env: &Env) -> Result<Response
         return super::invalid_parameter("username", "Value must be a valid string and no longer than 256 chars");
     }
     if input.password.is_empty() || input.password.chars().count() > 256 {
-        return super::invalid_parameter(
-            "password",
-            "Value must contain between 1 and 256 characters",
-        );
+        return super::invalid_parameter("password", "Value must contain between 1 and 256 characters");
     }
     let db = env.d1("PLATFORM")?;
     let Some(project_row) = db

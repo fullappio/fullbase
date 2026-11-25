@@ -377,87 +377,244 @@ async fn publish_deliveries(env: &Env, pending: Vec<Delivery>) -> Result<()> {
     Ok(())
 }
 
+/// A delivered outbox row plus the state a redelivery needs to decide whether
+/// any side effect is still owed.
+#[derive(Deserialize)]
+struct OutboxState {
+    dispatched_at: Option<String>,
+    logged: u8,
+}
+
+/// The row's durable delivery state. A missing row means the event was pruned
+/// (retention or project deletion), so a late redelivery is acknowledged
+/// without replaying it.
+async fn outbox_state(db: &D1Database, id: &str) -> Result<Option<OutboxState>> {
+    db.prepare(
+        "SELECT o.dispatched_at,
+                EXISTS (SELECT 1 FROM platform_event_log l WHERE l.outbox_id = o.id) AS logged
+         FROM platform_outbox o WHERE o.id = CAST(?1 AS INTEGER)",
+    )
+    .bind_refs([&D1Type::Text(id)])?
+    .first::<OutboxState>(None)
+    .await
+}
+
+/// Finish a delivery whose event log already exists but whose confirmation was
+/// lost. This is the state a manual replay of a logged event produces; the log
+/// timestamp stays the authoritative first receipt.
+async fn settle_outbox(db: &D1Database, id: &str) -> Result<()> {
+    db.prepare(
+        "UPDATE platform_outbox
+         SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = ?1)
+         WHERE id = ?1 AND dispatched_at IS NULL",
+    )
+    .bind_refs([&D1Type::Text(id)])?
+    .run()
+    .await?;
+    Ok(())
+}
+
+/// A dead-letter queue is a parking lot, never a second dispatch path. The
+/// documented topology names it with a `-dlq` suffix (local and production), so
+/// the same Worker can be bound to it without re-running a build, a function
+/// execution or a messaging plan.
+fn is_dead_letter(queue: &str) -> bool {
+    let queue = queue.trim().to_ascii_lowercase();
+    queue.ends_with(DEAD_LETTER_SUFFIX) || queue.ends_with(DEAD_LETTER_LOCAL_SUFFIX)
+}
+
+/// Free-text delivery diagnostics: only a fixed label, a system message id and
+/// the error after [`redact_text`]. The wake body, URLs, payloads, request
+/// headers and `X-Appwrite-*` values never reach a log line.
+fn failed(kind: &str, message: &str, error: &worker::Error) {
+    worker::console_error!("Failed to process {kind} {message}: {}", redact_text(&error.to_string()));
+}
+
+/// Emit one `queue_batch` line per invocation. `queue_log` sanitizes the queue
+/// name and keeps the free-form error out of the line.
+fn log_batch(env: &Env, queue: &str, messages: usize, started: u64, outcome: QueueOutcome) {
+    let config = LogConfig::from_env(|name| crate::origin::variable(env, name));
+    let correlation = crate::identifiers::mutation_token().unwrap_or_default();
+    let category = matches!(outcome, QueueOutcome::Dropped).then_some(ErrorCategory::Queue);
+    if let Some(line) = queue_log(
+        &config,
+        queue,
+        messages,
+        Date::now().as_millis().saturating_sub(started),
+        outcome,
+        category,
+        &correlation,
+    ) {
+        worker::console_log!("{line}");
+    }
+}
+
+/// Consume one batch of platform wakes.
+///
+/// Delivery is at least once: every branch either reaches a durable row (the
+/// outbox, a schema job, a function job, a build intent, a recurring schedule)
+/// or is retried. The outbox branch checks the row before any side effect, so a
+/// redelivery after a lost ack - or a simultaneous duplicate publish - does not
+/// dispatch a function event or pulse realtime a second time. The log insert and
+/// the `dispatched_at` confirmation share one D1 batch, so the row is either
+/// fully settled or still pending for the next attempt.
+///
+/// A malformed or exhausted body is acknowledged and logged, never retried
+/// forever; the owning table is the replay source. A batch arriving from a
+/// `-dlq` queue is only logged and acknowledged: replay never re-executes the
+/// original wake.
 #[event(queue)]
 pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context) -> Result<()> {
+    let queue = batch.queue();
+    let started = Date::now().as_millis();
+    let mut messages = 0_usize;
+    let mut retried = false;
+    let mut dropped = false;
+
+    if is_dead_letter(&queue) {
+        for raw in batch.raw_iter() {
+            messages += 1;
+            let message = redact_text(&raw.id());
+            let kind = match worker::Message::<Delivery>::try_from(raw) {
+                Ok(message) => message.body().kind(),
+                Err(_) => "invalid",
+            };
+            worker::console_error!(
+                "Dead-lettered platform delivery {message} ({kind}) from queue {queue}; the D1 outbox or owning job table is the replay source"
+            );
+        }
+        batch.ack_all();
+        log_batch(&env, &queue, messages, started, QueueOutcome::Dropped);
+        return Ok(());
+    }
+
     let db = env.d1("PLATFORM")?;
     let mut signaled = BTreeSet::new();
     for raw in batch.raw_iter() {
+        messages += 1;
+        let message_id = raw.id();
         let Ok(message) = worker::Message::<Delivery>::try_from(raw) else {
-            worker::console_error!("Invalid platform event delivery");
+            dropped = true;
+            worker::console_error!(
+                "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
+                redact_text(&message_id)
+            );
             continue;
         };
-        if let Some(wake) = &message.body().message_plan {
+        let body = message.body();
+        if let Some(wake) = &body.message_plan {
             match dispatch::consume(&env, &db, wake).await {
                 Ok(()) => message.ack(),
                 Err(error) => {
-                    worker::console_error!("Failed to prepare a messaging delivery: {error}");
+                    retried = true;
+                    failed("a messaging delivery", &redact_text(&message_id), &error);
                     message.retry();
                 }
             }
             continue;
         }
-        if let Some(build) = &message.body().build {
+        if let Some(build) = &body.build {
             match crate::compute_builds::consume(&env, &db, build).await {
                 Ok(()) => message.ack(),
                 Err(error) => {
-                    worker::console_error!("Failed to process a deployment build: {error}");
+                    retried = true;
+                    failed("a deployment build", &redact_text(&message_id), &error);
                     message.retry();
                 }
             }
             continue;
         }
-        if let Some(key) = &message.body().function_schedule {
+        if let Some(key) = &body.function_schedule {
             match recurring::wake(&env, &db, key).await {
                 Ok(()) => message.ack(),
                 Err(error) => {
-                    worker::console_error!("Failed to process a function schedule: {error}");
+                    retried = true;
+                    failed("a function schedule", &redact_text(&message_id), &error);
                     message.retry();
                 }
             }
             continue;
         }
-        let id = &message.body().id;
-        if let Some(project) = &message.body().function_project {
+        let id = body.id.as_str();
+        if let Some(project) = &body.function_project {
             match crate::project::function_executions::jobs::consume(&env, &db, project, id).await {
                 Ok(()) => message.ack(),
                 Err(error) => {
-                    worker::console_error!("Failed to process a function execution: {error}");
+                    retried = true;
+                    failed("a function execution", &redact_text(&message_id), &error);
                     message.retry();
                 }
             }
             continue;
         }
-        if message.body().schema {
+        if body.schema {
             match crate::schema_writes::apply(&db, id).await {
                 Ok(pending) => {
                     message.ack();
                     if pending {
-                        announce_schema(&env, id.clone()).await;
+                        announce_schema(&env, id.to_owned()).await;
                     }
                 }
                 Err(error) => {
-                    worker::console_error!("Failed to apply schema change: {error}");
+                    retried = true;
+                    failed("a schema change", &redact_text(&message_id), &error);
                     message.retry();
                 }
             }
             continue;
         }
+
+        // The outbox branch: decide from the durable row before event dispatch,
+        // function fan-out or the realtime pulse. A duplicate wake for a settled
+        // row costs one read and one ack.
+        match outbox_state(&db, id).await {
+            Ok(Some(state)) if state.dispatched_at.is_some() => {
+                message.ack();
+                continue;
+            }
+            Ok(Some(state)) if state.logged != 0 => {
+                if let Err(error) = settle_outbox(&db, id).await {
+                    retried = true;
+                    failed("a platform event confirmation", &redact_text(&message_id), &error);
+                    message.retry();
+                    continue;
+                }
+                message.ack();
+                continue;
+            }
+            Ok(None) => {
+                // Retention or project deletion removed the row after it was
+                // published. There is nothing left to dispatch.
+                message.ack();
+                continue;
+            }
+            Ok(Some(_)) => (),
+            Err(error) => {
+                retried = true;
+                failed("the platform outbox state", &redact_text(&message_id), &error);
+                message.retry();
+                continue;
+            }
+        }
+
         if let Err(error) = event_dispatch::schedule(&env, &db, id).await {
-            worker::console_error!("Failed to schedule function event deliveries: {error}");
+            retried = true;
+            failed("function event deliveries", &redact_text(&message_id), &error);
             message.retry();
             continue;
         }
-        let id = D1Type::Text(id);
+        let id_value = D1Type::Text(id);
         let project = db
             .prepare("SELECT project_id FROM platform_outbox WHERE id = ?1")
-            .bind_refs([&id])?
+            .bind_refs([&id_value])?
             .first::<String>(Some("project_id"))
             .await?;
         if let Some(project) = project
             && !signaled.contains(&project)
         {
             if let Err(error) = crate::realtime::pulse(&env, &project).await {
-                worker::console_error!("Failed to notify realtime subscribers: {error}");
+                retried = true;
+                failed("the realtime notification", &redact_text(&message_id), &error);
                 message.retry();
                 continue;
             }
@@ -470,22 +627,25 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                  FROM platform_outbox WHERE id = ?1
                  ON CONFLICT (outbox_id) DO NOTHING",
             )
-            .bind_refs([&id])?;
+            .bind_refs([&id_value])?;
         let confirm = db
             .prepare(
                 "UPDATE platform_outbox
                  SET dispatched_at = (SELECT received_at FROM platform_event_log WHERE outbox_id = ?1)
                  WHERE id = ?1 AND dispatched_at IS NULL",
             )
-            .bind_refs([&id])?;
+            .bind_refs([&id_value])?;
         match db.batch(vec![record, confirm]).await {
             Ok(_) => message.ack(),
             Err(error) => {
-                worker::console_error!("Failed to record platform event: {error}");
+                retried = true;
+                failed("a platform event confirmation", &redact_text(&message_id), &error);
                 message.retry();
             }
         }
     }
+    let outcome =
+        if dropped { QueueOutcome::Dropped } else if retried { QueueOutcome::Retry } else { QueueOutcome::Ok };
+    log_batch(&env, &queue, messages, started, outcome);
     Ok(())
 }
-use std::collections::BTreeSet;

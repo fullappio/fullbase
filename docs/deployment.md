@@ -663,7 +663,7 @@ removing an old version makes those objects unreadable.
 | F3 | Queue names are local-only (`fullboard-events-local`, `fullboard-events-dlq-local`). Cloudflare rejects a deploy whose queue does not exist. | `crates/fullboard/worker/wrangler.toml:71,74,80` | Blocker |
 | F4 | Five R2 bucket names are local-only. | `crates/fullboard/worker/wrangler.toml:42,46,50,54,58` | Blocker |
 | F5 | **Resolved** — `AVATARS` is declared; `/v1/health/storage` still probes only the four original buckets, so an avatar-bucket failure is invisible on that route. | `crates/fullboard/worker/wrangler.toml:56-58`, `crates/fullboard/worker/src/health.rs:36` | Ops |
-| F6 | Only 3 of 115 read variables are declared. No `[env.production]`, so a plain `wrangler deploy` ships the local vars and queue names. | `crates/fullboard/worker/wrangler.toml:11-14` | Blocker |
+| F6 | Only 3 variables are declared in `[vars]`. No `[env.production]`, so a plain `wrangler deploy` ships the local vars and queue names. | `crates/fullboard/worker/wrangler.toml:11-14` | Blocker |
 | F7 | No secret is referenced in the repository; nothing tells an operator that `_APP_OPENSSL_KEY_V1` is mandatory. | `crates/fullboard/worker/wrangler.toml:1-96` | Blocker |
 | F8 | `AUTH_EMAIL_FROM` missing; send-email binding declared but unusable. | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:10` | Blocker |
 | F9 | Compatibility date is duplicated in Rust for Dynamic Workers. | `crates/fullboard/worker/wrangler.toml:3` vs `crates/fullboard/worker/src/compute_runtime.rs:325` | Correctness |
@@ -833,6 +833,12 @@ npx wrangler whoami
 
 ### 15.2 Provision resources
 
+`crates/fullboard/migration/provision-cloudflare.sh --apply` performs steps
+15.2–15.6 in this order, stops when the tracked config still has a `-local` name
+or the placeholder id, and never edits the tracked file
+([`docs/provisioning.md`](provisioning.md) §4–§5). It has **never been run** —
+no resource below exists. The manual commands are:
+
 ```sh
 npx wrangler d1 create fullboard-platform          # record the returned database_id
 npx wrangler r2 bucket create fullboard-files
@@ -936,11 +942,26 @@ curl -s $BASE/v1/health/cache      # D1 list-cache round trip
 curl -s $BASE/v1/health/pubsub     # REALTIME Durable Object
 curl -s $BASE/v1/locale            # APP_LOCALE
 
+# correlation header on a normal response
+curl -si $BASE/v1/health | grep -i '^x-request-id:'
+
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT name,last_success_ms,last_error FROM platform_worker_jobs ORDER BY name"
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT count(*) AS applied FROM d1_migrations"
 ```
+
+After the first tick, `platform_worker_jobs` must contain the `cron.matrix` row
+plus the 14 gated task names listed in [§10](#10-cron). A missing table means
+`0119_worker_jobs.sql` was not applied; a missing `cron.matrix` row means the
+matrix never acquired its lease (check `wrangler tail` for
+`Could not read the scheduled-task ledger`).
+
+To verify the structured 5xx line, request a route that fails closed on an
+unconfigured feature (for example `/v1/health/anti-virus` with
+`APP_STORAGE_ANTIVIRUS` set to anything but `disabled`) and read
+`wrangler tail`: the line is a single JSON object with `event`, `route`,
+`method`, `status`, `request_id`, `duration_ms` and `error_category`.
 
 Bootstrap the console: create the first user in the `console` project with
 `_APP_CONSOLE_WHITELIST_ROOT=enabled` (`crates/fullboard/worker/src/account/authenticate.rs:157`) and
@@ -961,17 +982,23 @@ Plan destructive schema changes accordingly.
 
 ## 16. External blockers
 
+Nothing in this refresh created a Cloudflare resource: `provision-cloudflare.sh
+--check` exits 2 before any Wrangler call, and `--dry-run` only prints commands.
+The table is therefore the complete set of prerequisites for a first real
+deployment.
+
 | Blocker | Evidence | Unblocks with |
 |---|---|---|
-| No Cloudflare authentication | `wrangler whoami` → "You are not authenticated"; no `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` in the environment | `wrangler login` or an API token |
+| No Cloudflare authentication | `provision-cloudflare.sh --check` reports `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` unset (exit 2); no `CLOUDFLARE_*` variable in the environment | `wrangler login` or an API token |
 | No remote resources for this Worker | no account access; every resource name in `crates/fullboard/worker/wrangler.toml` ends in `-local` | provisioning in [§15.2](#152-provision-resources) |
-| Workers Paid plan | the bundle is ~5.7 MiB gzip (over the 3 MiB free limit) and persisted Workers Logs/traces are Paid features | a paid Workers subscription |
-| Dynamic Workers (Worker Loaders) is beta | `crates/fullboard/worker/wrangler.toml:38-39`, `crates/fullboard/worker/src/compute_runtime.rs:334` | account allowlist from Cloudflare |
-| Email Sending is beta and needs a verified sender | `crates/fullboard/worker/wrangler.toml:44-45`, `crates/fullboard/worker/src/email.rs:10` | Email Routing/Sending enabled on the zone |
-| MQTT over TLS 8883 needs TCP ingress | `crates/fullboard/worker/src/lib.rs:65-68` | Spectrum or an equivalent TCP route |
+| Workers Paid plan | the bundle is ~5.76 MiB gzip (over the 3 MiB free limit) and persisted Workers Logs/traces are Paid features | a paid Workers subscription |
+| Dynamic Workers (Worker Loaders) is beta | `crates/fullboard/worker/wrangler.toml:60-61`, `crates/fullboard/worker/src/compute_runtime.rs:365` | account allowlist from Cloudflare |
+| Email Sending is beta and needs a verified sender | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:9-12` | Email Routing/Sending enabled on the zone |
+| MQTT over TLS 8883 needs TCP ingress | `crates/fullboard/worker/src/lib.rs` (`event(connect)`) | Spectrum or an equivalent TCP route |
 | Console UI is a separate Bun/TanStack app, not built here | `apps/console`; `docs/migration-status.md` "Blocages externes" | Bun + network access, then host the console and set `_APP_CONSOLE_URL` |
-| Third-party providers (OAuth, VCS, SMS, push, screenshots) | §11.8, `_APP_BROWSER_HOST` | provider accounts and secrets |
+| Third-party providers (OAuth, VCS, SMS, push, screenshots) | [§11.8](#118-vcs-and-integrations-all-optional-feature-off-when-unset), `_APP_BROWSER_HOST` | provider accounts and secrets |
 | A/B parity with the PHP reference cannot run here | no PHP/Composer/Docker on this machine; `docs/migration-status.md` | a machine with the reference stack |
+| The Worker bundle predates the current sources | 201 `src/**/*.rs` newer than `build/index_bg.wasm` | a rebuild on a machine with the Rust toolchain and the PHP config tree |
 
 Nothing in this list can be resolved by editing the repository; they are account
 and environment prerequisites.
@@ -980,8 +1007,8 @@ and environment prerequisites.
 
 ## Appendix A — migration inventory
 
-126 files counted at 23:29 UTC, `0001`–`0140`, gaps at 0102, 0115–0117 and
-0120–0129.
+126 files counted at 2026-11-25 00:00 UTC, `0001`–`0140`, **14** gaps at `0102`,
+`0115`–`0117` and `0120`–`0129`.
 
 Applied locally (99): `0001`–`0099`.
 Pending locally (27): `0100_messaging_delivery_metrics.sql`,
@@ -1021,3 +1048,8 @@ after [§15.5](#155-apply-d1-migrations-before-the-worker-serves-traffic).
 | Create queue | `npx wrangler queues create fullboard-events` (and `fullboard-events-dlq`) |
 | Set secret | `npx wrangler secret put _APP_OPENSSL_KEY_V1` |
 | List secrets | `npx wrangler secret list` |
+| Provisioning readiness (no credentials) | `crates/fullboard/migration/provision-cloudflare.sh --check` (from the repo root) |
+| Provisioning plan (no credentials) | `crates/fullboard/migration/provision-cloudflare.sh --dry-run` |
+| Provisioning apply (never run here) | `crates/fullboard/migration/provision-cloudflare.sh --apply --secrets-file <file>` |
+| Local D1/R2 backup | `crates/fullboard/migration/backup-local.sh backup <state-dir> <output-dir>` |
+| Local operator CLI | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- doctor …` ([`docs/operations.md`](operations.md) Appendix A) |

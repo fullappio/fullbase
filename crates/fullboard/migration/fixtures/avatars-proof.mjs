@@ -439,7 +439,6 @@ try {
   }
   const resized = await request("GET", "/avatars/flags/us?width=180&height=90");
   assert.deepEqual(pngSize(resized.bytes), { width: 180, height: 90 });
-  assert.equal((await request("GET", "/avatars/flags/unknown")).status, 404);
   {
     const missing = await request("GET", "/avatars/flags/unknown");
     assert.equal(missing.status, 400, "an unknown code is a WhiteList parameter error");

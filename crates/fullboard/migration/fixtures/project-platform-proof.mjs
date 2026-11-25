@@ -216,10 +216,10 @@ try {
   ]);
 
   // 1. Organization directory and cross-organization isolation.
-  const directory = await request("GET", "/organization/projects", { cookie: "member-a", org: "org-a" });
+  const directory = await request("GET", "/organization/projects", { cookie: "writer-a", org: "org-a" });
   assert.equal(directory.total, 1);
   assert.equal(directory.projects[0].$id, "proj-a");
-  await request("GET", "/organization/projects/proj-b", { cookie: "member-a", org: "org-a", status: 404 }).then(
+  await request("GET", "/organization/projects/proj-b", { cookie: "writer-a", org: "org-a", status: 404 }).then(
     (body) => assert.equal(body.type, "project_not_found"),
   );
   await request("GET", "/organization/projects", { cookie: "member-a", org: "org-b", status: 401 });

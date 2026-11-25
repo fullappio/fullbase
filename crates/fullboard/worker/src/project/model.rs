@@ -1,9 +1,9 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 use worker::{Env, Request, Response, Result, d1::D1Database};
 
 use super::{Grant, Project, keys, platforms, private_json};
+use crate::compat;
 
 pub(super) const AUTH_METHODS: &[(&str, &str, bool)] = &[
     ("email-password", "emailPassword", true),
@@ -42,26 +42,32 @@ pub(super) const OPTIONAL_SERVICES: &[&str] = &[
 pub(super) const PROTOCOLS: &[&str] = &["rest", "graphql", "websocket"];
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Format(Option<(u32, u32, u32)>);
+pub(super) struct Format {
+    version: Option<(u32, u32, u32)>,
+    selection: compat::Selection,
+}
 
 impl Format {
     pub(super) fn read(request: &Request, env: &Env) -> Result<Self> {
-        let version = request.headers().get("x-appwrite-response-format")?.unwrap_or_else(|| {
-            env.var("_APP_SYSTEM_RESPONSE_FORMAT").ok().map(|value| value.to_string()).unwrap_or_default()
-        });
-        let version = percent_decode_str(&version).decode_utf8().ok();
-        Ok(Self(version.as_deref().and_then(|version| {
-            let mut parts = version.split('.');
-            let major = parts.next()?.parse().ok()?;
-            let minor = parts.next().unwrap_or("0").parse().ok()?;
-            let patch = parts.next().unwrap_or("0");
-            let patch = patch.split(['-', '+']).next()?.parse().ok()?;
-            Some((major, minor, patch))
-        })))
+        let header = request.headers().get("x-appwrite-response-format")?;
+        let default = env.var("_APP_SYSTEM_RESPONSE_FORMAT").ok().map(|value| value.to_string());
+        Ok(Self::negotiate(header.as_deref(), default.as_deref()))
+    }
+
+    /// Reads a header and fallback exactly as [`compat::Plan::negotiate`] does, and keeps the
+    /// legacy `(major, minor, patch)` tuple the project model's older branches compare.
+    pub(super) fn negotiate(header: Option<&str>, default: Option<&str>) -> Self {
+        let plan = compat::Plan::negotiate(header, default, crate::http::API_VERSION);
+        Self { version: plan.version.map(compat::Version::components), selection: plan.selection() }
     }
 
     pub(super) fn before(self, bound: (u32, u32, u32)) -> bool {
-        self.0.is_some_and(|version| version < bound)
+        self.version.is_some_and(|version| version < bound)
+    }
+
+    /// The response and request filters this format selects.
+    pub(super) fn selection(self) -> compat::Selection {
+        self.selection
     }
 
     pub(super) fn shape(self, output: &mut Value) {

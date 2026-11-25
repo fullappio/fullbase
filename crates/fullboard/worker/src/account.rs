@@ -228,9 +228,7 @@ impl UserRoute<'_> {
                 let actor = user.impersonated_by.as_deref();
                 private_json(&account_model(serde_json::from_str::<Value>(&user.account_profile)?, actor))
             }
-            Self::Preferences(Preferences::Read) => {
-                private_json(&serde_json::from_str::<Value>(&user.prefs)?)
-            }
+            Self::Preferences(Preferences::Read) => private_json(&serde_json::from_str::<Value>(&user.prefs)?),
             Self::Preferences(Preferences::Update) => update_preferences(request, env, user).await,
             Self::Delete => lifecycle::delete(request, env, user).await,
             Self::Name => contact::rename(request, env, user).await,

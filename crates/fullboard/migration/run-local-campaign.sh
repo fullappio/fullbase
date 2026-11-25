@@ -14,26 +14,33 @@
 #
 # Usage:
 #   crates/fullboard/migration/run-local-campaign.sh <worker-bundle-dir> <work-dir> [options]
+#   crates/fullboard/migration/run-local-campaign.sh --dry-run [options]
 #   crates/fullboard/migration/run-local-campaign.sh --list
 #
 # Options:
 #   --only <name>[,<name>...]  Run only these proofs (repeatable). A name is the
 #                              fixture filename (`health-proof.mjs`) or, when
 #                              unique, its stem (`health-proof`).
-#   --list                     Print the proof inventory, the registered parity
-#                              manifests and the command templates. No state is
-#                              created and no proof runs.
+#   --dry-run                  Print the planned proof/scenario inventory, every
+#                              prerequisite, the expected labelled-check count
+#                              from scenarios/campaign.json, and the exact
+#                              commands. No state is created and no proof runs.
+#                              This is the supported dry-run mode.
+#   --list                     Alias of --dry-run, kept for compatibility.
 #   --keep-going               Continue after a failing proof. Without it the
 #                              campaign stops at the first failure.
 #   -h, --help                 Print this help.
+#
+# Prerequisites are not fatal: a proof whose Worker bundle, migration binary or
+# pinned Wrangler is missing is recorded as `skipped` with the reason in
+# summary.jsonl/summary.md, and the rest of the campaign still runs.
 #
 # Environment:
 #   FULLBOARD_MIGRATION_BIN    Path to fullboard-migration. Defaults to
 #                              <repo>/target/debug/fullboard-migration.
 #
-# Exit status: 0 when every executed proof passed (manual proofs and state
-# seeds do not fail the campaign), 1 when a proof failed, 2 for usage or
-# prerequisite errors.
+# Exit status: 0 when every executed proof passed (manual and skipped proofs do
+# not fail the campaign), 1 when a proof failed, 2 for usage errors.
 
 set -uo pipefail
 
@@ -50,11 +57,19 @@ WRANGLER_CONFIG="$WORKER_DIR/wrangler.toml"
 MIGRATIONS_DIR="$WORKER_DIR/migrations"
 BINARY="${FULLBOARD_MIGRATION_BIN:-$REPO_ROOT/target/debug/fullboard-migration}"
 DATABASE="fullboard-platform-local"
+CAMPAIGN_INDEX="$SCENARIOS_DIR/campaign.json"
 
 BUNDLE=""
 WORK_DIR=""
 LIST=0
+DRY_RUN=0
 KEEP_GOING=0
+BUNDLE_OK=0
+BINARY_OK=0
+WRANGLER_OK=0
+BUNDLE_REASON=""
+BINARY_REASON=""
+WRANGLER_REASON=""
 
 declare -A KIND=()
 declare -A MODE=()
@@ -82,7 +97,7 @@ ROWS_FILE=""
 COMMANDS_FILE=""
 
 usage() {
-  sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -879,8 +894,112 @@ write_summary() {
 }
 
 # ---------------------------------------------------------------------------
+# Campaign index
+# ---------------------------------------------------------------------------
+
+campaign_proof_names() {
+  [ -f "$CAMPAIGN_INDEX" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  jq -r '.proofs[].name' "$CAMPAIGN_INDEX"
+}
+
+campaign_coverage() {
+  # Prints the index summary and returns 1 when the index and the executable
+  # inventory disagree. The comparison is name-based on purpose: the runner
+  # owns argv/state, the index owns prerequisites and expected counts.
+  [ -f "$CAMPAIGN_INDEX" ] || {
+    printf 'Campaign index: missing (%s)\n' "$CAMPAIGN_INDEX"
+    return 1
+  }
+  command -v jq >/dev/null 2>&1 || {
+    printf 'Campaign index: %s (jq unavailable; coverage not checked)\n' "$CAMPAIGN_INDEX"
+    return 0
+  }
+
+  local total auto manual library expected bundle binary wrangler
+  total=$(jq '.proofs | length' "$CAMPAIGN_INDEX")
+  auto=$(jq '[.proofs[] | select(.mode == "auto")] | length' "$CAMPAIGN_INDEX")
+  manual=$(jq '[.proofs[] | select(.mode == "manual")] | length' "$CAMPAIGN_INDEX")
+  library=$(jq '[.proofs[] | select(.mode == "library")] | length' "$CAMPAIGN_INDEX")
+  expected=$(jq '[.proofs[].expected_checks] | add // 0' "$CAMPAIGN_INDEX")
+  bundle=$(jq '[.proofs[] | select(.prerequisites.bundle)] | length' "$CAMPAIGN_INDEX")
+  binary=$(jq '[.proofs[] | select(.prerequisites.binary)] | length' "$CAMPAIGN_INDEX")
+  wrangler=$(jq '[.proofs[] | select(.prerequisites.wrangler)] | length' "$CAMPAIGN_INDEX")
+
+  printf 'Campaign index: %s\n' "${CAMPAIGN_INDEX#"$REPO_ROOT"/}"
+  printf '  proofs: %d indexed (%d automated, %d manual, %d library)\n' "$total" "$auto" "$manual" "$library"
+  printf '  expected labelled checks: %d\n' "$expected"
+  printf '  prerequisites: %d need a Worker bundle, %d need the migration binary, %d need pinned Wrangler/D1\n' \
+    "$bundle" "$binary" "$wrangler"
+
+  local errors=0
+  CAMPAIGN_AUTO=$(mktemp)
+  INVENTORY_AUTO=$(mktemp)
+  INDEX_MANUAL=$(mktemp)
+  jq -r '.proofs[] | select(.mode == "auto") | .name' "$CAMPAIGN_INDEX" | sort > "$CAMPAIGN_AUTO"
+  for name in "${ORDER[@]}"; do
+    [ "${MODE[$name]}" = "auto" ] && printf '%s\n' "$name"
+  done | sort > "$INVENTORY_AUTO"
+  jq -r '.proofs[] | select(.mode == "manual") | .name' "$CAMPAIGN_INDEX" | sort > "$INDEX_MANUAL"
+
+  local missing stale missing_file
+  missing=$(comm -13 "$CAMPAIGN_AUTO" "$INVENTORY_AUTO" | wc -l)
+  stale=$(comm -23 "$CAMPAIGN_AUTO" "$INVENTORY_AUTO" | wc -l)
+  missing_file=0
+  while IFS= read -r name; do
+    [ -f "$FIXTURES_DIR/$name" ] || missing_file=$((missing_file + 1))
+  done < <(jq -r '.proofs[].name' "$CAMPAIGN_INDEX")
+
+  if [ "$missing" -ne 0 ]; then
+    printf '  coverage error: automated proofs absent from the index:\n'
+    comm -13 "$CAMPAIGN_AUTO" "$INVENTORY_AUTO" | sed 's/^/    /'
+    errors=1
+  fi
+  if [ "$stale" -ne 0 ]; then
+    printf '  coverage error: indexed proofs that are not automated here:\n'
+    comm -23 "$CAMPAIGN_AUTO" "$INVENTORY_AUTO" | sed 's/^/    /'
+    errors=1
+  fi
+  if [ "$missing_file" -ne 0 ]; then
+    printf '  coverage error: %d indexed fixture files are missing\n' "$missing_file"
+    errors=1
+  fi
+  if [ "$errors" -eq 0 ]; then
+    printf '  coverage: every automated proof is indexed and every indexed file exists\n'
+  fi
+  rm -f "$CAMPAIGN_AUTO" "$INVENTORY_AUTO" "$INDEX_MANUAL"
+  return "$errors"
+}
+
+manifest_counts() {
+  local http_file="$1"
+  local realtime_file="$2"
+  local manifest_total=0 scenario_total=0 registered_scenarios=0 candidate_manifests candidate_scenarios
+  local file name count
+  for file in "$SCENARIOS_DIR"/*.json; do
+    name="$(basename "$file")"
+    [ "$name" = "campaign.json" ] && continue
+    count=$(jq '.scenarios | length' "$file" 2>/dev/null || printf '0')
+    manifest_total=$((manifest_total + 1))
+    scenario_total=$((scenario_total + count))
+  done
+  while IFS= read -r name; do
+    [ -f "$SCENARIOS_DIR/$name" ] || continue
+    count=$(jq '.scenarios | length' "$SCENARIOS_DIR/$name" 2>/dev/null || printf '0')
+    registered_scenarios=$((registered_scenarios + count))
+  done < <(cat "$http_file" "$realtime_file" | sort -u)
+  candidate_manifests=$((manifest_total - $(cat "$http_file" "$realtime_file" | sort -u | wc -l)))
+  candidate_scenarios=$((scenario_total - registered_scenarios))
+  printf '\nParity manifests: %d total, %d registered, %d candidate-only\n' \
+    "$manifest_total" "$(cat "$http_file" "$realtime_file" | sort -u | wc -l)" "$candidate_manifests"
+  printf 'Scenarios: %d total, %d registered, %d candidate-only\n' \
+    "$scenario_total" "$registered_scenarios" "$candidate_scenarios"
+}
+
+# ---------------------------------------------------------------------------
 # Prerequisites
 # ---------------------------------------------------------------------------
+
 
 preflight() {
   command -v node >/dev/null 2>&1 || die "node is required (Node 22+ with node:sqlite)"

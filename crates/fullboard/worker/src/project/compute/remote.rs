@@ -219,28 +219,62 @@ pub(super) async fn template(
         return resource_missing(kind);
     };
     let model = serde_json::from_str::<Value>(&stored.document)?;
-    if model["providerRepositoryId"].as_str().is_some_and(|value| !value.is_empty()) {
-        return http::error(
-            501,
-            "general_service_unavailable",
-            "Template deployments into a connected repository require the open-runtimes jobs service.",
-        );
-    }
     if let Some(response) = runtime_unsupported(env, kind, &model) {
         return Ok(response);
+    }
+    if model["providerRepositoryId"].as_str().is_some_and(|value| !value.is_empty()) {
+        // A connected repository builds through the Builds worker, which
+        // clones the repository, merges the template and pushes a commit
+        // before submitting the build. A Worker cannot push Git commits, so
+        // the deployment is created and the native build fails it with the
+        // documented message instead of building the template outside the
+        // repository the user connected.
+        let source = match connected_template_source(
+            env,
+            db,
+            grant.project,
+            kind,
+            &model,
+            resource,
+            &reference_type,
+            &reference,
+        )
+        .await?
+        {
+            Ok(source) => source,
+            Err(response) => return Ok(response),
+        };
+        let deployment = deployment_model(kind, resource, &model, &source);
+        let options = match uploads::options(None, &model, kind) {
+            Ok(options) => options,
+            Err(response) => return response,
+        };
+        return store(
+            env,
+            db,
+            grant,
+            kind,
+            resource,
+            &stored,
+            deployment,
+            options,
+            source.payload,
+            &source.installation,
+            &reference,
+            &source.branch,
+            source.commit.as_ref(),
+            scopes,
+        )
+        .await;
     }
     let url = format!(
         "{}/{owner}/{repository}/tar.gz/{}",
         template_origin(env),
         utf8_percent_encode(&reference, NON_ALPHANUMERIC)
     );
-    let bytes = match fetch(env, &url, None).await? {
-        Ok(bytes) => bytes,
-        Err(response) => return Ok(response),
-    };
-    let source = match compute_builds::normalize_remote_source(&bytes, &root) {
+    let source = match public_template_source(env, &url, &root).await? {
         Ok(source) => source,
-        Err(error) => return invalid_parameter("reference", &error),
+        Err(response) => return Ok(response),
     };
     let provider_url = format!("https://github.com/{owner}/{repository}");
     let mut deployment = compute_models::defaults("deployment").clone();
@@ -263,7 +297,23 @@ pub(super) async fn template(
         Err(response) => return response,
     };
     options["activate"] = activate.into();
-    store(env, db, grant, kind, resource, &stored, deployment, options, source, "", &reference, scopes).await
+    store(
+        env,
+        db,
+        grant,
+        kind,
+        resource,
+        &stored,
+        deployment,
+        options,
+        SourcePayload::Bytes(source),
+        "",
+        &reference,
+        &reference,
+        None,
+        scopes,
+    )
+    .await
 }
 
 pub(super) async fn vcs(
@@ -302,86 +352,84 @@ pub(super) async fn vcs(
     if let Some(response) = runtime_unsupported(env, kind, &model) {
         return Ok(response);
     }
-    let installation_id = text_value(&model, "installationId");
-    if installation_id.is_empty() {
-        return installation_not_found();
-    }
-    let Some(installation) = installation(db, grant.project, installation_id).await? else {
-        return installation_not_found();
-    };
-    if installation.provider_installation_id.is_empty() {
-        return installation_not_found();
-    }
-    let provider = match Provider::parse(&installation.provider) {
-        Some(provider) => provider,
-        None => {
-            return http::error(
-                501,
-                "general_service_unavailable",
-                &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
-            );
-        }
-    };
-    if let Some(response) = provider.unsupported_archive() {
-        return Ok(response);
-    }
-    if provider.web(env).is_empty() && fixture_origin(env).is_none() {
-        return http::error(
-            500,
-            "general_server_error",
-            &format!(
-                "{} provider is not configured. Please configure VCS (Version Control System) variables in .env file.",
-                provider.name()
-            ),
-        );
-    }
-    let token = match installation_token(env, grant.project, installation_id, &installation, provider)? {
-        Ok(token) => token,
-        Err(response) => return Ok(response),
-    };
-    let Some(repository_id) = repository_id(db, grant.project, kind, &model, resource).await? else {
-        return provider_repository_not_found();
-    };
-    let repository = match repository(env, provider, &repository_id, &token).await? {
-        Ok(repository) => repository,
-        Err(response) => return Ok(response),
-    };
-    let archive = archive(provider, env, &repository, &reference, &token);
-    let bytes = match fetch(env, &archive.url, archive.authorization.as_deref()).await? {
-        Ok(bytes) => bytes,
-        Err(response) => return Ok(response),
-    };
-    let root = text_value(&model, "providerRootDirectory");
-    let source = match compute_builds::normalize_remote_source(&bytes, root) {
+    let source = match vcs_source(
+        env,
+        db,
+        grant.project,
+        kind,
+        &model,
+        resource,
+        &reference_type,
+        &reference,
+        text_value(&model, "providerRootDirectory"),
+        true,
+    )
+    .await?
+    {
         Ok(source) => source,
-        Err(error) => return invalid_parameter("reference", &error),
+        Err(response) => return Ok(response),
     };
-    let provider_url = format!("{}/{}", provider.web(env), repository.path);
-    let branch_url = branch_url(provider, &provider_url, &reference_type, &reference);
-    let mut deployment = compute_models::defaults("deployment").clone();
-    deployment.insert("type".to_owned(), "vcs".into());
-    deployment.insert("resourceId".to_owned(), resource.into());
-    deployment.insert("resourceType".to_owned(), format!("{}s", kind.name()).into());
-    deployment.insert("entrypoint".to_owned(), text_value(&model, "entrypoint").into());
-    deployment.insert("providerRepositoryName".to_owned(), repository.name.as_str().into());
-    deployment.insert("providerRepositoryOwner".to_owned(), repository.owner.as_str().into());
-    deployment.insert("providerRepositoryUrl".to_owned(), provider_url.as_str().into());
-    deployment.insert("providerBranchUrl".to_owned(), branch_url.as_str().into());
-    deployment.insert("providerRootDirectory".to_owned(), root.into());
-    if reference_type == "commit" {
-        deployment.insert("providerCommitHash".to_owned(), reference.as_str().into());
-        deployment.insert("providerBranch".to_owned(), text_value(&model, "providerBranch").into());
-    } else {
-        deployment.insert("providerBranch".to_owned(), reference.as_str().into());
-    }
-    deployment.insert("activate".to_owned(), activate.into());
+    let deployment = deployment_model(kind, resource, &model, &source);
     let mut options = match uploads::options(None, &model, kind) {
         Ok(options) => options,
         Err(response) => return response,
     };
     options["activate"] = activate.into();
-    store(env, db, grant, kind, resource, &stored, deployment, options, source, installation_id, &reference, scopes)
-        .await
+    store(
+        env,
+        db,
+        grant,
+        kind,
+        resource,
+        &stored,
+        deployment,
+        options,
+        source.payload,
+        &source.installation,
+        &reference,
+        &source.branch,
+        source.commit.as_ref(),
+        scopes,
+    )
+    .await
+}
+
+fn deployment_model(
+    kind: Kind,
+    resource: &str,
+    model: &Value,
+    source: &DeploymentSource,
+) -> Map<String, Value> {
+    let mut deployment = compute_models::defaults("deployment").clone();
+    deployment.insert("type".to_owned(), "vcs".into());
+    deployment.insert("resourceId".to_owned(), resource.into());
+    deployment.insert("resourceType".to_owned(), format!("{}s", kind.name()).into());
+    deployment.insert("entrypoint".to_owned(), text_value(model, "entrypoint").into());
+    deployment.insert("providerRepositoryName".to_owned(), source.repository.as_str().into());
+    deployment.insert("providerRepositoryOwner".to_owned(), source.owner.as_str().into());
+    deployment.insert("providerRepositoryUrl".to_owned(), source.repository_url.as_str().into());
+    deployment.insert("providerBranchUrl".to_owned(), source.branch_url.as_str().into());
+    deployment.insert("providerBranch".to_owned(), source.branch.as_str().into());
+    deployment.insert("providerRootDirectory".to_owned(), text_value(model, "providerRootDirectory").into());
+    if let Some(commit) = &source.commit {
+        deployment.insert("providerCommitHash".to_owned(), commit.hash.as_str().into());
+        deployment.insert("providerCommitAuthor".to_owned(), commit.author.as_str().into());
+        deployment.insert("providerCommitAuthorUrl".to_owned(), commit.author_url.as_str().into());
+        deployment.insert("providerCommitMessage".to_owned(), truncate_message(&commit.message).into());
+        deployment.insert("providerCommitUrl".to_owned(), commit.url.as_str().into());
+    } else if kind == Kind::Function {
+        deployment.insert("providerCommitHash".to_owned(), "".into());
+    }
+    deployment
+}
+
+fn truncate_message(message: &str) -> String {
+    if message.chars().count() <= 255 {
+        return message.to_owned();
+    }
+    let mut truncated = message.chars().take(252).collect::<String>();
+    truncated.push_str("...");
+    truncated
 }
 
 async fn load(

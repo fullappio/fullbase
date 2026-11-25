@@ -46,6 +46,19 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         Access::Granted { project, key_digest, .. } => (project, key_digest.is_some()),
         Access::Denied(denial) => return denial.response(),
     };
+    // A console session in admin mode acts on the project named by the outer
+    // request. The reference keeps that mode for every resolver: the REST
+    // handler the field dispatches to authorizes the console administrator
+    // against the target project. Without this, the inner request runs in
+    // default mode and the console cookie no longer names a project session.
+    let mode = if access::admin_mode(request, &project)? {
+        if project == "console" {
+            return http::error(400, "general_bad_request", "Admin mode is not allowed for console project");
+        }
+        "admin"
+    } else {
+        "default"
+    };
     let kind =
         Kind::Graphql(if request.path() == "/v1/graphql/mutation" { "graphql-mutation-ip" } else { "graphql-ip" });
     let ip = request.headers().get("cf-connecting-ip")?.unwrap_or_else(|| "0.0.0.0".to_owned());
@@ -80,7 +93,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         response.headers_mut().set("Allow", "POST")?;
         return Ok(response);
     }
-    let input = Arc::new(ResolverContext::new(request, env, source, project, uploads)?);
+    let input = Arc::new(ResolverContext::new(request, env, source, project, mode, uploads)?);
     let schema = schema::compiled(&config)?;
     let mut results = Vec::with_capacity(operations.len());
     for mut operation in operations {
@@ -177,6 +190,9 @@ struct ResolverContext {
     env: Env,
     target: Url,
     project: String,
+    /// `admin` when the outer request carried the console's admin mode, as the
+    /// reference replays every field under that same mode.
+    mode: &'static str,
     headers: Vec<(String, String)>,
     cf: SendWrapper<JsValue>,
     uploads: BTreeMap<String, transport::Upload>,
@@ -189,6 +205,7 @@ impl ResolverContext {
         env: &Env,
         mut target: Url,
         project: String,
+        mode: &'static str,
         uploads: BTreeMap<String, transport::Upload>,
     ) -> Result<Self> {
         target.set_path("/");
@@ -209,6 +226,7 @@ impl ResolverContext {
             env: env.clone(),
             target,
             project,
+            mode,
             headers,
             cf: SendWrapper::new(cf),
             uploads,
@@ -217,6 +235,14 @@ impl ResolverContext {
     }
 
     async fn execute(&self, route: &Route, arguments: Map<String, Value>) -> async_graphql::Result<Value> {
+        // `/v1/ping` is registered by the reference in `app/controllers`
+        // rather than a module, so the worker's REST dispatcher has no arm for
+        // it. The field mutates only the project's ping counter and writes a
+        // plain-text body, which is exactly what a handler-written response
+        // looks like to this adapter.
+        if route.path == "/v1/ping" {
+            return self.ping().await;
+        }
         let mut request =
             self.request(route, &arguments).map_err(|_| async_graphql::Error::new("Invalid request parameters."))?;
         // The console project is the one admin surface where a route names a
@@ -286,14 +312,14 @@ impl ResolverContext {
             for segment in route.path.trim_start_matches('/').split('/') {
                 let value = if let Some(name) = segment.strip_prefix(':') {
                     let name = route.argument(name);
-                    arguments.get(name).and_then(Value::as_str).ok_or("missing URL argument")?
+                    path_argument(arguments.get(name)).ok_or("missing URL argument")?
                 } else {
-                    segment
+                    segment.to_owned()
                 };
-                if value.is_empty() || matches!(value, "." | "..") || value.contains(['/', '\\']) {
+                if value.is_empty() || matches!(value.as_str(), "." | "..") || value.contains(['/', '\\']) {
                     return Err(worker::Error::RustError("invalid URL argument".into()));
                 }
-                path.push(value);
+                path.push(&value);
             }
         }
         let method = Method::from(route.method.clone());

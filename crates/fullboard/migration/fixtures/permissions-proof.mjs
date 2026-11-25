@@ -138,9 +138,9 @@ try {
   const exec = (sql, ...values) => stmt(sql, ...values).run();
 
   async function request(method, path, options = {}) {
-    const { session, body, headers = {} } = options;
+    const { session, key: credential, body, headers = {} } = options;
     const merged = { "x-appwrite-project": project, ...headers };
-    if (key) merged["x-appwrite-key"] = key;
+    if (credential) merged["x-appwrite-key"] = credential;
     if (session) merged["x-appwrite-session"] = session;
     if (body !== undefined) merged["content-type"] = "application/json";
     const response = await runtime.dispatchFetch("http://127.0.0.1" + path, {
@@ -240,13 +240,14 @@ try {
   // ---- schema -------------------------------------------------------------
 
   expect(
-    await request("POST", "/v1/databases", { body: { databaseId: "perm-db", name: "Permissions" } }),
+    await request("POST", "/v1/databases", { key, body: { databaseId: "perm-db", name: "Permissions" } }),
     201,
     null,
     "database_created",
   );
   expect(
     await request("POST", "/v1/databases/perm-db/collections", {
+      key,
       body: { collectionId: "perm-collection", name: "Permissions", documentSecurity: true, permissions: [] },
     }),
     201,
@@ -273,6 +274,7 @@ try {
     `read("label:${"a".repeat(36)}")`,
   ];
   const valid = await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+    key,
     body: { documentId: "valid-roles", data: {}, permissions: validRoles },
   });
   expect(valid, 201, null, "valid_role_forms_accepted");
@@ -301,6 +303,7 @@ try {
   for (const [label, permission] of invalidRoles) {
     expect(
       await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+        key,
         body: { documentId: `invalid-${label}`, data: {}, permissions: [permission] },
       }),
       400,
@@ -328,6 +331,7 @@ try {
   for (const [id, permissions] of documents) {
     expect(
       await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+        key,
         body: { documentId: id, data: {}, permissions },
       }),
       201,
@@ -362,7 +366,7 @@ try {
   // nobody, is readable. Guests and sessions still obey the same ACL.
   for (const [id] of documents) {
     expect(
-      await request("GET", `/v1/databases/perm-db/collections/perm-collection/documents/${id}`),
+      await request("GET", `/v1/databases/perm-db/collections/perm-collection/documents/${id}`, { key }),
       200,
       null,
       `key_reads_${id}`,
@@ -372,6 +376,7 @@ try {
   // ---- dedupe and order ---------------------------------------------------
 
   const aggregated = await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+    key,
     body: {
       documentId: "doc-dedupe",
       data: {},
@@ -386,6 +391,7 @@ try {
   );
 
   const resource = await request("POST", "/v1/databases/perm-db/collections", {
+    key,
     body: { collectionId: "perm-resource", name: "Resource", documentSecurity: false, permissions: ['write("users")'] },
   });
   expect(resource, 201, null, "collection_write_grant_accepted");
@@ -398,6 +404,7 @@ try {
   // ---- limits -------------------------------------------------------------
 
   const hundred = await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+    key,
     body: {
       documentId: "doc-hundred",
       data: {},
@@ -409,6 +416,7 @@ try {
 
   expect(
     await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
+      key,
       body: {
         documentId: "doc-hundred-one",
         data: {},
@@ -425,7 +433,7 @@ try {
   const teamRoles = (count, length) =>
     Array.from({ length: count }, (_, index) => `${index}`.padEnd(length, "r"));
   const membership = (roles) =>
-    request("PUT", "/v1/teams/perm-team/memberships/perm-membership", { body: { roles } });
+    request("PUT", "/v1/teams/perm-team/memberships/perm-membership", { key, body: { roles } });
 
   expect(await membership(teamRoles(100, 3)), 200, null, "hundred_team_roles_accepted");
   expect(await membership(teamRoles(81, 1).map((role) => role.padEnd(81, "x"))), 200, null, "eighty_one_char_team_role_accepted");

@@ -2,16 +2,54 @@ use serde::Deserialize;
 use serde_json::Value;
 use worker::{Request, d1::D1Type};
 
+/// The reference caps every reported list total at `APP_LIMIT_COUNT` (5000).
+pub(crate) const TOTAL_LIMIT: u32 = 5000;
+
+/// A list may not ask for more rows than the reference count cap; a larger
+/// page cannot be observed through `total` anyway and a bounded page keeps the
+/// expensive orders on the project catalogs from scanning the whole table.
+const LIMIT_MAX: usize = 5000;
+const QUERIES_MAX: usize = 100;
+const QUERY_BYTES_MAX: usize = 4096;
+const VALUES_MAX: usize = 100;
+const ORDER_MAX: usize = 16;
+const SEARCH_MAX: usize = 256;
+const ID_MAX: usize = 64;
+
+/// One validated attribute a list can filter, order or select by.
+///
+/// `sql` must be a constant column expression written in this crate; a caller
+/// never supplies it, so no user input reaches the generated SQL as an
+/// identifier. User-supplied values are always bound as parameters.
 #[derive(Clone, Copy)]
 pub(crate) struct Field {
     pub name: &'static str,
     pub sql: &'static str,
-    #[allow(dead_code)]
     pub integer: bool,
+    /// A JSON array column: `contains`/`containsAny`/`containsAll` read its
+    /// members instead of matching a substring.
+    pub array: bool,
+    /// Whether `select` may name the attribute. The reference enables this per
+    /// collection (`Queries\Base::isSelectQueryAllowed()`), not globally.
+    pub selectable: bool,
 }
 
 pub(crate) const fn field(name: &'static str, sql: &'static str, integer: bool) -> Field {
-    Field { name, sql, integer }
+    Field { name, sql, integer, array: false, selectable: false }
+}
+
+/// A JSON array attribute. The reference only allows the containment filters
+/// (`contains`, `containsAny`, `containsAll`, `notContains`) and null checks on
+/// an array attribute.
+#[allow(dead_code)]
+pub(crate) const fn array_field(name: &'static str, sql: &'static str) -> Field {
+    Field { name, sql, integer: false, array: true, selectable: false }
+}
+
+/// An attribute the collection's reference validator exposes to `select`.
+#[allow(dead_code)]
+pub(crate) const fn selectable_field(name: &'static str, sql: &'static str, integer: bool) -> Field {
+    Field { name, sql, integer, array: false, selectable: true }
 }
 
 #[derive(Deserialize)]
@@ -23,29 +61,61 @@ struct Wire {
     values: Vec<Value>,
 }
 
+/// A parsed `cursorAfter`/`cursorBefore` query.
+#[derive(Clone)]
+struct Cursor {
+    id: String,
+    after: bool,
+}
+
+/// A text predicate: `search` (or `notSearch`) over one attribute.
+struct Search {
+    sql: &'static str,
+    term: String,
+    negate: bool,
+}
+
+/// A compiled filter predicate and the values it binds, in placeholder order.
+struct Condition {
+    sql: String,
+    values: Vec<Value>,
+}
+
 pub(crate) struct Plan {
     pub limit: usize,
     pub offset: usize,
     pub include_total: bool,
-    conditions: Vec<(String, Vec<Value>)>,
+    /// The compiled order, as `(column expression, ascending)`. Call sites read
+    /// the first entry to resolve a cursor; `order_sql` renders all of them.
     pub(crate) order: Vec<(&'static str, bool)>,
-    cursor: Option<(String, bool)>,
-    search: Option<(&'static str, String)>,
+    order_integer: Vec<bool>,
+    conditions: Vec<Condition>,
+    searches: Vec<Search>,
+    cursor: Option<Cursor>,
+    random: bool,
+    selections: Vec<&'static str>,
+    select_all: bool,
 }
 
 impl Plan {
     pub(crate) fn parse(request: &Request, fields: &[Field], default_limit: usize) -> std::result::Result<Self, ()> {
         let url = request.url().map_err(|_| ())?;
         let mut plan = Self {
-            limit: default_limit,
+            limit: default_limit.min(LIMIT_MAX),
             offset: 0,
             include_total: true,
             conditions: Vec::new(),
             order: Vec::new(),
+            order_integer: Vec::new(),
+            searches: Vec::new(),
             cursor: None,
-            search: None,
+            random: false,
+            selections: Vec::new(),
+            select_all: false,
         };
         let mut queries = 0;
+        let mut limit_set = false;
+        let mut offset_set = false;
         for (key, value) in url.query_pairs() {
             match key.as_ref() {
                 "total" => {
@@ -59,98 +129,198 @@ impl Plan {
                     if value.is_empty() {
                         continue;
                     }
-                    match fields.iter().find(|field| field.name == "search") {
-                        Some(field) => plan.search = Some((field.sql, value.into_owned())),
-                        None => return Err(()),
-                    }
+                    let Some(field) = fields.iter().find(|field| field.name == "search") else {
+                        return Err(());
+                    };
+                    plan.push_search(field, &value)?;
                 }
                 name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
                     queries += 1;
-                    if queries > 100 || value.len() > 4096 {
+                    if queries > QUERIES_MAX || value.len() > QUERY_BYTES_MAX {
                         return Err(());
                     }
                     let query: Wire = serde_json::from_str(&value).map_err(|_| ())?;
-                    match query.method.as_str() {
-                        "limit" => plan.limit = integer(&query, 1)?,
-                        "offset" => plan.offset = integer(&query, 0)?,
-                        "orderAsc" | "orderDesc" => {
-                            let Some(field) = query
-                                .attribute
-                                .as_deref()
-                                .and_then(|name| fields.iter().find(|field| field.name == name))
-                            else {
-                                return Err(());
-                            };
-                            plan.order.push((field.sql, query.method == "orderAsc"));
-                        }
-                        "cursorAfter" | "cursorBefore" => {
-                            let Some(id) = query.values.first().and_then(Value::as_str) else {
-                                return Err(());
-                            };
-                            plan.cursor = Some((id.to_owned(), query.method == "cursorAfter"));
-                        }
-                        "select" => return Err(()),
-                        "isNull" | "isNotNull" => {
-                            let Some(field) = find(&query, fields) else { return Err(()) };
-                            let sql = if query.method == "isNull" {
-                                format!("{} IS NULL", field.sql)
-                            } else {
-                                format!("{} IS NOT NULL", field.sql)
-                            };
-                            plan.conditions.push((sql, Vec::new()));
-                        }
-                        "between" => {
-                            let Some(field) = find(&query, fields) else { return Err(()) };
-                            if query.values.len() != 2 {
-                                return Err(());
-                            }
-                            plan.conditions.push((format!("{} BETWEEN ? AND ?", field.sql), query.values.clone()));
-                        }
-                        "search" => {
-                            let Some(field) = find(&query, fields) else { return Err(()) };
-                            let Some(term) = query.values.first().and_then(Value::as_str) else {
-                                return Err(());
-                            };
-                            plan.search = Some((field.sql, term.to_owned()));
-                        }
-                        "equal" | "notEqual" | "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual"
-                        | "contains" | "startsWith" | "endsWith" => {
-                            let Some(field) = find(&query, fields) else { return Err(()) };
-                            let (sql, values) = comparison(&query, field)?;
-                            plan.conditions.push((sql, values));
-                        }
-                        _ => return Err(()),
-                    }
+                    plan.apply(&query, fields, &mut limit_set, &mut offset_set)?;
                 }
                 _ => (),
             }
         }
+        if plan.order.len() > ORDER_MAX {
+            return Err(());
+        }
         Ok(plan)
     }
 
+    fn apply(
+        &mut self,
+        query: &Wire,
+        fields: &[Field],
+        limit_set: &mut bool,
+        offset_set: &mut bool,
+    ) -> std::result::Result<(), ()> {
+        match query.method.as_str() {
+            "limit" => {
+                let limit = integer(query, 1)?;
+                if !*limit_set {
+                    self.limit = limit.min(LIMIT_MAX);
+                    *limit_set = true;
+                }
+            }
+            "offset" => {
+                let offset = integer(query, 0)?;
+                if !*offset_set {
+                    self.offset = offset;
+                    *offset_set = true;
+                }
+            }
+            "orderAsc" | "orderDesc" => {
+                let Some(field) = find(query, fields) else { return Err(()) };
+                if field.array {
+                    return Err(());
+                }
+                self.order.push((field.sql, query.method == "orderAsc"));
+                self.order_integer.push(field.integer);
+            }
+            "orderRandom" => self.random = true,
+            "cursorAfter" | "cursorBefore" => {
+                let Some(id) = cursor_id(&query.values) else { return Err(()) };
+                if id.is_empty() || id.len() > ID_MAX {
+                    return Err(());
+                }
+                if self.cursor.is_none() {
+                    self.cursor = Some(Cursor { id: id.to_owned(), after: query.method == "cursorAfter" });
+                }
+            }
+            "select" => {
+                // Only a collection whose reference validator allows `select`
+                // exposes a selectable field; schedules, transfers and video
+                // profiles reject it with the reference `general_query_invalid`.
+                if !fields.iter().any(|field| field.selectable) {
+                    return Err(());
+                }
+                if query.values.is_empty() {
+                    return Err(());
+                }
+                for value in &query.values {
+                    let name = value.as_str().ok_or(())?;
+                    if name == "*" {
+                        self.select_all = true;
+                        continue;
+                    }
+                    if name.is_empty() || name.len() > 128 || name.contains('.') {
+                        return Err(());
+                    }
+                    let Some(field) = fields.iter().find(|field| field.name == name && field.selectable) else {
+                        return Err(());
+                    };
+                    if !self.selections.iter().any(|selected| *selected == field.name) {
+                        self.selections.push(field.name);
+                    }
+                }
+            }
+            "isNull" | "isNotNull" => {
+                let Some(field) = find(query, fields) else { return Err(()) };
+                if !query.values.is_empty() {
+                    return Err(());
+                }
+                let sql = if query.method == "isNull" {
+                    format!("{} IS NULL", field.sql)
+                } else {
+                    format!("{} IS NOT NULL", field.sql)
+                };
+                self.conditions.push(Condition { sql, values: Vec::new() });
+            }
+            "between" | "notBetween" => {
+                let Some(field) = find(query, fields) else { return Err(()) };
+                if field.array || query.values.len() != 2 || query.values.len() > VALUES_MAX {
+                    return Err(());
+                }
+                let values =
+                    query.values.iter().map(|value| coerce(field, value)).collect::<Vec<_>>();
+                let operator = if query.method == "notBetween" { "NOT BETWEEN" } else { "BETWEEN" };
+                self.conditions.push(Condition {
+                    sql: format!("{} {operator} ? AND ?", field.sql),
+                    values,
+                });
+            }
+            "search" | "notSearch" => {
+                let Some(field) = find(query, fields) else { return Err(()) };
+                if field.integer || field.array {
+                    return Err(());
+                }
+                let Some(term) = query.values.first().and_then(Value::as_str) else { return Err(()) };
+                if query.values.len() != 1 {
+                    return Err(());
+                }
+                self.push_search(field, term)?;
+            }
+            "equal" | "notEqual" | "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual"
+            | "contains" | "containsAny" | "containsAll" | "notContains" | "startsWith" | "notStartsWith"
+            | "endsWith" | "notEndsWith" => {
+                let Some(field) = find(query, fields) else { return Err(()) };
+                self.conditions.push(comparison(query, field)?);
+            }
+            _ => return Err(()),
+        }
+        Ok(())
+    }
+
+    fn push_search(&mut self, field: &Field, term: &str) -> std::result::Result<(), ()> {
+        let term = term.trim();
+        if term.is_empty() || term.chars().count() > SEARCH_MAX {
+            return Err(());
+        }
+        let mut term = term.to_owned();
+        let mut negate = false;
+        if let Some(rest) = term.strip_prefix('-') {
+            if !rest.is_empty() {
+                term = rest.to_owned();
+                negate = true;
+            }
+        }
+        self.searches.push(Search { sql: field.sql, term, negate });
+        Ok(())
+    }
+
+    /// The filter fragment appended after the fixed tenant predicate. Every
+    /// placeholder is positional (`?`), so call sites bind these values after
+    /// their fixed parameters.
     pub(crate) fn filter_sql(&self) -> (String, Vec<Value>) {
         let mut sql = String::new();
         let mut values = Vec::new();
-        for (condition, condition_values) in &self.conditions {
+        for condition in &self.conditions {
             sql.push_str(" AND (");
-            sql.push_str(condition);
+            sql.push_str(&condition.sql);
             sql.push(')');
-            values.extend(condition_values.iter().cloned());
+            values.extend(condition.values.iter().cloned());
         }
-        if let Some((field, term)) = &self.search {
-            sql.push_str(&format!(" AND instr(lower({field}),lower(?))>0"));
-            values.push(Value::String(term.clone()));
+        for search in &self.searches {
+            sql.push_str(if search.negate {
+                " AND instr(lower("
+            } else {
+                " AND instr(lower("
+            });
+            sql.push_str(search.sql);
+            sql.push_str("),lower(?))");
+            sql.push_str(if search.negate { "=0" } else { ">0" });
+            values.push(Value::String(search.term.clone()));
         }
         (sql, values)
     }
 
+    /// The `ORDER BY` body. The tie-break is appended unless the caller already
+    /// ordered by it, and follows the leading order direction, so the keyset in
+    /// `cursor_condition`/`keyset_sql` matches the page order exactly.
     pub(crate) fn order_sql(&self, default: &[(&'static str, bool)], tie: &str) -> String {
-        let order = if self.order.is_empty() { default } else { &self.order };
+        if self.random {
+            return "RANDOM()".to_owned();
+        }
+        let order: &[(&'static str, bool)] = if self.order.is_empty() { default } else { &self.order };
         let mut clauses = order
             .iter()
             .map(|(field, ascending)| format!("{field} {}", if *ascending { "ASC" } else { "DESC" }))
             .collect::<Vec<_>>();
-        if order.first().map_or(true, |(field, _)| *field != "rowid") {
+        if !order.iter().any(|(field, _)| *field == tie) {
             let ascending = order.first().map_or(true, |(_, ascending)| *ascending);
             clauses.push(format!("{tie} {}", if ascending { "ASC" } else { "DESC" }));
         }
@@ -158,9 +328,15 @@ impl Plan {
     }
 
     pub(crate) fn cursor(&self) -> Option<(&str, bool)> {
-        self.cursor.as_ref().map(|(id, after)| (id.as_str(), *after))
+        self.cursor.as_ref().map(|cursor| (cursor.id.as_str(), cursor.after))
     }
 
+    /// Compatibility keyset for a call site that reads only the leading order
+    /// value of the cursor row.
+    ///
+    /// A caller that can read every order value uses `keyset_sql` instead; this
+    /// wrapper is exact when the plan has at most one order column (the common
+    /// shape) and keeps the leading-column behaviour for multi-column plans.
     pub(crate) fn cursor_condition(
         &self,
         field: &str,
@@ -170,73 +346,256 @@ impl Plan {
         after: bool,
         tie: &str,
     ) -> Option<(String, Vec<Value>)> {
+        if self.random {
+            // A random order has no stable boundary; the reference resolves the
+            // cursor but the adapter adds no condition for it.
+            return Some(("1".to_owned(), Vec::new()));
+        }
+        if self.order.len() <= 1 && self.order.first().is_none_or(|(sql, _)| *sql == field) {
+            return self.keyset_sql(&[value.clone()], &Value::Number(sequence.into()), after, tie);
+        }
         let ascending = self.order.first().map_or(true, |(_, ascending)| *ascending);
         let forward = ascending == after;
         let operator = if forward { ">" } else { "<" };
         let field_sql = format!("({field})");
-        let sql = format!("({field_sql} {operator} ? OR ({field_sql} = ? AND {tie} {operator} ?))");
         let mut values = vec![value.clone(), value.clone(), Value::Number(sequence.into())];
         if integer {
-            for value in &mut values {
-                if let Some(text) = value.as_str().and_then(|text| text.parse::<i64>().ok()) {
-                    *value = Value::Number(text.into());
-                }
+            for value in values.iter_mut().take(2) {
+                coerce_integer(value);
             }
         }
+        let sql = format!("({field_sql} {operator} ? OR ({field_sql} = ? AND {tie} {operator} ?))");
         Some((sql, values))
     }
+
+    /// The full lexicographic keyset over every order column, plus the unique
+    /// tie-break (`$sequence`/rowid for the project resources).
+    ///
+    /// `values` is aligned with `order`; `tie_value` is the cursor row's
+    /// tie-break value. Returns `None` when the caller cannot supply a complete
+    /// cursor row or one of its order values is null (the reference reports
+    /// `database_query_order_null` for that case).
+    #[allow(dead_code)]
+    pub(crate) fn keyset_sql(
+        &self,
+        values: &[Value],
+        tie_value: &Value,
+        after: bool,
+        tie: &str,
+    ) -> Option<(String, Vec<Value>)> {
+        if self.random {
+            return Some(("1".to_owned(), Vec::new()));
+        }
+        if values.len() != self.order.len() || values.iter().any(Value::is_null) {
+            return None;
+        }
+        let mut values = values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| coerce_integer_if(self.order_integer.get(index).copied().unwrap_or(false), value))
+            .collect::<Vec<_>>();
+        let tie_ascending = self.order.first().map_or(true, |(_, ascending)| *ascending);
+        if self.order.is_empty() {
+            let operator = if tie_ascending == after { ">" } else { "<" };
+            return Some((format!("({tie} {operator} ?)"), vec![tie_value.clone()]));
+        }
+        let mut clauses = Vec::with_capacity(self.order.len() + 1);
+        let mut condition_values = Vec::with_capacity(values.len() * 2 + 1);
+        for (index, (field, ascending)) in self.order.iter().enumerate() {
+            let forward = *ascending == after;
+            let operator = if forward { ">" } else { "<" };
+            let mut parts = Vec::with_capacity(index + 1);
+            for (previous, _) in self.order.iter().take(index) {
+                parts.push(format!("({previous} = ?)"));
+                condition_values.push(values[previous_index(&self.order, previous)].clone());
+            }
+            parts.push(format!("({field} {operator} ?)"));
+            condition_values.push(values[index].clone());
+            clauses.push(parts.join(" AND "));
+        }
+        let mut parts = self.order.iter().map(|(field, _)| format!("({field} = ?)")).collect::<Vec<_>>();
+        condition_values.extend(values.iter().take(self.order.len()).cloned());
+        let operator = if tie_ascending == after { ">" } else { "<" };
+        parts.push(format!("({tie} {operator} ?)"));
+        condition_values.push(tie_value.clone());
+        clauses.push(parts.join(" AND "));
+        let _ = &mut values;
+        Some((format!("({})", clauses.join(" OR ")), condition_values))
+    }
+
+    /// The reference count honours filters only; `total=false` returns 0 and a
+    /// larger count is capped at `APP_LIMIT_COUNT`.
+    #[allow(dead_code)]
+    pub(crate) fn total(&self, count: u32) -> u32 {
+        if self.include_total { count.min(TOTAL_LIMIT) } else { 0 }
+    }
+
+    /// Whether the caller selected a subset of attributes.
+    #[allow(dead_code)]
+    pub(crate) fn projected(&self) -> bool {
+        !self.select_all && !self.selections.is_empty()
+    }
+
+    /// Apply a validated `select` projection to a model. Internal `$…`
+    /// attributes are always preserved, matching the reference
+    /// `applySelectFiltersToDocuments()`.
+    #[allow(dead_code)]
+    pub(crate) fn project(&self, document: &mut Value) {
+        if !self.projected() {
+            return;
+        }
+        if let Some(object) = document.as_object_mut() {
+            object.retain(|key, _| key.starts_with('$') || self.selections.iter().any(|name| name == key));
+        }
+    }
+}
+
+fn previous_index(order: &[(&'static str, bool)], field: &str) -> usize {
+    order.iter().position(|(candidate, _)| *candidate == field).unwrap_or(0)
 }
 
 fn find<'a>(query: &Wire, fields: &'a [Field]) -> Option<&'a Field> {
     query.attribute.as_deref().and_then(|name| fields.iter().find(|field| field.name == name))
 }
 
-fn comparison(query: &Wire, field: &Field) -> std::result::Result<(String, Vec<Value>), ()> {
-    let values = query.values.clone();
+fn cursor_id(values: &[Value]) -> Option<&str> {
+    match values.first()? {
+        Value::String(id) => Some(id),
+        // The PHP server SDK serialises a cursor Document as `{"$id": "…"}`.
+        Value::Object(object) => object.get("$id")?.as_str(),
+        _ => None,
+    }
+}
+
+fn comparison(query: &Wire, field: &Field) -> std::result::Result<Condition, ()> {
+    let values = &query.values;
+    if values.is_empty() || values.len() > VALUES_MAX {
+        return Err(());
+    }
     match query.method.as_str() {
         "equal" | "notEqual" => {
-            if values.is_empty() {
+            if field.array {
                 return Err(());
             }
-            let negate = query.method == "notEqual";
-            if values.len() == 1 {
-                Ok((format!("{} {} ?", field.sql, if negate { "!=" } else { "=" }), values))
-            } else {
-                let marks = vec!["?"; values.len()].join(",");
-                Ok((format!("{} {}IN ({marks})", field.sql, if negate { "NOT " } else { "" }), values))
+            let values = values.iter().map(|value| coerce(field, value)).collect::<Vec<_>>();
+            let marks = vec!["?"; values.len()].join(",");
+            let operator = if query.method == "notEqual" { "NOT IN" } else { "IN" };
+            Ok(Condition { sql: format!("{} {operator} ({marks})", field.sql), values })
+        }
+        "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual" => {
+            if field.array || values.len() != 1 {
+                return Err(());
             }
-        }
-        "contains" | "startsWith" | "endsWith" => {
-            let Some(term) = values.first().and_then(Value::as_str) else { return Err(()) };
-            let pattern = match query.method.as_str() {
-                "startsWith" => format!("{}%", escape_like(term)),
-                "endsWith" => format!("%{}", escape_like(term)),
-                _ => format!("%{}%", escape_like(term)),
-            };
-            Ok((format!("{} LIKE ? ESCAPE '\\'", field.sql), vec![Value::String(pattern)]))
-        }
-        _ => {
-            let Some(value) = values.first() else { return Err(()) };
             let operator = match query.method.as_str() {
                 "lessThan" => "<",
                 "lessThanEqual" => "<=",
                 "greaterThan" => ">",
                 _ => ">=",
             };
-            Ok((format!("{} {operator} ?", field.sql), vec![value.clone()]))
+            Ok(Condition { sql: format!("{} {operator} ?", field.sql), values: vec![coerce(field, &values[0])] })
         }
+        "contains" | "containsAny" | "containsAll" | "notContains" => containment(query, field),
+        "startsWith" | "notStartsWith" | "endsWith" | "notEndsWith" => {
+            if field.array || field.integer || values.len() != 1 {
+                return Err(());
+            }
+            let Some(term) = values[0].as_str() else { return Err(()) };
+            let pattern = match query.method.as_str() {
+                "startsWith" | "notStartsWith" => format!("{}%", escape_like(term)),
+                _ => format!("%{}", escape_like(term)),
+            };
+            let negate = query.method.starts_with("not");
+            Ok(Condition {
+                sql: format!("{} {}LIKE ? ESCAPE '\\'", field.sql, if negate { "NOT " } else { "" }),
+                values: vec![Value::String(pattern)],
+            })
+        }
+        _ => Err(()),
     }
+}
+
+fn containment(query: &Wire, field: &Field) -> std::result::Result<Condition, ()> {
+    let values = &query.values;
+    if field.array {
+        let marks = vec!["?"; values.len()].join(",");
+        let matched = format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value IN ({marks}))", field.sql);
+        return match query.method.as_str() {
+            "contains" | "containsAny" => Ok(Condition {
+                sql: matched,
+                values: values.iter().map(|value| coerce(field, value)).collect(),
+            }),
+            "notContains" => Ok(Condition {
+                sql: format!("NOT ({matched})"),
+                values: values.iter().map(|value| coerce(field, value)).collect(),
+            }),
+            "containsAll" => {
+                let parts = values
+                    .iter()
+                    .map(|_| format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value = ?)", field.sql))
+                    .collect::<Vec<_>>();
+                Ok(Condition {
+                    sql: format!("({})", parts.join(" AND ")),
+                    values: values.iter().map(|value| coerce(field, value)).collect(),
+                })
+            }
+            _ => Err(()),
+        };
+    }
+    if field.integer {
+        return Err(());
+    }
+    let patterns = values
+        .iter()
+        .map(|value| value.as_str().map(|term| format!("%{}%", escape_like(term))).ok_or(()))
+        .collect::<std::result::Result<Vec<_>, ()>>()?;
+    let parts = patterns
+        .iter()
+        .map(|_| format!("{} LIKE ? ESCAPE '\\'", field.sql))
+        .collect::<Vec<_>>();
+    Ok(match query.method.as_str() {
+        "contains" | "containsAny" => {
+            Condition { sql: format!("({})", parts.join(" OR ")), values: patterns.into_iter().map(Value::String).collect() }
+        }
+        "containsAll" => {
+            Condition { sql: format!("({})", parts.join(" AND ")), values: patterns.into_iter().map(Value::String).collect() }
+        }
+        "notContains" => Condition {
+            sql: format!("NOT ({})", parts.join(" OR ")),
+            values: patterns.into_iter().map(Value::String).collect(),
+        },
+        _ => return Err(()),
+    })
 }
 
 fn escape_like(value: &str) -> String {
     value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
+fn coerce(field: &Field, value: &Value) -> Value {
+    if field.integer { coerce_integer(value) } else { value.clone() }
+}
+
+fn coerce_integer_if(integer: bool, value: &Value) -> Value {
+    if integer { coerce_integer(value) } else { value.clone() }
+}
+
+fn coerce_integer(value: &Value) -> Value {
+    match value {
+        Value::String(text) => match text.parse::<i64>() {
+            Ok(number) => Value::Number(number.into()),
+            Err(_) => value.clone(),
+        },
+        Value::Bool(boolean) => Value::Number(i64::from(*boolean).into()),
+        _ => value.clone(),
+    }
+}
+
 fn integer(query: &Wire, default: i64) -> std::result::Result<usize, ()> {
     match query.values.first() {
         None => usize::try_from(default).map_err(|_| ()),
         Some(value) => {
-            let value = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
+            let value =
+                value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
             usize::try_from(value).map_err(|_| ())
         }
     }

@@ -1,0 +1,1951 @@
+#!/usr/bin/env bash
+#
+# A/B parity campaign runner for the Rust/Cloudflare migration.
+#
+# One job: put the frozen PHP reference and the Rust Worker candidate in the
+# same local state, run `fullboard-migration parity-http` against every
+# registered HTTP manifest, write a JSON and Markdown diff report, then remove
+# everything it started.
+#
+# Nothing is executed until preflight passes. The script never prints a secret,
+# never contacts Cloudflare, and only accepts numeric loopback endpoints.
+#
+# Modes (exactly one):
+#   --check      Validate every prerequisite for the selected mode. Print each
+#                satisfied item and every missing item. Boot nothing.
+#   --dry-run    Print the ordered commands with the configured values. Boot
+#                nothing, create nothing, validate nothing.
+#   --list       Print the registered HTTP manifest inventory and exit.
+#   (default)    Run the campaign. Requires --out.
+#
+# Endpoints:
+#   managed      (default) Boot the reference from the Appwrite checkout and
+#                boot a local Worker with Wrangler. Seed both sides from the
+#                same fixtures/importers. Tear both down at the end.
+#   compare-only Pass --reference-url and --candidate-url to compare two
+#                already-running, already-seeded systems. Nothing is booted,
+#                seeded or torn down.
+#
+# Usage:
+#   crates/fullboard/migration/run-ab-parity.sh --check [options]
+#   crates/fullboard/migration/run-ab-parity.sh --dry-run [options]
+#   crates/fullboard/migration/run-ab-parity.sh --list [options]
+#   crates/fullboard/migration/run-ab-parity.sh --out <dir> [options]
+#
+# Options:
+#   --out DIR                     Evidence directory (required to run). It must
+#                                 be absent or empty unless --force is passed.
+#   --reference-dir DIR           Appwrite checkout at the frozen commit.
+#   --compose-file FILE           Compose file, relative to the checkout.
+#   --compose-profile NAME        `separate` (default) or `default`.
+#   --reference-port PORT         Host port for the reference API (8080).
+#   --candidate-port PORT         Host port for the local Worker (8787).
+#   --reference-url URL           Existing reference origin (compare-only).
+#   --candidate-url URL           Existing candidate origin (compare-only).
+#   --seed-plan FILE              importer:fixture plan shared by both sides.
+#   --reference-seed-command FILE Executable that loads the same plan into the
+#                                 reference. Required in managed mode unless
+#                                 --skip-seed is passed.
+#   --skip-seed                   Do not seed either side. Both sides must start
+#                                 from the same empty state.
+#   --candidate-state DIR         Candidate D1 state. Defaults to
+#                                 <out>/candidate-state.
+#   --only NAME[,NAME...]         Run only these manifests (filename or unique
+#                                 stem; repeatable).
+#   --fail-fast                   Stop after the first failing manifest.
+#   --manifest-timeout SECONDS    Per-manifest timeout (1800).
+#   --health-timeout SECONDS      Boot health-wait budget per side (300).
+#   --force                       Allow a non-empty output directory.
+#   --keep-reference              Leave the reference containers running.
+#   --keep-candidate              Leave the local Worker running.
+#   -h, --help                    Print this help.
+#
+# Environment:
+#   FULLBOARD_REFERENCE_DIR         Default for --reference-dir.
+#   FULLBOARD_PARITY_OPENSSL_KEY    Base64 key shared by both sides. Required in
+#                                   managed mode; never printed.
+#   FULLBOARD_PARITY_COMPOSE_PROFILE  Default compose profile.
+#   FULLBOARD_PARITY_COMPOSE_PROJECT  Compose project name (`fullboard-parity`).
+#   FULLBOARD_PARITY_REFERENCE_PORT   Default reference port.
+#   FULLBOARD_PARITY_CANDIDATE_PORT   Default candidate port.
+#   FULLBOARD_REFERENCE_SEED_COMMAND  Default reference seed executable.
+#   FULLBOARD_PARITY_REFERENCE_EMAIL / _PASSWORD  Passed to the seed command.
+#   FULLBOARD_MIGRATION_BIN         Migration binary override.
+#   FULLBOARD_ALLOW_WRANGLER_MISMATCH=1  Accept an unpinned Wrangler.
+#
+# Exit status: 0 passed or check clean; 1 a campaign step or a scenario failed;
+# 2 usage, preflight or an incomplete inventory.
+#
+# End of usage
+
+set -uo pipefail
+umask 077
+export LC_ALL=C
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../../.." && pwd -P)"
+MIGRATION_DIR="$SCRIPT_DIR"
+FIXTURES_DIR="$MIGRATION_DIR/fixtures"
+SCENARIOS_DIR="$MIGRATION_DIR/scenarios"
+PARITY_HTTP_SOURCE="$MIGRATION_DIR/src/parity_http.rs"
+MAIN_SOURCE="$MIGRATION_DIR/src/main.rs"
+WORKER_DIR="$REPO_ROOT/crates/fullboard/worker"
+WRANGLER="$WORKER_DIR/node_modules/.bin/wrangler"
+WRANGLER_CONFIG="$WORKER_DIR/wrangler.toml"
+MIGRATIONS_DIR="$WORKER_DIR/migrations"
+DEV_VARS="$WORKER_DIR/.dev.vars"
+BINARY="${FULLBOARD_MIGRATION_BIN:-$REPO_ROOT/target/debug/fullboard-migration}"
+
+MODE="run"
+OUT_DIR=""
+REFERENCE_DIR="${FULLBOARD_REFERENCE_DIR:-$REPO_ROOT/../appwrite-reference}"
+COMPOSE_FILE=""
+COMPOSE_PROFILE="${FULLBOARD_PARITY_COMPOSE_PROFILE:-separate}"
+REFERENCE_PORT="${FULLBOARD_PARITY_REFERENCE_PORT:-8080}"
+CANDIDATE_PORT="${FULLBOARD_PARITY_CANDIDATE_PORT:-8787}"
+REFERENCE_URL=""
+CANDIDATE_URL=""
+SEED_PLAN=""
+REFERENCE_SEED_COMMAND="${FULLBOARD_REFERENCE_SEED_COMMAND:-}"
+SKIP_SEED=0
+CANDIDATE_STATE=""
+ONLY_RAW=()
+FAIL_FAST=0
+MANIFEST_TIMEOUT=1800
+HEALTH_TIMEOUT=300
+FORCE=0
+KEEP_REFERENCE=0
+KEEP_CANDIDATE=0
+COMPOSE_PROJECT="${FULLBOARD_PARITY_COMPOSE_PROJECT:-fullboard-parity}"
+PARITY_KEY="${FULLBOARD_PARITY_OPENSSL_KEY:-}"
+
+COMPARE_ONLY=0
+REFERENCE_DIR_ABS=""
+COMPOSE_FILE_ABS=""
+COMPOSE_OVERLAY_ABS=""
+OUT_DIR_ABS=""
+CANDIDATE_STATE_ABS=""
+REPORT_WRITTEN=0
+REFERENCE_BOOTED=0
+CANDIDATE_PID=""
+CAMPAIGN_STATUS=""
+ABORT_STAGE=""
+ABORT_REASON=""
+STARTED_AT=""
+FINISHED_AT=""
+REFERENCE_COMMIT=""
+CANDIDATE_DATABASE=""
+WRANGLER_VERSION=""
+COMPOSE_DISPLAY="docker compose"
+
+declare -a COMPOSE=()
+declare -a COMPOSE_FILES=()
+declare -a COMPOSE_PROFILE_ARGS=()
+declare -a MANIFESTS=()
+declare -a SELECTED=()
+declare -a FINDINGS=()
+declare -a MISSING=()
+declare -a WARNS=()
+declare -a SEED_ENTRIES=()
+declare -a PARITY_COMMANDS=()
+
+TMP_DIR="$(mktemp -d)" || {
+  printf 'error: cannot create a temporary directory\n' >&2
+  exit 2
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT INT TERM HUP
+  if [ -n "$CANDIDATE_PID" ] && kill -0 "$CANDIDATE_PID" 2>/dev/null; then
+    if [ "$KEEP_CANDIDATE" -eq 1 ]; then
+      printf 'candidate left running (pid %s); stop it with: kill %s\n' "$CANDIDATE_PID" "$CANDIDATE_PID" >&2
+    else
+      kill -TERM "$CANDIDATE_PID" 2>/dev/null || true
+      local waited=0
+      while kill -0 "$CANDIDATE_PID" 2>/dev/null && [ "$waited" -lt 15 ]; do
+        sleep 1
+        waited=$((waited + 1))
+      done
+      if kill -0 "$CANDIDATE_PID" 2>/dev/null; then
+        kill -KILL "$CANDIDATE_PID" 2>/dev/null || true
+      fi
+      wait "$CANDIDATE_PID" 2>/dev/null || true
+    fi
+  fi
+  if [ "$REFERENCE_BOOTED" -eq 1 ]; then
+    if [ "$KEEP_REFERENCE" -eq 1 ]; then
+      printf 'reference left running (compose project %s); stop it with:\n' "$COMPOSE_PROJECT" >&2
+      printf '  docker compose --project-name %s down -v --remove-orphans\n' "$COMPOSE_PROJECT" >&2
+    elif [ "${#COMPOSE[@]}" -gt 0 ] && [ -n "$REFERENCE_DIR_ABS" ]; then
+      compose_cmd down -v --remove-orphans >>"${OUT_DIR_ABS:-$TMP_DIR}/teardown.log" 2>&1 || true
+    fi
+  fi
+  if [ "$REPORT_WRITTEN" -eq 0 ] && [ -n "$OUT_DIR_ABS" ] && [ -d "$OUT_DIR_ABS" ] && [ "$MODE" = "run" ]; then
+    write_blocked_report "${ABORT_STAGE:-cleanup}" "${ABORT_REASON:-campaign ended before a report was written}" || true
+  fi
+  rm -rf -- "$TMP_DIR"
+  exit "$status"
+}
+
+on_signal() {
+  ABORT_STAGE="${ABORT_STAGE:-interrupted}"
+  ABORT_REASON="interrupted by a signal"
+  exit 130
+}
+
+trap cleanup EXIT
+trap on_signal INT TERM HUP
+
+usage() {
+  awk 'NR > 1 && /^# End of usage$/ { exit } NR > 1 && /^#/ { sub(/^# ?/, ""); print }' "$0"
+}
+
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 2
+}
+
+warn() {
+  printf 'warning: %s\n' "$*" >&2
+}
+
+note() {
+  printf '%s\n' "$*"
+}
+
+have() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+find_existing_path() {
+  local value="$1"
+  case "$value" in
+    /*)
+      [ -e "$value" ] && printf '%s' "$value"
+      ;;
+    *)
+      if [ -e "$PWD/$value" ]; then
+        printf '%s/%s' "$PWD" "$value"
+      elif [ -e "$REPO_ROOT/$value" ]; then
+        printf '%s/%s' "$REPO_ROOT" "$value"
+      fi
+      ;;
+  esac
+}
+
+sha256_file() {
+  local file="$1"
+  if have sha256sum; then
+    sha256sum "$file" | awk '{print $1}'
+  elif have shasum; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    printf 'unavailable'
+  fi
+}
+
+now_iso() {
+  date -u '+%Y-%m-%dT%H:%M:%SZ'
+}
+
+now_ms() {
+  date '+%s%3N'
+}
+
+parse_reference_commit() {
+  local value
+  value=$(awk -F'"' '/^const REFERENCE: &str = "/ { print $2; exit }' "$MAIN_SOURCE" 2>/dev/null)
+  printf '%s' "$value"
+}
+
+parse_candidate_database() {
+  local value
+  value=$(awk '
+    /^\[\[d1_databases\]\]/ { d1 = 1; next }
+    /^\[/ { d1 = 0 }
+    d1 && /^database_name[[:space:]]*=/ {
+      gsub(/["[:space:]]/, "", $3)
+      print $3
+      exit
+    }
+  ' "$WRANGLER_CONFIG" 2>/dev/null)
+  if [ -n "$value" ]; then
+    printf '%s' "$value"
+  else
+    printf 'fullboard-platform-local'
+  fi
+}
+
+finding() {
+  FINDINGS+=("$1|$2")
+}
+
+add_missing() {
+  MISSING+=("$1")
+  finding missing "$1"
+}
+
+add_warn() {
+  WARNS+=("$1")
+  finding warn "$1"
+}
+
+print_findings() {
+  local item status detail
+  for item in "${FINDINGS[@]}"; do
+    status="${item%%|*}"
+    detail="${item#*|}"
+    printf '%-8s %s\n' "$status" "$detail"
+  done
+}
+
+print_missing_blockers() {
+  local item
+  if [ "${#MISSING[@]}" -eq 0 ]; then
+    printf 'preflight: all prerequisites satisfied\n'
+    return 0
+  fi
+  printf '\npreflight: %d missing prerequisite(s)\n' "${#MISSING[@]}"
+  for item in "${MISSING[@]}"; do
+    printf '  - %s\n' "$item"
+  done
+  printf 'Nothing was booted.\n'
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# Inventory
+# ---------------------------------------------------------------------------
+
+inventory_manifests() {
+  local raw="$TMP_DIR/manifests.raw"
+  local name
+  MANIFESTS=()
+  if ! grep -q 'pub fn append_scenario_ids' "$PARITY_HTTP_SOURCE" 2>/dev/null; then
+    return 1
+  fi
+  awk '
+    $0 ~ "^pub fn append_scenario_ids\\(" { inside = 1 }
+    inside && /^}/ { exit }
+    inside { print }
+  ' "$PARITY_HTTP_SOURCE" | grep -o 'scenarios/[a-z0-9-]*\.json' | sed 's|^scenarios/||' | sort -u >"$raw"
+  while IFS= read -r name; do
+    [ -n "$name" ] && MANIFESTS+=("$name")
+  done <"$raw"
+  [ "${#MANIFESTS[@]}" -gt 0 ]
+}
+
+manifest_stem() {
+  local name="$1"
+  printf '%s' "${name%.json}"
+}
+
+resolve_only() {
+  local raw item match stem
+  local -a parts=()
+  for raw in "${ONLY_RAW[@]}"; do
+    IFS=',' read -r -a _parts <<<"$raw"
+    for item in "${_parts[@]}"; do
+      parts+=("$item")
+    done
+  done
+  if [ "${#parts[@]}" -eq 0 ]; then
+    SELECTED=("${MANIFESTS[@]}")
+    return 0
+  fi
+  for item in "${parts[@]}"; do
+    match=""
+    for stem in "${MANIFESTS[@]}"; do
+      if [ "$stem" = "$item" ] || [ "$(manifest_stem "$stem")" = "$item" ]; then
+        if [ -n "$match" ] && [ "$match" != "$stem" ]; then
+          die "ambiguous manifest: $item"
+        fi
+        match="$stem"
+      fi
+    done
+    if [ -z "$match" ]; then
+      die "unknown manifest: $item (use --list)"
+    fi
+    SELECTED+=("$match")
+  done
+  return 0
+}
+
+validate_manifest_files() {
+  local name path reference scenarios
+  local -a invalid=()
+  for name in "${SELECTED[@]}"; do
+    path="$SCENARIOS_DIR/$name"
+    if [ ! -f "$path" ]; then
+      add_missing "manifest missing: crates/fullboard/migration/scenarios/$name"
+      continue
+    fi
+    if ! jq -e '(.reference | type == "string") and (.scenarios | type == "array" and length > 0)' "$path" >/dev/null 2>&1; then
+      add_missing "manifest is not a valid HTTP manifest: scenarios/$name"
+      continue
+    fi
+    reference=$(jq -r '.reference' "$path")
+    if [ -n "$REFERENCE_COMMIT" ] && [ "$reference" != "$REFERENCE_COMMIT" ]; then
+      add_missing "manifest scenarios/$name pins reference $reference, expected $REFERENCE_COMMIT"
+    fi
+    scenarios=$(jq -r '.scenarios | length' "$path")
+    finding ok "manifest scenarios/$name: $scenarios scenarios"
+  done
+  if [ "${#invalid[@]}" -gt 0 ]; then
+    return 1
+  fi
+  return 0
+}
+
+print_manifests() {
+  local name count
+  count=0
+  printf 'Registered HTTP manifests: %d\n' "${#MANIFESTS[@]}"
+  for name in "${MANIFESTS[@]}"; do
+    printf '  %s\n' "$name"
+    count=$((count + 1))
+  done
+  printf 'Total: %d\n' "$count"
+}
+
+# ---------------------------------------------------------------------------
+# Seed plan
+# ---------------------------------------------------------------------------
+
+generate_default_seed_plan() {
+  local target="$1"
+  local file base count=0
+  {
+    printf '# Generated by run-ab-parity.sh: every importable project fixture.\n'
+    printf '# Both sides receive this exact plan. Add users, teams, databases,\n'
+    printf '# collections, records or other profiles with --seed-plan.\n'
+    for file in "$FIXTURES_DIR"/*-projects.jsonl; do
+      [ -f "$file" ] || continue
+      base="$(basename "$file")"
+      # This profile needs historical OAuth provider keys that the campaign
+      # does not configure; see docs/ab-parity.md.
+      if [ "$base" = "project-oauth2-projects.jsonl" ]; then
+        continue
+      fi
+      printf 'projects-sql:%s\n' "$base"
+      count=$((count + 1))
+    done
+    printf '# entries: %d\n' "$count"
+  } >"$target"
+}
+
+validate_seed_plan() {
+  local file="$1"
+  local line importer fixture line_no=0 entries=0
+  if [ ! -f "$file" ]; then
+    add_missing "seed plan not found: $file"
+    return 1
+  fi
+  if [ ! -s "$file" ]; then
+    add_warn "seed plan is empty: $file"
+    return 0
+  fi
+  while IFS= read -r line; do
+    line_no=$((line_no + 1))
+    line="${line%$'\r'}"
+    case "$line" in
+      ''|'#'*)
+        continue
+        ;;
+    esac
+    if [[ "$line" != *:* ]]; then
+      add_missing "seed plan line $line_no is not importer:fixture: $line"
+      continue
+    fi
+    importer="${line%%:*}"
+    fixture="${line#*:}"
+    if [ -z "$importer" ] || [ -z "$fixture" ]; then
+      add_missing "seed plan line $line_no has an empty importer or fixture: $line"
+      continue
+    fi
+    if [[ "$fixture" == *..* ]] || [[ "$fixture" == /* ]]; then
+      add_missing "seed plan line $line_no escapes the fixtures directory: $line"
+      continue
+    fi
+    if [ ! -f "$FIXTURES_DIR/$fixture" ]; then
+      add_missing "seed plan line $line_no fixture not found: $fixture"
+      continue
+    fi
+    if ! grep -q "\"$importer\" =>" "$MAIN_SOURCE" 2>/dev/null; then
+      add_missing "seed plan line $line_no uses an unknown importer: $importer"
+      continue
+    fi
+    entries=$((entries + 1))
+  done <"$file"
+  if [ "$entries" -eq 0 ]; then
+    add_warn "seed plan has no importable entries: $file"
+  else
+    finding ok "seed plan: $entries entries"
+  fi
+  return 0
+}
+
+load_seed_entries() {
+  local file="$1"
+  local line
+  SEED_ENTRIES=()
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      ''|'#'*)
+        continue
+        ;;
+    esac
+    SEED_ENTRIES+=("$line")
+  done <"$file"
+}
+
+# ---------------------------------------------------------------------------
+# Compose
+# ---------------------------------------------------------------------------
+
+compose_ready() {
+  [ "${#COMPOSE[@]}" -gt 0 ] && [ -n "$REFERENCE_DIR_ABS" ] && [ "${#COMPOSE_FILES[@]}" -gt 0 ]
+}
+
+compose_cmd() {
+  if ! compose_ready; then
+    return 1
+  fi
+  (
+    cd "$REFERENCE_DIR_ABS" || exit 1
+    env \
+      _APP_HTTP_PORT="$REFERENCE_PORT" \
+      _APP_HTTPS_PORT="$REFERENCE_HTTPS_PORT" \
+      _APP_DOMAIN="127.0.0.1" \
+      _APP_CONSOLE_DOMAIN="127.0.0.1" \
+      _APP_CONSOLE_URL="http://127.0.0.1:$REFERENCE_PORT/console" \
+      _APP_OPTIONS_FORCE_HTTPS="disabled" \
+      _APP_OPTIONS_ROUTER_FORCE_HTTPS="disabled" \
+      _APP_ENV="development" \
+      _APP_EDITION="self-hosted" \
+      _APP_OPENSSL_KEY_V1="$PARITY_KEY" \
+      _APP_OPENSSL_KEY_CURRENT="1" \
+      "${COMPOSE[@]}" \
+      --project-name "$COMPOSE_PROJECT" \
+      --env-file "$REFERENCE_DIR_ABS/.env" \
+      "${COMPOSE_FILES[@]}" \
+      "${COMPOSE_PROFILE_ARGS[@]}" \
+      "$@"
+  )
+}
+
+set_reference_urls() {
+  REFERENCE_HTTPS_PORT=$((REFERENCE_PORT + 1))
+  REFERENCE_URL="http://127.0.0.1:$REFERENCE_PORT"
+}
+
+build_compose_arrays() {
+  COMPOSE_FILES=()
+  COMPOSE_PROFILE_ARGS=()
+  if [ -z "$REFERENCE_DIR_ABS" ]; then
+    return 1
+  fi
+  if [ -n "$COMPOSE_FILE" ]; then
+    case "$COMPOSE_FILE" in
+      /*) COMPOSE_FILE_ABS="$COMPOSE_FILE" ;;
+      *) COMPOSE_FILE_ABS="$REFERENCE_DIR_ABS/$COMPOSE_FILE" ;;
+    esac
+  else
+    COMPOSE_FILE_ABS="$REFERENCE_DIR_ABS/docker-compose.yml"
+  fi
+  COMPOSE_OVERLAY_ABS="$REFERENCE_DIR_ABS/docker-compose.separate.yml"
+  COMPOSE_FILES=(-f "$COMPOSE_FILE_ABS")
+  case "$COMPOSE_PROFILE" in
+    default)
+      COMPOSE_PROFILE_ARGS=()
+      ;;
+    separate)
+      if [ -f "$COMPOSE_OVERLAY_ABS" ]; then
+        COMPOSE_FILES+=(-f "$COMPOSE_OVERLAY_ABS")
+      fi
+      COMPOSE_PROFILE_ARGS=(--profile separate)
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Preflight
+# ---------------------------------------------------------------------------
+
+check_base_tools() {
+  local version major
+  if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
+    finding ok "bash: ${BASH_VERSION}"
+  else
+    add_missing "bash 4.4 or newer is required (found ${BASH_VERSION})"
+  fi
+  if have jq; then
+    finding ok "jq: $(jq --version 2>/dev/null)"
+  else
+    add_missing "jq is required for the JSON report"
+  fi
+  if have curl; then
+    finding ok "curl: $(curl --version 2>/dev/null | head -1)"
+  else
+    add_missing "curl is required for health waits"
+  fi
+  if have timeout; then
+    finding ok "timeout: $(timeout --version 2>/dev/null | head -1)"
+  else
+    add_warn "timeout is not available; per-manifest timeouts are disabled"
+  fi
+  if [ -x "$BINARY" ]; then
+    finding ok "migration binary: $BINARY"
+  else
+    add_missing "fullboard-migration is missing or not executable: $BINARY (cargo build -p fullboard-migration --offline, or set FULLBOARD_MIGRATION_BIN)"
+  fi
+  if [ -n "$REFERENCE_COMMIT" ]; then
+    finding ok "frozen reference commit: $REFERENCE_COMMIT"
+  else
+    add_missing "cannot read the frozen reference commit from $MAIN_SOURCE"
+  fi
+  if inventory_manifests; then
+    finding ok "registered HTTP manifests: ${#MANIFESTS[@]}"
+    resolve_only
+  else
+    add_missing "cannot extract the HTTP registry from $PARITY_HTTP_SOURCE"
+  fi
+}
+
+check_output_dir() {
+  local parent
+  if [ -z "$OUT_DIR" ]; then
+    finding skip "output directory: not provided (required to run)"
+    return 0
+  fi
+  if [ -d "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null)" ] && [ "$FORCE" -eq 0 ]; then
+    add_missing "output directory is not empty: $OUT_DIR (pass --force to add evidence to it)"
+    return 0
+  fi
+  parent="$(dirname "$OUT_DIR")"
+  if [ -d "$parent" ] && [ ! -w "$parent" ] && [ ! -w "$OUT_DIR" ]; then
+    add_missing "output directory parent is not writable: $parent"
+    return 0
+  fi
+  finding ok "output directory: $OUT_DIR"
+}
+
+check_url() {
+  local label="$1"
+  local url="$2"
+  if [[ ! "$url" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]; then
+    add_missing "$label URL must be http://127.0.0.1:<port> with an explicit numeric port (got: $url)"
+    return 1
+  fi
+  if [ "${BASH_REMATCH[1]}" -lt 1 ] || [ "${BASH_REMATCH[1]}" -gt 65535 ]; then
+    add_missing "$label URL has an out-of-range port: $url"
+    return 1
+  fi
+  if curl -fsS --max-time 5 "$url/v1/health/version" >/dev/null 2>&1; then
+    finding ok "$label health: $url/v1/health/version"
+  else
+    add_missing "$label is not healthy at $url/v1/health/version"
+  fi
+  return 0
+}
+
+check_compare_only() {
+  finding ok "mode: compare-only (nothing is booted, seeded or torn down)"
+  check_base_tools
+  check_url "reference" "$REFERENCE_URL"
+  check_url "candidate" "$CANDIDATE_URL"
+  if [ "$REFERENCE_URL" = "$CANDIDATE_URL" ]; then
+    add_missing "reference and candidate URLs must differ"
+  fi
+  check_output_dir
+  validate_manifest_files
+}
+
+port_is_free() {
+  local port="$1"
+  if have ss; then
+    if ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+check_managed() {
+  local php_version docker_version node_major pinned actual dev_key running_ids
+  finding ok "mode: managed (boots the reference and the local Worker)"
+
+  if have docker; then
+    docker_version=$(docker --version 2>/dev/null | head -1)
+    finding ok "docker: $docker_version"
+  else
+    add_missing "docker is not installed (install Docker Engine with the Compose plugin)"
+  fi
+  if have docker && docker compose version >/dev/null 2>&1; then
+    COMPOSE=(docker compose)
+    COMPOSE_DISPLAY="docker compose"
+    finding ok "compose: $(docker compose version --short 2>/dev/null | head -1)"
+  elif have docker-compose; then
+    COMPOSE=(docker-compose)
+    COMPOSE_DISPLAY="docker-compose"
+    finding ok "compose: $(docker-compose version --short 2>/dev/null | head -1)"
+  else
+    add_missing "docker compose (or docker-compose) is not available"
+  fi
+  if have docker; then
+    if timeout 15 docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+      finding ok "docker daemon: reachable"
+    else
+      add_missing "docker daemon is not reachable (start Docker or check permissions)"
+    fi
+  fi
+  if have php; then
+    php_version=$(php -r 'echo PHP_VERSION;' 2>/dev/null)
+    finding ok "php: ${php_version:-unknown version}"
+  else
+    add_missing "php is not installed (the RFC reference stack requires PHP 8.5+)"
+  fi
+  if have composer; then
+    finding ok "composer: $(composer --version --no-ansi 2>/dev/null | head -1)"
+  else
+    add_missing "composer is not installed (the RFC reference stack requires Composer)"
+  fi
+  if have node; then
+    node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)
+    if [ -n "$node_major" ] && [ "$node_major" -ge 20 ]; then
+      finding ok "node: $(node --version)"
+    else
+      add_missing "node 20 or newer is required by Wrangler (found $(node --version 2>/dev/null))"
+    fi
+  else
+    add_missing "node is not installed (Wrangler requires Node 20+)"
+  fi
+  if have git; then
+    finding ok "git: $(git --version 2>/dev/null)"
+  else
+    add_missing "git is required to verify the reference checkout"
+  fi
+
+  if [ ! -d "$REFERENCE_DIR" ]; then
+    add_missing "Appwrite reference checkout not found: $REFERENCE_DIR (pass --reference-dir or set FULLBOARD_REFERENCE_DIR)"
+  else
+    REFERENCE_DIR_ABS="$(cd "$REFERENCE_DIR" && pwd -P)"
+    finding ok "reference checkout: $REFERENCE_DIR_ABS"
+    if [ -f "$REFERENCE_DIR_ABS/app/init.php" ] && [ -d "$REFERENCE_DIR_ABS/src/Appwrite" ] && [ -f "$REFERENCE_DIR_ABS/composer.json" ]; then
+      finding ok "reference source tree: app/, src/Appwrite/, composer.json"
+    else
+      add_missing "reference checkout does not look like the Appwrite tree: $REFERENCE_DIR_ABS"
+    fi
+    if have git && [ -e "$REFERENCE_DIR_ABS/.git" ]; then
+      actual=$(git -C "$REFERENCE_DIR_ABS" rev-parse HEAD 2>/dev/null)
+      if [ -n "$REFERENCE_COMMIT" ] && [ "$actual" = "$REFERENCE_COMMIT" ]; then
+        finding ok "reference HEAD: $actual"
+      else
+        add_missing "reference HEAD is ${actual:-unknown}, expected $REFERENCE_COMMIT (create a detached worktree at that commit)"
+      fi
+      if [ -n "$(git -C "$REFERENCE_DIR_ABS" status --porcelain 2>/dev/null | head -1)" ]; then
+        add_warn "reference checkout has uncommitted changes; parity evidence may not match the frozen commit"
+      fi
+    else
+      add_missing "reference checkout is not a Git checkout; cannot verify the frozen commit"
+    fi
+    if [ ! -f "$REFERENCE_DIR_ABS/.env" ]; then
+      add_missing "reference .env not found: $REFERENCE_DIR_ABS/.env (the compose file reads it)"
+    else
+      finding ok "reference .env: $REFERENCE_DIR_ABS/.env"
+    fi
+  fi
+
+  if build_compose_arrays; then
+    if [ ! -f "$COMPOSE_FILE_ABS" ]; then
+      add_missing "compose file not found: $COMPOSE_FILE_ABS"
+    else
+      finding ok "compose file: $COMPOSE_FILE_ABS"
+    fi
+    if [ "$COMPOSE_PROFILE" = "separate" ]; then
+      if [ -f "$COMPOSE_OVERLAY_ABS" ]; then
+        finding ok "compose profile: separate ($COMPOSE_OVERLAY_ABS)"
+      else
+        add_missing "compose overlay not found for profile separate: $COMPOSE_OVERLAY_ABS"
+      fi
+    else
+      finding ok "compose profile: default"
+    fi
+    if [ "${#COMPOSE[@]}" -gt 0 ] && [ -f "$COMPOSE_FILE_ABS" ] && [ -f "$REFERENCE_DIR_ABS/.env" ]; then
+      if compose_cmd config --quiet >/dev/null 2>"$TMP_DIR/compose.log"; then
+        finding ok "compose config: valid"
+      else
+        add_missing "compose config is invalid: $(head -3 "$TMP_DIR/compose.log" | tr '\n' ' ')"
+      fi
+    fi
+  else
+    add_missing "cannot build the compose command (check --compose-file and --compose-profile)"
+  fi
+
+  set_reference_urls
+  if port_is_free "$REFERENCE_PORT"; then
+    finding ok "reference port: $REFERENCE_PORT free"
+  else
+    add_missing "reference port $REFERENCE_PORT is already in use"
+  fi
+  if port_is_free "$CANDIDATE_PORT"; then
+    finding ok "candidate port: $CANDIDATE_PORT free"
+  else
+    add_missing "candidate port $CANDIDATE_PORT is already in use"
+  fi
+  if compose_ready; then
+    running_ids=$(compose_cmd ps --status running -q 2>/dev/null | tr -d '[:space:]')
+    if [ -n "$running_ids" ]; then
+      add_missing "compose project $COMPOSE_PROJECT already has running containers (run down or choose --compose-project)"
+    else
+      finding ok "compose project: $COMPOSE_PROJECT idle"
+    fi
+  fi
+
+  if [ -n "$PARITY_KEY" ]; then
+    if printf '%s' "$PARITY_KEY" | base64 -d >/dev/null 2>&1; then
+      local key_bytes
+      key_bytes=$(printf '%s' "$PARITY_KEY" | base64 -d 2>/dev/null | wc -c | tr -d '[:space:]')
+      if [ "${key_bytes:-0}" -ge 16 ]; then
+        finding ok "parity encryption key: set (${key_bytes} bytes, value not printed)"
+      else
+        add_missing "FULLBOARD_PARITY_OPENSSL_KEY decodes to fewer than 16 bytes"
+      fi
+    else
+      add_missing "FULLBOARD_PARITY_OPENSSL_KEY is not valid base64"
+    fi
+  else
+    add_missing "FULLBOARD_PARITY_OPENSSL_KEY is not set (base64; shared by both sides)"
+  fi
+
+  if [ -x "$WRANGLER" ]; then
+    WRANGLER_VERSION=$("$WRANGLER" --version 2>/dev/null | head -1 | tr -d '\r')
+    finding ok "wrangler: $WRANGLER_VERSION"
+    pinned=$(jq -r '.devDependencies.wrangler // empty' "$WORKER_DIR/package.json" 2>/dev/null)
+    if [ -n "$pinned" ] && [ "$WRANGLER_VERSION" != "$pinned" ] && [ "${FULLBOARD_ALLOW_WRANGLER_MISMATCH:-0}" != "1" ]; then
+      add_missing "wrangler $WRANGLER_VERSION does not match the pinned $pinned (set FULLBOARD_ALLOW_WRANGLER_MISMATCH=1 to override)"
+    fi
+  else
+    add_missing "pinned Wrangler not found: $WRANGLER (run npm ci in $WORKER_DIR)"
+  fi
+  if [ ! -f "$WRANGLER_CONFIG" ]; then
+    add_missing "Wrangler config not found: $WRANGLER_CONFIG"
+  fi
+  if [ ! -d "$MIGRATIONS_DIR" ]; then
+    add_missing "Worker migrations directory not found: $MIGRATIONS_DIR"
+  fi
+  if [ -f "$DEV_VARS" ]; then
+    finding ok "candidate .dev.vars: $DEV_VARS"
+    if [ -n "$PARITY_KEY" ]; then
+      dev_key=$(sed -n 's/^[[:space:]]*_APP_OPENSSL_KEY_V1[[:space:]]*=[[:space:]]*//p' "$DEV_VARS" | head -1 | sed 's/^"//; s/"$//')
+      if [ -z "$dev_key" ]; then
+        add_missing "candidate .dev.vars does not set _APP_OPENSSL_KEY_V1"
+      elif [ "$dev_key" != "$PARITY_KEY" ]; then
+        add_missing "candidate .dev.vars _APP_OPENSSL_KEY_V1 differs from FULLBOARD_PARITY_OPENSSL_KEY (values not printed)"
+      else
+        finding ok "candidate key: matches the parity key"
+      fi
+    fi
+  else
+    add_missing "candidate .dev.vars not found: $DEV_VARS (copy .dev.vars.example and set the parity key)"
+  fi
+
+  if [ "$SKIP_SEED" -eq 0 ]; then
+    if [ -z "$REFERENCE_SEED_COMMAND" ]; then
+      add_missing "reference seed command not set (--reference-seed-command or FULLBOARD_REFERENCE_SEED_COMMAND; see docs/ab-parity.md)"
+    else
+      local hook
+      hook=$(find_existing_path "$REFERENCE_SEED_COMMAND")
+      if [ -z "$hook" ]; then
+        add_missing "reference seed command not found: $REFERENCE_SEED_COMMAND"
+      else
+        REFERENCE_SEED_COMMAND="$hook"
+        if [ -x "$hook" ]; then
+          finding ok "reference seed command: $hook"
+        else
+          add_missing "reference seed command is not executable: $hook"
+        fi
+      fi
+    fi
+    if [ -n "$SEED_PLAN" ]; then
+      validate_seed_plan "$SEED_PLAN"
+    else
+      local default_plan="$TMP_DIR/default-seed-plan.txt"
+      generate_default_seed_plan "$default_plan"
+      validate_seed_plan "$default_plan"
+    fi
+  else
+    finding skip "seeding: disabled by --skip-seed"
+  fi
+
+  validate_manifest_files
+  check_output_dir
+  if [ "${#SELECTED[@]}" -eq 0 ]; then
+    add_missing "no manifest selected"
+  fi
+}
+
+preflight() {
+  FINDINGS=()
+  MISSING=()
+  WARNS=()
+  if [ "$COMPARE_ONLY" -eq 1 ]; then
+    check_compare_only
+  else
+    check_managed
+  fi
+  print_findings
+  if [ "${#WARNS[@]}" -gt 0 ]; then
+    printf '\n%d warning(s); see docs/ab-parity.md\n' "${#WARNS[@]}"
+  fi
+  print_missing_blockers
+}
+
+# ---------------------------------------------------------------------------
+# Boot and health
+# ---------------------------------------------------------------------------
+
+wait_for_http() {
+  local label="$1"
+  local url="$2"
+  local log="$3"
+  local deadline
+  local code
+  deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+  : >"$log"
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    code=$(curl -sS -o "$TMP_DIR/health.body" -w '%{http_code}' --max-time 3 "$url/v1/health/version" 2>>"$log" || true)
+    printf '%s /v1/health/version -> %s\n' "$(now_iso)" "${code:-000}" >>"$log"
+    if [ "$code" = "200" ]; then
+      code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url/v1/health/db" 2>>"$log" || true)
+      printf '%s /v1/health/db -> %s\n' "$(now_iso)" "${code:-000}" >>"$log"
+      if [ "$code" = "200" ]; then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+boot_reference() {
+  ABORT_STAGE="boot-reference"
+  note "boot: reference ($COMPOSE_DISPLAY, profile $COMPOSE_PROFILE, port $REFERENCE_PORT)"
+  compose_cmd up -d --remove-orphans >>"$OUT_DIR_ABS/reference.log" 2>&1 || {
+    compose_cmd logs --no-color --tail=200 >>"$OUT_DIR_ABS/reference.log" 2>&1 || true
+    ABORT_REASON="docker compose up failed; see reference.log"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  }
+  REFERENCE_BOOTED=1
+  if ! wait_for_http "reference" "$REFERENCE_URL" "$OUT_DIR_ABS/reference-health.log"; then
+    compose_cmd logs --no-color --tail=200 >>"$OUT_DIR_ABS/reference.log" 2>&1 || true
+    ABORT_REASON="reference did not become healthy at $REFERENCE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see reference.log and reference-health.log"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  fi
+  note "boot: reference healthy"
+}
+
+run_wrangler() {
+  (
+    cd "$WORKER_DIR" || exit 1
+    env \
+      CI=1 \
+      NO_COLOR=1 \
+      WRANGLER_SEND_METRICS=false \
+      CLOUDFLARE_API_TOKEN= \
+      CLOUDFLARE_API_KEY= \
+      CLOUDFLARE_EMAIL= \
+      CLOUDFLARE_ACCOUNT_ID= \
+      "$WRANGLER" "$@"
+  )
+}
+
+reset_candidate_state() {
+  case "$CANDIDATE_STATE_ABS" in
+    "$OUT_DIR_ABS"/*)
+      ;;
+    *)
+      if [ -e "$CANDIDATE_STATE_ABS" ] && [ -n "$(ls -A "$CANDIDATE_STATE_ABS" 2>/dev/null)" ]; then
+        die "candidate state outside the output directory is not empty: $CANDIDATE_STATE_ABS (remove it or choose an empty --candidate-state)"
+      fi
+      ;;
+  esac
+  rm -rf -- "$CANDIDATE_STATE_ABS"
+  mkdir -p "$CANDIDATE_STATE_ABS" || die "cannot create candidate state: $CANDIDATE_STATE_ABS"
+}
+
+apply_candidate_migrations() {
+  ABORT_STAGE="candidate-migrations"
+  note "candidate: apply D1 migrations"
+  if ! run_wrangler d1 migrations apply "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" >>"$OUT_DIR_ABS/candidate.log" 2>&1; then
+    ABORT_REASON="wrangler d1 migrations apply failed; see candidate.log"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  fi
+}
+
+seed_candidate() {
+  local entry importer fixture index=0 sql log
+  ABORT_STAGE="seed-candidate"
+  if [ "$SKIP_SEED" -eq 1 ]; then
+    note "seed: skipped (--skip-seed)"
+    return 0
+  fi
+  log="$OUT_DIR_ABS/seed/candidate.log"
+  : >"$log"
+  note "seed: candidate (${#SEED_ENTRIES[@]} entries)"
+  for entry in "${SEED_ENTRIES[@]}"; do
+    importer="${entry%%:*}"
+    fixture="${entry#*:}"
+    sql="$OUT_DIR_ABS/seed/candidate-$index.sql"
+    printf '# %s %s\n' "$importer" "$fixture" >>"$OUT_DIR_ABS/seed/candidate-commands.txt"
+    if ! _APP_OPENSSL_KEY_V1="$PARITY_KEY" _APP_OPENSSL_KEY_CURRENT=1 "$BINARY" "$importer" <"$FIXTURES_DIR/$fixture" >"$sql" 2>>"$log"; then
+      ABORT_REASON="seed importer $importer failed for $fixture; see seed/candidate.log"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    if [ ! -s "$sql" ]; then
+      printf 'no rows from %s:%s\n' "$importer" "$fixture" >>"$log"
+      index=$((index + 1))
+      continue
+    fi
+    if ! run_wrangler d1 execute "$CANDIDATE_DATABASE" --local --persist-to "$CANDIDATE_STATE_ABS" --config "$WRANGLER_CONFIG" --file "$sql" >>"$log" 2>&1; then
+      ABORT_REASON="wrangler d1 execute failed for $fixture; see seed/candidate.log"
+      write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+      exit 1
+    fi
+    index=$((index + 1))
+    printf 'applied %s:%s\n' "$importer" "$fixture" >>"$log"
+  done
+  note "seed: candidate complete"
+}
+
+seed_reference() {
+  local log="$OUT_DIR_ABS/seed/reference.log"
+  ABORT_STAGE="seed-reference"
+  if [ "$SKIP_SEED" -eq 1 ]; then
+    note "seed: reference skipped (--skip-seed)"
+    return 0
+  fi
+  note "seed: reference ($REFERENCE_SEED_COMMAND)"
+  : >"$log"
+  (
+    cd "$REPO_ROOT" || exit 1
+    PARITY_SIDE=reference \
+    PARITY_REFERENCE_URL="$REFERENCE_URL" \
+    PARITY_REFERENCE_DIR="$REFERENCE_DIR_ABS" \
+    PARITY_REFERENCE_COMMIT="$REFERENCE_COMMIT" \
+    PARITY_COMPOSE_PROJECT="$COMPOSE_PROJECT" \
+    PARITY_SEED_PLAN="$OUT_DIR_ABS/seed-plan.txt" \
+    PARITY_FIXTURES_DIR="$FIXTURES_DIR" \
+    PARITY_OPENSSL_KEY_V1="$PARITY_KEY" \
+    PARITY_REFERENCE_EMAIL="${FULLBOARD_PARITY_REFERENCE_EMAIL:-}" \
+    PARITY_REFERENCE_PASSWORD="${FULLBOARD_PARITY_REFERENCE_PASSWORD:-}" \
+    "$REFERENCE_SEED_COMMAND"
+  ) >>"$log" 2>&1 || {
+    ABORT_REASON="reference seed command failed; see seed/reference.log"
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  }
+  note "seed: reference complete"
+}
+
+boot_candidate() {
+  ABORT_STAGE="boot-candidate"
+  note "boot: candidate (wrangler dev, port $CANDIDATE_PORT, state $CANDIDATE_STATE_ABS)"
+  : >"$OUT_DIR_ABS/candidate.log"
+  (
+    cd "$WORKER_DIR" || exit 1
+    exec env \
+      CI=1 \
+      NO_COLOR=1 \
+      WRANGLER_SEND_METRICS=false \
+      CLOUDFLARE_API_TOKEN= \
+      CLOUDFLARE_API_KEY= \
+      CLOUDFLARE_EMAIL= \
+      CLOUDFLARE_ACCOUNT_ID= \
+      "$WRANGLER" dev \
+      --local \
+      --ip 127.0.0.1 \
+      --port "$CANDIDATE_PORT" \
+      --persist-to "$CANDIDATE_STATE_ABS" \
+      --test-scheduled \
+      --show-interactive-dev-session false \
+      --var _APP_ENV:development \
+      --var _APP_DOMAIN:127.0.0.1 \
+      --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
+      --var _APP_CONSOLE_URL:"http://127.0.0.1:$CANDIDATE_PORT" \
+      --var _APP_OPTIONS_FORCE_HTTPS:disabled
+  ) >>"$OUT_DIR_ABS/candidate.log" 2>&1 &
+  CANDIDATE_PID=$!
+  if ! wait_for_http "candidate" "$CANDIDATE_URL" "$OUT_DIR_ABS/candidate-health.log"; then
+    if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then
+      ABORT_REASON="wrangler dev exited before becoming healthy; see candidate.log"
+    else
+      ABORT_REASON="candidate did not become healthy at $CANDIDATE_URL/v1/health/version within ${HEALTH_TIMEOUT}s; see candidate.log and candidate-health.log"
+    fi
+    write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+    exit 1
+  fi
+  note "boot: candidate healthy"
+}
+
+# ---------------------------------------------------------------------------
+# Campaign
+# ---------------------------------------------------------------------------
+
+parity_command_string() {
+  local manifest="$1"
+  printf '%s parity-http %s %s %s' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest"
+}
+
+record_manifest() {
+  local name="$1"
+  local exit_code="$2"
+  local started="$3"
+  local duration="$4"
+  local note_text="$5"
+  local stdout="$OUT_DIR_ABS/manifests/$name.jsonl"
+  local stderr="$OUT_DIR_ABS/manifests/$name.stderr.log"
+  local command
+  command=$(parity_command_string "$name")
+  local fatal="false"
+  local entry
+
+  if [ ! -s "$stdout" ]; then
+    fatal="true"
+    if [ -z "$note_text" ]; then
+      if [ "$exit_code" -eq 124 ]; then
+        note_text="comparator timed out after ${MANIFEST_TIMEOUT}s"
+      else
+        note_text="comparator exited $exit_code without writing a record; see manifests/$name.stderr.log"
+      fi
+    fi
+  fi
+
+  if [ "$fatal" = "false" ]; then
+    if ! jq -s -e 'length >= 0' "$stdout" >/dev/null 2>&1; then
+      fatal="true"
+      note_text="comparator output is not valid JSONL; see manifests/$name.jsonl"
+    fi
+  fi
+
+  if [ "$fatal" = "true" ]; then
+    entry=$(jq -cn \
+      --arg name "$name" \
+      --arg command "$command" \
+      --argjson exit_status "$exit_code" \
+      --argjson duration_ms "$duration" \
+      --arg started_at "$started" \
+      --arg stdout "manifests/$name.jsonl" \
+      --arg stderr "manifests/$name.stderr.log" \
+      --arg note "$note_text" \
+      '{
+        name: $name,
+        command: $command,
+        exit_status: $exit_status,
+        duration_ms: $duration_ms,
+        started_at: $started_at,
+        stdout: $stdout,
+        stderr: $stderr,
+        fatal: true,
+        note: $note,
+        scenarios: 0,
+        states: {passed: 0, failed: 0, blocked: 0},
+        classifications: {},
+        diffs: []
+      }')
+  else
+    entry=$(jq -s \
+      --arg name "$name" \
+      --arg command "$command" \
+      --argjson exit_status "$exit_code" \
+      --argjson duration_ms "$duration" \
+      --arg started_at "$started" \
+      --arg stdout "manifests/$name.jsonl" \
+      --arg stderr "manifests/$name.stderr.log" \
+      --arg note "$note_text" \
+      '
+      def classify($d):
+        if ($d | test("^expected HTTP|^concurrent request expected HTTP")) then "status"
+        elif ($d | test("header|Location parameter")) then "header"
+        elif ($d | test("^duration from")) then "timing"
+        elif ($d | test("capture")) then "capture"
+        elif ($d | test("body|JSON")) then "body"
+        else "other" end;
+      def classes($ds): [ $ds[] | classify(.) ] | unique;
+      def primary($ds):
+        if ($ds | length) == 0 then "none"
+        else first(["status", "header", "timing", "body", "capture", "other"][] as $c
+                   | select(classes($ds) | index($c))) // "other"
+        end;
+      . as $rows
+      | {
+          name: $name,
+          command: $command,
+          exit_status: $exit_status,
+          duration_ms: $duration_ms,
+          started_at: $started_at,
+          stdout: $stdout,
+          stderr: $stderr,
+          fatal: ($exit_status != 0 and (($rows | length) == 0)),
+          note: $note,
+          scenarios: ($rows | length),
+          states: {
+            passed: ([$rows[] | select(.state == "passed")] | length),
+            failed: ([$rows[] | select(.state == "failed")] | length),
+            blocked: ([$rows[] | select(.state == "blocked")] | length)
+          },
+          classifications: (reduce ($rows[] | classes(.differences)[]) as $c
+                              ({}; .[$c] = ((.[$c] // 0) + 1))),
+          diffs: [
+            $rows[]
+            | select(.state != "passed")
+            | {
+                id,
+                contract_id,
+                state,
+                reference_status,
+                candidate_status,
+                classification: (if .state == "blocked" then "blocked" else primary(.differences) end),
+                differences
+              }
+          ]
+        }' "$stdout")
+  fi
+  printf '%s\n' "$entry" >>"$OUT_DIR_ABS/manifests.jsonl"
+}
+
+run_campaign() {
+  local name command started start_ms end_ms duration exit_code
+  local remaining=0
+  local failed_manifests=0
+  local index=0
+  ABORT_STAGE="run-campaign"
+  : >"$OUT_DIR_ABS/manifests.jsonl"
+  PARITY_COMMANDS=()
+  note ""
+  note "campaign: ${#SELECTED[@]} manifest(s)"
+  for name in "${SELECTED[@]}"; do
+    index=$((index + 1))
+    command=$(parity_command_string "$name")
+    PARITY_COMMANDS+=("$command")
+    started=$(now_iso)
+    start_ms=$(now_ms)
+    printf 'run     %-48s ... ' "$name"
+    if have timeout; then
+      timeout "$MANIFEST_TIMEOUT" "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" \
+        >"$OUT_DIR_ABS/manifests/$name.jsonl" 2>"$OUT_DIR_ABS/manifests/$name.stderr.log"
+      exit_code=$?
+    else
+      "$BINARY" parity-http "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$name" \
+        >"$OUT_DIR_ABS/manifests/$name.jsonl" 2>"$OUT_DIR_ABS/manifests/$name.stderr.log"
+      exit_code=$?
+    fi
+    end_ms=$(now_ms)
+    duration=$((end_ms - start_ms))
+    if [ "$exit_code" -eq 0 ]; then
+      printf 'passed\n'
+    else
+      printf 'FAILED (exit %s)\n' "$exit_code"
+      failed_manifests=$((failed_manifests + 1))
+    fi
+    record_manifest "$name" "$exit_code" "$started" "$duration" ""
+    if [ "$FAIL_FAST" -eq 1 ] && [ "$exit_code" -ne 0 ]; then
+      remaining=$((${#SELECTED[@]} - index))
+      break
+    fi
+  done
+
+  if [ "$remaining" -gt 0 ]; then
+    for name in "${SELECTED[@]:$index}"; do
+      started=$(now_iso)
+      record_manifest "$name" 0 "$started" 0 "not run: --fail-fast after the previous manifest failed"
+    done
+  fi
+  return "$failed_manifests"
+}
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+report_metadata_args() {
+  REPORT_ARGS=(
+    --arg generated_at "${FINISHED_AT:-$(now_iso)}"
+    --arg reference_url "$REFERENCE_URL"
+    --arg reference_commit "$REFERENCE_COMMIT"
+    --arg reference_dir "$REFERENCE_DIR_ABS"
+    --arg compose_project "$COMPOSE_PROJECT"
+    --arg compose_file "$COMPOSE_FILE_ABS"
+    --arg compose_profile "$COMPOSE_PROFILE"
+    --argjson reference_booted "$REFERENCE_BOOTED"
+    --arg candidate_url "$CANDIDATE_URL"
+    --arg candidate_state "$CANDIDATE_STATE_ABS"
+    --argjson candidate_booted "$([ -n "$CANDIDATE_PID" ] && printf 1 || printf 0)"
+    --arg wrangler "$WRANGLER_VERSION"
+    --arg seed_plan "seed-plan.txt"
+    --arg seed_sha "${SEED_PLAN_SHA:-unavailable}"
+    --argjson seed_entries "${#SEED_ENTRIES[@]}"
+    --argjson seeded "$([ "$SKIP_SEED" -eq 1 ] && printf 0 || printf 1)"
+    --arg seed_command "$REFERENCE_SEED_COMMAND"
+    --arg migration_binary "$BINARY"
+    --argjson health_timeout "$HEALTH_TIMEOUT"
+    --argjson manifest_timeout "$MANIFEST_TIMEOUT"
+  )
+}
+
+write_report() {
+  local status="$1"
+  local result="$OUT_DIR_ABS/report.json"
+  local markdown="$OUT_DIR_ABS/report.md"
+  local totals
+  FINISHED_AT="$(now_iso)"
+  report_metadata_args
+
+  jq -s "${REPORT_ARGS[@]}" \
+    --arg status "$status" \
+    '
+    {
+      schema: "fullboard.ab-parity/1",
+      generated_at: $generated_at,
+      status: $status,
+      executed: true,
+      reference: {
+        url: $reference_url,
+        commit: $reference_commit,
+        checkout: $reference_dir,
+        compose_project: $compose_project,
+        compose_file: $compose_file,
+        compose_profile: $compose_profile,
+        booted: ($reference_booted == 1)
+      },
+      candidate: {
+        url: $candidate_url,
+        state: $candidate_state,
+        booted: ($candidate_booted == 1),
+        wrangler: $wrangler
+      },
+      seed: {
+        executed: ($seeded == 1),
+        plan: $seed_plan,
+        plan_sha256: $seed_sha,
+        entries: $seed_entries,
+        reference_command: $seed_command
+      },
+      execution: {
+        migration_binary: $migration_binary,
+        health_timeout_seconds: $health_timeout,
+        manifest_timeout_seconds: $manifest_timeout
+      },
+      manifests: .,
+      totals: {
+        manifests: length,
+        scenarios: (map(.scenarios) | add // 0),
+        passed: (map(.states.passed) | add // 0),
+        failed: (map(.states.failed) | add // 0),
+        blocked: (map(.states.blocked) | add // 0),
+        fatal_manifests: (map(select(.fatal)) | length),
+        classifications: (reduce (.[] | .classifications | to_entries[]) as $e
+                           ({}; .[$e.key] = ((.[$e.key] // 0) + $e.value)))
+      }
+    }' "$OUT_DIR_ABS/manifests.jsonl" >"$result" || {
+    ABORT_REASON="jq could not assemble report.json"
+    write_blocked_report "report" "$ABORT_REASON"
+    exit 1
+  }
+
+  totals=$(jq -r '.totals | "\(.manifests) manifest(s), \(.scenarios) scenario(s), \(.passed) passed, \(.failed) failed, \(.blocked) blocked"' "$result")
+  {
+    printf '# A/B parity campaign report\n\n'
+    printf '**Status: %s.** %s\n\n' "$(printf '%s' "$status" | tr '[:lower:]' '[:upper:]')" "$totals"
+    printf -- '- Generated: %s\n' "$FINISHED_AT"
+    printf -- '- Reference: `%s` at `%s` (%s, profile %s, compose project %s)\n' "$REFERENCE_URL" "$REFERENCE_COMMIT" "$COMPOSE_FILE_ABS" "$COMPOSE_PROFILE" "$COMPOSE_PROJECT"
+    printf -- '- Candidate: `%s` (state `%s`)\n' "$CANDIDATE_URL" "$CANDIDATE_STATE_ABS"
+    printf -- '- Seed plan: `seed-plan.txt` (%s entries, SHA-256 `%s`)\n' "${#SEED_ENTRIES[@]}" "${SEED_PLAN_SHA:-unavailable}"
+    printf -- '- Comparator: `%s parity-http` from `%s`\n' "$BINARY" "$MIGRATION_DIR"
+    printf '\n## Method\n\n'
+    printf 'Each registered HTTP manifest was executed once with the frozen reference as the first origin and the candidate as the second. `parity-http` compares both responses to the manifest expectations, the selected headers, the JSON bodies after documented normalization, and the timing assertions. A non-zero comparator exit or a non-passing scenario makes the campaign fail; no manifest is skipped except under `--fail-fast`.\n\n'
+    printf '## Results\n\n'
+    printf '| Manifest | Scenarios | Passed | Failed | Blocked | Classes | Exit |\n'
+    printf '|---|---:|---:|---:|---:|---|---:|\n'
+    jq -r '
+      def esc: tostring | gsub("\\|"; "\\|") | gsub("\n"; " ");
+      .manifests[]
+      | "| \(.name | esc) | \(.scenarios) | \(.states.passed) | \(.states.failed) | \(.states.blocked) | \(.classifications | to_entries | map("\(.key)=\(.value)") | join(", ")) | \(.exit_status) |"
+    ' "$result" >>"$markdown"
+    printf '\n## Differences\n\n'
+    if [ "$(jq -r '[.manifests[].diffs[]] | length' "$result")" -eq 0 ]; then
+      printf 'No scenario diverged.\n'
+    else
+      printf 'Class: `status` (HTTP status/expected status), `header` (named/required/pattern/Location header), `body` (JSON, bytes or SHA-256), `timing` (duration assertion), `capture` (response capture), `blocked` (request or capture unavailable), `other` (unclassified).\n\n'
+      printf '| Manifest | Scenario | Contract | State | Ref | Cand | Class | Differences |\n'
+      printf '|---|---|---|---|---:|---:|---|---|\n'
+      jq -r '
+        def esc: tostring | gsub("\\|"; "\\|") | gsub("\n"; " ");
+        .manifests[] as $m
+        | $m.diffs[]
+        | "| \($m.name | esc) | \(.id | esc) | \(.contract_id | esc) | \(.state) | \(.reference_status) | \(.candidate_status) | \(.classification) | \(.differences | join("; ") | esc) |"
+      ' "$result" >>"$markdown"
+    fi
+    printf '\n## Exact comparator commands\n\n'
+    printf '```sh\n'
+    jq -r '.manifests[].command' "$result" >>"$markdown"
+    printf '```\n\n'
+    printf '## Evidence layout\n\n'
+    printf -- '- `report.json`: machine-readable report (this file).\n'
+    printf -- '- `report.md`: this report.\n'
+    printf -- '- `seed-plan.txt`: the exact plan given to both sides.\n'
+    printf -- '- `manifests.jsonl`: one summary object per manifest.\n'
+    printf -- '- `manifests/<name>.jsonl`: raw comparator records.\n'
+    printf -- '- `manifests/<name>.stderr.log`: comparator diagnostics.\n'
+    printf -- '- `reference.log`, `reference-health.log`, `candidate.log`, `candidate-health.log`.\n'
+    printf -- '- `seed/candidate.log`, `seed/candidate-commands.txt`, `seed/reference.log`.\n'
+    printf '\n## Limits\n\n'
+    printf 'A passing report means the two local systems agreed on every registered scenario under this seed plan and these environment variables. It does not prove remote-provider delivery, Cloudflare network behaviour, untested profiles, or parity for manifests outside the HTTP registry. See `docs/ab-parity.md`.\n'
+  } >"$markdown"
+  REPORT_WRITTEN=1
+  CAMPAIGN_STATUS="$status"
+}
+
+write_blocked_report() {
+  local stage="$1"
+  local reason="$2"
+  local result="$OUT_DIR_ABS/report.json"
+  local markdown="$OUT_DIR_ABS/report.md"
+  if [ -z "$OUT_DIR_ABS" ] || [ ! -d "$OUT_DIR_ABS" ]; then
+    return 0
+  fi
+  if ! have jq; then
+    printf 'A/B parity campaign blocked before a report could be written.\n\nStage: %s\nReason: %s\n' "$stage" "$reason" >"$markdown"
+    REPORT_WRITTEN=1
+    return 0
+  fi
+  FINISHED_AT="$(now_iso)"
+  report_metadata_args
+  jq -n "${REPORT_ARGS[@]}" \
+    --arg status "blocked" \
+    --arg stage "$stage" \
+    --arg reason "$reason" \
+    '{
+      schema: "fullboard.ab-parity/1",
+      generated_at: $generated_at,
+      status: $status,
+      executed: false,
+      stage: $stage,
+      reason: $reason,
+      reference: {
+        url: $reference_url,
+        commit: $reference_commit,
+        checkout: $reference_dir,
+        compose_project: $compose_project,
+        compose_file: $compose_file,
+        compose_profile: $compose_profile,
+        booted: ($reference_booted == 1)
+      },
+      candidate: {
+        url: $candidate_url,
+        state: $candidate_state,
+        booted: ($candidate_booted == 1),
+        wrangler: $wrangler
+      },
+      seed: {
+        executed: ($seeded == 1),
+        plan: $seed_plan,
+        plan_sha256: $seed_sha,
+        entries: $seed_entries,
+        reference_command: $seed_command
+      },
+      manifests: [],
+      totals: {manifests: 0, scenarios: 0, passed: 0, failed: 0, blocked: 0, fatal_manifests: 0, classifications: {}}
+    }' >"$result" 2>/dev/null || {
+    printf 'A/B parity campaign blocked.\n\nStage: %s\nReason: %s\n' "$stage" "$reason" >"$markdown"
+    REPORT_WRITTEN=1
+    return 0
+  }
+  {
+    printf '# A/B parity campaign report\n\n'
+    printf '**Status: BLOCKED.** The campaign did not produce a comparison.\n\n'
+    printf -- '- Stage: `%s`\n' "$stage"
+    printf -- '- Reason: %s\n' "$reason"
+    printf -- '- Generated: %s\n' "$FINISHED_AT"
+    printf -- '- Reference: `%s` at `%s`\n' "$REFERENCE_URL" "$REFERENCE_COMMIT"
+    printf -- '- Candidate: `%s`\n' "$CANDIDATE_URL"
+    printf '\nThe run stopped fail-closed. Nothing that this script started is left running unless `--keep-reference` or `--keep-candidate` was passed.\n'
+  } >"$markdown"
+  REPORT_WRITTEN=1
+  CAMPAIGN_STATUS="blocked"
+}
+
+# ---------------------------------------------------------------------------
+# Dry run
+# ---------------------------------------------------------------------------
+
+print_compose_boot_command() {
+  local files=""
+  local file
+  for file in "${COMPOSE_FILES[@]}"; do
+    [ "$file" = "-f" ] && continue
+    files="$files -f $file"
+  done
+  printf 'cd %s && \\\n' "$REFERENCE_DIR_ABS"
+  printf '  _APP_HTTP_PORT=%s _APP_HTTPS_PORT=%s _APP_DOMAIN=127.0.0.1 \\\n' "$REFERENCE_PORT" "$((REFERENCE_PORT + 1))"
+  printf '  _APP_CONSOLE_DOMAIN=127.0.0.1 _APP_CONSOLE_URL=%s/console \\\n' "$REFERENCE_URL"
+  printf '  _APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \\\n'
+  printf '  _APP_ENV=development _APP_EDITION=self-hosted \\\n'
+  printf '  _APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 \\\n'
+  printf '  %s --project-name %s --env-file %s/.env%s' "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT" "$REFERENCE_DIR_ABS" "$files"
+  if [ "$COMPOSE_PROFILE" = "separate" ]; then
+    printf ' --profile separate'
+  fi
+  printf ' up -d --remove-orphans\n'
+}
+
+print_plan() {
+  local name entry index=0
+  local plan_display="${SEED_PLAN:-<generated: fixtures/*-projects.jsonl except project-oauth2-projects.jsonl>}"
+  local out_display="${OUT_DIR:-<output-dir>}"
+  local reference_display="$REFERENCE_URL"
+  local candidate_display="$CANDIDATE_URL"
+  if [ "$COMPARE_ONLY" -eq 0 ]; then
+    set_reference_urls
+    reference_display="$REFERENCE_URL"
+    candidate_display="http://127.0.0.1:$CANDIDATE_PORT"
+  fi
+  printf '# A/B parity dry run — nothing is executed, created or checked\n'
+  printf '# mode: %s\n' "$([ "$COMPARE_ONLY" -eq 1 ] && printf compare-only || printf managed)"
+  printf '# reference: %s\n' "$reference_display"
+  printf '# candidate: %s\n' "$candidate_display"
+  printf '# output: %s\n' "$out_display"
+  printf '# seed plan: %s\n' "$plan_display"
+  printf '# registered HTTP manifests: %d\n' "${#MANIFESTS[@]}"
+  printf '\n# --- 1. preflight (the real run refuses to continue on any missing item) ---\n'
+  printf '%s --check' "$0"
+  [ "$COMPARE_ONLY" -eq 1 ] && printf ' --reference-url %s --candidate-url %s' "$REFERENCE_URL" "$CANDIDATE_URL"
+  printf '\n'
+  printf '\n# --- 2. output directory and shared seed plan ---\n'
+  printf 'mkdir -p %s/manifests %s/seed\n' "$out_display" "$out_display"
+  if [ -n "$SEED_PLAN" ]; then
+    printf 'cp %s %s/seed-plan.txt\n' "$SEED_PLAN" "$out_display"
+  else
+    printf '%s --out %s   # generates the default project plan into seed-plan.txt\n' "$0" "$out_display"
+  fi
+  if [ "$COMPARE_ONLY" -eq 1 ]; then
+    printf '\n# --- 3. health check both existing systems (no boot, no seed) ---\n'
+    printf 'curl -fsS %s/v1/health/version\n' "$reference_display"
+    printf 'curl -fsS %s/v1/health/db\n' "$reference_display"
+    printf 'curl -fsS %s/v1/health/version\n' "$candidate_display"
+    printf 'curl -fsS %s/v1/health/db\n' "$candidate_display"
+  else
+    printf '\n# --- 3. boot the PHP reference ---\n'
+    print_compose_boot_command
+    printf 'curl -fsS %s/v1/health/version   # poll until 200, then /v1/health/db\n' "$reference_display"
+    printf '\n# --- 4. candidate D1 migrations and shared-fixture seed ---\n'
+    printf 'cd %s && %s d1 migrations apply %s --local --persist-to %s/candidate-state --config %s\n' \
+      "$WORKER_DIR" "$WRANGLER" "${CANDIDATE_DATABASE:-fullboard-platform-local}" "$out_display" "$WRANGLER_CONFIG"
+    while IFS= read -r entry; do
+      case "$entry" in
+        ''|'#'*) continue ;;
+      esac
+      printf '_APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 %s %s < %s/%s > %s/seed/candidate-%d.sql\n' \
+        "$BINARY" "${entry%%:*}" "$FIXTURES_DIR" "${entry#*:}" "$out_display" "$index"
+      printf 'cd %s && %s d1 execute %s --local --persist-to %s/candidate-state --config %s --file %s/seed/candidate-%d.sql\n' \
+        "$WORKER_DIR" "$WRANGLER" "${CANDIDATE_DATABASE:-fullboard-platform-local}" "$out_display" "$WRANGLER_CONFIG" "$out_display" "$index"
+      index=$((index + 1))
+    done < <(if [ -n "$SEED_PLAN" ] && [ -f "$SEED_PLAN" ]; then cat "$SEED_PLAN"; else generate_default_seed_plan /dev/stdout; fi)
+    printf '\n# --- 5. seed the reference with the same plan ---\n'
+    printf 'PARITY_SIDE=reference PARITY_REFERENCE_URL=%s PARITY_SEED_PLAN=%s/seed-plan.txt \\\n' "$reference_display" "$out_display"
+    printf '  PARITY_FIXTURES_DIR=%s PARITY_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" \\\n' "$FIXTURES_DIR"
+    printf '  %s\n' "${REFERENCE_SEED_COMMAND:-<reference-seed-command>}"
+    printf '\n# --- 6. boot the local Worker ---\n'
+    printf 'cd %s && %s dev --local --ip 127.0.0.1 --port %s --persist-to %s/candidate-state \\\n' \
+      "$WORKER_DIR" "$WRANGLER" "$CANDIDATE_PORT" "$out_display"
+    printf '  --test-scheduled --show-interactive-dev-session false --var _APP_ENV:development \\\n'
+    printf '  --var _APP_DOMAIN:127.0.0.1 --var _APP_CONSOLE_DOMAIN:127.0.0.1 \\\n'
+    printf '  --var _APP_CONSOLE_URL:%s --var _APP_OPTIONS_FORCE_HTTPS:disabled\n' "$candidate_display"
+    printf 'curl -fsS %s/v1/health/version   # poll until 200\n' "$candidate_display"
+  fi
+  printf '\n# --- 7. parity-http for every selected manifest ---\n'
+  for name in "${SELECTED[@]}"; do
+    printf '%s parity-http %s %s %s\n' "$BINARY" "$reference_display" "$candidate_display" "$SCENARIOS_DIR/$name"
+  done
+  printf '\n# --- 8. write %s/report.json and %s/report.md ---\n' "$out_display" "$out_display"
+  printf '# --- 9. teardown ---\n'
+  if [ "$COMPARE_ONLY" -eq 1 ]; then
+    printf '# compare-only: no process started by this script is stopped\n'
+  else
+    printf 'kill %%CANDIDATE_PID   # SIGTERM, then SIGKILL after 15s\n'
+    printf 'cd %s && %s --project-name %s down -v --remove-orphans\n' "$REFERENCE_DIR_ABS" "$COMPOSE_DISPLAY" "$COMPOSE_PROJECT"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check)
+      MODE="check"
+      shift
+      ;;
+    --dry-run)
+      MODE="dry-run"
+      shift
+      ;;
+    --list)
+      MODE="list"
+      shift
+      ;;
+    --out)
+      [ "$#" -ge 2 ] || die "--out needs a value"
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    --out=*)
+      OUT_DIR="${1#--out=}"
+      [ -n "$OUT_DIR" ] || die "--out needs a non-empty value"
+      shift
+      ;;
+    --reference-dir)
+      [ "$#" -ge 2 ] || die "--reference-dir needs a value"
+      REFERENCE_DIR="$2"
+      shift 2
+      ;;
+    --reference-dir=*)
+      REFERENCE_DIR="${1#--reference-dir=}"
+      shift
+      ;;
+    --compose-file)
+      [ "$#" -ge 2 ] || die "--compose-file needs a value"
+      COMPOSE_FILE="$2"
+      shift 2
+      ;;
+    --compose-file=*)
+      COMPOSE_FILE="${1#--compose-file=}"
+      shift
+      ;;
+    --compose-profile)
+      [ "$#" -ge 2 ] || die "--compose-profile needs a value"
+      COMPOSE_PROFILE="$2"
+      shift 2
+      ;;
+    --compose-profile=*)
+      COMPOSE_PROFILE="${1#--compose-profile=}"
+      shift
+      ;;
+    --compose-project)
+      [ "$#" -ge 2 ] || die "--compose-project needs a value"
+      COMPOSE_PROJECT="$2"
+      shift 2
+      ;;
+    --compose-project=*)
+      COMPOSE_PROJECT="${1#--compose-project=}"
+      shift
+      ;;
+    --reference-port)
+      [ "$#" -ge 2 ] || die "--reference-port needs a value"
+      REFERENCE_PORT="$2"
+      shift 2
+      ;;
+    --reference-port=*)
+      REFERENCE_PORT="${1#--reference-port=}"
+      shift
+      ;;
+    --candidate-port)
+      [ "$#" -ge 2 ] || die "--candidate-port needs a value"
+      CANDIDATE_PORT="$2"
+      shift 2
+      ;;
+    --candidate-port=*)
+      CANDIDATE_PORT="${1#--candidate-port=}"
+      shift
+      ;;
+    --reference-url)
+      [ "$#" -ge 2 ] || die "--reference-url needs a value"
+      REFERENCE_URL="$2"
+      shift 2
+      ;;
+    --reference-url=*)
+      REFERENCE_URL="${1#--reference-url=}"
+      shift
+      ;;
+    --candidate-url)
+      [ "$#" -ge 2 ] || die "--candidate-url needs a value"
+      CANDIDATE_URL="$2"
+      shift 2
+      ;;
+    --candidate-url=*)
+      CANDIDATE_URL="${1#--candidate-url=}"
+      shift
+      ;;
+    --seed-plan)
+      [ "$#" -ge 2 ] || die "--seed-plan needs a value"
+      SEED_PLAN="$2"
+      shift 2
+      ;;
+    --seed-plan=*)
+      SEED_PLAN="${1#--seed-plan=}"
+      shift
+      ;;
+    --reference-seed-command)
+      [ "$#" -ge 2 ] || die "--reference-seed-command needs a value"
+      REFERENCE_SEED_COMMAND="$2"
+      shift 2
+      ;;
+    --reference-seed-command=*)
+      REFERENCE_SEED_COMMAND="${1#--reference-seed-command=}"
+      shift
+      ;;
+    --skip-seed)
+      SKIP_SEED=1
+      shift
+      ;;
+    --candidate-state)
+      [ "$#" -ge 2 ] || die "--candidate-state needs a value"
+      CANDIDATE_STATE="$2"
+      shift 2
+      ;;
+    --candidate-state=*)
+      CANDIDATE_STATE="${1#--candidate-state=}"
+      shift
+      ;;
+    --only)
+      [ "$#" -ge 2 ] || die "--only needs a value"
+      ONLY_RAW+=("$2")
+      shift 2
+      ;;
+    --only=*)
+      ONLY_RAW+=("${1#--only=}")
+      shift
+      ;;
+    --fail-fast)
+      FAIL_FAST=1
+      shift
+      ;;
+    --manifest-timeout)
+      [ "$#" -ge 2 ] || die "--manifest-timeout needs a value"
+      MANIFEST_TIMEOUT="$2"
+      shift 2
+      ;;
+    --manifest-timeout=*)
+      MANIFEST_TIMEOUT="${1#--manifest-timeout=}"
+      shift
+      ;;
+    --health-timeout)
+      [ "$#" -ge 2 ] || die "--health-timeout needs a value"
+      HEALTH_TIMEOUT="$2"
+      shift 2
+      ;;
+    --health-timeout=*)
+      HEALTH_TIMEOUT="${1#--health-timeout=}"
+      shift
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    --keep-reference)
+      KEEP_REFERENCE=1
+      shift
+      ;;
+    --keep-candidate)
+      KEEP_CANDIDATE=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    --*)
+      die "unknown option: $1"
+      ;;
+    *)
+      die "unexpected argument: $1"
+      ;;
+  esac
+done
+
+[ "$#" -eq 0 ] || die "unexpected argument: $1"
+
+case "$MODE" in
+  check|dry-run|list|run) ;;
+  *) die "internal error: unknown mode" ;;
+esac
+
+[[ "$REFERENCE_PORT" =~ ^[0-9]+$ ]] || die "--reference-port must be numeric"
+[[ "$CANDIDATE_PORT" =~ ^[0-9]+$ ]] || die "--candidate-port must be numeric"
+[[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] || die "--health-timeout must be numeric"
+[[ "$MANIFEST_TIMEOUT" =~ ^[0-9]+$ ]] || die "--manifest-timeout must be numeric"
+[ "$REFERENCE_PORT" -ge 1 ] && [ "$REFERENCE_PORT" -le 65534 ] || die "--reference-port must be between 1 and 65534"
+[ "$CANDIDATE_PORT" -ge 1 ] && [ "$CANDIDATE_PORT" -le 65535 ] || die "--candidate-port must be between 1 and 65535"
+[ "$REFERENCE_PORT" -ne "$CANDIDATE_PORT" ] || die "reference and candidate ports must differ"
+case "$COMPOSE_PROFILE" in
+  separate|default) ;;
+  *) die "--compose-profile must be separate or default" ;;
+esac
+
+if [ -n "$REFERENCE_URL" ] || [ -n "$CANDIDATE_URL" ]; then
+  if [ -z "$REFERENCE_URL" ] || [ -z "$CANDIDATE_URL" ]; then
+    die "pass both --reference-url and --candidate-url for compare-only, or neither for managed mode"
+  fi
+  COMPARE_ONLY=1
+fi
+if [ "$COMPARE_ONLY" -eq 1 ] && [ "$SKIP_SEED" -eq 1 ]; then
+  die "--skip-seed is only meaningful in managed mode (compare-only never seeds)"
+fi
+if [ -z "$OUT_DIR" ] && [ "$MODE" = "run" ]; then
+  die "--out is required to run the campaign"
+fi
+if [ -n "$OUT_DIR" ]; then
+  if [ -e "$OUT_DIR" ] && [ ! -d "$OUT_DIR" ]; then
+    die "output path exists and is not a directory: $OUT_DIR"
+  fi
+  if [ -d "$OUT_DIR" ] && [ -n "$(ls -A "$OUT_DIR" 2>/dev/null)" ] && [ "$FORCE" -eq 0 ] && [ "$MODE" = "run" ]; then
+    die "output directory is not empty: $OUT_DIR (pass --force to add evidence to it)"
+  fi
+fi
+if [ -n "$SEED_PLAN" ]; then
+  resolved=$(find_existing_path "$SEED_PLAN")
+  [ -n "$resolved" ] || die "seed plan not found: $SEED_PLAN"
+  SEED_PLAN="$resolved"
+fi
+if [ -n "$CANDIDATE_STATE" ]; then
+  case "$CANDIDATE_STATE" in
+    /*) ;;
+    *) CANDIDATE_STATE="$PWD/$CANDIDATE_STATE" ;;
+  esac
+fi
+
+REFERENCE_COMMIT="$(parse_reference_commit)"
+CANDIDATE_DATABASE="$(parse_candidate_database)"
+set_reference_urls
+if ! inventory_manifests; then
+  die "cannot read the HTTP manifest registry from $PARITY_HTTP_SOURCE"
+fi
+resolve_only
+
+if [ "${#SELECTED[@]}" -eq 0 ]; then
+  die "no manifest selected"
+fi
+
+case "$MODE" in
+  list)
+    print_manifests
+    exit 0
+    ;;
+  dry-run)
+    set_reference_urls
+    print_plan
+    exit 0
+    ;;
+  check)
+    if preflight; then
+      exit 0
+    fi
+    exit 2
+    ;;
+  run)
+    ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+
+mkdir -p "$OUT_DIR" 2>/dev/null || die "cannot create output directory: $OUT_DIR"
+OUT_DIR_ABS="$(cd "$OUT_DIR" && pwd -P)"
+mkdir -p "$OUT_DIR_ABS/manifests" "$OUT_DIR_ABS/seed" || die "cannot create output subdirectories: $OUT_DIR_ABS"
+STARTED_AT="$(now_iso)"
+
+ABORT_STAGE="preflight"
+if ! preflight; then
+  ABORT_REASON="preflight failed; see the missing prerequisites printed above"
+  write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
+  exit 2
+fi
+
+if [ -z "$CANDIDATE_STATE" ]; then
+  CANDIDATE_STATE="$OUT_DIR_ABS/candidate-state"
+fi
+CANDIDATE_STATE_ABS="$CANDIDATE_STATE"
+
+if [ "$COMPARE_ONLY" -eq 0 ]; then
+  if [ -z "$REFERENCE_DIR_ABS" ]; then
+    die "reference checkout was not resolved"
+  fi
+  if ! build_compose_arrays; then
+    die "cannot build the compose command"
+  fi
+fi
+
+if [ "$SKIP_SEED" -eq 1 ]; then
+  {
+    printf '# --skip-seed: both sides must start from the same empty state.\n'
+  } >"$OUT_DIR_ABS/seed-plan.txt"
+  SEED_ENTRIES=()
+else
+  if [ -n "$SEED_PLAN" ]; then
+    cp "$SEED_PLAN" "$OUT_DIR_ABS/seed-plan.txt"
+  else
+    generate_default_seed_plan "$OUT_DIR_ABS/seed-plan.txt"
+  fi
+  load_seed_entries "$OUT_DIR_ABS/seed-plan.txt"
+fi
+SEED_PLAN_SHA="$(sha256_file "$OUT_DIR_ABS/seed-plan.txt")"
+
+if [ "$COMPARE_ONLY" -eq 0 ]; then
+  boot_reference
+  reset_candidate_state
+  apply_candidate_migrations
+  seed_candidate
+  seed_reference
+  boot_candidate
+else
+  note "compare-only: using existing reference $REFERENCE_URL and candidate $CANDIDATE_URL"
+  if ! curl -fsS --max-time 5 "$REFERENCE_URL/v1/health/version" >/dev/null 2>&1; then
+    ABORT_REASON="reference is not healthy at $REFERENCE_URL/v1/health/version"
+    write_blocked_report "health" "$ABORT_REASON"
+    exit 1
+  fi
+  if ! curl -fsS --max-time 5 "$CANDIDATE_URL/v1/health/version" >/dev/null 2>&1; then
+    ABORT_REASON="candidate is not healthy at $CANDIDATE_URL/v1/health/version"
+    write_blocked_report "health" "$ABORT_REASON"
+    exit 1
+  fi
+fi
+
+if ! run_campaign; then
+  CAMPAIGN_RESULT="failed"
+else
+  CAMPAIGN_RESULT="passed"
+fi
+
+if [ "$CAMPAIGN_RESULT" = "passed" ]; then
+  write_report "passed"
+else
+  write_report "failed"
+fi
+
+SUMMARY_TOTALS=$(jq -r '.totals | "\(.manifests) manifest(s), \(.scenarios) scenario(s), \(.passed) passed, \(.failed) failed, \(.blocked) blocked"' "$OUT_DIR_ABS/report.json")
+note ""
+note "A/B parity: $CAMPAIGN_STATUS"
+note "$SUMMARY_TOTALS"
+note "report: $OUT_DIR_ABS/report.md"
+note "json:   $OUT_DIR_ABS/report.json"
+if [ "$CAMPAIGN_STATUS" = "passed" ]; then
+  exit 0
+fi
+exit 1

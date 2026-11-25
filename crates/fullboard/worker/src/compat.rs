@@ -1189,39 +1189,128 @@ impl LegacyCron {
     }
 
     fn run(&self, now_ms: i64, backwards: bool) -> Option<i64> {
-        let minute = now_ms.div_euclid(60_000) - i64::from(backwards);
-        let mut day = minute.div_euclid(1_440);
-        let mut of_day = minute.rem_euclid(1_440);
+        let current = now_ms.div_euclid(60_000);
+        let start = if backwards { current - 1 } else { current + 1 };
+        let mut day = start.div_euclid(1_440);
+        let mut of_day = start.rem_euclid(1_440);
         for _ in 0..(366 * 12) {
-            let (year, month, date) = civil_from_days(day);
-            if self.months & (1 << month) != 0 && self.matches_day(year, month, date) {
-                let hours = self.minutes_for(of_day) & (self.hours << 1) & !1 | self.minutes_for(of_day) & hours_mask(self.hours, of_day);
-                if hours != 0 {
-                    let selected = if backwards { 63 - hours.leading_zeros() } else { hours.trailing_zeros() };
-                    return Some((day * 1_440 + i64::from(selected)) * 60_000);
+            let (_year, month, date) = civil_from_days(day);
+            if self.months & (1 << month) != 0 && self.matches_day(day, date) {
+                if let Some(minute) = self.scan_day(of_day, backwards) {
+                    return Some((day * 1_440 + minute) * 60_000);
                 }
             }
-            day += if backwards { -1 } else { 1 };
-            of_day = if backwards { 1_439 } else { 0 };
-            if day.div_euclid(366).abs() > 12_000 {
-                break;
+            if backwards {
+                day -= 1;
+                of_day = 1_439;
+            } else {
+                day += 1;
+                of_day = 0;
             }
         }
         None
     }
 
-    fn minutes_for(&self, of_day: i64) -> u64 {
-        let minute = (of_day % 60) as u32;
-        self.minutes & (u64::MAX << minute)
+    /// The candidate minute within a day, starting at `of_day` and searching away from it.
+    fn scan_day(&self, of_day: i64, backwards: bool) -> Option<i64> {
+        let start_hour = (of_day / 60) as u32;
+        let start_minute = (of_day % 60) as u32;
+        if backwards {
+            for hour in (0..=start_hour).rev() {
+                if self.hours & (1 << hour) == 0 {
+                    continue;
+                }
+                let allowed = if hour == start_hour {
+                    self.minutes & ((1u64 << (start_minute + 1)) - 1)
+                } else {
+                    self.minutes
+                };
+                if allowed != 0 {
+                    return Some(i64::from(hour * 60 + 63 - allowed.leading_zeros()));
+                }
+            }
+        } else {
+            for hour in start_hour..24 {
+                if self.hours & (1 << hour) == 0 {
+                    continue;
+                }
+                let allowed = if hour == start_hour {
+                    self.minutes & !((1u64 << start_minute) - 1)
+                } else {
+                    self.minutes
+                };
+                if allowed != 0 {
+                    return Some(i64::from(hour * 60 + allowed.trailing_zeros()));
+                }
+            }
+        }
+        None
     }
 
-    fn matches_day(&self, year: i64, month: u32, date: u32) -> bool {
-        let day = self.days & (1 << date) != 0 || self.days & 1 != 0 && date >= 1;
-        let weekday = (year, month, date);
-        let _ = weekday;
-        let dow = self.weekdays & (1 << weekday_of(day_of_year));
-        day && dow
+    fn matches_day(&self, day: i64, date: u32) -> bool {
+        let dom = self.days & (1 << date) != 0;
+        let dow = self.weekdays & (1 << ((day + 4).rem_euclid(7))) != 0;
+        if self.dom_restricted && self.dow_restricted { dom || dow } else { dom && dow }
     }
+}
+
+/// One cron field as a bitmask, with `?` read as `*` and `N/step` read from `N` to the max.
+fn field(raw: &str, min: u32, max: u32, names: &[&str]) -> Option<u64> {
+    let mut values = 0u64;
+    for part in raw.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, number(step, 0, &[])?),
+            None => (part, 1),
+        };
+        let (low, high) = if range == "*" || range == "?" {
+            (min, max)
+        } else if let Some((low, high)) = range.split_once('-') {
+            (number(low, min, names)?, number(high, min, names)?)
+        } else {
+            let value = number(range, min, names)?;
+            (value, if step == 1 { value } else { max })
+        };
+        if low < min || low > high || high > max {
+            return None;
+        }
+        for value in (low..=high).step_by(step as usize) {
+            values |= 1 << value;
+        }
+    }
+    Some(values)
+}
+
+fn day_field(raw: &str, min: u32, max: u32, names: &[&str]) -> Option<(u64, bool)> {
+    Some((field(raw, min, max, names)?, !matches!(raw, "*" | "?")))
+}
+
+fn number(raw: &str, min: u32, names: &[&str]) -> Option<u32> {
+    if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return raw.parse().ok();
+    }
+    names.iter().position(|name| *name == raw).map(|position| min + position as u32)
+}
+
+/// Days since 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let date = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, date)
+}
+
+/// A run minute in the reference's `DateTime::formatTz(DateTime::format(...))` shape.
+fn format_utc(ms: i64) -> String {
+    let minutes = ms.div_euclid(60_000);
+    let (year, month, date) = civil_from_days(minutes.div_euclid(1_440));
+    let of_day = minutes.rem_euclid(1_440);
+    format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}:00.000+00:00", of_day / 60, of_day % 60)
 }
 
 fn v16_project(project: &mut Value) {
@@ -1266,7 +1355,33 @@ pub fn shape_request(
     params: &mut Map<String, Value>,
     context: &Context<'_>,
 ) -> Result<(), RequestError> {
-    for filter in &plan.request_filters {
+    shape_request_selected(plan.selection(), action, params, context)
+}
+
+/// [`shape_request`] for a [`Selection`] instead of a whole [`Plan`].
+pub fn shape_request_selected(
+    selection: Selection,
+    action: &str,
+    params: &mut Map<String, Value>,
+    context: &Context<'_>,
+) -> Result<(), RequestError> {
+    for filter in [
+        RequestFilter::V16,
+        RequestFilter::V17,
+        RequestFilter::V18,
+        RequestFilter::V19,
+        RequestFilter::V20,
+        RequestFilter::V21,
+        RequestFilter::V22,
+        RequestFilter::V23,
+        RequestFilter::V24,
+        RequestFilter::V25,
+        RequestFilter::V26,
+        RequestFilter::V27,
+    ] {
+        if !selection.has_request(filter) {
+            continue;
+        }
         match filter {
             RequestFilter::V16 => request_v16(action, params),
             RequestFilter::V17 => request_v17(action, params)?,

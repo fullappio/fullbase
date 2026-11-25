@@ -643,6 +643,16 @@ fn media_root(root: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
+fn check_output_outside(root: &Path, output: &Path) -> Result<()> {
+    let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    if let Ok(parent) = fs::canonicalize(parent)
+        && parent.starts_with(root)
+    {
+        return malformed("media output must be outside the blob root");
+    }
+    Ok(())
+}
+
 fn read_manifest(path: &str, label: &str) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
@@ -983,6 +993,7 @@ pub fn avatars_objects(args: &[String]) -> Result<()> {
         return malformed("avatar object output directory already exists");
     }
     let blob_root = media_root(root)?;
+    check_output_outside(&blob_root, Path::new(output))?;
     let text = read_manifest(input, "avatar")?;
     let mut bundle = MediaBundle::new("avatars-objects");
     let mut owners = BTreeSet::new();
@@ -1000,7 +1011,7 @@ pub fn avatars_objects(args: &[String]) -> Result<()> {
                 if !owners.insert((input.kind, input.project.clone(), input.owner.clone())) {
                     return malformed(format!("avatar record {record}: duplicate avatar owner"));
                 }
-                if !photos.insert((input.project.clone(), input.owner.clone(), input.photo.clone())) {
+                if !photos.insert((input.project.clone(), input.kind, input.owner.clone(), input.photo.clone())) {
                     return malformed(format!("avatar record {record}: one owner names the same photoId twice"));
                 }
                 inputs.push((record, raw, input, warnings));
@@ -1541,6 +1552,9 @@ fn video_object_key(project: &str, row_path: &str, file_name: Option<&str>) -> s
         return Err("row path is a device URI; strip the device root before importing".to_owned());
     }
     let path = path.trim_start_matches('/');
+    if path.is_empty() {
+        return Err("row path is empty".to_owned());
+    }
     if path.starts_with("storage/videos") {
         return Err("row path still contains the reference device root /storage/videos".to_owned());
     }
@@ -1799,7 +1813,7 @@ fn accept_artifact(
             ResolvedArtifact {
                 object_key: manifest_object_key(project, video_id, output, object_path)?,
                 row_id: None,
-                owner_id: Some(video_id.clone()),
+                owner_id: None,
                 stream_id: None,
                 is_init: false,
                 row_updated_at: None,
@@ -2014,6 +2028,7 @@ pub fn videos_objects(args: &[String]) -> Result<()> {
         return malformed("video object output directory already exists");
     }
     let blob_root = media_root(root)?;
+    check_output_outside(&blob_root, Path::new(output))?;
     let catalog = read_video_catalog(&read_manifest(videos, "videos")?)?;
     let text = read_manifest(artifacts, "artifacts")?;
     let mut bundle = MediaBundle::new("videos-objects");

@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use worker::{
-    Date, Env, Fetch, Headers, Method, RequestInit, Result,
+    Date, Env, Fetch, Headers, Method, Request, RequestInit, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -675,14 +675,14 @@ async fn create_deployment(
                     json_extract(value,'$.sha256'),json_extract(value,'$.size')
              FROM json_each(?3) WHERE changes()=1",
         )
-        .bind_refs([&D1Type::Text(&job.project_id), &D1Type::Text(deployment_id), &D1Type::Text(&manifest)].iter())?;
+        .bind_refs([D1Type::Text(&job.project_id), D1Type::Text(deployment_id), D1Type::Text(&manifest)].iter())?;
     let queue = db
         .prepare(
             "INSERT OR IGNORE INTO platform_compute_build_intents(project_id,deployment_id,created_at_ms)
              SELECT project_id,deployment_id,?3 FROM platform_compute_uploads
              WHERE (project_id,deployment_id)=(?1,?2) AND received=parts",
         )
-        .bind_refs([&D1Type::Text(&job.project_id), &D1Type::Text(deployment_id), &D1Type::Real(now as f64)].iter())?;
+        .bind_refs([D1Type::Text(&job.project_id), D1Type::Text(deployment_id), D1Type::Real(now as f64)].iter())?;
     let event = format!("{}s.{}.deployments.{deployment_id}.create", job.resource_type, job.resource_id);
     let audit_resource = format!("{}/{}", job.resource_type, job.resource_id);
     let outbox = db
@@ -740,7 +740,7 @@ async fn create_deployment(
              WHERE object_key IN (SELECT json_extract(value,'$.object_key') FROM json_each(?1))
                AND EXISTS (SELECT 1 FROM platform_compute_upload_parts WHERE object_key=platform_storage_gc.object_key)",
         )
-        .bind_refs([&D1Type::Text(&manifest)].iter())?;
+        .bind_refs([D1Type::Text(&manifest)].iter())?;
     db.batch(vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release]).await?;
     let sequence = db
         .prepare("SELECT source_sequence FROM platform_compute_deployments WHERE project_id=?1 AND id=?2")
@@ -937,12 +937,3 @@ fn stamp() -> Result<String> {
 
 // Keep the installation token purpose visible next to the consumer: the token
 // is only ever opened through `super::installation_token`, never stored here.
-const _: &str = TOKEN_PURPOSE;
-
-#[allow(dead_code)]
-fn _installation_provider(installation: &Installation) -> &str {
-    &installation.provider
-}
-
-#[allow(dead_code)]
-fn _unused_response(_response: Response) {}

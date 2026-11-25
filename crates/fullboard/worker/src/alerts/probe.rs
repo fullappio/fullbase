@@ -30,6 +30,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use futures_util::future::{Either, select};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::io::AsyncReadExt;
@@ -351,12 +352,20 @@ async fn dns(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
     if !(200..300).contains(&status) {
         return Probe::new("dns_error", elapsed(started), Some(status));
     }
-    let body = match response.text().await {
-        Ok(body) if body.len() <= MAX_DNS_BODY => body,
-        Ok(_) => return Probe::failed("dns_error", elapsed(started)),
-        Err(_) => return Probe::failed("unreachable", elapsed(started)),
+    if response
+        .headers()
+        .get("Content-Length")
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse::<usize>().ok())
+        .is_some_and(|size| size > MAX_DNS_BODY)
+    {
+        return Probe::failed("dns_error", elapsed(started));
+    }
+    let Some(body) = read_body(&mut response, MAX_DNS_BODY).await else {
+        return Probe::failed("dns_error", elapsed(started));
     };
-    let Ok(answer) = serde_json::from_str::<DohResponse>(&body) else {
+    let Ok(answer) = serde_json::from_slice::<DohResponse>(&body) else {
         return Probe::failed("dns_error", elapsed(started));
     };
     let latency = elapsed(started);

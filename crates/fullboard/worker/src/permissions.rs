@@ -12,10 +12,15 @@ use crate::session::SessionUser;
 use serde_json::Value;
 use worker::Result;
 
+// The handlers and the standalone grammar proof need the constants and the
+// parser types; the functions are used below.
+#[allow(unused_imports)]
 pub use grammar::{
     DNS_LABEL_MAX_LENGTH, MAX_DIMENSION_LENGTH, MAX_PERMISSIONS, MAX_ROLES, MAX_UID_LENGTH, PERMISSION_TYPES,
-    ParseError, ROLES, Role, USER_DIMENSIONS, aggregate, label as valid_label_identifier, parse_permission, parse_role,
-    validate_parts, validate_permission, validate_role as validate_role_message, validate_roles,
+    ParseError, ROLES, Role, USER_DIMENSIONS, label as valid_label_identifier, parse_role, validate_parts,
+};
+use grammar::{
+    aggregate, parse_permission, validate_permission, validate_role as validate_role_message, validate_roles,
 };
 
 /// The role every caller holds, authenticated or not.

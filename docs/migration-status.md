@@ -13,7 +13,7 @@ le code cités priment sur la prose.
 
 **Corrections apportées par ce rafraîchissement.** Les compteurs 116/123/126
 migrations et les états de registre antérieurs (99/720/570/112) sont retirés : le
-registre est relu à 1 510 contrats et 504/336/570/91/8/1, et le répertoire de
+registre est relu à 1 510 contrats et 550/343/570/38/8/1, et le répertoire de
 migrations à 126 fichiers. La base D1 locale « 99 appliquées » n'existe plus dans
 l'arbre (`.wrangler/state` est absent) ; le fait est remplacé par l'état réel des
 répertoires de preuve. Les constats de sécurité passent de 15/2/3 à **16 corrigés,
@@ -61,16 +61,15 @@ compte **1 510 contrats** :
 | `blocked` | 1 | 0,1 % |
 
 ```sh
-CARGO_TARGET_DIR=/tmp/opencode/migration-target \
+CARGO_TARGET_DIR=/tmp/opencode/registry-target \
   cargo +1.99.1 build -p fullboard-migration --offline
-/tmp/opencode/migration-target/debug/fullboard-migration contracts \
-  > /tmp/opencode/contracts-final.jsonl
+/tmp/opencode/registry-target/debug/fullboard-migration contracts \
+  > /tmp/opencode/contracts-current.jsonl
 ```
 
-Le résultat est identique à l'instantané de [`registry-final.md`](registry-final.md)
-(23:15 UTC) : le générateur lit les blobs Git du commit de référence, donc les commits
-candidat ajoutés depuis ne changent pas l'inventaire. La table par module de ce document
-somme exactement 504/336/570/91/8/1 pour 1 510 lignes, et le seul contrat `blocked` est
+Le résultat correspond à l'instantané de [`registry-final.md`](registry-final.md)
+(25 novembre 2026, 00:08 UTC). La table par module de ce document
+somme exactement 550/343/570/38/8/1 pour 1 510 lignes, et le seul contrat `blocked` est
 `GET /v1/health/time` (dérive d'horloge contre un serveur NTP UDP externe, inaccessible
 depuis un Worker).
 
@@ -81,7 +80,9 @@ compte/utilisateurs/équipes, projet, stockage, messagerie, temps réel, calcul)
 selon leur preuve de lot : `implemented_unverified` lorsqu'une preuve et un gestionnaire
 existent, `partially_implemented` lorsqu'un 501 documenté subsiste (zstd et antivirus,
 analyse des revues, captures d'écran, fournisseurs de migration, transcodage vidéo,
-multipart S3, builds VCS/template, NTP de santé).
+builds VCS/template, NTP de santé). Le multipart S3 n'est plus un 501 : `s3/multipart.rs`
+et la migration `0113_s3.sql` le portent, et `s3-gateway-proof.mjs` l'exerce ; seuls le
+tagging, le versioning et les sous-ressources non modélisées restent refusés.
 
 ## Schéma D1
 

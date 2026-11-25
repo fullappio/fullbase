@@ -284,6 +284,9 @@ async fn finish(db: &D1Database, project: &str, stamp: &str, deleted_rows: i32, 
     Ok(())
 }
 
+/// Delete completed jobs after the retention window. The job has no foreign
+/// key to the project on purpose, so it survives the project row and must be
+/// swept on its own.
 pub(crate) async fn advance_pending(db: &D1Database, jobs: usize, batches: usize) -> Result<()> {
     let projects = db
         .prepare(
@@ -297,7 +300,21 @@ pub(crate) async fn advance_pending(db: &D1Database, jobs: usize, batches: usize
     for project in projects {
         advance(db, &project, batches).await?;
     }
+    db.prepare(
+        "DELETE FROM platform_project_deletions WHERE rowid IN (
+           SELECT rowid FROM platform_project_deletions
+           WHERE stage='done' AND completed_at IS NOT NULL AND completed_at<?1
+           ORDER BY completed_at LIMIT ?2)",
+    )
+    .bind_refs([&D1Type::Text(&completed_before()?), &D1Type::Integer(jobs as i32)])?
+    .run()
+    .await?;
     Ok(())
+}
+
+fn completed_before() -> Result<String> {
+    const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+    iso(Date::now().as_millis() as i64 - RETENTION_MS)
 }
 
 fn quote(name: &str) -> String {

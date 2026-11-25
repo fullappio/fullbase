@@ -12,6 +12,8 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
+pub(crate) mod cleanup;
+
 pub const ACTIVE_ACCOUNT: &str = "SELECT 1 FROM platform_users u JOIN platform_projects p ON p.id = u.project_id
     WHERE u.project_id = ?1 AND u.id = ?2 AND u.enabled = 1 AND u.password_reset_required = 0
       AND p.rest_enabled = 1 AND p.account_enabled = 1 AND (?6 IS NULL OR ?5 < ?6)
@@ -206,7 +208,29 @@ pub fn headers(
         "[]".to_owned()
     };
     append_cookie_pair(response, request, &name, credential, expires_at_ms)?;
-    response.headers_mut().set("X-Fallback-Cookies", &fallback)
+    // `X-Fallback-Cookies` exists for non-browser SDKs that cannot keep the
+    // cookie jar. A browser already received the `HttpOnly` cookie, so sending
+    // the same credential again in a readable header defeats it (privacy P-21).
+    // `Origin` is present on browser session writes; a non-browser client does
+    // not send it and keeps the reference's fallback contract. The header is
+    // still listed in `Access-Control-Expose-Headers` (`cors.rs`), which this
+    // module does not own; a browser response never carries it.
+    if fallback_allowed(request) {
+        response.headers_mut().set("X-Fallback-Cookies", &fallback)?;
+    }
+    Ok(())
+}
+
+/// Whether a response may repeat the session credential in
+/// `X-Fallback-Cookies`. Browser-originated requests already hold the
+/// `HttpOnly` cookie and must not receive the credential in a script-readable
+/// header.
+pub(crate) fn fallback_allowed(request: &Request) -> bool {
+    match request.headers().get("origin") {
+        Ok(None) => true,
+        Ok(Some(origin)) => origin.is_empty(),
+        Err(_) => true,
+    }
 }
 
 pub(crate) fn append_cookie_pair(

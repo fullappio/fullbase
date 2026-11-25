@@ -177,7 +177,7 @@ fn prepare(
         if sealed.is_empty() || sealed == SEALED_UNAVAILABLE {
             continue;
         }
-        let Some(rotated) = rotate(project, field.name, current, sealed, line)? else { continue };
+        let Some(rotated) = inspect(project, field.name, current, sealed, line)? else { continue };
         section.insert(field.sealed.to_owned(), Value::String(rotated));
         if !fields.contains(&field.name) {
             fields.push(field.name);
@@ -186,15 +186,17 @@ fn prepare(
     Ok(metadata)
 }
 
-/// `Some(value)` when the stored envelope names an older key version.
-fn rotate(project: &str, field: &str, current: u32, value: &str, line: usize) -> Result<Option<String>> {
+/// Authenticate a stored envelope with its record identity.
+///
+/// Returns `Some(value)` when it names an older key version and was resealed;
+/// `None` when it already uses the current version. A wrong key, a wrong
+/// project/field binding, a tampered value or a version newer than the current
+/// key are errors: the backfill refuses the row instead of skipping it.
+fn inspect(project: &str, field: &str, current: u32, value: &str, line: usize) -> Result<Option<String>> {
     let sealed: Sealed = serde_json::from_str(value)
         .map_err(|_| format!("project secrets record {line}: {field} is neither an envelope nor sealed:unavailable"))?;
     if sealed.version == 0 {
         return Err(format!("project secrets record {line}: {field} names key version 0").into());
-    }
-    if sealed.version == current {
-        return Ok(None);
     }
     if sealed.version > current {
         return Err(format!(
@@ -207,6 +209,9 @@ fn rotate(project: &str, field: &str, current: u32, value: &str, line: usize) ->
     let opened = sealed
         .open(&key(sealed.version, line)?, &context)
         .ok_or_else(|| format!("project secrets record {line}: {field} could not be opened with its key version"))?;
+    if sealed.version == current {
+        return Ok(None);
+    }
     let resealed = Sealed::seal(current, &key(current, line)?, &context, &opened)
         .ok_or_else(|| format!("project secrets record {line}: {field} could not be resealed"))?;
     Ok(Some(

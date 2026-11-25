@@ -121,7 +121,7 @@ impl Refresh {
         if claim.is_none() {
             return Ok(Err(conflict()?));
         }
-        Ok(Ok(Self { config, adapter, nonce: lease }))
+        Ok(Ok(Self { config, adapter, lease }))
     }
 
     /// Re-checks the lease, session snapshot and project/provider settings immediately
@@ -136,16 +136,13 @@ impl Refresh {
     ) -> Result<bool> {
         let now = Date::now().as_millis();
         let provider = same_provider_config(12, 13);
+        let lease = current_lease(10);
         Ok(db
             .prepare(format!(
                 r#"SELECT 1 AS current FROM platform_sessions
                    WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
                      AND response=?8 AND provider_credentials IS ?9
-                     AND EXISTS (
-                       SELECT 1 FROM platform_session_refresh r
-                       WHERE (r.project_id,r.user_id,r.session_id)=(?1,?2,?7)
-                         AND r.nonce=?10 AND r.expires_at_ms>{CLOCK_MS}
-                     )
+                     AND EXISTS ({lease})
                      AND EXISTS (SELECT 1 FROM platform_projects p
                        WHERE p.id=?1 AND p.auth_policy=?11 AND {provider})"#,
             ))
@@ -153,7 +150,7 @@ impl Refresh {
                 &D1Type::Text(id),
                 &D1Type::Text(&old.response),
                 &old.provider_credentials.as_deref().map_or(D1Type::Null, D1Type::Text),
-                &D1Type::Text(&self.nonce),
+                &D1Type::Text(&self.lease),
                 &D1Type::Text(&self.config.auth_policy),
                 &D1Type::Text(&self.config.sequence),
                 &self.config.sealed_settings.as_deref().map_or(D1Type::Null, D1Type::Text),
@@ -198,11 +195,11 @@ impl Refresh {
         db.prepare(
             "DELETE FROM platform_session_refresh WHERE project_id=?1 AND user_id=?2 AND session_id=?3 AND nonce=?4",
         )
-        .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, &self.nonce].map(D1Type::Text).iter())
+        .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, &self.lease].map(D1Type::Text).iter())
     }
 
-    pub(super) fn nonce(&self) -> &str {
-        &self.nonce
+    pub(super) fn lease_digest(&self) -> &str {
+        &self.lease
     }
 }
 

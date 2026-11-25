@@ -30,6 +30,10 @@ use crate::{auth_secrets, http::API_VERSION};
 const TIMEOUT_MS: u32 = 15_000;
 const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 const LOG_LIMIT: usize = 10_000;
+/// Cloudflare refuses an oversized request header; a webhook may subscribe to
+/// 100 long event names. Keep the informative header well below the platform
+/// limit instead of turning the delivery into a transport failure.
+const EVENTS_HEADER_LIMIT: usize = 8 * 1024;
 const CLAIM_LEASE_MS: i64 = 120_000;
 const BATCH: usize = 5;
 const BUDGET_MS: i64 = 10_000;
@@ -168,6 +172,21 @@ fn truncate(value: &str, limit: usize) -> String {
     value.chars().take(limit).collect()
 }
 
+fn events_header(names: &[String]) -> String {
+    let mut header = String::new();
+    for name in names {
+        let separator = usize::from(!header.is_empty());
+        if header.len() + separator + name.len() > EVENTS_HEADER_LIMIT {
+            break;
+        }
+        if separator == 1 {
+            header.push(',');
+        }
+        header.push_str(name);
+    }
+    header
+}
+
 fn failure_log(url: &str, events: &str, outcome: &Outcome) -> String {
     let mut log = String::new();
     log.push_str(&format!("URL: {url}\n"));
@@ -229,7 +248,7 @@ pub(crate) async fn drain(env: &Env, project: Option<&str>) -> Result<usize> {
     let db = env.d1("PLATFORM")?;
     let started = now_ms();
     let mut delivered = 0;
-    let mut variants: HashMap<String, Vec<String>> = HashMap::new();
+    let mut variants: HashMap<(String, String), Vec<String>> = HashMap::new();
     for _ in 0..BATCH {
         // Leave enough wall time for the scheduler's other work when a slow
         // receiver consumed the delivery timeout.
@@ -291,7 +310,12 @@ async fn prune(db: &D1Database) -> Result<()> {
     Ok(())
 }
 
-async fn step(env: &Env, db: &D1Database, delivery: &Claimed, cache: &mut HashMap<String, Vec<String>>) -> Result<()> {
+async fn step(
+    env: &Env,
+    db: &D1Database,
+    delivery: &Claimed,
+    cache: &mut HashMap<(String, String), Vec<String>>,
+) -> Result<()> {
     let webhook = db
         .prepare(
             "SELECT id, name, url, events, enabled, http_user, http_pass, secret
@@ -310,11 +334,14 @@ async fn step(env: &Env, db: &D1Database, delivery: &Claimed, cache: &mut HashMa
     }
 
     let events: Vec<String> = serde_json::from_str(&webhook.events).unwrap_or_default();
-    let names = match cache.get(&delivery.event) {
+    // Alias generation depends on the project's database type, so the cached
+    // names must be keyed by project as well as event.
+    let key = (delivery.project_id.clone(), delivery.event.clone());
+    let names = match cache.get(&key) {
         Some(names) => names.clone(),
         None => {
             let names = catalogue::variants(db, &delivery.project_id, &delivery.event).await?;
-            cache.insert(delivery.event.clone(), names.clone());
+            cache.insert(key, names.clone());
             names
         }
     };
@@ -390,14 +417,14 @@ async fn step(env: &Env, db: &D1Database, delivery: &Claimed, cache: &mut HashMa
         }
     };
 
-    let events_header = names.join(",");
+    let events_header = events_header(&names);
     let signature = signature(&secret, &webhook.url, &delivery.payload);
 
     let headers = Headers::new();
     let mut init = RequestInit::new();
     let outcome = async {
         headers.set("Content-Type", "application/json; charset=UTF-8")?;
-        headers.set("User-Agent", &format!("Appwrite/{API_VERSION}"))?;
+        headers.set("User-Agent", &user_agent(env))?;
         headers.set("X-Appwrite-Webhook-Id", &webhook.id)?;
         headers.set("X-Appwrite-Webhook-Delivery-Id", &delivery_id(delivery))?;
         headers.set("X-Appwrite-Webhook-Events", &events_header)?;
@@ -480,13 +507,20 @@ async fn step(env: &Env, db: &D1Database, delivery: &Claimed, cache: &mut HashMa
 }
 
 async fn settle_skipped(db: &D1Database, delivery: &Claimed, reason: &str) -> Result<()> {
+    // A late worker must not settle a row another claim now owns.
     db.prepare(
         "UPDATE platform_webhook_deliveries
          SET status='skipped', error=?2, next_attempt_at_ms=CAST(?3 AS INTEGER)
-         WHERE id=CAST(?1 AS INTEGER)",
+         WHERE id=CAST(?1 AS INTEGER) AND claim_token=?4 AND status='sending'",
     )
     .bind_refs(
-        [D1Type::Text(&delivery.id.to_string()), D1Type::Text(reason), D1Type::Text(&now_ms().to_string())].iter(),
+        [
+            D1Type::Text(&delivery.id.to_string()),
+            D1Type::Text(reason),
+            D1Type::Text(&now_ms().to_string()),
+            D1Type::Text(&delivery.claim_token),
+        ]
+        .iter(),
     )?
     .run()
     .await?;

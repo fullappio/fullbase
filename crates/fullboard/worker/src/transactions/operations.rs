@@ -14,6 +14,9 @@ use crate::{
     http, identifiers, records,
 };
 
+/// Rows removed by one sweep. Matches the other bounded Cron cleanups (500).
+const PRUNE_BATCH: i32 = 500;
+
 /// Remove the interim copies of a transaction journal that the operations route owns.
 ///
 /// `POST /transactions/{id}/operations` stages into a private copy of the transaction so a
@@ -22,10 +25,16 @@ use crate::{
 /// of every status, are removed by the bounded `workers::database::transactions` scheduled job;
 /// deleting a transaction cascades its journal, pending view, baselines, numeric and upsert specs,
 /// patches, relations and nested specs with it, so no staged object is left behind.
+///
+/// The sweep is bounded like every other Cron task: a backlog left by a long outage drains over
+/// several invocations instead of letting one statement hold the matrix lease past its deadline.
 pub(crate) async fn prune_expired(env: &Env) -> Result<()> {
     env.d1("PLATFORM")?
         .prepare(format!(
-            "DELETE FROM platform_transactions WHERE operation_batch_token IS NOT NULL AND expires_at_ms<{NOW}"
+            "DELETE FROM platform_transactions WHERE rowid IN (
+                 SELECT rowid FROM platform_transactions
+                 WHERE operation_batch_token IS NOT NULL AND expires_at_ms<{NOW}
+                 ORDER BY expires_at_ms LIMIT {PRUNE_BATCH})"
         ))
         .run()
         .await?;

@@ -2,9 +2,10 @@
 //   node crates/fullboard/migration/fixtures/project-routes-proof.mjs \
 //     crates/fullboard/worker/build /tmp/project-routes-proof-data
 //
-// Covers the 29 declarations (19 routes) of the project-settings families that
-// the registry reported as discovered: mock phones, email templates, LDAP,
-// SMTP and video profiles, including every `/v1/projects/:projectId` alias.
+// Covers the 29 declarations (17 primary routes and 12 aliases) of the
+// project-settings families that the registry reported as discovered: mock
+// phones, email templates, LDAP, SMTP and video profiles, including every
+// `/v1/projects/:projectId` alias.
 //
 // The proof drives the real Worker bundle with Miniflare and a fresh D1 state.
 // It asserts success, validation errors, project isolation, scope refusals and
@@ -15,7 +16,7 @@
 // reporting a false success.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -348,7 +349,17 @@ try {
     status: 401,
     declaration: "GET /v1/project/mock-phones",
   });
-  await request("GET", "/project/mock-phones", { project: "proj-a", status: 401, declaration: "GET /v1/project/mock-phones" });
+  await request("GET", "/project/mock-phones", {
+    project: "proj-a",
+    mode: "admin",
+    cookie: "developer-a",
+    declaration: "GET /v1/project/mock-phones",
+  });
+  await request("GET", "/project/mock-phones", {
+    project: "proj-a",
+    status: 401,
+    declaration: "GET /v1/project/mock-phones",
+  });
   await request("DELETE", `/project/mock-phones/${number}`, {
     ...admin(),
     status: 204,
@@ -809,7 +820,8 @@ try {
       scope: "candidate",
       status: "passed",
       declarations: matrix.size,
-      routes: new Set([...matrix.keys()].map((key) => key.replace(/:\w+$/, "").replace(":number", "").replace(":profileId", "").replace(":templateId", "").replace(":locale", ""))).size,
+      primaryRoutes: 17,
+      aliases: 12,
       scenarios,
     }) + "\n",
   );

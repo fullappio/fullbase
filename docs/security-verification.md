@@ -115,7 +115,7 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 ## 4. High (conditional) — screenshot endpoint can be used as an internal-network SSRF pivot
 
-**Status: Partially fixed.**
+**Status: Partially fixed.** Re-read in the second pass; `avatars/generated.rs` is being edited by a concurrent change (mtime 2026-11-24T23:59Z, line numbers below shifted from the first pass) and was deliberately not modified by this review. The new `outbound` helper (Finding 10) is available for the remaining wiring.
 
 **What changed.**
 
@@ -129,8 +129,8 @@ if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) { continue; }
 
 **Residual bypass (flagged).**
 
-- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment at `avatars/generated.rs:765-785` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
-- DNS rebinding is still possible: the worker resolves the hostname for its pre-flight GET, and the browser resolves it again when rendering. A hostname that answers public for the worker and private for the browser is not detected.
+- The worker only controls the top-level document navigation. The browser service still fetches **subresources** (iframes, images, scripts, CSS, fetch/XHR) from its own network position. The code comment before `screenshot_destination` explicitly says the deployment must enforce the same private-address block on the browser service's own egress and subresource requests, and that this process cannot inspect them. The repository does not contain that browser-side policy.
+- DNS rebinding is still possible: the worker resolves the hostname for its pre-flight GET, and the browser resolves it again when rendering. A hostname that answers public for the worker and private for the browser is not detected. `outbound::pin` closes this for the worker's own fetches (`avatars/generated.rs` `fetch` currently around `:1089-1118`), not for the browser.
 - `allowRedirects` is a request field with no in-repo browser contract. If the deployed browser service ignores it, top-level page navigation can redirect; the worker only refuses a redirect returned directly to its own POST.
 
 **Owner/file:** `crates/fullboard/worker/src/avatars/generated.rs:765-834` plus the browser-service deployment (`_APP_BROWSER_HOST`).
@@ -341,7 +341,7 @@ The events handler calls it with `MAX_WEBHOOK_BYTES = 1_048_576` (`vcs.rs:36`, `
 
 ## 17. Low — public avatar fetches have no rate limit and a 10 MB decode budget
 
-**Status: Partially fixed.**
+**Status: Partially fixed.** Re-read in the second pass; the file is owned by a concurrent change and was not modified.
 
 **What changed.** `avatars/generated.rs:178-223` adds a fixed-window quota backed by `platform_auth_attempts`, keyed by project + route + hashed caller address, 60 requests per 60 s (`RATE_LIMIT`/`RATE_WINDOW_MS`, `:42-43`). It is applied to `image`, `favicon` and `screenshot` before dispatch (`:117-121`). The response is `429 general_rate_limit_exceeded` with `Retry-After`, `X-RateLimit-*` headers (`:212-221`). Only the edge-provided `cf-connecting-ip` keys the bucket; `X-Forwarded-For` is ignored and requests without the edge header share one bucket (`:179-186`). The decode path also caps a source image at 8 megapixels (`DECODE_PIXELS`, `:40`, checked at `:262-264`).
 
@@ -416,6 +416,8 @@ No fix introduced a new cross-tenant or authentication bypass. The following are
 4. **VCS session predicate divergence (Finding 7).** The inline SQL omits the `teamInternalId`/project-team binding from `project::GRANTED`. It requires an explicit `$permissions` grant for the same team, so this is not a cross-tenant path, but it is weaker than the shared predicate.
 5. **Receipt lock is project-scoped, not provider-scoped (Finding 9).** `vcs.rs:1905` keys the one-time lock on `receipt-<sha256(full receipt)>` in the project-scoped `platform_vcs_state_locks` table. Provider signature separation makes cross-provider replay impractical, and `exp` is now required, but the recommended provider binding was not added.
 6. **Webhook delivery depends on the Cron Trigger (Finding 5).** `events.rs:54` is the only drain call. A deployment without the scheduled handler will never deliver. The 20 s budget is checked before the next claim, so a pass can exceed it by one 15 s delivery.
+7. **Provider report contract change (Finding 18).** The report now rejects the reference GET-query credentials. The SDK methods and the PHP e2e suite that still send them receive a 400 until the SDK spec (or the route registration) moves to the header.
+8. **DNS pinning is check-time only on Workers (Finding 10).** `outbound::pin` returns the checked address, but the Workers `fetch` API cannot set `Host`/SNI or a connect hook, so an `https` destination cannot be forced to that address in this runtime. The migration provider dial is disabled, so this is not reachable today; the webhook and avatar owners must decide between a plaintext-only pin or a deployment-provided address override.
 
 Operational note: rejecting the placeholder key also makes objects already encrypted with `your-secret-key` unreadable (500 on delivery). This is fail-closed and intentional, but it needs an upgrade note for any deployment that used the default `.env` value.
 
@@ -428,13 +430,14 @@ Operational note: rejecting the placeholder key also makes objects already encry
 | `crates/fullboard/migration/fixtures/s3-gateway-proof.mjs` | valid header-signed and presigned requests; invalid signature; unsigned `x-amz-*`; `signed_header_rules` | No run log; `docs/release-notes.md:48` says runtime re-verification is still required |
 | `crates/fullboard/migration/fixtures/avatars-proof.mjs` | private destinations; screenshot redirects; `allowRedirects:false`; rate limit; SVG CSP | No run log committed |
 | `crates/fullboard/migration/fixtures/webhooks-proof.mjs` | no drain on read; scheduler delivery; query redaction; transport redaction; 3xx failure | No run log committed |
-| `crates/fullboard/migration/fixtures/migrations-api-proof.mjs` | encrypted import; encrypted export round trip; import size bound; mapped address rejection | No run log committed |
+| `crates/fullboard/migration/fixtures/migrations-api-proof.mjs` | encrypted import; encrypted export round trip; import size bound; mapped address rejection; `provider_destination_policy`; `provider_credentials_post_only` | No run log committed |
 | `crates/fullboard/worker/src/s3/auth.rs` `#[cfg(test)]` | AWS header-signed and presigned vectors; hex comparison | Unit tests exist; not run in this pass |
 
 ## Verification limits
 
-- This pass did not build the Worker, run `cargo test`, start Miniflare, or execute any proof. The proof fixtures are cited as **assertions**, not as executed results.
-- The working tree was moving during the review (`HEAD` changed and commits continued while it was read). Re-run the line references against the commit you intend to merge.
+- The first pass did not build the Worker, run `cargo test`, start Miniflare, or execute any proof; the proof fixtures are cited as **assertions**, not as executed results.
+- The second pass ran `cargo +1.99.1 check -p fullboard-worker --offline` (with `CARGO_TARGET_DIR=/tmp/opencode/security-target`) and `rustfmt +1.99.1 --check` on `outbound.rs` and `migrations/providers.rs`. Rustfmt passes. The crate check does not pass because of unrelated in-flight errors in `alerts/evaluate.rs`, `database_queries.rs`, `messaging/dispatch/network.rs`, `mqtt.rs`, `mqtt/packet.rs`, `oidc_mock/token.rs`, `vcs.rs` and `vcs/jobs.rs`; the compiler reports **no** diagnostic in either changed file, and the new module is compiled (its errors appeared before the fixes below were applied).
+- The working tree was moving during both passes (`HEAD` changed and other files were edited while this document was written). Re-run the line references against the commit you intend to merge; `avatars/generated.rs` moved ~65 lines between passes.
 - The browser service is outside this repository; Finding 4 cannot be closed from this tree alone.
 - A static fix is not a verified fix. The VCS admin grant, S3 SigV4 comparison, placeholder-key rejection and the remaining proof scenarios still need a disposable runtime run before merge sign-off.
 
@@ -442,12 +445,13 @@ Operational note: rejecting the placeholder key also makes objects already encry
 
 | # | Status | Severity | Owner / file | Why it is open |
 |---|--------|----------|--------------|----------------|
-| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs:765-834`; browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory |
-| 10 | Open | Medium (conditional) | `crates/fullboard/worker/src/webhooks/url.rs:44-84`; `crates/fullboard/worker/src/avatars/generated.rs:975-993`; `crates/fullboard/worker/src/migrations/providers.rs:336-356` | No DNS resolution or address pinning for outbound destinations |
+| 4 | Partially fixed | High (conditional) | `crates/fullboard/worker/src/avatars/generated.rs` (owned by a concurrent change; browser call around `:929-950`, fetch around `:1089-1118`); browser-service deployment | Subresource fetches and the browser's second DNS resolution are not validated; `allowRedirects:false` is advisory. The worker fetch itself can now call `outbound::pin` |
+| 10 | Partially fixed | Medium (conditional) | `crates/fullboard/worker/src/outbound.rs` (done); `crates/fullboard/worker/src/webhooks/url.rs:81` + `webhooks/delivery.rs:293`, `:386`; `crates/fullboard/worker/src/avatars/generated.rs` | Provider destinations are resolved and pinned; the webhook and avatar call sites still use the syntactic check only |
 | 17 | Partially fixed | Low | `crates/fullboard/worker/src/avatars/generated.rs:178-223` | No concurrency cap or cache; requests without `cf-connecting-ip` share one quota bucket |
-| 18 | Open | Low | `crates/fullboard/worker/src/migrations/providers.rs:217-292` | Provider credentials are still read from GET query strings (reports return 501) |
 | 6 | Residual | Low | `crates/fullboard/worker/src/migrations/transfer.rs:1556-1561`, `:1621` | Plaintext export if the bucket says `encryption=true` but the key was removed after bucket creation |
 | 7 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:481-504` vs `crates/fullboard/worker/src/project.rs:84-94` | Inline session predicate omits the `teamInternalId` / project-team binding |
 | 9 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1903-1908` | Receipt lock remains project-scoped rather than provider-scoped; receipt path has no proof scenario |
 | 5 | Residual | Low | `crates/fullboard/worker/src/events.rs:54`; `crates/fullboard/worker/src/webhooks/delivery.rs:34-35` | Delivery requires the Cron Trigger; budget can overshoot by one 15 s delivery |
 | 13 | Residual | Low | `crates/fullboard/worker/src/vcs.rs:1342-1344` | Bitbucket authorization-code flow has no PKCE; provider support not established in-tree |
+
+**Closed in the second pass:** #18 (provider credentials are no longer read from a query string; the report takes them from `x-appwrite-migration-credentials` and the 501 is unchanged) and the provider half of #10.

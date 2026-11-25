@@ -156,11 +156,7 @@ async fn update(db: &D1Database, grant: &Grant, user: &str, mfa: bool) -> Result
                     {EVENT_PAYLOAD}, ?3
              FROM platform_users WHERE project_id = ?1 AND id = ?2 AND changes() = 1",
         ))
-        .bind_refs([
-            &D1Type::Text(&grant.project),
-            &D1Type::Text(user),
-            &D1Type::Text(&stamp),
-        ])?;
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(user), &D1Type::Text(&stamp)])?;
     let results = db.batch(vec![change, event]).await?;
     let Some(row) = results.first() else {
         return Err(worker::Error::RustError("missing Users MFA update result".into()));

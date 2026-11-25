@@ -20,8 +20,8 @@ the API, and what would have to exist before the surface can ship.
   opened in a browser. This is static source analysis plus the route tables in
   the two audits. Node 24 is available, which is why the test plan uses a
   Node-only static checker as its no-Bun fallback.
-- **No code, config, RFC or existing document was changed.** This file is the
-  only artifact.
+- **This task changed no code, config, RFC or existing document.** This file is
+  the only artifact.
 - **No secrets:** no token, key, cookie or environment value is reproduced.
 
 ## 1. How to read this plan
@@ -153,8 +153,9 @@ loaders still run, **N/A** not applicable.
 
 Each record answers the five questions required by this plan: routes, current
 self-hosted behavior, correct gate, Worker capability, and what shipping it
-would require. C1b shares C1's route sources (the `$dbKind` variants) and adds
-none to the 143; it is a behavior variant, not a separate family count.
+would require. C1b uses the product database routes
+(`databases.$dbKind.$databaseId.*`), not C1's dedicated routes, and adds no
+sources to the 143; it is a behavior variant, not a separate family count.
 
 ### C1. Dedicated PostgreSQL/MySQL (49 sources)
 
@@ -826,7 +827,12 @@ change can expose a Worker route that is only partially implemented.
 Every flag in `CONSOLE_PROFILES['self-hosted']` is listed here, including the
 ones that gate cards or controls rather than whole routes. `Off` means the
 self-hosted profile disables it. This is the completeness check for
-`console-ui-coverage.md` section 3.2.
+`console-ui-coverage.md` section 3.2. Flags without a dedicated route family
+(`accountMfa`, `accountIdentities`, `accountOAuth`, `accountPasskeys`,
+`accountApplications`, `userVerification`, `cookieBanner`, `systemStatus`,
+`multiTenancy`, `orgRoles`, `multiRegion`, `edgeNetwork`, `blogDrafts`) are
+controls inside a wired screen; their correct gate is the feature check in
+that screen, not a new route.
 
 | Flag | Self-hosted | Surfaces it gates | Current gate | Gap |
 |---|---|---|---|---|
@@ -1229,9 +1235,10 @@ as gates, not aspirations.
     fixture. If a family is added or removed, both change in the same PR. The
     stale rows called out in section 6.6 are corrected in the next
     `console-ui-coverage.md` refresh, not silently ignored.
-12. **No regressions:** the existing 241 wired routes still pass their loaders
-    on Cloud; the checker's Cloud profile mode reports zero violations for the
-    same manifest with `profile=cloud`.
+12. **No regressions:** on a Cloud profile, the same manifest reports zero
+    violations, and none of the new guards redirects a route that is wired on
+    Cloud. This is a static check of guard conditions, not a runtime pass of
+    all 241 loaders.
 
 ## 10. Re-check
 

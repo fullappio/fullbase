@@ -222,8 +222,8 @@ const RULES = [
   R("Account", "/v1/account/identities/:identityId", "account/identities.rs", {
     DELETE: { anchor: '"/v1/account/identities"' },
   }),
-  R("Account", "/v1/account/jwts", "account/jwts.rs", { POST: { anchor: "/v1/account/jwts" } }),
-  R("Account", "/v1/account/jwt", "account.rs", { POST: { anchor: '"/v1/account/jwt"' } }),
+  R("Account", "/v1/account/jwts", "account/jwts.rs", { POST: { anchor: '"/v1/account/jwts"' } }),
+  R("Account", "/v1/account/jwt", "account/jwts.rs", { POST: { anchor: '"/v1/account/jwt"' } }),
   R("Account", "/v1/account/memberships", "teams/memberships.rs", {
     GET: { anchor: '"/v1/account/memberships"' },
   }),
@@ -289,8 +289,10 @@ const RULES = [
   }),
   R("Account", "/v1/account/sessions", "account/sessions.rs", {
     GET: { anchor: "SESSIONS" },
-    POST: { anchor: '"/v1/account/sessions/email"' },
     DELETE: { anchor: "SESSIONS" },
+  }),
+  R("Account", "/v1/account/sessions", "account/authenticate.rs", {
+    POST: { anchor: '"/v1/account/sessions" | "/v1/account/sessions/email"' },
   }),
   R("Account", "/v1/account/sessions/:sessionId", "account/sessions.rs", {
     GET: { anchor: 'strip_prefix("/v1/account/sessions/")' },

@@ -146,15 +146,20 @@ impl Property {
             Self::Preferences => ("prefs", ""),
             _ => (field, "user.update"),
         };
-        let log = db.prepare(format!(
+        let log = db
+            .prepare(format!(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
              SELECT ?1, '', 'users.' || ?2 || '.update.' || ?3, ?4, 'user/' || ?2,
                     {EVENT_PAYLOAD}, ?5
              FROM platform_users WHERE project_id = ?1 AND id = ?2 AND changes() = 1",
-        )).bind_refs([
-            &D1Type::Text(&grant.project), &D1Type::Text(id), &D1Type::Text(event),
-            &D1Type::Text(audit), &D1Type::Text(&stamp),
-        ])?;
+        ))
+            .bind_refs([
+                &D1Type::Text(&grant.project),
+                &D1Type::Text(id),
+                &D1Type::Text(event),
+                &D1Type::Text(audit),
+                &D1Type::Text(&stamp),
+            ])?;
         let results = db.batch(vec![changed, log]).await?;
         let [updated, _] = results.as_slice() else {
             return Err(worker::Error::RustError("unexpected Users update result count".into()));
