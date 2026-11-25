@@ -48,7 +48,7 @@ use worker::{
     Bucket, Date, Env, Headers, HttpMetadata, Method, Request, RequestInit, RequestRedirect, Response, Result, Url,
     d1::{D1Database, D1Type},
     js_sys,
-    wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen},
+    wasm_bindgen::{JsCast, JsValue},
     wasm_bindgen_futures::JsFuture,
 };
 
@@ -255,12 +255,15 @@ async fn remember(db: &D1Database, site: &DomainDeployment, theme: Theme, key: &
         theme.field()
     );
     db.prepare(&sql)
-        .bind_refs([
-            D1Type::Text(&site.project_id),
-            D1Type::Text(&site.resource_id),
-            D1Type::Text(&site.deployment_id),
-            D1Type::Text(key),
-        ])?
+        .bind_refs(
+            [
+                D1Type::Text(&site.project_id),
+                D1Type::Text(&site.resource_id),
+                D1Type::Text(&site.deployment_id),
+                D1Type::Text(key),
+            ]
+            .iter(),
+        )?
         .run()
         .await?;
     Ok(())
@@ -545,16 +548,6 @@ async fn service_capture(
     }
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(method, catch, js_name = quickAction)]
-    fn run_quick_action(
-        this: &JsValue,
-        action: &str,
-        options: JsValue,
-    ) -> std::result::Result<js_sys::Promise, JsValue>;
-}
-
 async fn quick_action(
     binding: &JsValue,
     target: &Url,
@@ -574,8 +567,15 @@ async fn quick_action(
     }
     let options = js_sys::JSON::parse(&Value::Object(options).to_string())
         .map_err(|_| unavailable("The screenshot service is unavailable."))?;
-    let promise = run_quick_action(binding, "screenshot", options)
-        .map_err(|_| unavailable("The screenshot service is unavailable."))?;
+    let handler = js_sys::Reflect::get(binding, &JsValue::from_str("quickAction"))
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+        .ok_or_else(|| unavailable("The screenshot service is unavailable."))?;
+    let promise = handler
+        .call2(binding, &JsValue::from_str("screenshot"), &options)
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Promise>().ok())
+        .ok_or_else(|| unavailable("The screenshot service is unavailable."))?;
     let value = JsFuture::from(promise).await.map_err(|_| unavailable("The screenshot service is unavailable."))?;
     let response: web_sys::Response =
         value.dyn_into().map_err(|_| unavailable("The screenshot service returned no image."))?;

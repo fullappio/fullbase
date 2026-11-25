@@ -166,8 +166,10 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 - Le dernier run enregistré de [`local-campaign.md`](local-campaign.md) donne 39 preuves
   automatisées passées, 0 échec, 68 preuves manuelles non lancées et 3 seeds ignorés. Il
   porte sur un candidat en mouvement, pas sur un candidat gelé.
-- Le replay des 129 migrations est **bloqué** par le doublon `0141` (voir « Schéma D1 ») ;
-  le dernier replay réussi portait sur 126 fichiers.
+- Le replay des **131 migrations** passe (`migrations-replay-proof.mjs`, 22 scénarios) :
+  131/131 appliquées, 233 tables, 183 triggers, 22 vues, 225 index. Les anciens doublons
+  `0141` ont été renumérotés en `0141_jobs_events`, `0144_project_metadata_secrets` et
+  `0145_retention` ; le dernier fichier est `0145_retention.sql`.
 - [`sbom.md`](sbom.md) recense 569 composants (436 crates Cargo, 133 paquets npm) et
   **123 migrations** ; la fixture de replay et le répertoire en comptent 129. Le bundle
   qu'il décrit a été construit à 20:49 UTC et les fichiers sur disque n'ont pas changé
@@ -329,9 +331,8 @@ cd crates/fullboard/worker
 RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true worker-build --profile worker --out-dir build -- --locked
 ```
 
-La preuve de replay échoue tant que ses constantes de comptage n'ont pas été portées à
-129 migrations / 152 tables / 198 index, et 129 fichiers qui ne rejouent pas tant que
-le doublon `0141` subsiste. Les preuves D1 utilisent le module Python
+La preuve de replay est à jour : **131 migrations / 233 tables / 183 triggers / 22 vues /
+225 index**, et 22 scénarios passent. Les preuves D1 utilisent le module Python
 `sqlite3` sur `v3/d1/miniflare-D1DatabaseObject/*.sqlite`. Les preuves Storage, Messaging,
 Webhooks, Avatars, Vidéos et Realtime utilisent Miniflare v5 avec `modules` et
 `modulesRoot`. Ne lancer qu'un seul `worker-build` à la fois. La campagne candidate complète

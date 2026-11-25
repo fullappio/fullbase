@@ -159,9 +159,7 @@ async fn credential(db: &D1Database, user: &SessionUser) -> Result<Credential> {
             "SELECT scopes,expires_at_ms FROM platform_account_keys
              WHERE project_id=?1 AND user_id=?2 AND secret_digest=?3",
         )
-        .bind_refs(
-            [user.project_id.as_str(), user.user_id.as_str(), user.digest.as_str()].map(D1Type::Text).iter(),
-        )?
+        .bind_refs([user.project_id.as_str(), user.user_id.as_str(), user.digest.as_str()].map(D1Type::Text).iter())?
         .first::<KeyGrant>(None)
         .await?;
     Ok(match key {
@@ -318,9 +316,7 @@ async fn write(
 async fn remove(db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
     let stamp = iso(Date::now().as_millis() as i64)?;
     let delete = db
-        .prepare(
-            "DELETE FROM platform_account_keys WHERE project_id=?1 AND user_id=?2 AND id=?3 RETURNING id",
-        )
+        .prepare("DELETE FROM platform_account_keys WHERE project_id=?1 AND user_id=?2 AND id=?3 RETURNING id")
         .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id].map(D1Type::Text).iter())?;
     let results = db.batch(vec![delete, event(db, user, id, "delete", &stamp, true)?]).await?;
     if first(&results)?.results::<Value>()?.is_empty() {
@@ -344,24 +340,15 @@ fn event(
         "json_object('$id',?7)".to_owned()
     } else {
         "(SELECT json_set(profile,'$.scopes',json(scopes),'$.secret','')
-            FROM platform_account_keys WHERE project_id=?1 AND user_id=?2 AND id=?7)".to_owned()
+            FROM platform_account_keys WHERE project_id=?1 AND user_id=?2 AND id=?7)"
+            .to_owned()
     };
     db.prepare(format!(
         "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
          SELECT ?1,?2,?3,?4,?5,{payload},?6 WHERE changes()=1"
     ))
     .bind_refs(
-        [
-            user.project_id.as_str(),
-            user.user_id.as_str(),
-            &name,
-            &audit,
-            &resource,
-            stamp,
-            id,
-        ]
-        .map(D1Type::Text)
-        .iter(),
+        [user.project_id.as_str(), user.user_id.as_str(), &name, &audit, &resource, stamp, id].map(D1Type::Text).iter(),
     )
 }
 

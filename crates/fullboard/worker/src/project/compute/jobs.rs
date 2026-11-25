@@ -600,7 +600,7 @@ async fn ready(env: &Env, db: &D1Database, project: &str, deployment: &Deploymen
                    '$.$updatedAt',?6)
              WHERE (project_id,id)=(?1,?2) AND status NOT IN ('ready','failed','canceled')
              RETURNING document",
-        )?
+        )
         .bind_refs(
             [
                 D1Type::Text(project),
@@ -611,7 +611,7 @@ async fn ready(env: &Env, db: &D1Database, project: &str, deployment: &Deploymen
                 D1Type::Text(&stamp),
             ]
             .iter(),
-        )
+        )?
         .first::<String>(Some("document"))
         .await?
     else {
@@ -638,7 +638,7 @@ async fn fail(db: &D1Database, project: &str, deployment: &Deployment, message: 
                    '$.$updatedAt',?6)
              WHERE (project_id,id)=(?1,?2) AND status NOT IN ('ready','failed','canceled')
              RETURNING document",
-        )?
+        )
         .bind_refs(
             [
                 D1Type::Text(project),
@@ -649,7 +649,7 @@ async fn fail(db: &D1Database, project: &str, deployment: &Deployment, message: 
                 D1Type::Text(&stamp),
             ]
             .iter(),
-        )
+        )?
         .first::<String>(Some("document"))
         .await?
     else {

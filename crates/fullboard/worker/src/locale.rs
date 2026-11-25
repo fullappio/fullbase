@@ -101,15 +101,18 @@ impl Route {
         let requested = explicit(&query, &header, default_locale);
         let locale = catalog_code(&requested).unwrap_or(default_locale);
         let total = match total_param(request)? {
-            None | Some("true" | "1") => true,
-            Some("false" | "0") => false,
-            Some(_) => {
-                return http::error(
-                    400,
-                    "general_argument_invalid",
-                    "Invalid `total` param: Value must be a valid boolean",
-                );
-            }
+            None => true,
+            Some(value) => match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => {
+                    return http::error(
+                        400,
+                        "general_argument_invalid",
+                        "Invalid `total` param: Value must be a valid boolean",
+                    );
+                }
+            },
         };
 
         if matches!(self, Self::Geo) {

@@ -75,7 +75,7 @@ and the coverage tables to judge a surface.
 | [data-model.md](data-model.md) | reference | snapshot | D1 schema and persistence reference: migration set, logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. Written against 123 migrations. |
 | [migration-lint.md](migration-lint.md) | audit | current | Lints the 129-file D1 migration set: numbering, D1 compatibility, tenant keys; 129/129 replay, 152 tables, 182 triggers, 22 views, open findings M-03/M-04/M-05/M-10 and residual M-08. |
 | [sql-audit.md](sql-audit.md) | audit | current | Read-only index audit of hot REST routes and Cron sweeps; it lands one additive migration, `0142_sql_hot_path_indexes.sql`, which adds indexes only (no column, table, trigger, FK or row is dropped or rewritten). |
-| [data-import.md](data-import.md) | audit | current | What the 29 `*-sql` importers, 6 artifact modes and 2 manifest modes load into D1 versus what 129 migrations created; coverage, residual gaps, import order, validation bar. |
+| [data-import.md](data-import.md) | audit | current | What the 29 `*-sql` importers, 6 artifact modes and 2 manifest modes load into D1 versus what 131 migrations created; coverage, residual gaps, import order, validation bar. |
 | [media-import.md](media-import.md) | plan | current | Media object import contract: R2 keys, digests, manifests and the `avatars-objects`/`videos-objects` prepare commands. The commands are registered; the upload applier is not. |
 | [retention.md](retention.md) | audit | snapshot | What is kept, how long and by what: 44 Cron entries, per-table matrix, R2 orphans, deletion gaps, 15 retention risks, unbounded tables. |
 

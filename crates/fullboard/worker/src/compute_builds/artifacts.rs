@@ -129,9 +129,9 @@ pub(super) async fn prepare(
             // A site template may not pin a rendering mode. An archive that
             // ships a Worker descriptor is SSR; anything else is static output
             // the site builder can publish as-is.
-            let static_site = options.adapter == "static"
+            let is_static_site = options.adapter == "static"
                 || options.adapter.is_empty() && !archive.contains(&options.output, "worker.json");
-            if static_site {
+            if is_static_site {
                 static_site(env, db, &owner, archive, &options.output).await
             } else {
                 match compute_bundle(archive, &options, deployment) {

@@ -101,8 +101,13 @@ pub(super) const MOCKS: &[&str] = &["mock", "mock-unverified", "mock-no-email", 
 
 /// Legacy flat keys of the project `oAuthProviders` document. The current
 /// reader accepts both these and the nested secret object.
-pub(super) const LEGACY_FIELDS: &[(&str, &str)] =
-    &[("appId", "Appid"), ("secret", "Secret"), ("enabled", "Enabled"), ("nativeEnabled", "NativeEnabled"), ("nativeClientIds", "ClientIds")];
+pub(super) const LEGACY_FIELDS: &[(&str, &str)] = &[
+    ("appId", "Appid"),
+    ("secret", "Secret"),
+    ("enabled", "Enabled"),
+    ("nativeEnabled", "NativeEnabled"),
+    ("nativeClientIds", "ClientIds"),
+];
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -111,7 +116,7 @@ struct Catalog {
     native_mock_ids: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct Config {
     id: String,
     client_id: String,
@@ -239,10 +244,7 @@ impl Provider {
 
     /// The legacy flat key for a current argument (`appId`, `secret`, …).
     pub(super) fn legacy_key(&self, field: &str) -> Option<String> {
-        LEGACY_FIELDS
-            .iter()
-            .find(|(current, _)| *current == field)
-            .map(|(_, suffix)| self.key(suffix))
+        LEGACY_FIELDS.iter().find(|(current, _)| *current == field).map(|(_, suffix)| self.key(suffix))
     }
 
     /// Extra settings a provider reads from its secret object. The first value
@@ -334,12 +336,12 @@ impl Provider {
         result[config.secret.as_str()] = json!("");
         let secret = self.secret_object(settings);
         if let Some(default) = &config.prompt {
-            result["prompt"] =
-                parameter_list(secret.get("prompt")).unwrap_or_else(|| json!(default));
+            result["prompt"] = parameter_list(secret.get("prompt")).unwrap_or_else(|| json!(default));
         }
         if config.native {
             result["nativeEnabled"] = json!(enabled(settings, &self.key("NativeEnabled")));
-            result["nativeClientIds"] = parameter_list(settings.get(&self.key("ClientIds"))).unwrap_or_else(|| json!([]));
+            result["nativeClientIds"] =
+                parameter_list(settings.get(&self.key("ClientIds"))).unwrap_or_else(|| json!([]));
         }
         for (field, storage) in self.extra_fields() {
             result[*field] = json!(secret.get(*storage).and_then(Value::as_str).unwrap_or_default());
@@ -448,7 +450,10 @@ impl Provider {
             && patch.credential.is_none()
             && !php_empty(secret.get("clientSecret").and_then(Value::as_str).unwrap_or_default())
             && self.extra_fields().iter().any(|(_, storage)| {
-                patch.fields.get(*storage).is_some_and(|new| new.as_str() != secret.get(*storage).and_then(Value::as_str))
+                patch
+                    .fields
+                    .get(*storage)
+                    .is_some_and(|new| new.as_str() != secret.get(*storage).and_then(Value::as_str))
             })
         {
             return Err(format!("Param \"{}\" is required when changing the provider endpoint.", config.secret));
@@ -460,9 +465,7 @@ impl Provider {
                 .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default()
         });
-        if patch.native_enabled == Some(true)
-            && php_empty(&app_id)
-            && !native_ids.iter().any(|value| !php_empty(value))
+        if patch.native_enabled == Some(true) && php_empty(&app_id) && !native_ids.iter().any(|value| !php_empty(value))
         {
             return Err("A client ID or at least one native client ID is required when enabling native sign-in, so tokens can be matched to your app.".into());
         }
@@ -494,7 +497,11 @@ impl Provider {
     }
 
     /// Parse then check a patch, matching the order the route uses.
-    pub(super) fn validate(&self, data: &Map<String, Value>, settings: &Map<String, Value>) -> std::result::Result<(), String> {
+    pub(super) fn validate(
+        &self,
+        data: &Map<String, Value>,
+        settings: &Map<String, Value>,
+    ) -> std::result::Result<(), String> {
         let patch = self.patch(data)?;
         self.check(&patch, settings)
     }
@@ -574,7 +581,9 @@ fn strings(data: &Map<String, Value>, name: &str, limit: usize) -> std::result::
                 .filter(|items| items.len() <= limit)
                 .ok_or_else(err)?
                 .iter()
-                .map(|value| value.as_str().filter(|text| text.chars().count() <= 256).map(str::to_owned).ok_or_else(err))
+                .map(|value| {
+                    value.as_str().filter(|text| text.chars().count() <= 256).map(str::to_owned).ok_or_else(err)
+                })
                 .collect()
         })
         .transpose()
@@ -651,7 +660,8 @@ mod tests {
 
     #[test]
     fn views_read_legacy_flat_settings() {
-        let github = view("github", json!({"githubAppid": "legacy-id", "githubSecret": "legacy-secret", "githubEnabled": true}));
+        let github =
+            view("github", json!({"githubAppid": "legacy-id", "githubSecret": "legacy-secret", "githubEnabled": true}));
         assert_eq!(github["clientId"], json!("legacy-id"));
         assert_eq!(github["enabled"], json!(true));
         assert_eq!(github["clientSecret"], json!(""));
@@ -682,7 +692,10 @@ mod tests {
         assert_eq!(find("okta").expect("okta").extra_fields().len(), 2);
         assert_eq!(find("oidc").expect("oidc").extra_fields().len(), 4);
         assert!(find("github").expect("github").extra_fields().is_empty());
-        assert_eq!(find("oidc").expect("oidc").input_aliases(), &[("tokenUrl", "tokenURL"), ("userInfoUrl", "userInfoURL")]);
+        assert_eq!(
+            find("oidc").expect("oidc").input_aliases(),
+            &[("tokenUrl", "tokenURL"), ("userInfoUrl", "userInfoURL")]
+        );
         assert_eq!(
             find("oidc").expect("oidc").response_aliases(),
             &[("tokenURL", "tokenUrl"), ("userInfoURL", "userInfoUrl")]
@@ -710,10 +723,7 @@ mod tests {
         assert!(!mock.published());
         assert!(mock.view(&Map::new()).is_none());
         assert!(mock.transports().is_empty());
-        assert_eq!(
-            mock.unsupported_transports(),
-            &[Transport::Browser, Transport::Native, Transport::ProviderServer]
-        );
+        assert_eq!(mock.unsupported_transports(), &[Transport::Browser, Transport::Native, Transport::ProviderServer]);
         assert_eq!(native_mock_ids(), ["mock", "mock-unverified"]);
         assert_eq!(Transport::ProviderServer.as_str(), "provider-server");
         assert!(!known("unknown-provider"));
@@ -822,7 +832,8 @@ mod tests {
             "Domain is required when enabling Okta OAuth2 provider."
         );
         let microsoft = find("microsoft").expect("microsoft");
-        let microsoft_settings = map(json!({"microsoftAppid": "id", "microsoftSecret": "{\"clientSecret\":\"secret\"}"}));
+        let microsoft_settings =
+            map(json!({"microsoftAppid": "id", "microsoftSecret": "{\"clientSecret\":\"secret\"}"}));
         assert_eq!(
             microsoft.validate(&map(json!({"enabled": true})), &microsoft_settings).expect_err("tenant"),
             "Could not enable OAuth2 provider: Microsoft tenant is required."
@@ -841,8 +852,12 @@ mod tests {
 
     #[test]
     fn settings_are_scoped_to_the_map_they_are_read_from() {
-        let a = map(json!({"githubAppid": "a-id", "githubSecret": "{\"clientSecret\":\"a-secret\"}", "githubEnabled": true}));
-        let b = map(json!({"githubAppid": "b-id", "githubSecret": "{\"clientSecret\":\"b-secret\"}", "githubEnabled": false}));
+        let a = map(
+            json!({"githubAppid": "a-id", "githubSecret": "{\"clientSecret\":\"a-secret\"}", "githubEnabled": true}),
+        );
+        let b = map(
+            json!({"githubAppid": "b-id", "githubSecret": "{\"clientSecret\":\"b-secret\"}", "githubEnabled": false}),
+        );
         let github = find("github").expect("github");
         let first = github.view(&a).expect("view a");
         let second = github.view(&b).expect("view b");
@@ -852,11 +867,7 @@ mod tests {
         assert_eq!(second["enabled"], json!(false));
         assert!(!first.to_string().contains("a-secret"));
         assert!(!second.to_string().contains("b-secret"));
-        assert_eq!(
-            github.secret_object(&a)["clientSecret"],
-            json!("a-secret"),
-            "a provider view never crosses maps"
-        );
+        assert_eq!(github.secret_object(&a)["clientSecret"], json!("a-secret"), "a provider view never crosses maps");
         assert_eq!(github.secret_object(&b)["clientSecret"], json!("b-secret"));
     }
 

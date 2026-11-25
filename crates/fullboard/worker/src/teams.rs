@@ -190,7 +190,7 @@ impl Grant {
         if self.project == "console" || self.key() || self.actor.is_empty() {
             return Ok(());
         }
-        let bindings = self.args()[..6].map(D1Type::Text);
+        let bindings = self.args()[..6].iter().map(|value| D1Type::Text(value)).collect::<Vec<_>>();
         let admin = db
             .prepare(format!("SELECT 1 AS present WHERE {ADMIN}"))
             .bind_refs(bindings.iter())?

@@ -241,16 +241,16 @@ machine must build; nothing is committed to upload.
   ```
 - Content uses D1-supported features: `STRICT` tables in **92** files, `CREATE TRIGGER` in **62** files, FTS5 in **11** files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables other than FTS5.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs`).
-- Recent batches include `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0113_s3.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0133_record_batch_previous.sql`, `0134_relation_validation.sql`, `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`, `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql`, `0140_compute_deployment_lookup.sql`, `0141_project_metadata_secrets.sql`, `0141_retention.sql` and `0142_sql_hot_path_indexes.sql`.
-- **Duplicate number at this snapshot:** two files are numbered `0141` (`0141_project_metadata_secrets.sql`, `0141_retention.sql`). Wrangler applies files in lexicographic name order, so the order is deterministic today, but the duplicate is a defect: resolve it to one number per migration before any remote apply. Re-check with `ls crates/fullboard/worker/migrations/*.sql | cut -d_ -f1 | sort | uniq -d`.
+- Recent batches include `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0113_s3.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0133_record_batch_previous.sql`, `0134_relation_validation.sql`, `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`, `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql`, `0140_compute_deployment_lookup.sql`, `0141_jobs_events.sql`, `0142_sql_hot_path_indexes.sql`, `0143_account_keys.sql`, `0144_project_metadata_secrets.sql` and `0145_retention.sql`.
+- **Numbers are unique.** The three temporary `0141` files were renumbered to `0141_jobs_events`, `0144_project_metadata_secrets` and `0145_retention`; re-check with `ls crates/fullboard/worker/migrations/*.sql | cut -d_ -f1 | sort | uniq -d` (empty) and replay with `migrations-replay-proof.mjs` (131/131).
 - `0137_worker_cron.sql` adds the single-flight lease columns (`lease_token`, `lease_until_ms`, `revision`) to `platform_worker_jobs` and the partial index `platform_outbox_delivered (dispatched_at, id)`. Without it the Cron matrix keeps working (the lease read fails open) but runs a full-table scan every retention sweep.
 - The local database is **30 migrations behind** (read from the SQLite file, read-only):
 
   | Local state | Value |
   |---|---|
-  | Applied | 99 (`d1_migrations` last row `0099_list_cache.sql`) |
-  | Pending | `0100`, `0101`, `0103`–`0114`, `0118`, `0119`, `0130`–`0142` (30 files, two of them numbered `0141`) |
-  | Observed | 167 tables, 165 of them `platform_*` |
+  | Applied | 0 (local state was reset during the audit) |
+  | Pending | all 131 files, `0001_platform.sql` → `0145_retention.sql` |
+  | Observed | re-derive after applying; the replay proof reports 233 tables, 183 triggers, 22 views |
 
   Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, schedules, the worker-job/cron lease, relation search/integrity, the storage upload envelope and the batch previous-state guard fail with `no such table` or keep their earlier behaviour, and the scheduled handler logs an error every minute.
 
@@ -1036,8 +1036,9 @@ Pending locally (30): `0100_messaging_delivery_metrics.sql`,
 `0133_record_batch_previous.sql`, `0134_relation_validation.sql`,
 `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`,
 `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql`,
-`0140_compute_deployment_lookup.sql`, `0141_project_metadata_secrets.sql`,
-`0141_retention.sql` and `0142_sql_hot_path_indexes.sql`.
+`0140_compute_deployment_lookup.sql`, `0141_jobs_events.sql`,
+`0142_sql_hot_path_indexes.sql`, `0143_account_keys.sql`,
+`0144_project_metadata_secrets.sql` and `0145_retention.sql`.
 
 The list is a snapshot of a tree that was adding migrations during the refresh;
 derive it instead of trusting the prose:

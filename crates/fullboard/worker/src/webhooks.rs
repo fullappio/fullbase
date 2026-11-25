@@ -26,9 +26,9 @@ use worker::{
 use crate::{
     access::{self, Denial},
     account::{input_with_limit, invalid_parameter, iso},
-    compat,
     auth_secrets,
     collections::decode_id,
+    compat,
     databases::valid_id,
     http, identifiers, project,
 };
@@ -263,6 +263,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     if services["webhooks"] == false {
         return Denial::ServiceDisabled.response();
     }
+    let plan = http::format_plan(request, env)?;
 
     // The project-scoped path is an alias of the same action, gated by the
     // project scope for the API-mapping audit. `webhooks.*` remains the scope
@@ -277,19 +278,19 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     }
 
     match route {
-        Route::List => list(request, &db, &grant).await,
-        Route::Create => create(request, env, &db, &grant).await,
+        Route::List => list(request, &db, &grant, &plan).await,
+        Route::Create => create(request, env, &db, &grant, &plan).await,
         Route::Get(raw) => {
             let Some(id) = decode_id(raw) else {
                 return invalid_parameter("webhookId", "Value must be a valid UID");
             };
-            get(&db, &grant, &id).await
+            get(&db, &grant, &id, &plan).await
         }
         Route::Update(raw) => {
             let Some(id) = decode_id(raw) else {
                 return invalid_parameter("webhookId", "Value must be a valid UID");
             };
-            update(request, env, &db, &grant, &id).await
+            update(request, env, &db, &grant, &id, &plan).await
         }
         Route::Delete(raw) => {
             let Some(id) = decode_id(raw) else {
@@ -301,7 +302,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
             let Some(id) = decode_id(raw) else {
                 return invalid_parameter("webhookId", "Value must be a valid UID");
             };
-            rotate(request, env, &db, &grant, &id).await
+            rotate(request, env, &db, &grant, &id, &plan).await
         }
         Route::Retry(raw) => {
             let Some(id) = decode_id(raw) else {
@@ -881,7 +882,7 @@ async fn rotate(
         logs: current.logs,
         attempts: current.attempts,
         created_at: current.created_at,
-        updated_at: stamp,
+        updated_at: stamp.clone(),
         sequence: current.sequence,
         revision: current.revision + 1,
     };
