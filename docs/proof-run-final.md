@@ -751,3 +751,10 @@ Failing entries:
 | `worker-scheduler-proof.mjs` | retention.sessions recorded a second last_error (ledger-only after the run) |
 
 This run is the reference count for the candidate: 77/88 automated proofs.
+
+### Post-final8 targeted rerun
+
+`worker-scheduler-proof` passed on bundle build50 after the retention ledger recorded the
+sessions family without a second `last_error`. The observed automated result is therefore
+**78 passed, 10 open** (final8's 77/11 plus this rerun). `vcs-proof` still fails on the
+failed-callback state claim. No second full campaign was run after this rerun.
