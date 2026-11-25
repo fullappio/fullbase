@@ -146,7 +146,7 @@ async fn read(
             None => missing(),
         };
     }
-    if rows.is_empty() && !active(db, user).await? {
+    if rows.is_empty() && user.impersonated_by.is_none() && !active(db, user).await? {
         return Denial::Unauthorized.response();
     }
     let count = if total { rows.len() } else { 0 };

@@ -225,7 +225,7 @@ try {
 
   const migrations = resolve(here, "../../worker/migrations");
   for (const migration of readdirSync(migrations)
-    .filter((name) => name.endsWith(".sql") && Number(name.slice(0, 4)) <= 104)
+    .filter((name) => name.endsWith(".sql"))
     .sort()) {
     try {
       local.exec(readFileSync(resolve(migrations, migration), "utf8"));

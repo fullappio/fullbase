@@ -319,6 +319,7 @@ try {
   // ---- credential precedence ---------------------------------------------
 
   let response = await request("GET", "/v1/account", { session: alphaCookie });
+  console.log("DEBUG account", response.status, response.text);
   assert.equal(response.body.$id, "alpha", "session cookie authenticates");
   passed("auth_session_cookie");
 
