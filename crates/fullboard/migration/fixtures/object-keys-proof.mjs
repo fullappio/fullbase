@@ -325,7 +325,7 @@ try {
 
   /* 3. An old unprefixed key still reads. */
   {
-    await photoRow(projectLegacy, legacyUser, "legacy-photo");
+    await db.batch([photoRow(projectLegacy, legacyUser, "legacy-photo")]);
     await avatars.put(`_photos/${legacyUser}/legacy-photo`, photoLegacy);
     assert.equal(await objectBytes(objectKey(projectLegacy, "users", legacyUser, "legacy-photo")), null);
     const legacy = await fetchPhoto(`/avatars/photo?userId=${legacyUser}&width=0&height=0`, {

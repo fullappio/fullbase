@@ -171,7 +171,9 @@ try {
     await scheduled();
   };
   const send = async (body) => producer.send(body);
-  const sendEvent = (id) => send({ id: String(id) });
+  // The local queue producer deduplicates an identical body, so each wake
+  // carries a nonce; the consumer only reads `id`.
+  const sendEvent = (id) => send({ id: String(id), nonce: Math.random().toString(16).slice(2) });
   const queueLines = () =>
     lines
       .flatMap((line) => {

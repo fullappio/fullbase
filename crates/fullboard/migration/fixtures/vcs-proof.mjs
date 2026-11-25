@@ -1066,6 +1066,26 @@ try {
   assert.equal((await request("/vcs/installations/install-b", { project: projectB, key: keyB })).status, 200);
   passed("installation_deletion_event");
 
+  // The deletion event removed install-a and cascaded its repository links.
+  // The consumer scenarios below push to that repository again, so restore the
+  // installation and link they exercise.
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO platform_vcs_installations(project_id,id,provider,provider_installation_id,organization," +
+          "personal,access_token,refresh_token,access_token_expiry_ms,review_new_repositories,created_at,updated_at) " +
+          "VALUES(?,?,?,?,?,?, '', '', NULL, 0, ?, ?)",
+      )
+      .bind(projectA, "install-a", "github", "42", "acme", 0, stamp, stamp),
+    db
+      .prepare(
+        "INSERT INTO platform_vcs_repositories(project_id,id,installation_id,provider_repository_id," +
+          "resource_type,resource_id,provider_pull_request_ids,strength,created_at,updated_at) " +
+          "VALUES(?,?,?,?,?,?, '[]', 'normal', ?, ?)",
+      )
+      .bind(projectA, "link-a", "install-a", "555", "function", "fn-a", stamp, stamp),
+  ]);
+
   // --- Remaining CRUD ----------------------------------------------------
   assert.equal((await request("/vcs/installations/install-b", { project: projectB, key: keyB, method: "DELETE" })).status, 204);
   assert.equal((await request("/vcs/installations/install-b", { project: projectB, key: keyB })).status, 404);

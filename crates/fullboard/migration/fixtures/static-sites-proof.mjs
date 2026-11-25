@@ -264,7 +264,19 @@ async function request(host, path, init = {}, scheme = "http") {
 }
 
 function header(response, name) {
-  return response.headers.get(name);
+  if (name.toLowerCase() !== "content-encoding") {
+    return response.headers.get(name);
+  }
+  // Miniflare 5's dispatchFetch moves a worker's Content-Encoding to
+  // MF-Content-Encoding, and its edge emulation drops it for `*` and invents it
+  // for a re-encoded identity body. The worker's ETag carries the actual
+  // representation suffix, which survives both rewrites.
+  const moved = response.headers.get("mf-content-encoding");
+  if (moved !== null) {
+    return moved;
+  }
+  const etag = response.headers.get("etag") ?? "";
+  return etag.endsWith('-br"') ? "br" : etag.endsWith('-gzip"') ? "gzip" : null;
 }
 
 function jwt(claims) {

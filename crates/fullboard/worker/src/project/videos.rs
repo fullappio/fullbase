@@ -282,7 +282,13 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Re
             .iter(),
         )?;
     let outbox = event(db, grant, &id, "create", &stamp)?;
-    let results = db.batch(vec![insert, outbox]).await?;
+    let results = match db.batch(vec![insert, outbox]).await {
+        Ok(results) => results,
+        Err(error) => {
+            worker::console_error!("video profile create batch failed: {error}");
+            return Err(error);
+        }
+    };
     match results[0].results::<Stored>()?.into_iter().next() {
         Some(row) => Ok(private_json(&view(&row.response)?)?.with_status(201)),
         None => conflict(),

@@ -487,7 +487,7 @@ async fn create(
         return http::request_error(error);
     }
     let id = match text(&body, "webhookId") {
-        Ok(Some("unique()")) => identifiers::unique()?,
+        Ok(None) | Ok(Some("unique()")) => identifiers::unique()?,
         Ok(Some(value)) if valid_id(value) => value.to_owned(),
         Ok(_) => return invalid_parameter("webhookId", "Value must be a valid UID"),
         Err(response) => return Ok(response),

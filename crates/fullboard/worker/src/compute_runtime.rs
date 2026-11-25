@@ -312,7 +312,10 @@ pub(crate) async fn run(
     match invoke(env, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
         // The reference settles a thrown guest on a 500 and keeps the failure; it never reports success.
-        Err(_) => http::error(500, "general_server_error", "An internal server error occurred."),
+        Err(error) => {
+            worker::console_error!("compute guest invocation failed: {error}");
+            http::error(500, "general_server_error", "An internal server error occurred.")
+        }
     }
 }
 

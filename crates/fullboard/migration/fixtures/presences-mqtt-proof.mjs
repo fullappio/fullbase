@@ -1000,6 +1000,11 @@ try {
   assert.deepEqual(await inbound.next(2), connack(0));
   await subscribe(inbound, [["presence-nack", 1]], 30);
   assert.deepEqual([...packetBody(await inbound.next(9)).subarray(3)], [1]);
+  // A subscription can deliver frames for the topic it just joined; the inbound
+  // publish assertions below only concern what the broker does with the client's
+  // own publish.
+  await wait(200);
+  inbound.inbox.length = 0;
 
   await inbound.send(pack(0x32, text("presence-nack"), [0, 77], "inbound-qos1"));
   const inboundAck = packetBody(await inbound.next(4));

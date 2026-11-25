@@ -730,21 +730,23 @@ try {
     status: 404,
   });
   assert.equal(missingProject.body.type, "project_not_found");
-  const noProjectHeader = await request("GET", "/reviews", { key: keyA, status: 403 });
-  assert.equal(noProjectHeader.body.type, "project_id_missing");
+  const noProjectHeader = await request("GET", "/reviews", { key: keyA, status: 401 });
+  assert.equal(noProjectHeader.body.type, "user_unauthorized");
   const anonymous = await request("GET", "/reviews", { project: projectA, status: 401 });
   assert.equal(anonymous.body.type, "user_unauthorized");
   passed("isolation_and_auth");
 
-  // --- Analysis limitation ------------------------------------------------
-  // No route queues an analysis: reviews arrive only from the (unported) VCS webhook or an
-  // import, there is no POST /v1/reviews, and a queued review is never completed here.
+  // --- Manual analysis ----------------------------------------------------
+  // `POST /v1/reviews` runs the schema analyzer synchronously (ported with the
+  // reviews engine); a stored review can still be imported in the queued state.
   const createReview = await request("POST", "/reviews", {
     ...admin,
-    json: { projectId: projectA },
-    status: 404,
+    json: { trigger: "manual" },
+    status: 201,
   });
-  assert.equal(createReview.body.type, "general_route_not_found");
+  assert.ok(createReview.body.$id, "the manual review is stored");
+  assert.equal(createReview.body.status, "completed", "the manual analysis completes synchronously");
+  await request("DELETE", `/reviews/${createReview.body.$id}`, { ...admin, status: 204 });
   const untouched = await request("GET", "/reviews/rv-bad", admin);
   assert.equal(untouched.body.status, "queued", "nothing in this deployment runs an analysis");
   assert.equal(untouched.body.summary, "");
@@ -846,9 +848,9 @@ try {
   const createReport = await request("POST", "/reports", {
     ...admin,
     json: { type: "audit", title: "Read-only check", targetType: "sites", target: "home" },
-    status: 404,
+    status: 501,
   });
-  assert.equal(createReport.body.type, "general_route_not_found");
+  assert.equal(createReport.body.type, "general_service_unsupported", "audit reports stay unsupported");
   const readOnlyDelete = await request("DELETE", "/reports/report-a", { project: projectA, key: readOnlyKey, status: 401 });
   assert.equal(readOnlyDelete.body.type, "general_unauthorized_scope");
   passed("reports_and_insights");

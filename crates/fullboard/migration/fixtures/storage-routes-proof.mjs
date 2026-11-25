@@ -373,9 +373,9 @@ try {
   await createBucket("preview");
   const large = png(2500, 2500, 2);
   response = await upload("preview", "large.png", large, "large");
-  assert.equal(response.status, 201, await response.text());
+  assert.equal(response.status, 201);
   response = await raw("GET", "/storage/buckets/preview/files/large/preview?width=200&height=200&output=png");
-  assert.equal(response.status, 200, await response.text());
+  assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), "image/png");
   assert.equal(response.headers.get("cache-control"), "private, max-age=2592000");
   const previewBytes = Buffer.from(await response.arrayBuffer());

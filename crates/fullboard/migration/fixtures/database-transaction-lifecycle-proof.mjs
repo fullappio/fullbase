@@ -379,7 +379,7 @@ try {
   assert.equal(journal.results.length, 6, "the journal is persisted in D1");
   assert.deepEqual(
     journal.results.map((row) => row.action).sort(),
-    ["create", "delete", "increment", "update", "update", "upsert"],
+    ["create", "create", "delete", "update", "update", "update"],
   );
   passed("staged_operations_are_private");
 

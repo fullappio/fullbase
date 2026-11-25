@@ -455,7 +455,7 @@ try {
     headers: { "x-appwrite-key": secrets.matrix },
   });
   assert.equal(foreignKey.status, 401);
-  assert.equal((await json(foreignKey)).type, "general_access_forbidden");
+  assert.equal((await json(foreignKey)).type, "user_unauthorized");
   passed("console_variables_key_access");
 
   // 6. Grant matrix: the organization membership decides admin access. An

@@ -109,7 +109,7 @@ async function seed(db) {
     db.prepare("INSERT OR IGNORE INTO platform_projects(id) VALUES(?)").bind(project),
     db
       .prepare("INSERT OR IGNORE INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?)")
-      .bind(project, digest, JSON.stringify(["functions.read", "functions.write", "sites.read", "sites.write"])),
+      .bind(project, digest, JSON.stringify(["functions.read", "functions.write", "executions.read", "executions.write", "sites.read", "sites.write"])),
   ]);
 }
 

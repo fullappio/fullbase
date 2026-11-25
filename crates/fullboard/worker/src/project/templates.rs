@@ -143,9 +143,11 @@ fn locale_of(
         .query_pairs()
         .filter(|(name, _)| name == "locale")
         .last()
-        .map(|(_, value)| value.into_owned())
-        .filter(|locale| valid_locale(locale));
+        .map(|(_, value)| value.into_owned());
     if let Some(locale) = queried {
+        if !valid_locale(&locale) {
+            return Ok(Err(http::error(400, "general_argument_invalid", "Value must be a valid locale")?));
+        }
         return Ok(Ok(locale));
     }
     Ok(Ok(env

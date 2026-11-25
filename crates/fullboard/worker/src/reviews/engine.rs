@@ -348,7 +348,9 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
             let encrypt = attribute.get("encrypt").and_then(Value::as_bool).unwrap_or(false);
             let size = attribute.get("size").and_then(Value::as_u64).unwrap_or(0);
             let line = i64::try_from(position).unwrap_or(0) + 1;
-            let attribute_path = format!("{collection_path}/{}/{key}", family.attribute_noun());
+            // The insight path is built from the catalog route, which keeps
+            // the `attributes` segment even when the collection is a table.
+            let attribute_path = format!("{collection_path}/attributes/{key}");
             let attribute_type = family.attribute_noun();
             let attribute_label = family.attribute_label();
             let emit_path = |path: &str| path.to_owned();

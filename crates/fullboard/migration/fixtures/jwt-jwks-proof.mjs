@@ -476,9 +476,19 @@ try {
     "general_unauthorized_scope",
     "legacy_sessionless_is_unbound",
   );
-  const sessionless = await request("POST", "/v1/users/jwt-user/jwts", { key: keyA, body: {} });
+  // The reference defaults sessionId to recent(), and jwt-user has a live
+  // session, so an omitted sessionId binds jwt-session. An ID that matches no
+  // session row is the reference's path to a token with an empty sessionId.
+  const sessionless = await request("POST", "/v1/users/jwt-user/jwts", {
+    key: keyA,
+    body: { sessionId: "missing-session" },
+  });
   assert.equal(sessionless.status, 201, sessionless.text);
-  assert.equal(decodeJwt(sessionless.json.jwt).payload.sessionId, "", "no session row means a sessionless token");
+  assert.equal(
+    decodeJwt(sessionless.json.jwt).payload.sessionId,
+    "",
+    "an unmatched session id mints a sessionless token",
+  );
   assert.equal((await request("GET", "/v1/account", { jwt: sessionless.json.jwt })).status, 200);
   const recent = await request("POST", "/v1/users/jwt-user/jwts", { key: keyA, body: { sessionId: "recent()" } });
   assert.equal(recent.status, 201, recent.text);

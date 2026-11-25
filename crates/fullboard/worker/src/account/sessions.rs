@@ -221,7 +221,7 @@ struct RenewalSnapshot {
 async fn renew(request: &Request, env: &Env, db: &D1Database, user: &SessionUser, id: &str) -> Result<Response> {
     let now = Date::now().as_millis();
     let bindings = user.active_bindings(now).into_iter().chain([D1Type::Text(id)]).collect::<Vec<_>>();
-    let target = format!("{SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})");
+    let target = format!("{SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND expires_at_ms >= ?5");
     let snapshot = db
         .prepare(format!("SELECT response, provider_credentials FROM platform_sessions WHERE {target}"))
         .bind_refs(bindings.iter())?
@@ -325,7 +325,7 @@ async fn save_renewal(
                       json_set(json_remove(response,'$.providerAccessToken','$.providerRefreshToken'),
                           '$.expire',?9,'$."$updatedAt"',?10,'$.providerAccessTokenExpiry',?14)),
                  provider_credentials = iif(?12 = 0, provider_credentials, ?13)
-               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
+               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND expires_at_ms >= ?5
                  AND (?12 = 0 OR provider_credentials IS ?17)
                  AND EXISTS (
                    SELECT 1 FROM platform_projects p WHERE p.id = ?1 AND p.auth_policy = ?11

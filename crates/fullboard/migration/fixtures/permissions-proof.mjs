@@ -504,7 +504,7 @@ try {
   const teamRoles = (count, length) =>
     Array.from({ length: count }, (_, index) => `${index}`.padEnd(length, "r"));
   const membership = (roles) =>
-    request("PUT", "/v1/teams/perm-team/memberships/perm-membership", { key, body: { roles } });
+    request("PATCH", "/v1/teams/perm-team/memberships/perm-membership", { key, body: { roles } });
 
   expect(await membership(teamRoles(100, 3)), 200, null, "hundred_team_roles_accepted");
   expect(

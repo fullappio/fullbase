@@ -481,7 +481,7 @@ try {
 
   // --- Runtime catalogue and specification validation -------------------------------------
   const runtimes = await api(projectA, "GET", "/functions/runtimes");
-  assert.equal(runtimes.status, 200);
+  assert.equal(runtimes.response.status, 200);
   assert.deepEqual(Object.keys(runtimes.body), ["total", "runtimes"]);
   assert.ok(runtimes.body.total > 100, "the pinned catalogue stays complete");
   assert.deepEqual(
@@ -499,7 +499,7 @@ try {
   passed("runtime_catalogue_list_and_total");
 
   const specifications = await api(projectA, "GET", "/functions/specifications");
-  assert.equal(specifications.status, 200);
+  assert.equal(specifications.response.status, 200);
   assert.deepEqual(Object.keys(specifications.body), ["total", "specifications"]);
   assert.deepEqual(Object.keys(specifications.body.specifications[0]), ["memory", "cpus", "enabled", "slug"]);
   const invalidSpecificationType = await api(projectA, "GET", "/functions/specifications?type=other", { status: 400 });
@@ -510,7 +510,7 @@ try {
   });
   assert.equal(rejectedSpecification.body.type, "general_argument_invalid");
   const frameworks = await api(projectA, "GET", "/sites/frameworks");
-  assert.equal(frameworks.status, 200);
+  assert.equal(frameworks.response.status, 200);
   assert.ok(frameworks.body.frameworks.some((framework) => framework.key === "other"));
   passed("specification_and_framework_catalogue");
 
@@ -674,7 +674,7 @@ try {
   assert.equal(denied.body.type, "general_unauthorized_scope");
   assert.match(denied.body.message, /executions\.write/);
   const readOnlyList = await api(projectA, "GET", "/functions/runtime-fn/executions", { secret: readOnlyKey });
-  assert.equal(readOnlyList.status, 200);
+  assert.equal(readOnlyList.response.status, 200);
   passed("execution_scopes");
 
   // --- Asynchronous execution and timeout -------------------------------------------------
