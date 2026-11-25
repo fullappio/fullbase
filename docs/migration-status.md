@@ -153,8 +153,8 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 - La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
   est **verte** sur l'arbre courant (`edc2cb675d` puis correctifs de preuve) : sortie 0,
   145 avertissements, 0 erreur.
-- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 03:30,
-  `index_bg.wasm` de 30 288 532 octets (SHA-256 `0e2a202a…`), `index.js` de 44 439 octets.
+- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 04:22,
+  `index_bg.wasm` de 30 288 728 octets (SHA-256 `fd5c2918…`), `index.js` de 44 439 octets.
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
 - La campagne locale complète (172 entrées) donne **44 preuves passées, 44 échecs, 81 manuelles et 3 seeds** sur le bundle build15 ; le détail et la première assertion de chaque échec sont dans [`proof-run-final.md`](proof-run-final.md).
