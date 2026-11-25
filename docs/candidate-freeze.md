@@ -1,8 +1,8 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` — *Record the aggregate and alias fixes and build20*, 2026-11-25 04:49:43 UTC
-**Frozen at:** 2026-11-25 04:50 UTC
+**Frozen revision:** `fc5fbcae72a9adbedbb31490de6e8574771d72e6` — *Pass the spatial, aggregate and search query proofs*, 2026-11-25 04:52:58 UTC
+**Frozen at:** 2026-11-25 04:53 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
 **Bundle:** `build/index_bg.wasm` — 30,289,510 bytes, SHA-256 `3e93ac1c215337b8d6d74740d155cfccb4e51d62c11bcb6e465cdc1f0bc7a6e9`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
@@ -15,8 +15,8 @@ are absent from this machine (see [External blockers](#7-external-blockers)).
 
 ## 1. What was frozen
 
-The candidate directory is `/tmp/opencode/candidate-build20`, outside the repository. It
-contains the release bundle plus the files a deployment reads around it:
+The candidate directory is `/tmp/opencode/candidate-fc5`, outside the repository. It contains
+the release bundle plus the files a deployment reads around it:
 
 | Input | Source in the repository |
 |---|---|
@@ -63,7 +63,7 @@ CARGO_TARGET_DIR=/tmp/opencode/freeze-target \
 | Field | Value |
 |---|---|
 | Toolchain | `1.99.1` |
-| Built from | `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` |
+| Built from | `fc5fbcae72a9adbedbb31490de6e8574771d72e6` |
 | Binary | `/tmp/opencode/freeze-target/debug/fullboard-migration` |
 | Size | 122,088,672 bytes (debug build) |
 | SHA-256 | `91e3a4dba607897a9e6d3c33fde68544157bf7bb853dd9c8dd004e882e3aa27c` |
@@ -74,7 +74,7 @@ build is a no-op and the binary keeps the digest recorded for the previous freez
 ## 4. Working tree at freeze
 
 `git status --porcelain` was empty and `HEAD` was unchanged before and after the freeze
-(`1c35880c` → `1c35880c`). The freeze used `--allow-dirty`, so the manifest still records the
+(`fc5fbcae` → `fc5fbcae`). The freeze used `--allow-dirty`, so the manifest still records the
 working-tree provenance:
 
 | Manifest field | Value | Meaning |
@@ -88,34 +88,34 @@ the `working_tree` block; its presence labels the manifest "dirty" in `check-can
 even though the tree was clean.
 
 The working copy is shared with other agents and the branch is moving: a re-check must use a
-clean checkout of `1c35880c1e7f`, because a later commit or an untracked path changes the
+clean checkout of `fc5fbcae72a9`, because a later commit or an untracked path changes the
 recorded working-tree provenance and the candidate revision.
 
 ## 5. Verification result
 
 ```sh
-git worktree add --detach /tmp/opencode/freeze-verify-build20 1c35880c1e7f
-cd /tmp/opencode/freeze-verify-build20
+git worktree add --detach /tmp/opencode/freeze-verify-fc5 fc5fbcae72a9
+cd /tmp/opencode/freeze-verify-fc5
 /tmp/opencode/freeze-target/debug/fullboard-migration \
-  verify-candidate /tmp/opencode/candidate-build20 /tmp/opencode/candidate-build20-manifest.json
+  verify-candidate /tmp/opencode/candidate-fc5 /tmp/opencode/candidate-fc5-manifest.json
 ```
 
 | Check | Command | Result |
 |---|---|---|
-| Frozen artifacts | `verify-candidate /tmp/opencode/candidate-build20 <manifest>` | exit `0`, no output |
-| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30875493 bytes, revision 1c35880c1e7f…` |
+| Frozen artifacts | `verify-candidate /tmp/opencode/candidate-fc5 <manifest>` | exit `0`, no output |
+| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30875493 bytes, revision fc5fbcae72a9…` |
 | Independent re-hash | repository's prebuilt `target/debug/fullboard-migration` | exit `0` |
 
-The manifest is `/tmp/opencode/candidate-build20-manifest.json`:
+The manifest is `/tmp/opencode/candidate-fc5-manifest.json`:
 
 | Field | Value |
 |---|---|
 | Manifest version | `1` |
 | Reference | `f5ceb0b92ad128b13f81110b85f63d044d426654` |
-| Candidate | `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` |
+| Candidate | `fc5fbcae72a9adbedbb31490de6e8574771d72e6` |
 | Artifacts | 144, 30,875,493 bytes |
 | Manifest size | 18,953 bytes |
-| Manifest SHA-256 | `f54ba47cc6089d8b81501921be83099c3fda0dfaa73f3be683ad04d6c5f40a3c` |
+| Manifest SHA-256 | `da1a02a563e51a4b186201f533df7955ac762e2762d183ef6503d081c49a4924` |
 
 `verify-candidate` compares the frozen revision, the recorded working-tree digests and every
 artifact digest. A missing, changed or extra artifact fails the check; so does a checkout at a
@@ -151,7 +151,7 @@ evidence about the candidate bundle, not a comparison with the reference and not
 
 ## Appendix A — artifact inventory
 
-Every file in `/tmp/opencode/candidate-build20`, sorted by path. Sizes are bytes; digests are
+Every file in `/tmp/opencode/candidate-fc5`, sorted by path. Sizes are bytes; digests are
 SHA-256 of the exact frozen bytes.
 
 | Artifact | Bytes | SHA-256 |
