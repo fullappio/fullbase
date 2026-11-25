@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT l.project_id,l.id,l.source_sequence,l.topic_sequence,l.delivery_sequence,l.message_id,l.message_sequence,
        l.payload,l.created_at,l.updated_at,l.created_at_ms,
        t.sequence IS NOT NULL AS matches_topic_instance

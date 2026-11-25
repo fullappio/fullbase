@@ -191,13 +191,14 @@ function plaintextView() {
 
 // 4. A placeholder instance key is refused before any SQL is printed.
 {
-  const result = backfill('{"id":"parity-secrets-a","project_metadata":"{}"}\n', {
+  const record = JSON.stringify({ id: "parity-secrets-a", project_metadata: JSON.stringify({ smtp: { password: "x" } }) });
+  const result = backfill(`${record}\n`, {
     _APP_OPENSSL_KEY_V1: PLACEHOLDER_KEY,
   });
   assert.notEqual(result.status, 0, "the placeholder key must fail");
   assert.equal(result.stdout, "", "no SQL for a placeholder key");
   assert.match(result.stderr, /_APP_OPENSSL_KEY_V1/);
-  const missing = backfill('{"id":"parity-secrets-a","project_metadata":"{}"}\n', {
+  const missing = backfill(`${record}\n`, {
     _APP_OPENSSL_KEY_V1: "",
   });
   assert.notEqual(missing.status, 0, "a missing key must fail");

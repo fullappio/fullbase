@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -20,7 +21,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ExternalLink } from 'lucide-react'
 import { DocsRouteLink } from '@/components/pages/docs/DocsRouteLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -40,7 +41,11 @@ import { BranchSelector } from '@/components/global/shared/BranchSelector'
 import { RepositoryPicker } from '@/components/global/shared/RepositoryPicker'
 import { DateTooltip } from '@/components/global/shared/DateTooltip'
 import { VcsInstallationErrorAlert } from '@/components/global/shared/VcsInstallationError'
-import { getVcsInstallationErrorKind } from '@/lib/utils/error-formatting'
+import {
+  getErrorMessage,
+  getVcsInstallationErrorKind,
+  isAppwriteHttpStatus,
+} from '@/lib/utils/error-formatting'
 import { useVcsInstallationReconnect } from '@/lib/vcs/use-installation-reconnect'
 import { useT } from '@/lib/i18n/translate'
 import { closeDialogBeforeOverlayUnmount } from '@/lib/utils/overlay-lock'
@@ -87,6 +92,7 @@ export function CreateGitDeploymentModal({
   const [selectedRepoDisplayName, setSelectedRepoDisplayName] = useState<
     string | null
   >(null)
+  const [unsupportedError, setUnsupportedError] = useState<unknown>(null)
 
   const {
     data: repository,
@@ -131,6 +137,10 @@ export function CreateGitDeploymentModal({
     if (resource.providerBranch) setBranch(resource.providerBranch)
     else setBranch('main')
   }, [resource.providerBranch, open])
+
+  useEffect(() => {
+    if (open) setUnsupportedError(null)
+  }, [open])
 
   useEffect(() => {
     if (installations.length > 0 && !selectedInstallationId) {
@@ -220,7 +230,14 @@ export function CreateGitDeploymentModal({
       onSuccess?.()
     },
     onError: (err: Error) => {
-      toast.error(err?.message ?? t('Failed to create deployment'))
+      // 501 means this deployment does not implement the VCS source at all.
+      // A toast disappears while the dialog stays open, so keep an explicit
+      // state in the dialog instead.
+      if (isAppwriteHttpStatus(err, 501)) {
+        setUnsupportedError(err)
+        return
+      }
+      toast.error(getErrorMessage(err) || t('Failed to create deployment'))
     },
   })
 

@@ -912,7 +912,7 @@ try {
   });
   assert.equal(danglingCommit.status, 400);
   assert.equal(danglingCommit.body.type, "relationship_value_invalid");
-  assert.match(danglingCommit.body.message, /missing-child/);
+  assert.match(danglingCommit.body.message, /does not exist in the related collection/);
   assert.equal(
     (await request("/v1/databases/txn-db/collections/txn-parents/documents/dangling-parent")).status,
     404,

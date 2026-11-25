@@ -328,8 +328,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
                     "The {collection_type} `{database_id}/{collection_id}` contains rows and declares \
                      no index, so every filtered or sorted query scans the whole {collection_type}."
                 ),
-                suggestion: "Add an index for the attributes this collection filters or sorts by."
-                    .to_owned(),
+                suggestion: "Add an index for the attributes this collection filters or sorts by.".to_owned(),
                 insight_type: family.index_insight(),
                 resource_type: collection_type,
                 resource_id: collection_id.to_owned(),
@@ -412,8 +411,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
                         "`{key}` in `{database_id}/{collection_id}` is a relationship and no index \
                          covers it, so resolving it scans the {collection_type}."
                     ),
-                    suggestion: "Add a key index on the relationship attribute."
-                        .to_owned(),
+                    suggestion: "Add a key index on the relationship attribute.".to_owned(),
                     insight_type: family.index_insight(),
                     resource_type: attribute_type,
                     resource_id: key.to_owned(),
@@ -433,8 +431,7 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
                         "`{key}` in `{database_id}/{collection_id}` is an email attribute with no \
                          index; looking an account up by email scans the {collection_type}."
                     ),
-                    suggestion: "Add a key or unique index on the email attribute."
-                        .to_owned(),
+                    suggestion: "Add a key or unique index on the email attribute.".to_owned(),
                     insight_type: family.index_insight(),
                     resource_type: attribute_type,
                     resource_id: key.to_owned(),
@@ -522,7 +519,8 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
     } else {
         "approve"
     };
-    let categories: Vec<String> = findings.iter().map(|finding| finding.category.to_owned()).collect::<BTreeSet<_>>().into_iter().collect();
+    let categories: Vec<String> =
+        findings.iter().map(|finding| finding.category.to_owned()).collect::<BTreeSet<_>>().into_iter().collect();
 
     Ok(Analysis {
         findings,
@@ -555,11 +553,8 @@ fn index_cta(family: Family, database_id: &str, collection_id: &str) -> Value {
 }
 
 fn sensitive_name(key: &str) -> bool {
-    let key: String = key
-        .chars()
-        .filter(|character| character.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase();
+    let key: String =
+        key.chars().filter(|character| character.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
     ["password", "passwd", "secret", "token", "apikey", "privatekey", "credential"]
         .iter()
         .any(|marker| key.contains(marker))

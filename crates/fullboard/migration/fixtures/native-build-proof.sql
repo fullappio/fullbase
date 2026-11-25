@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT d.id,d.resource_kind,d.status,r.active_deployment_id,
        (p.asset_set IS NOT NULL) AS has_site_publication,
        (w.digest IS NOT NULL) AS has_worker_bundle,

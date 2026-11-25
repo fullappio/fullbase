@@ -3,8 +3,8 @@
 //! Mirrors the reference `Utopia\Client\Destinations\PublicInternet` policy and the
 //! `Appwrite\Network\Validator\PublicHostname` check: a destination is accepted only when
 //! the host is a known public name and **every** address it resolves to is globally
-//! routable. The checked address is then pinned into the request URL (the original
-//! authority moves to the `Host` header), so a second DNS answer cannot change where the
+//! routable. The checked address is then pinned into the request URL, with the original
+//! authority kept for the `Host` header, so a second DNS answer cannot change where the
 //! connection lands between the check and the request.
 //!
 //! Resolution goes through a public DNS-over-HTTPS resolver rather than the runtime's own
@@ -14,6 +14,13 @@
 //! reference: a host may be stored while it does not answer yet, and is checked again
 //! when the connection is made. Callers that validate only must treat `Unresolved` as
 //! deferred; callers that dial must refuse it.
+//!
+//! Runtime note: the Workers `fetch` API has no connect hook and does not let a request
+//! set `Host` or the TLS SNI, so the pinned URL is directly usable for plaintext requests
+//! and through a transport that takes the address separately (a proxy, or a platform
+//! address override). On an `https` destination in this runtime the pin is the checked
+//! address the dial path must enforce where its transport allows it; it cannot by itself
+//! force the runtime to connect there.
 //!
 //! Call sites:
 //!
@@ -48,8 +55,8 @@ impl Refusal {
     }
 }
 
-/// A checked destination. Send the request to `url` and set `host` as the `Host` header,
-/// so the request reaches the address that was checked.
+/// A checked destination. `url` carries the checked address and `host` the original
+/// authority, for a transport that can send the `Host` header or SNI separately.
 pub(crate) struct Pinned {
     pub(crate) url: Url,
     pub(crate) host: String,

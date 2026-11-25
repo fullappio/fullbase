@@ -92,6 +92,9 @@ impl Refresh {
         };
         let lease = digest(&identifiers::mutation_token()?);
         let now = Date::now().as_millis();
+        // `nonce` holds the lease digest, never the token. A reclaim (expired
+        // lease) rewrites it atomically, so a caller that lost the race fails
+        // `verify` before spending the one-use provider token.
         let sql = format!(
             r#"INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms)
                SELECT ?1,?2,?7,?8,?9 FROM platform_sessions

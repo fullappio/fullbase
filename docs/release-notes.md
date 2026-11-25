@@ -20,7 +20,7 @@ Snapshot of the tree at `533b2fd54e`: 272 commits since the reference, working t
 
 ## Status at a glance
 
-The branch is 270+ commits ahead; the committed diff spans ~1,200 files (~190k inserted lines), plus the working-tree batch still in flight. At the 22:22Z snapshot the generated registry counted 1,510 contracts with 99 `implemented_unverified`, 720 `partially_implemented`, 570 `requires_review`, 112 `discovered`, 8 `requires_resolution` and 1 `blocked`. Those figures are superseded: the counts at the current HEAD are **504 / 336 / 570 / 91 / 8 / 1** (see [Current state](#current-state--2026-11-25-0000-utc) and [`registry-final.md`](registry-final.md)).
+The branch is 272 commits ahead; the committed diff spans **1,340 files** (+378k / −5k lines) against the reference, plus the working-tree batch still in flight. At the 22:22Z snapshot the generated registry counted 1,510 contracts with 99 `implemented_unverified`, 720 `partially_implemented`, 570 `requires_review`, 112 `discovered`, 8 `requires_resolution` and 1 `blocked`. Those figures are superseded: the counts at the current HEAD are **504 / 336 / 570 / 91 / 8 / 1** (see [Current state](#current-state--2026-11-25-0000-utc) and [`registry-final.md`](registry-final.md)).
 
 - **SDK:** 789 locked methods — 731 served, 14 partial, 0 missing, 44 preview-only ([`sdk-api-coverage.md`](sdk-api-coverage.md)).
 - **Console API:** 1,011/1,011 in-scope call sites served; 0 missing; 554 Cloud-control-plane-only ([`console-api-coverage.md`](console-api-coverage.md)).
@@ -40,7 +40,7 @@ The work is grouped into **10 domains**; each states what changed, what was veri
 | Compute | `4737fe621a` multipart, `5ba3cb4ec9` native builds, `fd4ce71df9` queues, `609102afe6` descriptors |
 | Account/teams/auth | `b3bee21fba` auth crate, `02cd2231a5` PKCE, `58ade95157` OIDC |
 | Project/Console | `8785380c79` project catalogue, `dd1a60bbc9` console bootstrap |
-| New services | Modules in the working tree; migrations `0105`–`0118` |
+| New services | Modules in the tree; migrations `0105`–`0119` (including `0113` S3 multipart) |
 | Foundations | `b3bee21fba` primitives, `crates/utopia/*`, `crates/extension` |
 | Operations | `0c8864c0bb` CLI, `487a0514cc` cleanup, `f34aad9cc3` health, `f2aeff84f8` observability |
 

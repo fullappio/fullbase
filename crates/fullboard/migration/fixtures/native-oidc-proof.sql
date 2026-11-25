@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT p.id,u.id,u.email,json_extract(u.account_profile,'$.emailVerification') AS verified,
        count(DISTINCT i.id) AS identities,count(DISTINCT s.id) AS sessions
 FROM platform_projects p LEFT JOIN platform_users u ON u.project_id=p.id

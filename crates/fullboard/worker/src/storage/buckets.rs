@@ -5,7 +5,10 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{Actor, BucketAction, bucket_missing, grant_error, grants, invalid_parameter, object, optional_text, time};
+use super::{
+    Actor, BucketAction, bucket_missing, grant_error, grants, invalid_parameter, object, optional_text,
+    select_rejected, select_requested, time,
+};
 use crate::{
     access::Denial,
     catalog_page::{self, Page},
@@ -59,6 +62,9 @@ pub(super) async fn respond(
 ) -> Result<Response> {
     let db = env.d1("PLATFORM")?;
     if matches!(action, BucketAction::List) {
+        if select_requested(request)? {
+            return select_rejected();
+        }
         // Same predicate as the reference collection read: a key bypasses
         // permissions, while a role only sees buckets whose own `read` grants
         // match it. The filter is inside the page/count source so hidden

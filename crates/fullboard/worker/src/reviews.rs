@@ -227,7 +227,9 @@ impl<'a> Route<'a> {
             Self::DeleteReport(id) => report::delete(env, grant, id).await,
             Self::ListInsights(id) => report::list_insights(request, env, grant, id).await,
             Self::GetInsight(id, insight) => report::get_insight(env, grant, id, insight).await,
-            Self::UpdateInsightStatus(id, insight) => report::update_insight_status(request, env, grant, id, insight).await,
+            Self::UpdateInsightStatus(id, insight) => {
+                report::update_insight_status(request, env, grant, id, insight).await
+            }
             _ => unreachable!("service routes are dispatched elsewhere"),
         }
     }

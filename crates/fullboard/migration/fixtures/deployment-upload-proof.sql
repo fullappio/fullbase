@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT d.project_id,d.id,d.resource_kind,d.resource_id,d.status,u.source_size,
        u.parts,u.received,count(p.number) AS stored_parts,coalesce(sum(p.size),0) AS stored_bytes,
        count(DISTINCT b.deployment_id) AS build_intents

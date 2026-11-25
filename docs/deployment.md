@@ -6,29 +6,35 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24, refreshed 2026-11-25 00:00 UTC |
+| Audited on | 2026-11-24, refreshed 2026-11-25 00:28 UTC |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `aaff04034b`, working tree under active edit; counts re-derived at 2026-11-25 00:00 UTC, line numbers only re-checked where this refresh touched the paragraph |
+| Commit | `aaff04034b`, working tree under active edit; counts re-derived at 2026-11-25 00:28 UTC, line numbers only re-checked where this refresh touched the paragraph |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
 | Verification level | Static audit + config schema validation (`wrangler deploy --dry-run --no-bundle`, 14 bindings) + `provision-cloudflare.sh --check`/`--dry-run` (exit 2 / exit 0) + a read-only query of the local D1 file. **No remote call and no Cloudflare resource exists**; the machine is not authenticated (see [§16](#16-external-blockers)). The Worker was **not** rebuilt or type-checked in this refresh. |
 
 ### Snapshot counts (re-derived for this refresh)
 
+The tree was being edited by other work while this refresh ran: migrations went
+from 126 to **129** and the source count from 276 to **296** between 00:00 and
+00:28 UTC. The numbers below are one measurement (00:28 UTC); re-run the commands
+before quoting any of them.
+
 Commands are run from the repository root unless stated.
 
-| Count | Value | Command |
+| Count | Value (00:28 UTC) | Command |
 |---|---:|---|
-| Migration files | **126** (`0001_platform.sql` … `0140_compute_deployment_lookup.sql`) | `ls crates/fullboard/worker/migrations/*.sql \| wc -l` |
+| Migration files | **129** (`0001_platform.sql` … `0142_sql_hot_path_indexes.sql`) | `ls crates/fullboard/worker/migrations/*.sql \| wc -l` |
 | Numbering gaps | **14** (`0102`, `0115`–`0117`, `0120`–`0129`) | `ls migrations/*.sql \| sed 's/_.*//' \| sort -n \| awk …` |
+| Duplicate numbers | **1** — two files numbered `0141` (`0141_project_metadata_secrets.sql`, `0141_retention.sql`) | `ls migrations/*.sql \| cut -d_ -f1 \| sort \| uniq -d` |
 | Declared bindings (dry-run) | **14** | `wrangler deploy --dry-run --no-bundle` in a build-free config copy ([§14.6](#146-config-only-preflight)) |
-| `env.d1("PLATFORM")` call sites | **196** | `grep -rho 'd1("PLATFORM")' crates/fullboard/worker/src \| wc -l` |
-| Rust sources | **276** `.rs` files; **59** module declarations in `src/lib.rs` (56 `mod`, 3 `#[path]`) | `find crates/fullboard/worker/src -name '*.rs' \| wc -l` |
+| `env.d1("PLATFORM")` call sites | **199** | `grep -rho 'd1("PLATFORM")' crates/fullboard/worker/src \| wc -l` |
+| Rust sources | **296** `.rs` files; **59** module declarations in `src/lib.rs` (56 `mod`, 3 `#[path]`) | `find crates/fullboard/worker/src -name '*.rs' \| wc -l` |
 | Route dispatch families | **42** (`realtime` + `graphql` + **40** in `dispatch_rest`) | `crates/fullboard/worker/src/lib.rs`, `dispatch`/`dispatch_rest` |
 | Cron work | **32** un-gated sweeps + **14** gated `platform_worker_jobs` tasks per tick | `crates/fullboard/worker/src/events.rs` `schedule()` |
 | Transactional scripts | **4** (`backup-local.sh`, `provision-cloudflare.sh`, `run-local-campaign.sh`, `sbom.sh`) | `ls crates/fullboard/migration/*.sh \| wc -l` |
 | Docs in `docs/` | **54** top-level Markdown files besides `README.md` | `ls docs/*.md \| wc -l` |
-| Environment variables | **3 declared**, **21** read by a literal `env.var`/`env.secret` call (see [§11](#11-environment-variables)) | `grep -rhoE …` in the block below |
+| Environment variables | **3 declared**, **24** read by a literal `env.var`/`env.secret` call (see [§11](#11-environment-variables)) | `grep -rhoE …` in the block below |
 
 ```sh
 # literal env.var / env.secret names, all sources
@@ -38,9 +44,8 @@ grep -rhoE 'env[.](var|secret)[(]"[A-Z0-9_]+"[)]' crates/fullboard/worker/src | 
 grep -rho 'd1("PLATFORM")' crates/fullboard/worker/src | wc -l
 ```
 
-The tree was being edited while this refresh ran; HEAD moved between `4f96c7a7e8`
-and `aaff04034b` during the session. Re-run the commands above before quoting a
-number.
+HEAD also moved during the session (`4f96c7a7e8` → `aaff04034b` and later);
+re-run `git rev-parse HEAD` before citing the commit.
 
 Citations are repository-root-relative (`crates/fullboard/worker/...`); commands
 that need the Worker directory say `cd crates/fullboard/worker` explicitly. Line
@@ -87,8 +92,8 @@ unchanged cannot work.
 |---|---|---|
 | Wrangler schema | Pass — `deploy --dry-run --no-bundle` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-96` |
 | D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
-| D1 migrations content | Pass — 126 files counted at 2026-11-25 00:00 UTC, 61 use triggers, 91 use `STRICT` (both D1-supported) | `migrations/` |
-| Local D1 state | **Stale** — 99 of 126 applied (last `0099_list_cache.sql`); 167 tables, 165 `platform_*` | `crates/fullboard/worker/.wrangler/state/v3/d1/…/*.sqlite` (read-only query) |
+| D1 migrations content | Pass — 129 files counted at 2026-11-25 00:28 UTC, 62 use triggers, 92 use `STRICT` (both D1-supported); one duplicate number (`0141`) | `migrations/` |
+| Local D1 state | **Stale** — 99 of 129 applied (last `0099_list_cache.sql`); 167 tables, 165 `platform_*` | `crates/fullboard/worker/.wrangler/state/v3/d1/…/*.sqlite` (read-only query) |
 | Queue producer + consumer | Declared with `max_retries = 5` and a local dead-letter queue name | `crates/fullboard/worker/wrangler.toml:69-80` |
 | R2 buckets | 5 declared with local names, including `AVATARS` | `crates/fullboard/worker/wrangler.toml:40-58` |
 | Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:82-95`, `crates/fullboard/worker/src/lib.rs` (`pub use mqtt::MqttBroker`, `pub use realtime::Realtime`) |
@@ -97,10 +102,10 @@ unchanged cannot work.
 | Worker Loader (Dynamic Workers) | Declared; beta feature, account allowlist | `crates/fullboard/worker/wrangler.toml:60-61`, `crates/fullboard/worker/src/compute_runtime.rs:365` |
 | Observability | Declared — Workers Logs + trace events, 10% head sampling, query strings redacted; persistence requires Workers Paid | `crates/fullboard/worker/wrangler.toml:16-32`, [`docs/observability.md`](observability.md) |
 | Request correlation | **Wired** — every fetch response carries `x-request-id` (echoed when safe, generated otherwise) and every 5xx emits one structured `http_error` line | `crates/fullboard/worker/src/lib.rs` `fetch`, `crates/fullboard/worker/src/http.rs` `log_server_error`, `crates/fullboard/worker/src/observability.rs` |
-| Environment variables | 3 declared; only 21 names are read by a literal `env.var`/`env.secret` call, the rest go through prefix helpers with defaults ([§11](#11-environment-variables)) | `crates/fullboard/worker/wrangler.toml:11-14` |
+| Environment variables | 3 declared; only 24 names are read by a literal `env.var`/`env.secret` call, the rest go through prefix helpers with defaults ([§11](#11-environment-variables)) | `crates/fullboard/worker/wrangler.toml:11-14` |
 | Secrets | None declared; `_APP_OPENSSL_KEY_V1` is mandatory for auth, storage encryption and signing | `crates/fullboard/worker/src/auth_secrets.rs`, `crates/fullboard/worker/src/jwt.rs` |
 | Ingress | **None** — `workers_dev = false`, `preview_urls = false`, no `routes`/`custom_domains` | `crates/fullboard/worker/wrangler.toml:5-6` |
-| Build artifacts | **Stale** — 201 `crates/fullboard/worker/src/**/*.rs` files are newer than `crates/fullboard/worker/build/index_bg.wasm` (built 20:49) | measured mtimes |
+| Build artifacts | **Stale** — 224 `crates/fullboard/worker/src/**/*.rs` files are newer than `crates/fullboard/worker/build/index_bg.wasm` (built 20:49) | measured mtimes |
 | Credentials | Absent — `wrangler whoami` reported "not authenticated" on this machine at the previous audit; not re-run because `--check` already fails on the missing variables | `provision-cloudflare.sh --check` exit 2 |
 
 ### Hard blockers (deploy cannot succeed or the service cannot run)
@@ -157,7 +162,7 @@ unchanged cannot work.
 
 | Binding | Type | Declared | Referenced by (Rust) | Migration / tag | Production note |
 |---|---|---|---|---|---|
-| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 196 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs`, `crates/fullboard/worker/src/events.rs`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 126 files at 2026-11-25 00:00 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
+| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 199 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs`, `crates/fullboard/worker/src/events.rs`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 129 files at 2026-11-25 00:28 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
 | `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:40-42` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
 | `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:44-46` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
 | `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:48-50` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
@@ -212,7 +217,7 @@ are `var`, `secret`, `d1`, `bucket`, `durable_object` and `queue`.
 | Wrangler | `4.166.0` | `crates/fullboard/worker/package.json:5` | `npm ci` before any command. |
 | Cargo profile | `worker` = release + `strip = "none"` | `Cargo.toml:108-110` | Required by wasm-bindgen; do not strip. |
 | Network during build | `CARGO_NET_OFFLINE=true`, `--locked` | `crates/fullboard/worker/wrangler.toml:9` | The deploy machine needs a warm Cargo cache and an up-to-date `Cargo.lock`. |
-| Bundle size | 17,677,085 B raw, **5,758,784 B gzip** (`build/index_bg.wasm` built 2026-11-24 20:49; gzip measured with `gzip -c \| wc -c`) | measured at this refresh | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. Persisted Workers Logs/traces also require Paid. The bundle predates 201 source files, so rebuild before trusting its size. |
+| Bundle size | 17,677,085 B raw, **5,758,784 B gzip** (`build/index_bg.wasm` built 2026-11-24 20:49; gzip measured with `gzip -c \| wc -c`) | measured at this refresh | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. Persisted Workers Logs/traces also require Paid. The bundle predates 224 source files, so rebuild before trusting its size. |
 | Build inputs outside the crate | PHP config and sources parsed by `crates/fullboard/worker/build.rs` | `crates/fullboard/worker/build.rs:11-18,32-35`; `crates/fullboard/worker/build/compute.rs:10,73,75`; `crates/fullboard/worker/build/console.rs:15,38`; `crates/fullboard/worker/build/graphql.rs:592-600` | The build must run inside the full repository: `app/config/{events,frameworks}.php`, `app/config/template-runtimes.php`, `app/config/scopes/{project,organization}.php`, `app/config/sdks.php`, `app/config/locale/translations/*.json`, `packages/auth/src/Proofs/Phrase.php`, `src/Appwrite/Utopia/Response.php`, `src/Appwrite/Utopia/Response/Model`, `src/Appwrite/Platform/Modules`, `app/controllers`, `app/init/models.php`, `crates/fullboard/runtime_catalog.jsonl`. |
 
 `build/` is git-ignored (`crates/fullboard/worker/.gitignore:1`), so the deploy
@@ -679,8 +684,8 @@ removing an old version makes those objects unreadable.
 | F11 | `APP_PROXY_*` variables break the `_APP_` prefix convention used by every other setting. | `crates/fullboard/worker/src/project/proxy/edge.rs:50-93` | Naming |
 | F12 | `_APP_AUTOGRAVITY_HOST` is dead: it exists only in an error message; auto-gravity returns 400. | `crates/fullboard/worker/src/storage/files/preview.rs:152-156` | Stale name |
 | F13 | `_APP_DOMAIN_ENABLED`, `_APP_REVIEWS_ENABLED`, `_APP_VCS_ENABLED`, `_APP_VCS_PROVIDERS*`, `_APP_DB_ADAPTER` are response keys, not inputs. | `crates/fullboard/worker/src/console.rs:222-232` | Stale name |
-| F14 | Local D1 is 27 migrations behind; the cron lease, schedules, recent routes and the 0131–0140 guards are not active until applied. | local `d1_migrations` = 99 rows (re-checked 2026-11-25) | Ops |
-| F15 | Build artifacts predate 201 source files (bundle 20:49, sources later); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
+| F14 | Local D1 is 30 migrations behind; the cron lease, schedules, recent routes and the 0131–0140 guards are not active until applied. | local `d1_migrations` = 99 rows (re-checked 2026-11-25) | Ops |
+| F15 | Build artifacts predate 224 source files (bundle 20:49, sources later); a deploy without rebuilding ships old code. | `crates/fullboard/worker/build/index_bg.wasm` mtime vs `crates/fullboard/worker/src/` | Ops |
 | F16 | No `.dev.vars` and no `.dev.vars` ignore rule; `.env` is tracked in git and contains dev configuration. | `crates/fullboard/worker/.gitignore`, root `.gitignore`, `git ls-files .env` | Security hygiene |
 | F17 | **Resolved in config** — `[observability]` enables Workers Logs and traces (10% sampling, query strings redacted); persistence requires Workers Paid and there is still no alerting or external destination. | `crates/fullboard/worker/wrangler.toml:16-32` | Ops |
 | F18 | **Configured** — `max_retries = 5` and a DLQ name; both queues must be created before deploy, and the outbox remains the authoritative recovery. | `crates/fullboard/worker/wrangler.toml:73-80` | Resilience |
@@ -737,7 +742,7 @@ _APP_OPTIONS_FORCE_HTTPS=disabled
 request host is `localhost`/`127.0.0.1`, CORS allows the loopback host
 (`crates/fullboard/worker/src/origin.rs:150-162`).
 
-### 14.3 Apply local migrations (27 pending at audit time)
+### 14.3 Apply local migrations (30 pending at this snapshot)
 
 ```sh
 cd crates/fullboard/worker
@@ -1006,7 +1011,7 @@ deployment.
 | Console UI is a separate Bun/TanStack app, not built here | `apps/console`; `docs/migration-status.md` "Blocages externes" | Bun + network access, then host the console and set `_APP_CONSOLE_URL` |
 | Third-party providers (OAuth, VCS, SMS, push, screenshots) | [§11.8](#118-vcs-and-integrations-all-optional-feature-off-when-unset), `_APP_BROWSER_HOST` | provider accounts and secrets |
 | A/B parity with the PHP reference cannot run here | no PHP/Composer/Docker on this machine; `docs/migration-status.md` | a machine with the reference stack |
-| The Worker bundle predates the current sources | 201 `src/**/*.rs` newer than `build/index_bg.wasm` | a rebuild on a machine with the Rust toolchain and the PHP config tree |
+| The Worker bundle predates the current sources | 224 `src/**/*.rs` newer than `build/index_bg.wasm` | a rebuild on a machine with the Rust toolchain and the PHP config tree |
 
 Nothing in this list can be resolved by editing the repository; they are account
 and environment prerequisites.

@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT p.id,p.display_name,json_extract(p.project_metadata,'$.teamId') AS team_id,
        json_extract(p.project_metadata,'$.teamInternalId') AS team_sequence,
        json_extract(p.project_metadata,'$.sourceSequence') AS sequence,

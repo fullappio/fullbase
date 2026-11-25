@@ -7,7 +7,7 @@ use worker::{
 
 use super::{
     Grant, Project,
-    model::{self, Format},
+    model::{Format},
     private_json,
 };
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
     account::invalid_parameter,
     catalog_page::{self, Page},
     collections::decode_id,
+    compat,
     database_queries::Catalog,
     databases::valid_id,
     http,
@@ -550,13 +551,25 @@ async fn get(
     }
 }
 
+/// A project response for clients that did not request a `< 1.9.5` model.
+///
+/// The legacy project expansion lives only in [`crate::compat`] (`V26`); this keeps the
+/// platform, webhook and key assets out of the hot path for current clients.
 pub(super) fn project_model(project: &Project, format: Format) -> Result<Map<String, Value>> {
-    let auth = serde_json::from_str(&project.auth_policy)?;
-    let metadata = serde_json::from_str(&project.project_metadata)?;
+    let auth: Value = serde_json::from_str(&project.auth_policy)?;
+    let metadata: Value = serde_json::from_str(&project.project_metadata)?;
     let mut model = project.view(&auth)?;
     format.shape(&mut model);
     if format.before((1, 9, 5)) {
-        model::legacy_project(model.as_object_mut().expect("project model is an object"), &auth, &metadata, format);
+        let raw = compat::ProjectRaw {
+            id: &project.id,
+            metadata: Some(&metadata),
+            auths: Some(&auth),
+            ..Default::default()
+        };
+        let context =
+            compat::Context { projects: std::slice::from_ref(&raw), ..Default::default() };
+        compat::shape_response_selected(format.selection(), "project", &mut model, &context);
     }
     let Value::Object(fields) = model else {
         return Err("Project model is not an object.".into());
@@ -564,31 +577,25 @@ pub(super) fn project_model(project: &Project, format: Format) -> Result<Map<Str
     Ok(fields)
 }
 
-/// <1.9.5 Project models embed the project's keys and platforms.
-pub(super) async fn legacy_assets(
+/// The raw assets V26 embeds in a `< 1.9.5` project model.
+struct Assets {
+    metadata: Value,
+    auths: Value,
+    platforms: Vec<Value>,
+    webhooks: Vec<Value>,
+    keys: Vec<Value>,
+}
+
+/// Loads the current project, platforms, webhooks and keys for one legacy response.
+async fn assets(
     env: &Env,
     db: &D1Database,
     user: &SessionUser,
-    model: &mut Map<String, Value>,
-    format: Format,
-) -> Result<()> {
-    if !format.before((1, 9, 5)) {
-        return Ok(());
-    }
-    let id = model.get("$id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    model.insert(
-        "platforms".to_owned(),
-        json!(
-            crate::project::platforms::documents(db, &id)
-                .await?
-                .iter()
-                .map(|document| super::model::legacy_platform(document, format))
-                .collect::<Vec<_>>()
-        ),
-    );
+    project: &Project,
+) -> Result<Assets> {
     let proof = json!({"user": user.user_id, "session": user.session_id, "digest": user.digest}).to_string();
     let grant = Grant {
-        project: &id,
+        project: &project.id,
         proof: &proof,
         actor: &user.user_id,
         scope: Scope::KeysRead,
@@ -596,8 +603,49 @@ pub(super) async fn legacy_assets(
         names: None,
         trusted: is_organization_key(user),
     };
-    model.insert("keys".to_owned(), json!(crate::project::keys::legacy_profiles(env, db, &grant).await?));
-    Ok(())
+    Ok(Assets {
+        metadata: serde_json::from_str(&project.project_metadata)?,
+        auths: serde_json::from_str(&project.auth_policy)?,
+        platforms: super::platforms::documents(db, &project.id).await?,
+        webhooks: crate::webhooks::documents(db, &project.id).await?,
+        keys: super::keys::legacy_profiles(env, db, &grant).await?,
+    })
+}
+
+/// One project item, with the full `< 1.9.5` expansion when the client asked for it.
+async fn project_response(
+    env: &Env,
+    db: &D1Database,
+    user: &SessionUser,
+    project: &Project,
+    format: Format,
+    keys_visible: bool,
+) -> Result<Map<String, Value>> {
+    let auth: Value = serde_json::from_str(&project.auth_policy)?;
+    let mut model = project.view(&auth)?;
+    format.shape(&mut model);
+    if !format.before((1, 9, 5)) {
+        let Value::Object(fields) = model else {
+            return Err("Project model is not an object.".into());
+        };
+        return Ok(fields);
+    }
+    let assets = assets(env, db, user, project).await?;
+    let scopes: &[&str] = if keys_visible { &["keys.write"] } else { &[] };
+    let raw = compat::ProjectRaw {
+        id: &project.id,
+        metadata: Some(&assets.metadata),
+        auths: Some(&assets.auths),
+        platforms: &assets.platforms,
+        webhooks: &assets.webhooks,
+        keys: &assets.keys,
+    };
+    let context = compat::Context { projects: std::slice::from_ref(&raw), scopes, ..Default::default() };
+    compat::shape_response_selected(format.selection(), "project", &mut model, &context);
+    let Value::Object(fields) = model else {
+        return Err("Project model is not an object.".into());
+    };
+    Ok(fields)
 }
 
 pub(super) fn team_missing() -> Result<Response> {

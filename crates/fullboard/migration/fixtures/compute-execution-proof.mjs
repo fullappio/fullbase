@@ -1,3 +1,4 @@
+// Usage: node crates/fullboard/migration/fixtures/compute-execution-proof.mjs <worker source directory> <fresh local D1 state directory>; needs the Worker source (entry.mjs plus migrations/), not a bundle, and replays the migrations itself.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";

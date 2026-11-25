@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT project_id, id, sequence, provider_type, status,
        json_array_length(topics) AS topics, json_array_length(users) AS users,
        json_array_length(targets) AS targets, scheduled_at_ms, dispatch_due_at_ms,

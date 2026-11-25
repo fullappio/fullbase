@@ -230,11 +230,6 @@ pub(super) fn passkey_origins(auth: &Value, platforms: &[Value]) -> Vec<String> 
     origins
 }
 
-fn ucfirst(key: &str) -> String {
-    let mut chars = key.chars();
-    chars.next().map_or_else(String::new, |first| format!("{}{}", first.to_ascii_uppercase(), chars.as_str()))
-}
-
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }

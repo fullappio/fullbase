@@ -1684,7 +1684,6 @@ struct AcceptedArtifact {
     project: String,
     row: String,
     owner: Option<String>,
-    stream: Option<i64>,
     is_init: bool,
     size: u64,
 }
@@ -1847,7 +1846,6 @@ fn accept_artifact(
         project: input.project.clone(),
         row,
         owner: resolved.owner_id.clone(),
-        stream: resolved.stream_id,
         is_init: resolved.is_init,
         size: blob.size,
     });
@@ -1967,10 +1965,6 @@ fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle:
         }
         for stream in &rendition.streams {
             if streams_with_rows.contains(stream) && !streams_with_media.contains(stream) {
-                bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
-                break;
-            }
-            if streams_with_rows.contains(stream) && !media_streams.contains(&(project.clone(), id.clone(), *stream)) {
                 bundle.missing.push(CoverageRow::new("renditionSegment", project, Some(&rendition.video_id), id));
                 break;
             }

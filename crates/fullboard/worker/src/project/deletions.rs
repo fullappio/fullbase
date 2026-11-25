@@ -11,6 +11,16 @@ use crate::account::iso;
 pub(crate) const BATCH: i32 = 100;
 
 #[derive(Deserialize)]
+struct TableName {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ProjectRow {
+    project_id: String,
+}
+
+#[derive(Deserialize)]
 struct Job {
     stage: String,
     deleted_rows: i32,
@@ -161,7 +171,8 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
         return Ok(deleted);
     }
 
-    let tables = db.prepare(TABLES).all().await?.results::<String>()?;
+    let tables =
+        db.prepare(TABLES).all().await?.results::<TableName>()?.into_iter().map(|row| row.name).collect::<Vec<_>>();
     let mut deleted = 0usize;
     let mut used = 0usize;
     let mut complete = true;
@@ -239,7 +250,8 @@ pub(crate) async fn advance(db: &D1Database, project: &str, batches: usize) -> R
 /// the tenant. `LIMIT 1` across a `UNION ALL` stops at the first hit, so the
 /// check is one round-trip and independent of the number of tables.
 async fn drained(db: &D1Database, project: &str) -> Result<bool> {
-    let tables = db.prepare(TABLES).all().await?.results::<String>()?;
+    let tables =
+        db.prepare(TABLES).all().await?.results::<TableName>()?.into_iter().map(|row| row.name).collect::<Vec<_>>();
     if tables.is_empty() {
         return Ok(true);
     }
@@ -296,7 +308,10 @@ pub(crate) async fn advance_pending(db: &D1Database, jobs: usize, batches: usize
         .bind_refs([&D1Type::Integer(jobs as i32)])?
         .all()
         .await?
-        .results::<String>()?;
+        .results::<ProjectRow>()?
+        .into_iter()
+        .map(|row| row.project_id)
+        .collect::<Vec<_>>();
     for project in projects {
         advance(db, &project, batches).await?;
     }

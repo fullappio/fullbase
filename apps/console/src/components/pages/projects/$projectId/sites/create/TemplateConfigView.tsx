@@ -681,7 +681,9 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
               !domainValid ||
               createSiteMutation.isPending ||
               (gitConnection === 'now' &&
-                (!formData.providerRepositoryId || !formData.installationId))
+                (!CAN_CONNECT_REPOSITORY ||
+                  !formData.providerRepositoryId ||
+                  !formData.installationId))
             }
           >
             {t('Deploy')}
@@ -796,6 +798,19 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
       </div>
 
       {/* Git connection section */}
+      {!CAN_CONNECT_REPOSITORY && (
+        <Alert className="mb-4 border-amber-500/30 bg-amber-500/5">
+          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <AlertTitle className="text-[13px] text-amber-700 dark:text-amber-300">
+            {t('Not available in this deployment')}
+          </AlertTitle>
+          <AlertDescription className="text-[12px] text-muted-foreground">
+            {t(
+              'Template deployments from a connected repository are not available in this deployment. Deploy the template first, then connect a repository in the settings.',
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       <RadioGroup
         value={gitConnection}
         onValueChange={(value) => setGitConnection(value as 'now' | 'later')}
@@ -803,22 +818,43 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
       >
         <Label
           htmlFor="git-now"
+          aria-disabled={!CAN_CONNECT_REPOSITORY}
           className={cn(
-            'relative flex items-start cursor-pointer rounded-xl border p-5 transition-all',
-            gitConnection === 'now'
+            'relative flex items-start rounded-xl border p-5 transition-all',
+            !CAN_CONNECT_REPOSITORY
+              ? 'cursor-not-allowed opacity-60'
+              : 'cursor-pointer',
+            CAN_CONNECT_REPOSITORY && gitConnection === 'now'
               ? 'border-foreground bg-card/80'
-              : 'border-border bg-card/50 hover:border-border/80 hover:bg-card/60',
+              : 'border-border bg-card/50',
+            CAN_CONNECT_REPOSITORY &&
+              gitConnection !== 'now' &&
+              'hover:border-border/80 hover:bg-card/60',
           )}
         >
-          <RadioGroupItem value="now" id="git-now" className="mt-1 shrink-0" />
+          <RadioGroupItem
+            value="now"
+            id="git-now"
+            className="mt-1 shrink-0"
+            disabled={!CAN_CONNECT_REPOSITORY}
+          />
           <div className="ms-3 flex-1">
-            <span className="text-[14px] font-medium text-foreground">
+            <span className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-foreground">
               {t('Connect your repository')}
+              {!CAN_CONNECT_REPOSITORY && (
+                <Badge variant="warning" className="text-[10px]">
+                  {t('Unavailable')}
+                </Badge>
+              )}
             </span>
             <p className="mt-1.5 text-[12px] text-muted-foreground leading-relaxed">
-              {t(
-                'Clone this template into a new Git repository or link it to an existing one.',
-              )}
+              {CAN_CONNECT_REPOSITORY
+                ? t(
+                    'Clone this template into a new Git repository or link it to an existing one.',
+                  )
+                : t(
+                    'Deploy the template first, then connect a repository in the settings.',
+                  )}
             </p>
           </div>
         </Label>

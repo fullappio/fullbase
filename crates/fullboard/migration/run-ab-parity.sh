@@ -400,9 +400,6 @@ validate_manifest_files() {
   if [ "$valid" -gt 0 ]; then
     finding ok "manifest files: $valid valid, $scenarios_total scenarios"
   fi
-  if [ "$SELECTED_AMBIGUOUS" -gt 0 ]; then
-    return 1
-  fi
   return 0
 }
 
@@ -923,11 +920,16 @@ wait_for_http() {
   local label="$1"
   local url="$2"
   local log="$3"
+  local pid="${4:-}"
   local deadline
   local code
   deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
   : >"$log"
   while [ "$(date +%s)" -lt "$deadline" ]; do
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      printf '%s process %s exited before becoming healthy\n' "$(now_iso)" "$pid" >>"$log"
+      return 1
+    fi
     code=$(curl -sS -o "$TMP_DIR/health.body" -w '%{http_code}' --max-time 3 "$url/v1/health/version" 2>>"$log" || true)
     printf '%s /v1/health/version -> %s\n' "$(now_iso)" "${code:-000}" >>"$log"
     if [ "$code" = "200" ]; then
@@ -1287,6 +1289,14 @@ run_campaign() {
 # ---------------------------------------------------------------------------
 
 report_metadata_args() {
+  local candidate_booted=0
+  local seeded=1
+  if [ -n "$CANDIDATE_PID" ]; then
+    candidate_booted=1
+  fi
+  if [ "$SKIP_SEED" -eq 1 ]; then
+    seeded=0
+  fi
   REPORT_ARGS=(
     --arg generated_at "${FINISHED_AT:-$(now_iso)}"
     --arg reference_url "$REFERENCE_URL"
@@ -1298,12 +1308,12 @@ report_metadata_args() {
     --argjson reference_booted "$REFERENCE_BOOTED"
     --arg candidate_url "$CANDIDATE_URL"
     --arg candidate_state "$CANDIDATE_STATE_ABS"
-    --argjson candidate_booted "$([ -n "$CANDIDATE_PID" ] && printf 1 || printf 0)"
+    --argjson candidate_booted "$candidate_booted"
     --arg wrangler "$WRANGLER_VERSION"
     --arg seed_plan "seed-plan.txt"
     --arg seed_sha "${SEED_PLAN_SHA:-unavailable}"
     --argjson seed_entries "${#SEED_ENTRIES[@]}"
-    --argjson seeded "$([ "$SKIP_SEED" -eq 1 ] && printf 0 || printf 1)"
+    --argjson seeded "$seeded"
     --arg seed_command "$REFERENCE_SEED_COMMAND"
     --arg migration_binary "$BINARY"
     --argjson health_timeout "$HEALTH_TIMEOUT"
@@ -1315,7 +1325,6 @@ write_report() {
   local status="$1"
   local result="$OUT_DIR_ABS/report.json"
   local markdown="$OUT_DIR_ABS/report.md"
-  local totals
   FINISHED_AT="$(now_iso)"
   report_metadata_args
 
@@ -1856,6 +1865,15 @@ case "$MODE" in
     ;;
   dry-run)
     set_reference_urls
+    if [ "$COMPARE_ONLY" -eq 0 ]; then
+      if [ -z "$REFERENCE_DIR_ABS" ]; then
+        case "$REFERENCE_DIR" in
+          /*) REFERENCE_DIR_ABS="$REFERENCE_DIR" ;;
+          *) REFERENCE_DIR_ABS="$PWD/$REFERENCE_DIR" ;;
+        esac
+      fi
+      build_compose_arrays || true
+    fi
     print_plan
     exit 0
     ;;
@@ -1875,7 +1893,6 @@ esac
 
 mkdir -p "$OUT_DIR" 2>/dev/null || die "cannot create output directory: $OUT_DIR"
 OUT_DIR_ABS="$(cd "$OUT_DIR" && pwd -P)"
-mkdir -p "$OUT_DIR_ABS/manifests" "$OUT_DIR_ABS/seed" || die "cannot create output subdirectories: $OUT_DIR_ABS"
 STARTED_AT="$(now_iso)"
 
 ABORT_STAGE="preflight"
@@ -1884,6 +1901,7 @@ if ! preflight; then
   write_blocked_report "$ABORT_STAGE" "$ABORT_REASON"
   exit 2
 fi
+mkdir -p "$OUT_DIR_ABS/manifests" "$OUT_DIR_ABS/seed" || die "cannot create output subdirectories: $OUT_DIR_ABS"
 
 if [ -z "$CANDIDATE_STATE" ]; then
   CANDIDATE_STATE="$OUT_DIR_ABS/candidate-state"

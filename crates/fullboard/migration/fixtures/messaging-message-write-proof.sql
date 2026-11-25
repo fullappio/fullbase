@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT project_id, id, sequence, revision, status, scheduled_at_ms, dispatch_due_at_ms,
        json_array_length(data,'$.attachments') AS attachments,
        json_type(data,'$.image.url')='text' AS signed_image

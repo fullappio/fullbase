@@ -808,6 +808,9 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Realtime/Event/Handler.php" | "src/Appwrite/Messaging/Adapter/Realtime.php" => {
             Some("crates/fullboard/worker/src/realtime/delivery.rs")
         }
+        "src/Appwrite/Realtime/EventTailRegistry.php" => {
+            Some("crates/fullboard/worker/src/realtime/tail.rs")
+        }
         "src/Appwrite/Auth/Passkey/Ceremony.php"
         | "packages/auth/src/Passkeys/Ceremony.php"
         | "packages/auth/src/Passkeys/Counter.php" => Some("crates/fullboard/worker/src/account/passkeys/webauthn.rs"),

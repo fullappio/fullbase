@@ -1,3 +1,4 @@
+-- Prerequisite: prepare the campaign state described in the companion proof, then run these evidence queries; expected values are comments, not machine-checked.
 SELECT project_id,function_id,function_sequence,recurring_due_at_ms,
        count(*) AS executions,
        sum(json_extract(response,'$.status')='completed') AS completed

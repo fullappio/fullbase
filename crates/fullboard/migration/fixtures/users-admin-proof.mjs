@@ -9,6 +9,10 @@
 //   - passkey administration (list/get/update/delete), with no fabricated admin create route
 //   - impersonation capability, credential redaction and project isolation
 //   - sessions, memberships, targets, JWTs, tokens, identities, audit rows and delete cascades
+//   - privacy findings P-01/P-02/P-05/P-14: no verifier or hash options in any admin
+//     response, no third-party OAuth tokens on admin reads, no targets in event
+//     payloads, push identifiers masked, old e-mail ownership released on change,
+//     and Cache-Control: private, no-store on every sensitive response
 //
 // Run after building the Worker and applying the migrations in a fresh local state:
 //
@@ -134,8 +138,26 @@ try {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
+    return {
+      status: response.status,
+      body: text ? JSON.parse(text) : null,
+      text,
+      cacheControl: response.headers.get("cache-control"),
+    };
   }
+
+  const sensitive = (result, label) =>
+    assert.equal(result.cacheControl, "private, no-store", "Cache-Control for " + label);
+  const redactedUser = (user, label) => {
+    assert.equal(user.password, "", label + " password");
+    assert.equal(user.hash, "", label + " hash");
+    assert.deepEqual(user.hashOptions, [], label + " hashOptions");
+  };
+  const noVerifierMaterial = (result, label) => {
+    for (const marker of ["$argon2", "$2a$", "$2b$", "$2y$", "$P$", "$H$", "$scrypt$"]) {
+      assert.ok(!result.text.includes(marker), label + " leaks " + marker);
+    }
+  };
 
   async function login(targetProject, email, password) {
     return request(targetProject, undefined, "/v1/account/sessions/email", {

@@ -1,3 +1,4 @@
+-- Prerequisite: prepare the campaign state described in the companion proof, then run these evidence queries; expected values are comments, not machine-checked.
 SELECT outbox.event, executions.project_id, executions.function_id,
        executions.function_sequence, count(*) AS executions,
        sum(json_extract(executions.response,'$.status')='completed') AS completed,

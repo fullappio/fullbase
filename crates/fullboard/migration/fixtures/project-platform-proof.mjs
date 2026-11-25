@@ -1,3 +1,4 @@
+// Usage: node crates/fullboard/migration/fixtures/project-platform-proof.mjs <worker bundle directory> <fresh local D1 state directory>; the proof applies the Worker migrations itself.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";

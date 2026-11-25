@@ -1,3 +1,4 @@
+// Usage: node crates/fullboard/migration/fixtures/storage-encryption-proof.mjs <worker bundle directory> <migrated local D1 state directory>; apply every Worker migration to the state before running.
 import assert from "node:assert/strict";
 import { createDecipheriv, createHash, createHmac } from "node:crypto";
 import { gunzipSync } from "node:zlib";

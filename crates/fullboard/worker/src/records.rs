@@ -626,6 +626,9 @@ async fn shaped_read(
             Err(error) => return Ok(shaped_error(error)),
         };
         let mut order = format!(" ORDER BY ({ordering}) ASC NULLS LAST");
+        if plan.random {
+            order.push_str(", RANDOM()");
+        }
         for item in &plan.order {
             order.push_str(&format!(", {} {}", item.field.sql(), if item.descending { "DESC" } else { "ASC" }));
         }

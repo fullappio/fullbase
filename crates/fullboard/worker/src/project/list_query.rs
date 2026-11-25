@@ -235,13 +235,9 @@ impl Plan {
                 if field.array || query.values.len() != 2 || query.values.len() > VALUES_MAX {
                     return Err(());
                 }
-                let values =
-                    query.values.iter().map(|value| coerce(field, value)).collect::<Vec<_>>();
+                let values = query.values.iter().map(|value| coerce(field, value)).collect::<Vec<_>>();
                 let operator = if query.method == "notBetween" { "NOT BETWEEN" } else { "BETWEEN" };
-                self.conditions.push(Condition {
-                    sql: format!("{} {operator} ? AND ?", field.sql),
-                    values,
-                });
+                self.conditions.push(Condition { sql: format!("{} {operator} ? AND ?", field.sql), values });
             }
             "search" | "notSearch" => {
                 let Some(field) = find(query, fields) else { return Err(()) };
@@ -254,9 +250,9 @@ impl Plan {
                 }
                 self.push_search(field, term, query.method == "notSearch")?;
             }
-            "equal" | "notEqual" | "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual"
-            | "contains" | "containsAny" | "containsAll" | "notContains" | "startsWith" | "notStartsWith"
-            | "endsWith" | "notEndsWith" => {
+            "equal" | "notEqual" | "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual" | "contains"
+            | "containsAny" | "containsAll" | "notContains" | "startsWith" | "notStartsWith" | "endsWith"
+            | "notEndsWith" => {
                 let Some(field) = find(query, fields) else { return Err(()) };
                 self.conditions.push(comparison(query, field)?);
             }
@@ -501,12 +497,12 @@ fn containment(query: &Wire, field: &Field) -> std::result::Result<Condition, ()
     let values = &query.values;
     if field.array {
         let marks = vec!["?"; values.len()].join(",");
-        let matched = format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value IN ({marks}))", field.sql);
+        let matched =
+            format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value IN ({marks}))", field.sql);
         return match query.method.as_str() {
-            "contains" | "containsAny" => Ok(Condition {
-                sql: matched,
-                values: values.iter().map(|value| coerce(field, value)).collect(),
-            }),
+            "contains" | "containsAny" => {
+                Ok(Condition { sql: matched, values: values.iter().map(|value| coerce(field, value)).collect() })
+            }
             "notContains" => Ok(Condition {
                 sql: format!("NOT ({matched})"),
                 values: values.iter().map(|value| coerce(field, value)).collect(),
@@ -514,7 +510,9 @@ fn containment(query: &Wire, field: &Field) -> std::result::Result<Condition, ()
             "containsAll" => {
                 let parts = values
                     .iter()
-                    .map(|_| format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value = ?)", field.sql))
+                    .map(|_| {
+                        format!("EXISTS (SELECT 1 FROM json_each({}) AS member WHERE member.value = ?)", field.sql)
+                    })
                     .collect::<Vec<_>>();
                 Ok(Condition {
                     sql: format!("({})", parts.join(" AND ")),
@@ -531,17 +529,16 @@ fn containment(query: &Wire, field: &Field) -> std::result::Result<Condition, ()
         .iter()
         .map(|value| value.as_str().map(|term| format!("%{}%", escape_like(term))).ok_or(()))
         .collect::<std::result::Result<Vec<_>, ()>>()?;
-    let parts = patterns
-        .iter()
-        .map(|_| format!("{} LIKE ? ESCAPE '\\'", field.sql))
-        .collect::<Vec<_>>();
+    let parts = patterns.iter().map(|_| format!("{} LIKE ? ESCAPE '\\'", field.sql)).collect::<Vec<_>>();
     Ok(match query.method.as_str() {
-        "contains" | "containsAny" => {
-            Condition { sql: format!("({})", parts.join(" OR ")), values: patterns.into_iter().map(Value::String).collect() }
-        }
-        "containsAll" => {
-            Condition { sql: format!("({})", parts.join(" AND ")), values: patterns.into_iter().map(Value::String).collect() }
-        }
+        "contains" | "containsAny" => Condition {
+            sql: format!("({})", parts.join(" OR ")),
+            values: patterns.into_iter().map(Value::String).collect(),
+        },
+        "containsAll" => Condition {
+            sql: format!("({})", parts.join(" AND ")),
+            values: patterns.into_iter().map(Value::String).collect(),
+        },
         "notContains" => Condition {
             sql: format!("NOT ({})", parts.join(" OR ")),
             values: patterns.into_iter().map(Value::String).collect(),
@@ -577,8 +574,7 @@ fn integer(query: &Wire, default: i64) -> std::result::Result<usize, ()> {
     match query.values.first() {
         None => usize::try_from(default).map_err(|_| ()),
         Some(value) => {
-            let value =
-                value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
+            let value = value.as_i64().or_else(|| value.as_str().and_then(|value| value.parse().ok())).ok_or(())?;
             usize::try_from(value).map_err(|_| ())
         }
     }

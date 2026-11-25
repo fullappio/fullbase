@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT project_id, database_id, id, json_extract(response, '$.name') AS name,
        json_extract(response, '$.dimension') AS dimension
 FROM platform_collection_catalog

@@ -99,6 +99,7 @@ tables it writes. Function names are stable; line numbers drift.
 | Command | Source | Input line | Writes | Replay behaviour |
 |---|---|---|---|---|
 | `projects-sql` | `src/projects.rs` `write_sql` | project document (no wrapper) | `platform_projects`, `platform_project_keys`, `platform_client_registrations`, `platform_project_oauth2`, `platform_compute_variables` (project vars) | upsert project; delete stale non-ephemeral keys; **delete+insert** client registrations; delete oauth2 when absent |
+| `project-secrets-sql` | `src/project_secrets.rs` `write_sql` | `{id, project_metadata}` or `{projectId, metadata}` | `platform_projects.project_metadata` (UPDATE only: `smtp.sealedPassword`, `ldap.sealedBindPassword`) | seals a clear SMTP/LDAP password with the current `_APP_OPENSSL_KEY`, reseals an older envelope, preserves `sealed:unavailable`, refuses a malformed envelope or a missing key; guarded by `$updatedAt`, idempotent. The `0141_project_metadata_secrets.sql` work list and triggers keep the inventory current |
 | `teams-sql` | `src/teams.rs` `write_sql` | `{projectId, team}` | `platform_teams` | `ON CONFLICT(project_id,id) DO UPDATE` |
 | `users-sql` | `src/users.rs` `write_sql` (+ `users/{identities,mfa,passkeys}.rs`) | `{projectId, user}` | `platform_users`, `platform_memberships`, `platform_sessions`, `platform_account_tokens`, `platform_identities`, `platform_legacy_identity_emails`, `platform_mfa` (UPDATE), `platform_mfa_challenges`, `platform_passkeys`, `platform_passkey_tokens`, `platform_oauth2_login_proofs`, `platform_messaging_target_sessions`; **clears** `platform_passkey_handles` | user upsert (including `alerts_unsubscribed`); delete+insert children per user; targets rewritten only when the export carries targets. Passkey handles are not exported: a migrated passkey re-registers its handle on first use |
 | `devices-sql` | `src/devices.rs` `write_sql` | `{projectId, device}` | `platform_auth_devices` | upsert by `(project_id,id)` |
@@ -111,6 +112,8 @@ tables it writes. Function names are stable; line numbers drift.
 | `record-relations-sql` | `src/records.rs` `write_relations_sql` | same record JSONL as `records-sql` | `platform_record_relations` | re-derives junction rows for the `(project,database)` scopes in the file from **already imported** records and schema; `ON CONFLICT DO NOTHING`, safe to re-run |
 | `storage-sql` | `src/storage.rs` `write_sql` | `{kind: bucket\|file\|file_token, projectId, …}` | `platform_storage_buckets`, `platform_storage_files`, `platform_file_tokens` | upsert; bucket generation and object key preserved |
 | `storage-objects` | `src/storage.rs` `write_objects` | same file stream | R2 manifest (no table) | manifest of SHA-256, size, key |
+| `avatars-objects` | `src/storage.rs` `avatars_objects` | the `avatars-sql` JSONL + `<blob-root>` + `<output-dir>` | R2 manifest `objects.jsonl` + coverage (no table) | prepare-only: opens each blob once, verifies size/MIME by magic bytes and the namespaced key; writes `{project}/avatars/{users,teams}/{owner}/{photo}`. No upload twin |
+| `videos-objects` | `src/storage.rs` `videos_objects` | the `videos-sql` JSONL + an `artifacts.jsonl` + `<blob-root>` + `<output-dir>` | R2 manifest `objects.jsonl` + coverage (no table) | prepare-only: rendition segments, captions, caption segments and timelines under `videos/{project}/…`; SHA-256 per object. No upload twin |
 | `compute-sql` | `src/compute.rs` `write_sql` | `{projectId, resourceType, resource, deployments[]}` | `platform_compute_resources`, `platform_compute_deployments`, `platform_compute_variables` (resource vars) | upsert; variables keyed by `(project_id,id)` |
 | `site-logs-sql` | `src/site_logs.rs` `write_sql` | `{projectId, log}` (`resourceType: sites`) | `platform_site_logs` | upsert by `(project_id,id)` |
 | `function-executions-sql` | `src/site_logs.rs` `write_functions_sql` | `{projectId, log}` (`resourceType: functions`) | `platform_function_executions` | upsert by `(project_id,id)` |
@@ -143,28 +146,35 @@ the generator.
 
 ## 3. D1 schema inventory
 
-`crates/fullboard/worker/migrations` holds **126** files (`0001`–`0140`, with the
-gaps listed in [`migration-lint.md`](migration-lint.md) §2). Replaying every file
-in order with `node:sqlite` and `PRAGMA foreign_keys=ON` applies **126/126**
-without an error and yields:
+`crates/fullboard/worker/migrations` holds **129** files (`0001`–`0142`; two files
+share number `0141`, and the gaps are listed in
+[`migration-lint.md`](migration-lint.md) §2). Replaying every file in order with
+`node:sqlite` and `PRAGMA foreign_keys=ON` applies **129/129** without an error
+and yields:
 
 | Object | Count |
 |---|---:|
-| Application tables (all `STRICT`) | 151 |
+| Application tables (all `STRICT`) | 152 |
 | FTS5 virtual tables (`platform_*_search`) | 13 |
 | FTS5 shadow tables | 65 |
 | `sqlite_sequence` | 1 |
-| **Total `sqlite_master` tables** | **230** |
-| Views | 21 |
-| Triggers | 178 |
-| Explicit indexes | 198 |
+| **Total `sqlite_master` tables** | **231** |
+| Views | 22 |
+| Triggers | 182 |
+| Explicit indexes | 218 |
 
-Two table additions since the 146-table snapshot are structural: `0139` rebuilds
-`platform_client_registrations` and replaces the global unique indexes on project
-keys/platforms with `(project_id,id)`; `0140` adds
-`platform_compute_deployments_by_resource`. Neither creates an application table,
-so the table count moves only because of the service wave (`0105`–`0120`) and
-`0136`–`0138`.
+Which migrations move the shape since the 146-table snapshot:
+
+- `0139` rebuilds `platform_client_registrations` and replaces the global unique
+  indexes on project keys/platforms with `(project_id,id)`.
+- `0140` adds `platform_compute_deployments_by_resource`; `0142` adds the
+  remaining hot-path and FK-support indexes (sessions, schema jobs, notifications,
+  project deletions, monitors, passkeys, proxy hostnames).
+- `0141_project_metadata_secrets.sql` adds
+  `platform_project_secret_backfill`, the `platform_project_plaintext_secrets`
+  view and four triggers that keep the clear SMTP/LDAP password inventory current.
+- `0141_retention.sql` adds indexes only (outbox audit, terminal messages,
+  schedule-by-message, notification age, and the other retention sweeps).
 
 Most triggers are what makes an import *work* without a per-table importer:
 sequence high-water rows, FTS term rows, search terms and the outbox.
@@ -303,7 +313,7 @@ every console-only service table now has an importer:
 `platform_storage_buckets` / `platform_storage_files` / R2, so
 `storage-objects` + `storage-sql` already cover S3 objects. Nothing to import.
 
-### 5.3 Derived tables (14) — no importer needed
+### 5.3 Derived tables (15) — no importer needed
 
 Allocator/high-water tables backfilled by their own migration and advanced by
 `AFTER INSERT` triggers: `platform_catalog_sequences` (0011),
@@ -327,6 +337,9 @@ Two more tables are derived rather than imported:
   `platform_identities` / `platform_legacy_identity_emails`; the importers write
   those source tables and the guard/backfill follows. Pre-existing conflicts are
   recorded once in `platform_identity_email_conflicts` by the migration.
+- `platform_project_secret_backfill` (0141) is written by the migration's
+  backfill and kept current by triggers on `platform_projects`;
+  `project-secrets-sql` rewrites the metadata and the trigger drops the row.
 
 ### 5.4 Runtime-only tables (59)
 
@@ -381,28 +394,28 @@ project document lists webhooks that do not exist and every integration stops
 with no error. Run it last (§8) so historical imports do not deliver old events
 to freshly imported endpoints.
 
-### 6.2 Avatar photo bytes are still missing
+### 6.2 Avatar objects: manifest exists, upload applier does not
 
-`avatars-sql` now writes `platform_user_photos` / `platform_team_photos`
-(photo id, MIME type, size, update time), so the metadata gap in the earlier
-revision is closed. The **bytes** are not: the reference stores them under
-`_photos/{userId}/{photoId}` / `_photos_teams/{teamId}/{photoId}`, and this port
-serves them from the `AVATARS` bucket (or `FILES`) under a project-namespaced key
-(`crates/fullboard/worker/src/avatars/photo.rs`). No mode copies them, so an
-imported row points at an object that was never uploaded; without `avatars-sql`
-the side table stays empty and `GET /v1/avatars/photo` falls back to generated
-initials, silently. `users-sql` preserves `photoId`/`photoSize` inside
-`account_profile`, but the side table is written only by `avatars-sql`; do not use
-the profile as the avatar source of truth.
+`avatars-sql` writes `platform_user_photos` / `platform_team_photos` (photo id,
+MIME type, size, update time) and `avatars-objects` now produces the matching R2
+manifest: it opens each blob once, checks size, magic-byte MIME and the
+project-namespaced key `{project}/avatars/{users,teams}/{owner}/{photo}`, and
+writes `objects.jsonl` plus coverage. The remaining gap is the **applier**: unlike
+`site-assets`/`worker-bundle`/`compute-archive`, `avatars-objects` has no
+`-local` twin, so the operator must upload the manifest to the `AVATARS` bucket
+(or `FILES` when `AVATARS` is unbound) before the rows are useful. Until then
+`GET /v1/avatars/photo` falls through to generated initials, silently.
 
-Design and command contract: [`media-import.md`](media-import.md) (`avatars-objects`).
+Manifest contract and key rules: [`media-import.md`](media-import.md).
 
-### 6.3 Video artifact bytes are still missing
+### 6.3 Video artifacts: manifest exists, upload applier does not
 
 `videos-sql` writes the eight `platform_video_*` tables, including rendition,
 caption, caption-segment, rendition-segment and timeline rows. Those rows carry
-R2 paths; the bytes (HLS segments, VTT captions, tile sheets) are not imported by
-any mode. Playback therefore lists a ready video but returns 404 when the user
+R2 paths; `videos-objects` now produces the manifest for the bytes (HLS segments,
+VTT captions, tile sheets), keyed under `videos/{project}/…` with SHA-256 per
+object. As with avatars, there is no `-local` twin: the operator uploads the
+manifest. Until then playback lists a ready video but returns 404 when the user
 presses play. `storage-objects` covers the **source file** only; it is an ordinary
 storage file, not a video artifact.
 
@@ -411,7 +424,7 @@ no longer sprays `videos.<id>.create` events. Apply it with the instance closed
 to writes; a worker draining the outbox between the INSERT and its DELETE is the
 only way an event still escapes.
 
-Design and command contract: [`media-import.md`](media-import.md) (`videos-objects`).
+Manifest contract and key rules: [`media-import.md`](media-import.md).
 
 ### 6.4 `reviewChats` has no table and no importer
 
@@ -453,14 +466,16 @@ no rejection for the unordered case, and D1 cannot tell the two apart.
 
 | Missing piece | Reference source | Today | Proposed | Order | Notes |
 |---|---|---|---|---|---|
-| Avatar object bytes | `_photos/{userId}/{photoId}`, `_photos_teams/{teamId}/{photoId}` | `avatars-sql` writes the row; no bytes | `avatars-objects` manifest + R2 upload, SHA-256 named | after `avatars-sql`; users/teams first | [`media-import.md`](media-import.md) |
-| Video artifact bytes | HLS segments, caption VTT, tile sheets/timelines under `videos/{projectId}/…` | `videos-sql` writes rows; `storage-objects` covers the source file only | `videos-objects` manifest + R2 upload, SHA-256 named | after `videos-sql`; videos/storage first | [`media-import.md`](media-import.md) |
+| Media upload applier | `_photos/…`, `_photos_teams/…`, `videos/{projectId}/…` | `avatars-objects`/`videos-objects` write `objects.jsonl`; no `-local` twin uploads it | an applier that verifies each digest and PUTs to `AVATARS`/`FILES`/`VIDEOS`, then marks the manifest applied | after the matching SQL importer | [`media-import.md`](media-import.md); `import-manifest` only freezes/verifies D1 checksums |
 | Review chats | project `reviewChats` | no table, no importer | new table + `reviews-sql` line shape (or documented drop) | after reviews | §6.4 |
 | Claimable transfer secrets | platform `transfers.secret` | sealed/`sealed:unavailable`; claim fails on the placeholder | reissue the transfer, or export a reference envelope | after teams + projects | §6.5 |
 
-`platform_record_relations` and `alertsUnsubscribed` are **no longer gaps**:
-`record-relations-sql` (and the tail of `records-sql`) derives junction rows, and
-`users-sql` writes `platform_users.alerts_unsubscribed`.
+`platform_record_relations`, `alertsUnsubscribed`, avatar/video object **manifests**
+and the SMTP/LDAP secret backfill are **no longer gaps**:
+`record-relations-sql` (and the tail of `records-sql`) derives junction rows,
+`users-sql` writes `platform_users.alerts_unsubscribed`, `avatars-objects`/
+`videos-objects` emit the media manifests, and `project-secrets-sql` seals the
+credentials with migration `0141`.
 
 ## 8. Import order
 

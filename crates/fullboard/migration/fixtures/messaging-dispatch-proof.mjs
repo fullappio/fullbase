@@ -1,3 +1,4 @@
+// Usage: node crates/fullboard/migration/fixtures/messaging-dispatch-proof.mjs <worker bundle directory> <migrated local D1 state directory>; apply every Worker migration to the state before running.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";

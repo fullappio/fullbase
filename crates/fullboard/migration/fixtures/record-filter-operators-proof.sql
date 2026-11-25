@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT count(*) AS matching_legacy_records,
        sum(json_extract(response,'$.count') IS NOT 4+CAST(substr(id,8) AS INTEGER)%5) AS wrong_counters,
        sum((response -> '$.tokens') IS NOT CASE WHEN id='filter-139'

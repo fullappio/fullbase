@@ -16,7 +16,11 @@ const OTHER_FILE: &[u8] = include_bytes!("../../../../../../app/config/storage/l
 const LARGE_IMAGE: &[u8] = include_bytes!("../../../../../../app/config/storage/logos/image.png");
 const VIDEO_FILE: &[u8] = include_bytes!("../../../../../../app/config/storage/logos/video.png");
 const PREVIEW_LIMIT: u64 = 20_000_000;
-const PIXEL_BUDGET: u64 = 32 * 1024 * 1024;
+/// Decoded pixel budget. The reference allows 576 MiB (50,000 x 50,000), but
+/// a Worker isolate has 128 MiB total, so the port keeps a bounded budget:
+/// 64 MiB covers the reference's 4,000 x 4,000 limit for RGBA input and a
+/// 2,500 x 2,500 RGB PNG (the decode holds the file layout plus an RGBA copy).
+const PIXEL_BUDGET: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,7 +172,10 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow) -> Result
     let mut response = Response::from_bytes(data)?;
     let headers = response.headers_mut();
     headers.set("Content-Type", media_type(output))?;
-    headers.set("Cache-Control", "private, no-store")?;
+    // The reference caches previews for 30 days (`Cache-Control` from
+    // `cacheControlForStorage`). The Worker serves them from R2 each time, but
+    // the client-visible contract keeps the same private max-age.
+    headers.set("Cache-Control", "private, max-age=2592000")?;
     headers.set("X-Content-Type-Options", "nosniff")?;
     if options.negotiate {
         headers.set("Vary", "Accept")?;
@@ -229,13 +236,19 @@ fn setting(env: &Env, key: &str, default: u64) -> u64 {
 fn original_format(file: &SourceFile, preview_name: Option<&str>) -> OutputFormat {
     let name = preview_name.unwrap_or(&file.name);
     if let Some((_, suffix)) = name.rsplit_once('.').filter(|(_, suffix)| !suffix.is_empty()) {
+        if matches!(suffix.to_ascii_lowercase().as_str(), "heic" | "heif") {
+            // The Worker build has no HEVC encoder (`ravif` only), so it can
+            // never answer `image/heic`. A decodable image with a .heic name
+            // is served as JPEG instead of failing the whole preview.
+            return OutputFormat::Jpeg;
+        }
         return suffix.to_ascii_lowercase().parse().unwrap_or(OutputFormat::Jpeg);
     }
     match file.mime_type.as_str() {
         "image/png" => OutputFormat::Png,
         "image/gif" => OutputFormat::Gif,
         "image/webp" => OutputFormat::Webp,
-        "image/heic" => OutputFormat::Heic,
+        "image/heic" => OutputFormat::Jpeg,
         _ => OutputFormat::Jpeg,
     }
 }

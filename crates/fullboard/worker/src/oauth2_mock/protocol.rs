@@ -238,6 +238,10 @@ pub(crate) struct Grant {
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
+    #[serde(default)]
+    pub access_ttl: u64,
+    #[serde(default)]
+    pub refresh_ttl: u64,
 }
 
 fn key(env: &Env) -> Vec<u8> {
@@ -468,6 +472,8 @@ pub(crate) fn authorize(env: &Env, params: &Params, oidc: bool) -> Result<Respon
             iat: issued,
             exp: issued + ttl(params, "code_ttl", CODE_TTL, 86_400),
             jti: identifiers::mutation_token()?,
+            access_ttl: ttl(params, "access_ttl", ACCESS_TTL, 31_536_000),
+            refresh_ttl: ttl(params, "refresh_ttl", REFRESH_TTL, 31_536_000),
         },
     )?;
     let response_mode = params.text("response_mode");
@@ -597,15 +603,15 @@ pub(crate) fn token_grant(
                 return Err(OAuthError::invalid_client("A public client must use PKCE"));
             }
             grant.iat = now();
-            grant.exp = grant.iat + ttl(params, "access_ttl", ACCESS_TTL, 31_536_000);
+            grant.exp = grant.iat + access_ttl(params, &grant);
             grant.picture = oauth2_mock::REFRESHED_PHOTO.to_owned();
             grant.jti = identifiers::mutation_token().map_err(|_| OAuthError::server_error("Could not issue a token"))?;
             grant
         }
         _ => return Err(OAuthError::unsupported_grant_type()),
     };
-    let expires_in = ttl(params, "access_ttl", ACCESS_TTL, 31_536_000);
-    let refresh_ttl = ttl(params, "refresh_ttl", REFRESH_TTL, 31_536_000);
+    let expires_in = access_ttl(params, &grant);
+    let refresh_ttl = refresh_ttl(params, &grant);
     let issued = now();
     let access = issue(
         env,
@@ -631,6 +637,24 @@ pub(crate) fn token_grant(
     .map_err(|_| OAuthError::server_error("Could not issue a token"))?;
     let scope = grant.scope.clone();
     Ok(Tokens { access, refresh, expires_in, scope, subject: grant, refresh_grant })
+}
+
+fn access_ttl(params: &Params, grant: &Grant) -> u64 {
+    params
+        .get("access_ttl")
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| (grant.access_ttl > 0).then_some(grant.access_ttl))
+        .unwrap_or(ACCESS_TTL)
+        .clamp(1, 31_536_000)
+}
+
+fn refresh_ttl(params: &Params, grant: &Grant) -> u64 {
+    params
+        .get("refresh_ttl")
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| (grant.refresh_ttl > 0).then_some(grant.refresh_ttl))
+        .unwrap_or(REFRESH_TTL)
+        .clamp(1, 31_536_000)
 }
 
 fn code_error(error: OAuthError) -> OAuthError {

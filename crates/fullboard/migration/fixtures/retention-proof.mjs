@@ -451,15 +451,15 @@ assert.equal(run(TRANSFER_SWEEP, NOW, 500), 1);
 assert.equal(present("platform_project_transfers", "id='transfer-old'"), false);
 assert.equal(present("platform_project_transfers", "id='transfer-new'"), true);
 
-const migration = (id, sequence, status, updated, claimUntil = 0) =>
+const migrationRow = (id, sequence, status, updated, claimUntil = 0) =>
   db.prepare(
     `INSERT INTO platform_migrations(project_id,id,sequence,status,stage,source,created_at,updated_at,claim_until_ms,idempotency_key,response)
      VALUES(?1,?2,?3,?4,'stage','provider',?5,?5,?6,?7,'{}')`,
   ).run(project, id, sequence, status, iso(updated), claimUntil, `key-${id}`);
-migration("migration-old", 9701, "completed", NOW - days(40));
-migration("migration-new", 9702, "completed", NOW - days(1));
-migration("migration-processing", 9703, "processing", NOW - days(40));
-migration("migration-claimed", 9704, "completed", NOW - days(40), NOW + HOUR);
+migrationRow("migration-old", 9701, "completed", NOW - days(40));
+migrationRow("migration-new", 9702, "completed", NOW - days(1));
+migrationRow("migration-processing", 9703, "processing", NOW - days(40));
+migrationRow("migration-claimed", 9704, "completed", NOW - days(40), NOW + HOUR);
 const MIGRATION_SWEEP = `DELETE FROM platform_migrations WHERE rowid IN (
   SELECT rowid FROM platform_migrations
   WHERE status IN ('failed','completed') AND updated_at<?1 AND claim_until_ms<=?2

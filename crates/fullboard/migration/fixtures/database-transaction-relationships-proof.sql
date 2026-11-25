@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT collection_id,id,
        json_extract(response,'$."$sequence"') AS sequence,
        json_extract(response,'$.label') AS label,

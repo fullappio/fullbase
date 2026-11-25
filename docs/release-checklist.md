@@ -18,10 +18,11 @@ verify, and know how to get back.
 1. **A green local run does not authorise the deploy.** The only deploy gate is
    [D4.1](#phase-4--first-deploy-and-smoke) — a clean tree plus a passing
    `verify-candidate` on the deploy candidate.
-2. **Phases 0–2 run on this machine** (Rust 1.99.1, `worker-build` 0.8.7,
-   Wrangler 4.166.0, Node 24 are installed). **Phases 3–7 do not**: there are no
-   Cloudflare credentials or resources, no PHP/Composer/Docker for the
-   reference, and no Bun for the Console. Every affected step is marked.
+2. **Phases 0–1 and most of Phase 2 run on this machine** (Rust 1.99.1,
+   `worker-build` 0.8.7, Wrangler 4.166.0, Node 24 are installed). **Phases 3–7
+   do not**: there are no Cloudflare credentials or resources, no
+   PHP/Composer/Docker for the reference, and no Bun for the Console. Every
+   affected step is marked.
 3. **Never freeze or deploy a dirty tree.** `freeze-candidate` refuses one;
    `--allow-dirty` exists but a dirty freeze is **not** a release candidate
    (RFC §3).
@@ -110,6 +111,7 @@ git status --porcelain
 **Expected:** HEAD recorded in the ticket; the dirty list is empty, or contains
 only changes already staged for the release commit. `freeze-candidate` refuses a
 dirty tree, so anything listed here must land before Phase 1.
+
 **If it fails:** commit or stash each entry and classify it. Never "clean" with
 `git checkout -- .`.
 
@@ -123,6 +125,7 @@ pgrep -fa worker-build || true
 **Expected:** at least 30 GB free; no `worker-build` or `cargo build` of this
 workspace running. Budget: the Wasm bundle is ~5.7 MiB gzip, the target tree
 several GB.
+
 **If it fails:** clean `target/`, `/tmp/opencode/*-target` and stale
 `crates/fullboard/worker/.wrangler/state` copies. Do not start a second
 `worker-build`; two concurrent builds corrupt the shared `build/` output.
@@ -141,6 +144,7 @@ node --version
 Node 24 or newer; `wrangler 4.166.0`. The default `rustc` on this machine is
 **1.95.0**, so every cargo command below pins `+1.99.1` and every build exports
 `RUSTUP_TOOLCHAIN=1.99.1`.
+
 **If it fails:** install the exact pins from `deployment.md` §14.1. Do not
 substitute a newer toolchain: the compatibility date and `worker` crate are
 pinned to this build.
@@ -156,6 +160,7 @@ git diff --exit-code -- Cargo.lock "$WORKER/package-lock.json"
 **Expected:** exit 0 and no lockfile diff. `npm ci` replaces `node_modules` and
 needs network; if the lock is unchanged and `node_modules` is warm, record the
 skip instead of reinstalling.
+
 **If it fails:** stop. A changed lockfile means the pins moved and the frozen
 candidate would not reproduce this build.
 
@@ -166,6 +171,7 @@ cargo +1.99.1 fmt --all -- --check
 ```
 
 **Expected:** exit 0, no diff.
+
 **If it fails:** `cargo +1.99.1 fmt --all`, review the diff, commit it, re-run
 P0.1.
 
@@ -177,6 +183,7 @@ CARGO_TARGET_DIR="$TGT" cargo +1.99.1 check --offline -p fullboard-worker
 
 **Expected:** exit 0. Record the warning count; the last recorded baseline is
 45 warnings, 0 errors. Keep the target directory out of the repository.
+
 **If it fails:** any error blocks. A warning-count increase is reviewed but not
 blocking; a new `deny`-level lint is blocking.
 
@@ -191,6 +198,7 @@ CARGO_TARGET_DIR=/tmp/opencode/fb-foundation-target cargo +1.99.1 test --offline
 **Expected:** 403 cases, **399 pass, 4 fail** (`utopia-validators` 1,
 `utopia-image` 3). This baseline is **not green**; do not report the suite as
 passing. The gate is "no failure beyond the recorded four".
+
 **If it fails:** a fifth failure blocks the release until fixed or explicitly
 accepted in the ticket. Attach the full test output.
 
@@ -203,6 +211,7 @@ CARGO_TARGET_DIR="$TGT" cargo +1.99.1 build --locked --offline -p fullboard-migr
 
 **Expected:** exit 0; the usage line lists
 `files|contracts|…|freeze-candidate|verify-candidate|…`.
+
 **If it fails:** stop; every later phase depends on this binary.
 
 **P0.9 — Schema replay gate** (owner: `QA`; blocked: no; writes one fixture)
@@ -216,6 +225,7 @@ node crates/fullboard/migration/fixtures/migrations-replay-proof.mjs
 constants named in the fixture comment to the measured values
 (`migrations`, `plainTables`, and the FTS/index counts if the new migration adds
 objects), commit, and re-run.
+
 **If it fails:** never edit or renumber a migration to satisfy the fixture —
 migrations are append-only and renaming an applied file re-runs it. Fix the
 constants or fix the migration. This is the only Phase 0 step that writes to the
@@ -240,6 +250,7 @@ cd "$FB"
 **Expected:** exit 0 and `build/index.js`, `build/index_bg.wasm`,
 `build/worker/shim.mjs`, `build/graphql.rs`. The build must run inside the full
 repository: `build.rs` reads PHP config and sources.
+
 **If it fails:** fix and rebuild. Never freeze a stale `build/` directory.
 
 **F1.2 — Freshness and size** (owner: `REL`; blocked: no)
@@ -252,6 +263,7 @@ gzip -c "$FB/$WORKER/build/index_bg.wasm" | wc -c
 **Expected:** `0` newer source files; gzip size above 3,000,000 and below
 10,485,760 bytes (last measured ~5.7 MiB). Over the free limit means Workers
 Paid is required; over 10 MiB means the deploy will fail.
+
 **If it fails:** rebuild (F1.1). A size regression needs a bundle-size review
 before the freeze.
 
@@ -272,6 +284,7 @@ find "$CAND" -type f | sort
 **Expected:** the tree above, outside the repository. This is the exact
 `REQUIRED` set in `candidate.rs`; the shorter list in `final-report.md` §10.5 is
 not sufficient.
+
 **If it fails:** `freeze-candidate` names the missing required artifact. Do not
 add unrelated files to "help" the manifest; everything in the directory is
 hashed.
@@ -285,6 +298,7 @@ jq -r '.version, .reference, .candidate' "$MAN"
 
 **Expected:** exit 0; `version: 1`, reference
 `f5ceb0b92ad128b13f81110b85f63d044d426654`, candidate = the P0.1 commit.
+
 **If it fails:** `the source tree must be committed` → commit; `provide a
 directory containing only the prepared release artifacts` → move `$CAND` outside
 the repository. Do **not** reach for `--allow-dirty`.
@@ -298,6 +312,7 @@ jq -r '.artifacts | keys[]' "$MAN" | grep -E '^(build/|migrations/|Cargo.lock|en
 
 **Expected:** exit 0; the inventory lists all required names and at least one
 `migrations/*.sql`.
+
 **If it fails:** a non-reproducible freeze is a stop. Rebuild from F1.1.
 
 ---
@@ -317,6 +332,7 @@ crates/fullboard/migration/run-local-campaign.sh --list
 **Expected:** the proof inventory, the registered parity manifests and the
 command templates. Record the counts; the owner document at its last snapshot
 says 158 manifests, 149 registered (124 HTTP + 25 realtime), 9 candidate-only.
+
 **If it fails:** a manifest registered in `src/parity_http.rs` or
 `src/parity_realtime.rs` but absent on disk is a stop.
 
@@ -328,6 +344,7 @@ crates/fullboard/migration/run-local-campaign.sh "$CAND/build" "$CAMP" \
 ```
 
 **Expected:** exit 0, 14/14.
+
 **If it fails:** see P0.9. A schema drift means the migrations no longer produce
 the schema the rest of the repository expects.
 
@@ -340,6 +357,7 @@ crates/fullboard/migration/run-local-campaign.sh "$CAND/build" "$CAMP" --keep-go
 **Expected:** exit 0 and `failed 0`; record passed / manual-not-run / seeds-skipped
 separately. The last recorded run was 39 passed, 0 failed, 68 manual, 3 seeds.
 `--keep-going` exposes every failure in one run; a single failure still exits 1.
+
 **If it fails:** any failed proof blocks. A manual proof that did not run is
 recorded as "not run", never as "passed". Attach the campaign log to the ticket.
 
@@ -350,6 +368,7 @@ recorded as "not run", never as "passed". Attach the campaign log to the ticket.
 ```
 
 **Expected:** exit 0.
+
 **If it fails:** the campaign or an operator mutated an artifact. Discard the
 campaign result and restart at F1.1; the evidence no longer describes C1.
 
@@ -363,6 +382,7 @@ crates/fullboard/migration/run-local-campaign.sh "$CAND/build" /tmp/opencode/sec
 **Expected:** exit 0. Attach the log so findings 1, 2, 3, 5, 6, 7, 8, 9, 11, 15,
 16 and 20 in `security-verification.md` move from "code-verified" to
 "runtime-verified". Only storage encryption has a recorded pass today.
+
 **If it fails:** the finding reopens. Do not ship with a failing proof for a
 Critical or High finding; record the failure and stop.
 
@@ -387,6 +407,7 @@ node crates/fullboard/migration/fixtures/load/load.mjs \
 **Expected:** three runs complete; p50/p95/p99, error rate and throughput
 recorded. The repository defines no pass threshold, so the gate is "no crash, no
 timeout storm, error rate recorded and explained".
+
 **If it fails:** a crash or a saturated run is a blocking result, not a number to
 hide. Note the harness limits (HTTP only: health, records, storage download,
 messaging; no WebSocket, MQTT, functions or fault injection —
@@ -402,6 +423,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$REF_PORT/v1/health"
 
 **Expected:** `php`, `composer`, `docker` present; reference databases up; the
 reference answering on a loopback port distinct from the candidate.
+
 **If it fails:** no A/B scenario can run and Phase 7 cannot pass. Unblocks with a
 host carrying the reference stack (RFC §3 "Référence A"). A local capture is
 acceptable only when traceable to the reference commit and covering the required
@@ -418,6 +440,7 @@ bun run e2e
 ```
 
 **Expected:** all four exit 0, e2e green.
+
 **If it fails:** the Console UI is not part of this release; the Worker serves
 redirects and APIs only (LIM-74). Record the waiver and keep `_APP_CONSOLE_URL`
 pointing at a separately hosted console.
@@ -443,6 +466,7 @@ Queues and Durable Objects (Email Sending separately). Confirmed outside the
 repository: Workers **Paid**; Email Sending enabled on the zone with a verified
 `AUTH_EMAIL_FROM` sender; `worker_loaders` beta allowlist; the zone for
 `$API_HOST` active on the account.
+
 **If it fails:** a missing token scope fails at the first command that needs it,
 not at preflight (`provisioning.md` §11). A free plan cannot upload a ~5.7 MiB
 gzip bundle and does not persist Workers Logs.
@@ -467,6 +491,7 @@ ls -l "$SECRETS"
 **Expected:** mode `-rw-------`; key at least 32 characters and not the tracked
 `your-secret-key` placeholder; `_APP_DOMAIN` a host without scheme; console URL
 `http(s)`.
+
 **If it fails:** `--check` rejects the placeholder, a scheme or path in
 `_APP_DOMAIN`, `_APP_ENV=development`, the mock JWK and the three fixture
 origins, and warns on a group-readable file or a dotenv file (`$` expansion can
@@ -481,6 +506,7 @@ crates/fullboard/migration/provision-cloudflare.sh --check --secrets-file "$SECR
 **Expected:** exit 2 with exactly three post-resource blockers: the placeholder
 `database_id`, 8/8 resource names ending in `-local`, and no ingress. With
 credentials missing it also reports two credential blockers (five total).
+
 **If it fails:** any *other* blocker is a real config defect. Five blockers means
 the credentials are not exported; fix the shell, not the config.
 
@@ -493,6 +519,7 @@ crates/fullboard/migration/provision-cloudflare.sh --dry-run --secrets-file "$SE
 **Expected:** exit 0 and the ordered command list, D1 first, DLQ before the
 events queue, deploy last (25 commands without a secrets file, 23 with it in the
 recorded run; the count varies with secret sources).
+
 **If it fails:** exit 2 is a config or prerequisite error. Do not apply.
 
 **C3.5 — Apply pass 1: create resources** (owner: `OPS`; **blocked: Cloudflare**)
@@ -506,6 +533,7 @@ FULLBOARD_PROVISION_YES=1 \
 `config promotion required (docs/provisioning.md section 5)`, after creating D1
 `fullboard-platform`, the five R2 buckets, the DLQ and `fullboard-events`.
 Nothing is migrated and nothing is deployed. Record the printed D1 id.
+
 **If it fails:** "already exists" is treated as success. A real failure stops at
 that stage; fix it and rerun the same command (every stage is idempotent). Never
 delete resources to "retry cleanly"; deleting a queue breaks its consumer.
@@ -528,6 +556,7 @@ git commit -m "Promote Worker configuration for the production account"
 `[vars]` (`APP_ENV=production`, `_APP_DOMAIN`, `_APP_CONSOLE_URL`,
 `_APP_OPENSSL_KEY_CURRENT=1`, `APP_LOCALE`, `APP_STORAGE_*`). `_APP_ENV` must not
 be `development`.
+
 **If it fails:** do **not** add `[env.production]` — `--check` fails closed on any
 `[env.*]` section (`provisioning.md` §11), which would block the release path.
 Promote top-level and open a post-release follow-up to split dev/prod config.
@@ -544,6 +573,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "https://$API_HOST/v1/health" || true
 
 **Expected:** the host is inside an active zone on the account; before the deploy
 a `000`, `404` or `502` is expected because no Worker is bound.
+
 **If it fails:** a host outside the account's zones needs a `route` with
 `zone_name` instead of `custom_domain`. The provisioning script never creates
 DNS records or routes; fix the config before deploying.
@@ -570,6 +600,7 @@ diff /tmp/opencode/c1-artifacts.json /tmp/opencode/c2-artifacts.json
 `wrangler.toml`. `.candidate` (the commit) also differs by the promotion commit,
 which is intended. The bundle, lockfiles and migrations are byte-identical, so
 the campaign evidence applies to C2.
+
 **If it fails:** any other artifact differs — rebuild (F1.1), re-freeze C1 and
 re-run the campaign. Do not proceed on a partial match.
 
@@ -582,6 +613,7 @@ crates/fullboard/migration/provision-cloudflare.sh --dry-run --secrets-file "$SE
 
 **Expected:** `result: ready for --apply`, exit 0; the dry run lists migrations,
 secrets, build and deploy against the promoted names.
+
 **If it fails:** exit 2 names the remaining blocker. Fix the config; do not
 deploy around it.
 
@@ -602,6 +634,7 @@ echo DEPLOY-CANDIDATE-OK
 ```
 
 **Expected:** `DEPLOY-CANDIDATE-OK`, clean tree, C2 verified.
+
 **If it fails:** stop. No deploy without this gate, even if pass 1 succeeded.
 
 **D4.2 — Apply pass 2: migrations, secrets, build, first deploy** (owner: `OPS`; **blocked: Cloudflare**)
@@ -615,6 +648,7 @@ FULLBOARD_PROVISION_YES=1 FULLBOARD_BASE_URL="https://$API_HOST" \
 `ls "$WORKER"/migrations/*.sql | wc -l`; `secret list` shows the four names; the
 build dry-run passes before upload; the deploy is listed; the optional health
 checks pass.
+
 **If it fails:** the script stops at the first failing stage. Fix and rerun the
 same command; stages are idempotent. A failed migration leaves earlier files
 applied — inspect `d1_migrations` and follow R5.3; never delete rows to "clean
@@ -630,6 +664,7 @@ sha256sum "$MAN2"
 
 **Expected:** the new version id and timestamp recorded in the ticket together
 with the C2 manifest hash.
+
 **If it fails:** no deployment listed means the upload did not happen; re-read
 D4.2. `/v1/health/version` returns a static `2.7.2` and is **not** a build id —
 never use it as release identity (`operations.md` §9.3).
@@ -647,6 +682,7 @@ done
 `{"name":"http","status":"pass","ping":0}`; `/v1/health/db` reads the `console`
 project; `/v1/health/storage` writes/reads/deletes a probe in the four original
 buckets; `/v1/locale` returns the configured locale.
+
 **If it fails:** `/health/db` 500 → `0001_platform.sql` not applied or the console
 row missing. `/health/storage` 500 → one of FILES/FUNCTIONS/SITES/BUILDS missing
 or not writable (`AVATARS` is not probed). `/health/pubsub` 500 → Durable Object
@@ -664,6 +700,7 @@ use it as readiness.
 
 **Expected:** every 10-minute task has a `last_success_ms` within two minutes of
 the first tick; `last_error` null; migration count equals the release file count.
+
 **If it fails:** `no such table platform_worker_jobs` → `0119_worker_jobs.sql`
 missing; every tick logs a failure until applied. A task with `last_error` must
 be investigated before traffic stays open: the handler swallows task errors and
@@ -681,6 +718,7 @@ returns success (`operations.md` §7.2), so this ledger is the only evidence.
 
 **Expected:** an active consumer, an existing DLQ, and `pending` at 0 or below
 100 and decreasing (the cron drains at most 100/min).
+
 **If it fails:** a missing DLQ fails consumer creation at deploy (Wrangler's
 preflight does not check it). A growing backlog means the cron is not publishing;
 use the queue pause/resume procedure in `operations.md` §5.5 — never `purge`
@@ -696,6 +734,7 @@ grep -E '^(workers_dev|preview_urls)' "$WORKER/wrangler.toml"
 
 **Expected:** `200 0` (valid certificate), the host resolving through
 Cloudflare, and both flags `false` so no `*.workers.dev` or preview URL exists.
+
 **If it fails:** `000` usually means the certificate is still issuing; retry
 after a few minutes. A non-proxied record means the Workers custom domain was
 not created. Never add a `workers.dev` route "just to test".
@@ -709,6 +748,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$API_HOST/v1/account/
 ```
 
 **Expected:** `204` (or `200`) — never `503 general_smtp_disabled`.
+
 **If it fails:** `503` means `AUTH_EMAIL_FROM` is unset, unverified, or Email
 Sending is not enabled on the zone (B6). Mail routes and the cron mail senders
 stay inert until fixed.
@@ -725,6 +765,7 @@ from `[vars]` and the config redeployed (`keep_vars = false` removes it) so open
 root registration is closed again. Functions/Sites deployments execute; a `501
 general_service_unavailable` on every deployment means the `worker_loaders`
 binding or account allowlist is missing (LIM-44).
+
 **If it fails:** without Bun the console bundle is not built or hosted (LIM-74);
 record the waiver. Do not leave `_APP_CONSOLE_WHITELIST_ROOT=enabled` in
 production.
@@ -740,6 +781,7 @@ grep -c '"level":"error"' /tmp/opencode/first-15min.ndjson || true
 
 **Expected:** 15 minutes with no repeating `Scheduled task … failed`, no
 `Failed to …` loop, and no 5xx storm. Record the count.
+
 **If it fails:** one failing task is triage, a repeating one is a stop. Many HTTP
 500s are returned without a log line (`operations.md` §10.1), so also watch the
 dashboard 5xx rate.
@@ -753,6 +795,7 @@ shred -u "$SECRETS"
 
 **Expected:** the four names present; the local secrets file gone; the values
 still in the password manager.
+
 **If it fails:** do not leave the file on disk. Rotating a lost key is not
 possible for existing data — `_APP_OPENSSL_KEY_V1` loss is data loss.
 
@@ -774,6 +817,7 @@ target.
 **Expected:** the previous version id and the current D1 bookmark recorded in the
 ticket **before** any post-deploy write. On a first install with no tenants,
 record "no data to back up" instead of exporting.
+
 **If it fails:** no bookmark means no point-in-time recovery; stop before writing.
 
 **R5.2 — Code rollback** (owner: `OPS`; **blocked: Cloudflare**)
@@ -784,6 +828,7 @@ record "no data to back up" instead of exporting.
 ```
 
 **Expected:** the previous version serves; health routes return 200.
+
 **If it fails:** `rollback` restores code only — not D1, R2, Durable Object
 storage or secrets (`operations.md` §9.4). If the previous version is not
 schema-compatible, go to R5.3 instead of forcing the rollback.
@@ -800,6 +845,7 @@ schema-compatible, go to R5.3 instead of forcing the rollback.
 schema → code rollback; additive migration → keep the schema; destructive
 migration → forward fix; bad data within 30 days and a platform-wide restore is
 acceptable → Time Travel, then re-apply pending migrations.
+
 **If it fails:** Time Travel restores the **whole** database (every tenant) and
 also `d1_migrations`; the schema may be older than the deployed Worker. There is
 no per-tenant restore and no down migration.
@@ -813,6 +859,7 @@ grep -A20 '^\[vars\]' "$WORKER/wrangler.toml"
 
 **Expected:** the expected secret names exist; `_APP_OPENSSL_KEY_CURRENT` points
 at an available version; the var set after rollback is understood.
+
 **If it fails:** secrets are **not** rolled back with the code; re-put the
 previous value from the password manager. Vars travel with the deployed version
 and `keep_vars = false` deletes vars missing from the config — compare the set
@@ -828,6 +875,7 @@ rclone copyto backup:fullboard-backups/files/<date>/fullboard/files/<key> \
 **Expected:** the object is restored to its exact `object_key` with
 `open-ssl-cipher` / `open-ssl-key` / `open-ssl-version` metadata; a download
 returns the original bytes.
+
 **If it fails:** never use `wrangler r2 object put` for an encrypted object — it
 drops custom metadata and the ciphertext becomes undecryptable. A missing D1 row
 also needs restoring; bytes alone return 404.
@@ -845,6 +893,7 @@ also needs restoring; bytes alone return 404.
 
 **Expected:** backlog draining; a DLQ message inspected before any purge; a
 replayed outbox row only when `logged = 0`.
+
 **If it fails:** the DLQ is a parking lot with no consumer and no alarm; the D1
 outbox and the cron are the authoritative recovery. Never replay messaging rows
 blindly — duplicate mail is a real outcome.
@@ -858,6 +907,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "https://$API_HOST/v1/health" || true
 ```
 
 **Expected:** HTTP ingress closed; DNS/certificate no longer serving the Worker.
+
 **If it fails:** removing the route closes HTTP only — the cron and queue
 consumers keep running. To stop them, deploy a reviewed config without
 `[triggers]` and without `queues.consumers`, record the change, and restore from
@@ -880,6 +930,7 @@ grep -A20 '^\[observability\]' "$WORKER/wrangler.toml"
 **Expected:** logs and traces `enabled`, `persist = true`, traces
 `head_sampling_rate = 0.1`, `redact_query_string = true`; the dashboard shows
 retained logs for the deployment. Persistence requires Workers Paid.
+
 **If it fails:** without Paid, only live `wrangler tail` exists; record the gap
 and do not claim post-hoc log history.
 
@@ -892,6 +943,7 @@ grep -E 'Scheduled task|Failed to' /tmp/opencode/tick.ndjson || echo NO-ERROR-LI
 ```
 
 **Expected:** `NO-ERROR-LINES`, or only explained lines.
+
 **If it fails:** capture the line, the minute and the task name. There are no
 request ids or trace ids; record timestamp, route, project and response body
 manually.
@@ -917,6 +969,7 @@ manually.
 ```
 
 **Expected:** both queries return no rows.
+
 **If it fails:** a failed 1-hour task waits for its interval; force the next tick
 only after fixing the cause
 (`UPDATE platform_worker_jobs SET last_started_ms=0 WHERE name='…'`). The
@@ -932,6 +985,7 @@ un-gated sweeps are not in this ledger and only appear in the tail.
 
 **Expected:** empty or near-empty backlog; `pending` below 100 and decreasing;
 `platform_event_log` receiving new rows.
+
 **If it fails:** above 100/min sustained, the outbox journal grows faster than
 the 7-day sweep and the 72,000 events/day cap (LIM-66). Page the on-call; do not
 raise the batch size blindly.
@@ -950,6 +1004,7 @@ error. Defaults: events 7 days, deliveries 7 days, usage 180 days; abandoned
 uploads 7 days (capped at 30). Messages, notifications, reviews, usage gauges and
 monitor series have **no** retention (LIM-67/69) — record that as accepted debt,
 not as a passing check.
+
 **If it fails:** a stale sweep grows the table it owns. Do not invent an ad-hoc
 row-age query; if one is needed, add it to `operations.md` first so the next
 operator uses the same statement.
@@ -966,6 +1021,7 @@ done
 **Expected:** no lifecycle rule expires or transitions the live prefixes
 (`fullboard/files/`, `compute-source/`, site/build prefixes); no lock covering
 live objects.
+
 **If it fails:** a lifecycle expiry bypasses `platform_storage_gc` and leaves D1
 rows pointing at missing objects (404 on download); a lock blocks GC and logs
 `Failed to collect deleted file objects` every tick.
@@ -980,6 +1036,7 @@ rows pointing at missing objects (404 on download); a lock blocks GC and logs
 
 **Expected:** size recorded with headroom against the 10 GB per-database ceiling
 (one database for every tenant, LIM-65); migration count matches the release.
+
 **If it fails:** capacity is not increasable. Stop and plan a data-volume
 reduction before onboarding tenants.
 
@@ -993,6 +1050,7 @@ reduction before onboarding tenants.
 `pubsub` every 1–5 minutes; an alert fires on 5xx > 1% for 5 minutes, three
 consecutive `/health/db` failures, any `platform_worker_jobs.failures >= 3`, and
 outbox `pending > 100` for 10 minutes.
+
 **If it fails:** the repository declares no alert policy, channel or dashboard;
 `/v1/health` is dependency-free and always passes, so it is not a monitor.
 Record the gap explicitly rather than declaring observability done.
@@ -1015,6 +1073,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$REF_PORT/v1/health"
 
 **Expected:** the reference stack runs natively on the local OS with synthetic
 data, loopback ports and at least two tenants.
+
 **If it fails:** no scenario can be attributed to the reference. A local capture
 is acceptable only when traceable to `f5ceb0b9…` and covering the required
 observations; otherwise mark the scenario blocked.
@@ -1030,6 +1089,7 @@ curl -sS "http://127.0.0.1:$CAND_PORT/v1/health"
 **Expected:** the candidate listens on a loopback port distinct from the
 reference and answers 200. Run from the C2 bundle (`$DEPLOY/build` staged into
 `build/`) or verify C2 immediately before.
+
 **If it fails:** do not compare against a different build. Restage the frozen
 bundle and restart.
 
@@ -1046,6 +1106,7 @@ done < /tmp/opencode/http-manifests.txt
 
 **Expected:** exit 0 for every manifest; 3,017 scenarios at the last snapshot
 (re-derive). Record per-manifest pass counts.
+
 **If it fails:** a diff is a parity failure, not a flaky test. Capture the
 request, both responses and the normalized diff; do not "fix" the manifest to
 match the candidate.
@@ -1062,6 +1123,7 @@ done < /tmp/opencode/realtime-manifests.txt
 ```
 
 **Expected:** exit 0 for every manifest; 46 scenarios at the last snapshot.
+
 **If it fails:** capture the frame sequence and the close code; realtime divergences
 are already recorded in `docs/realtime-protocol.md`.
 
@@ -1077,6 +1139,7 @@ done
 **Expected:** results recorded in a **candidate-only** section (9 manifests /
 55 scenarios at the last snapshot). They are not parity evidence until registered
 in `parity_http.rs` / `parity_realtime.rs`.
+
 **If it fails:** a failure is a candidate defect; a pass still does not count as
 parity. Never merge candidate-only results into the parity total.
 
@@ -1094,6 +1157,7 @@ jq '(.scenarios[] | select(.id=="health_http") | .expected_status) = 201' \
 passes, the comparator is not comparing and the whole campaign is void.
 Also confirm: fixed clock, synthetic fixtures, at least two tenants, and only the
 documented non-deterministic fields normalized.
+
 **If it fails:** stop the campaign and fix the comparator before trusting any
 green result.
 
@@ -1108,6 +1172,7 @@ the C2 manifest hash and the reference commit. Publication is authorised only if
 every required contract has a verified destination and every required scenario
 passes on the same candidate. A skipped test, an insufficient local substitute or
 an incompatible runtime forbids claiming full parity (RFC §3 "Décision finale").
+
 **If it fails:** publish the blocked list, not a green summary. Archive the
 report next to the manifest.
 

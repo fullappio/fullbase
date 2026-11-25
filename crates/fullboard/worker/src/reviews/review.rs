@@ -232,7 +232,9 @@ pub(crate) async fn create(request: &mut Request, env: &Env, grant: &Grant) -> R
     }
     let strength = match optional_string(&body, "strength")? {
         Ok(Some(strength)) => strength,
-        Ok(None) => repository.as_ref().map(|repository| repository.strength.clone()).unwrap_or_else(|| "normal".to_owned()),
+        Ok(None) => {
+            repository.as_ref().map(|repository| repository.strength.clone()).unwrap_or_else(|| "normal".to_owned())
+        }
         Err(response) => return Ok(response),
     };
     if !super::repository::STRENGTHS.contains(&strength.as_str()) {
@@ -379,11 +381,7 @@ fn event_statement(
     ])
 }
 
-fn bounded(
-    body: &Map<String, Value>,
-    name: &str,
-    max: usize,
-) -> Result<std::result::Result<Option<String>, Response>> {
+fn bounded(body: &Map<String, Value>, name: &str, max: usize) -> Result<std::result::Result<Option<String>, Response>> {
     match optional_string(body, name)? {
         Ok(Some(value)) if value.len() > max => {
             Ok(Err(invalid_parameter(name, &format!("Value must be at most {max} characters"))?))
@@ -410,10 +408,7 @@ pub(crate) async fn update(request: &mut Request, env: &Env, grant: &Grant, raw:
         Err(response) => return Ok(response),
     };
     if super::body_field(&body, "status").is_some() {
-        return invalid_parameter(
-            "status",
-            "A status transition goes through PATCH /v1/reviews/:reviewId/status",
-        );
+        return invalid_parameter("status", "A status transition goes through PATCH /v1/reviews/:reviewId/status");
     }
     let summary = match optional_string(&body, "summary")? {
         Ok(value) => value,
@@ -471,11 +466,8 @@ pub(crate) async fn update(request: &mut Request, env: &Env, grant: &Grant, raw:
             return invalid_parameter("reason", "Value must be at most 2048 characters");
         }
     }
-    let presentation = summary.is_some()
-        || verdict.is_some()
-        || tier.is_some()
-        || tier_reason.is_some()
-        || walkthrough.is_some();
+    let presentation =
+        summary.is_some() || verdict.is_some() || tier.is_some() || tier_reason.is_some() || walkthrough.is_some();
     if presentation && review.status != "completed" {
         return http::error(
             409,

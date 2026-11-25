@@ -67,8 +67,9 @@ pub(super) async fn respond(request: &mut Request, env: &Env) -> Result<Response
             return super::invalid_parameter("duration", "Value must be between 60 and 31536000");
         }
         if duration > maximum {
-            return super::invalid_parameter(
-                "duration",
+            return http::error(
+                400,
+                "general_argument_invalid",
                 &format!("Session duration cannot exceed the project maximum session length of {maximum} seconds."),
             );
         }

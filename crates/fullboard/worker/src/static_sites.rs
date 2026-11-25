@@ -303,7 +303,7 @@ struct Mount<'a> {
 
 enum Lookup {
     Directory(String),
-    File(Option<Asset>),
+    File(Option<Served>),
 }
 
 impl Mount<'_> {
@@ -312,24 +312,26 @@ impl Mount<'_> {
         let fallback = fallback.as_deref();
         let index = if path.is_empty() { "index.html".to_owned() } else { format!("{path}/index.html") };
         let clean = format!("{path}.html");
-        let paths = [path, index.as_str(), clean.as_str(), fallback.unwrap_or_default()];
-        let candidates = self
-            .db
-            .prepare(
-                "SELECT path,directory,sha256,size,modified_at,content_type FROM platform_site_assets
-             WHERE project_id=?1 AND deployment_id=?2 AND asset_set=?3 AND path IN (?4,?5,?6,?7)",
-            )
-            .bind_refs(
-                [self.site.project_id.as_str(), &self.site.deployment_id, self.asset_set]
-                    .into_iter()
-                    .chain(paths)
-                    .map(D1Type::Text)
-                    .collect::<Vec<_>>()
-                    .iter(),
-            )?
-            .all()
-            .await?
-            .results::<Asset>()?;
+        // Every candidate also asks for its precompressed siblings so a request
+        // can settle on the representation its `Accept-Encoding` allows.
+        let mut names = [path, index.as_str(), clean.as_str(), fallback.unwrap_or_default()]
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .flat_map(|name| [name.to_owned(), format!("{name}.br"), format!("{name}.gz")])
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        let placeholders = (4..4 + names.len()).map(|index| format!("?{index}")).collect::<Vec<_>>().join(",");
+        let query = format!(
+            "SELECT path,directory,sha256,size,modified_at,content_type FROM platform_site_assets
+             WHERE project_id=?1 AND deployment_id=?2 AND asset_set=?3 AND path IN ({placeholders})"
+        );
+        let binds = [self.site.project_id.as_str(), self.site.deployment_id.as_str(), self.asset_set]
+            .into_iter()
+            .chain(names.iter().map(String::as_str))
+            .map(D1Type::Text)
+            .collect::<Vec<_>>();
+        let candidates = self.db.prepare(&query).bind_refs(binds.iter())?.all().await?.results::<Asset>()?;
         let file = |name: &str| candidates.iter().position(|asset| asset.path == name && asset.directory == 0);
         let indexed = candidates.iter().any(|asset| asset.path == index && asset.directory == 0);
         let folder =
@@ -348,11 +350,25 @@ impl Mount<'_> {
             file(path).or_else(|| file(&clean))
         };
         let chosen = chosen.or_else(|| fallback.and_then(file));
-        Ok(Lookup::File(
-            chosen
-                .and_then(|index| candidates.into_iter().nth(index))
-                .filter(|asset| site_paths::valid_path(&asset.path) && !site_paths::withheld(&asset.path)),
-        ))
+        let Some(asset) = chosen
+            .and_then(|index| candidates.get(index))
+            .filter(|asset| site_paths::valid_path(&asset.path) && !site_paths::withheld(&asset.path))
+        else {
+            return Ok(Lookup::File(None));
+        };
+        let variant = |suffix: &str| {
+            let path = format!("{}.{suffix}", asset.path);
+            candidates
+                .iter()
+                .find(|candidate| {
+                    candidate.path == path
+                        && candidate.directory == 0
+                        && site_paths::valid_path(&candidate.path)
+                        && !site_paths::withheld(&candidate.path)
+                })
+                .cloned()
+        };
+        Ok(Lookup::File(Some(Served { asset: asset.clone(), br: variant("br"), gzip: variant("gz") })))
     }
 }
 

@@ -103,6 +103,9 @@ pub(super) async fn respond(
     }
     let fixed = [actor.project.as_str(), bucket, permissions.as_str(), actor.bypass()];
     if matches!(action, FileAction::List) {
+        if super::select_requested(request)? {
+            return super::select_rejected();
+        }
         return match catalog_page::read(request, &db, Catalog::Files, FILES, &fixed, "File").await? {
             Page::Rejected(response) => Ok(response),
             Page::Rows { total, documents } => http::json_response(&json!({ "total": total, "files": documents })),

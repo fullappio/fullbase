@@ -163,7 +163,7 @@ pub(super) async fn create(
         && policy["allowedFileExtensions"].as_array().is_some_and(|values| !values.is_empty())
         && !signature_matches(&name, mime)
     {
-        return file_extension_error();
+        return content_type_error();
     }
     if first && mime == "image/svg+xml" {
         // Each part is stored as it arrives, so an SVG split across parts
@@ -511,11 +511,13 @@ fn invalid_file(message: &str) -> Result<Response> {
 }
 
 fn invalid_file_size() -> Result<Response> {
-    http::error(
-        400,
-        "storage_invalid_file_size",
-        "The file size is either not valid or exceeds the maximum allowed size. Please check the file or the value of the _APP_STORAGE_LIMIT environment variable.",
-    )
+    // The reference action raises STORAGE_INVALID_FILE_SIZE with this exact
+    // message when the declared size is zero or exceeds the bucket limit.
+    http::error(400, "storage_invalid_file_size", "File size not allowed")
+}
+
+fn content_type_error() -> Result<Response> {
+    http::error(400, "storage_file_type_unsupported", "File content type not allowed")
 }
 
 enum StripError {

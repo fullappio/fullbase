@@ -295,9 +295,7 @@ pub(crate) async fn create(request: &mut Request, env: &Env, grant: &Grant) -> R
     }))
 }
 
-fn category_list(
-    body: &Map<String, Value>,
-) -> Result<std::result::Result<Option<Vec<String>>, Response>> {
+fn category_list(body: &Map<String, Value>) -> Result<std::result::Result<Option<Vec<String>>, Response>> {
     let Some(value) = body.get("categories").filter(|value| !value.is_null()) else {
         return Ok(Ok(None));
     };
@@ -353,11 +351,7 @@ pub(crate) async fn update_insight_status(
             "SELECT response FROM platform_insight_catalog
              WHERE project_id=?1 AND cursor_key=?2 AND report_sequence=?3",
         )
-        .bind_refs([
-            &D1Type::Text(&grant.project),
-            &D1Type::Text(&insight_id),
-            &D1Type::Real(report.sequence as f64),
-        ])?
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(&insight_id), &D1Type::Real(report.sequence as f64)])?
         .first::<String>(Some("response"))
         .await?;
     let Some(insight) = insight else {
@@ -386,10 +380,7 @@ pub(crate) async fn update_insight_status(
     let mut model: Map<String, Value> = serde_json::from_str(&insight)?;
     model.insert("status".to_owned(), Value::String(status));
     model.insert("dismissedAt".to_owned(), if dismissed { Value::String(now.clone()) } else { Value::Null });
-    model.insert(
-        "dismissedBy".to_owned(),
-        Value::String(if dismissed { grant.actor.clone() } else { String::new() }),
-    );
+    model.insert("dismissedBy".to_owned(), Value::String(if dismissed { grant.actor.clone() } else { String::new() }));
     model.insert("$updatedAt".to_owned(), Value::String(now));
     document(model)
 }

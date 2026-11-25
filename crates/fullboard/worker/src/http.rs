@@ -225,5 +225,3 @@ mod tests {
         assert_eq!(request_id_header(&id), (name, value));
     }
 }
-
-pub fn unused_probe() -> u8 { 1 }

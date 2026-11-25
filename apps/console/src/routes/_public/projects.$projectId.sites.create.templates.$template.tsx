@@ -23,9 +23,10 @@ export const Route = createFileRoute(
 
     if (projectId && template) {
       const templateId = decodeURIComponent(template)
-      await queryClient.ensureQueryData(
-        siteTemplateQueryOptions(projectId, templateId),
-      )
+      // The screen renders its own retry state for a failed template read.
+      await queryClient
+        .ensureQueryData(siteTemplateQueryOptions(projectId, templateId))
+        .catch(() => null)
     }
   },
   component: TemplateConfigPage,

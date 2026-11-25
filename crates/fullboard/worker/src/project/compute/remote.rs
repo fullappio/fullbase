@@ -678,7 +678,6 @@ pub(super) fn preview_rules(
     kind: Kind,
     resource: &str,
     deployment: &str,
-    deployment_sequence: &str,
     resource_sequence: &str,
     stamp: &str,
     branch: &str,
@@ -690,11 +689,6 @@ pub(super) fn preview_rules(
     let Some(sites_domain) = origin::variable(env, "_APP_DOMAIN_SITES").filter(|domain| !domain.is_empty()) else {
         return Ok(Vec::new());
     };
-    let metadata = json!({
-        "deploymentInternalId": deployment_sequence,
-        "deploymentResourceInternalId": resource_sequence,
-    })
-    .to_string();
     let mut rules = vec![
         (identifiers::unique()?, format!("{}.{}", identifiers::unique()?, sites_domain), String::new()),
     ];
@@ -723,15 +717,21 @@ pub(super) fn preview_rules(
         statements.push(
             db.prepare(
                 "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document)
-                 VALUES (?1,?2,?3,1,?4,?5) ON CONFLICT(project_id,id) DO NOTHING",
+                 SELECT ?1,?2,?3,1,
+                   json_object('deploymentInternalId',(SELECT source_sequence FROM platform_compute_deployments
+                       WHERE (project_id,id)=(?1,?6)),'deploymentResourceInternalId',?7),?5
+                 WHERE EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?6))
+                 ON CONFLICT(project_id,id) DO NOTHING",
             )
             .bind_refs(
                 [
                     D1Type::Text(project),
                     D1Type::Text(&id),
                     D1Type::Text(&domain),
-                    D1Type::Text(&metadata),
+                    D1Type::Text(""),
                     D1Type::Text(&document),
+                    D1Type::Text(deployment),
+                    D1Type::Text(resource_sequence),
                 ]
                 .iter(),
             )?,
@@ -1040,6 +1040,7 @@ fn template_origin(env: &Env) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 async fn store(
     env: &Env,
     db: &D1Database,
@@ -1048,21 +1049,31 @@ async fn store(
     resource: &str,
     stored: &StoredResource,
     mut deployment: Map<String, Value>,
-    options: Value,
-    source: Vec<u8>,
+    mut options: Value,
+    source: SourcePayload,
     installation: &str,
     reference: &str,
+    branch: &str,
+    commit: Option<&Commit>,
     scopes: &str,
 ) -> Result<Response> {
     let deployment_id = identifiers::unique()?;
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
+    let (source, external) = match source {
+        SourcePayload::Bytes(bytes) => (bytes, None),
+        SourcePayload::External(reason) => (external_placeholder(), Some(reason)),
+    };
+    if let Some(reason) = &external {
+        options["external"] = reason.as_str().into();
+    }
+    let source_size = if external.is_some() { 0 } else { source.len() as u64 };
     deployment.insert("$id".to_owned(), deployment_id.as_str().into());
     deployment.insert("$createdAt".to_owned(), stamp.as_str().into());
     deployment.insert("$updatedAt".to_owned(), stamp.as_str().into());
     deployment.insert("status".to_owned(), "waiting".into());
-    deployment.insert("sourceSize".to_owned(), (source.len() as u64).into());
-    deployment.insert("totalSize".to_owned(), (source.len() as u64).into());
+    deployment.insert("sourceSize".to_owned(), source_size.into());
+    deployment.insert("totalSize".to_owned(), source_size.into());
     deployment.insert("buildSize".to_owned(), 0.into());
     deployment.insert("buildDuration".to_owned(), 0.into());
     deployment.insert("buildLogs".to_owned(), "".into());
@@ -1197,10 +1208,19 @@ async fn store(
         )
         .bind_refs([&D1Type::Text(&manifest)])?;
     let mut statements = vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release];
-    if kind == Kind::Site
-        && let Some(rule) = preview_rule(env, db, grant, resource, &deployment_id, &stamp)?
-    {
-        statements.push(rule);
+    if kind == Kind::Site {
+        statements.extend(preview_rules(
+            env,
+            db,
+            grant.project,
+            kind,
+            resource,
+            &deployment_id,
+            &stored.source_sequence,
+            &stamp,
+            branch,
+            commit,
+        )?);
     }
     let results = db.batch(statements).await?;
     let Some(source_sequence) = results[1]

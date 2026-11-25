@@ -1,3 +1,4 @@
+// Usage: node crates/fullboard/migration/fixtures/storage-tokens-proof.mjs <worker bundle directory> <migrated local D1 state directory>; apply every Worker migration to the state before running.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";

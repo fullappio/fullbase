@@ -204,17 +204,18 @@ impl Selection {
     }
 
     /// Reply-to precedence matches the reference: the message wins, then the provider option.
-    pub(super) fn reply_to(&self, message: Option<&str>) -> Option<String> {
-        message
-            .filter(|value| !value.is_empty() && *value != "0")
-            .map(str::to_owned)
-            .or_else(|| {
-                self.options
-                    .get("replyToEmail")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty() && *value != "0")
-                    .map(str::to_owned)
-            })
+    pub(super) fn reply_to(&self, email: Option<&str>, name: Option<&str>) -> Option<String> {
+        let text = |value: Option<&str>| value.filter(|value| !value.is_empty() && *value != "0");
+        let email = text(email).or_else(|| {
+            self.options.get("replyToEmail").and_then(Value::as_str).filter(|value| !value.is_empty() && *value != "0")
+        })?;
+        let name = text(name).or_else(|| {
+            self.options.get("replyToName").and_then(Value::as_str).filter(|value| !value.is_empty() && *value != "0")
+        });
+        Some(match name {
+            Some(name) => format!("{name} <{email}>"),
+            None => email.to_owned(),
+        })
     }
 }
 

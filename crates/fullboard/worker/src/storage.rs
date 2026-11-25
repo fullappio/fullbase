@@ -171,6 +171,30 @@ fn unsupported(message: &str) -> Result<Response> {
     http::error(501, "general_service_unsupported", message)
 }
 
+/// The reference's Storage list validators do not register the `select`
+/// method for buckets or files, so a select filter is a malformed query (400
+/// `general_query_invalid`), not an unported D1 method. The catalog planner
+/// answers every unregistered method with 501, so the two Storage lists
+/// reject `select` before they reach it.
+fn select_requested(request: &Request) -> Result<bool> {
+    for (key, value) in request.url()?.query_pairs() {
+        if (key == "queries" || (key.starts_with("queries[") && key.ends_with(']')))
+            && serde_json::from_str::<Value>(&value)
+                .ok()
+                .and_then(|wire| wire.get("method").and_then(Value::as_str).map(str::to_owned))
+                .as_deref()
+                == Some("select")
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn select_rejected() -> Result<Response> {
+    http::error(400, "general_query_invalid", "Invalid query: `select` is not supported for buckets or files.")
+}
+
 fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(value) => value,

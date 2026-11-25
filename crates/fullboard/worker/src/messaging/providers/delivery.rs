@@ -411,11 +411,37 @@ fn receipt(body: &str, pointers: &[&str]) -> Option<String> {
 fn classify(provider: &str, answer: &Answer) -> Failure {
     let message =
         provider_error(&answer.body).unwrap_or_else(|| format!("{provider} returned HTTP {}.", answer.status));
-    if (400..500).contains(&answer.status) && !matches!(answer.status, 408 | 429) {
+    // The reference worker retries only a narrow set of provider phrasings, because the
+    // agnostic adapter exposes no structured retry hint. A 4xx that names throttling, a
+    // rate limit, a quota, an unavailable service or a timeout is therefore retryable even
+    // when the provider used a 4xx status for it.
+    if (400..500).contains(&answer.status)
+        && !matches!(answer.status, 408 | 429)
+        && !retryable(&message)
+    {
         Failure::Permanent(message)
     } else {
         Failure::Transient(message)
     }
+}
+
+fn retryable(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "throttl",
+        "rate exceeded",
+        "rate limit",
+        "too many requests",
+        "429",
+        "quota",
+        "service unavailable",
+        "503",
+        "timed out",
+        "timeout",
+        "temporarily",
+    ]
+    .iter()
+    .any(|pattern| error.contains(pattern))
 }
 
 fn provider_error(body: &str) -> Option<String> {

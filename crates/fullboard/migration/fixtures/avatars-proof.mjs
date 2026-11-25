@@ -592,12 +592,56 @@ try {
     );
     assert.equal(webp.status, 200);
     assert.equal(webp.headers.get("content-type"), "image/webp");
+    const jpeg = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=48&height=32&output=jpeg&quality=40",
+    );
+    assert.equal(jpeg.status, 200);
+    assert.equal(jpeg.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual([...jpeg.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+    const gif = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=32&height=32&output=gif",
+    );
+    assert.equal(gif.status, 200);
+    assert.equal(gif.headers.get("content-type"), "image/gif");
+    assert.equal(gif.bytes.subarray(0, 6).toString("latin1"), "GIF89a");
+    const avif = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=32&height=32&output=avif",
+    );
+    assert.equal(avif.status, 200);
+    assert.equal(avif.headers.get("content-type"), "image/avif");
+    assert.equal(avif.bytes.subarray(4, 8).toString("latin1"), "ftyp");
+    const original = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=0&height=0",
+    );
+    assert.deepEqual(pngSize(original.bytes), { width: 320, height: 240 }, "0x0 keeps the browser image size");
     const heic = await request(
       "GET",
       "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&output=heic",
     );
     assert.equal(heic.status, 501);
     assert.equal(JSON.parse(heic.bytes).type, "general_service_unsupported");
+    assert.equal(JSON.parse(heic.bytes).message, "HEIC output is not available");
+    assert.equal(
+      (
+        await request(
+          "GET",
+          "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&output=automatic",
+        )
+      ).status,
+      400,
+      "the output WhiteList is strict",
+    );
+    const heicInput = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/heic.png"),
+    );
+    assert.equal(heicInput.status, 501, "a browser that returns HEIC is a capability error");
+    assert.equal(JSON.parse(heicInput.bytes).type, "general_service_unsupported");
+    assert.equal(JSON.parse(heicInput.bytes).message, "HEIC input is not available");
     assert.equal(
       (
         await request(
@@ -616,6 +660,25 @@ try {
       ).status,
       400,
     );
+
+    // `output=auto` follows `storage-outputs-auto`: AVIF, then WebP, then PNG.
+    const negotiated = async (accept, output = "auto") =>
+      request(
+        "GET",
+        "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=40&height=30&output=" + output,
+        { headers: { accept } },
+      );
+    const autoAvif = await negotiated("image/avif,image/webp,image/*,*/*;q=0.8");
+    assert.equal(autoAvif.status, 200);
+    assert.equal(autoAvif.headers.get("content-type"), "image/avif");
+    assert.equal(autoAvif.headers.get("vary"), "Accept");
+    const autoWebp = await negotiated("image/webp,*/*");
+    assert.equal(autoWebp.headers.get("content-type"), "image/webp");
+    const autoPng = await negotiated("image/avif;q=0,image/*,*/*");
+    assert.equal(autoPng.headers.get("content-type"), "image/png");
+    const explicit = await negotiated("image/avif", "webp");
+    assert.equal(explicit.headers.get("content-type"), "image/webp");
+    assert.equal(explicit.headers.get("vary"), null, "an explicit output does not vary by Accept");
     passed("screenshots");
 
     // A redirect chain is resolved in the worker: the final public URL goes to
@@ -703,6 +766,13 @@ try {
     assert.deepEqual(pngSize(exact.bytes), { width: 64, height: 64 });
     const square = await request("GET", "/avatars/photo", { session });
     assert.deepEqual(pngSize(square.bytes), { width: 256, height: 256 });
+    const wide = await request("GET", "/avatars/photo?width=0&height=32", { session });
+    assert.deepEqual(pngSize(wide.bytes), { width: 256, height: 32 }, "a zero side falls back to 256");
+    const tall = await request("GET", "/avatars/photo?width=32&height=0", { session });
+    assert.deepEqual(pngSize(tall.bytes), { width: 32, height: 256 }, "a zero side falls back to 256");
+    const noName = await request("GET", "/avatars/photo?name=&width=16&height=16", { session });
+    assert.equal(noName.status, 200, "an empty name is absent, not invalid");
+    assert.deepEqual(pngSize(noName.bytes), { width: 16, height: 16 });
     const webp = await request("GET", "/avatars/photo?output=webp", { session });
     assert.equal(webp.headers.get("content-type"), "image/webp");
     const byId = await request("GET", "/avatars/photo?userId=photo-user&width=32&height=32", { session });
@@ -755,6 +825,8 @@ try {
     assert.equal(exact.status, 200);
     assert.equal(exact.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(pngSize(exact.bytes), { width: 64, height: 64 });
+    const wide = await request("GET", "/avatars/teams/photo-team/photo?width=0&height=32", { session });
+    assert.deepEqual(pngSize(wide.bytes), { width: 256, height: 32 }, "a team photo follows the same zero-side rule");
     const neighbor = await request("GET", "/avatars/teams/photo-team/photo", {
       session: { id: "photo-neighbor", secret: "neighbor-session-secret" },
     });

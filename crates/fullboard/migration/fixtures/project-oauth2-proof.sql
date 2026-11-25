@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT o.project_id,o.project_sequence,
        o.project_sequence=json_extract(p.project_metadata,'$.sourceSequence') AS sequence_matches,
        json_type(o.sealed_settings,'$.version')='integer'

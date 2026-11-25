@@ -1,3 +1,4 @@
+-- Prerequisite: apply the full Worker migration set, run the scenario or companion proof that creates these rows, then execute these queries against that local D1 state. Expected values are the comments.
 SELECT coalesce(database_type,'legacy') AS family,owner_id,status,operations,failure
 FROM platform_transactions WHERE project_id='parity-bulk-red'
 ORDER BY family,owner_id,status,operations;

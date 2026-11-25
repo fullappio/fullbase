@@ -154,6 +154,7 @@ fn prepare(
                 // a usable envelope wins over a stale placeholder.
                 if section.get(field.sealed).and_then(Value::as_str).is_none_or(str::is_empty) {
                     section.insert(field.sealed.to_owned(), Value::String(value));
+                    fields.push(field.name);
                 }
             }
             Some(Value::String(value)) if is_sealed(&value) => {

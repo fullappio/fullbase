@@ -961,16 +961,16 @@ RULES.push(
     DELETE: { anchor: "Self::Delete(id)" },
   }),
   R("Organization", "/v1/organization/projects/:projectId/keys", "project/directory.rs", {
-    GET: { anchor: "Self::Key(route, None)" },
-    POST: { anchor: "Self::Key(route, None)" },
+    GET: { anchor: "Self::OrganizationKey" },
+    POST: { anchor: "Self::OrganizationKey" },
   }),
   R("Organization", "/v1/organization/projects/:projectId/keys/:keyId", "project/directory.rs", {
-    GET: { anchor: "Self::Key(route, None)" },
-    PUT: { anchor: "Self::Key(route, None)" },
-    DELETE: { anchor: "Self::Key(route, None)" },
+    GET: { anchor: "Self::OrganizationKey" },
+    PUT: { anchor: "Self::OrganizationKey" },
+    DELETE: { anchor: "Self::OrganizationKey" },
   }),
   R("Organization", "/v1/organization/projects/:projectId/keys/ephemeral", "project/directory.rs", {
-    POST: { anchor: "Self::Key(route, None)" },
+    POST: { anchor: "Self::OrganizationKey" },
   }),
   R("Organization", "/v1/organization/transfers", "project/directory/transfers.rs", {
     GET: { anchor: "Self::List" },
@@ -1115,8 +1115,8 @@ RULES.push(
       note: "provider update validates and stores the configuration; provider-server flows are not deployed",
     },
   }),
-  R("Project", "/v1/project/sessions", "project.rs", { DELETE: { anchor: '"Credentials::Sessions"' } }),
-  R("Project", "/v1/project/passwords", "project.rs", { DELETE: { anchor: '"Credentials::Passwords"' } }),
+  R("Project", "/v1/project/sessions", "project.rs", { DELETE: { anchor: "Credentials::Sessions" } }),
+  R("Project", "/v1/project/passwords", "project.rs", { DELETE: { anchor: "Credentials::Passwords" } }),
   R("Project", "/v1/project/auth-methods/:methodId", "project.rs", { PATCH: { anchor: "Self::UpdateControl(control, None)" } }),
   R("Project", "/v1/project/services/:serviceId", "project.rs", { PATCH: { anchor: "Self::UpdateControl(control, None)" } }),
   R("Project", "/v1/project/services/:serviceId/status", "project.rs", { PATCH: { anchor: "Self::UpdateControl(control, None)" } }),

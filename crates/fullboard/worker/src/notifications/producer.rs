@@ -225,7 +225,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
             let resource =
                 if resource_type.is_empty() { resource_id } else { format!("{resource_type} '{resource_id}'") };
             let body = format!("Deployment {deployment} for {resource} in project '{}' {state}.", project.name);
-            let dedupe = format!("deployment:{deployment}:{status}");
+            let dedupe = format!("deployment:{}:{deployment}:{status}", project.id);
             let recipients = members(db, &project).await?;
             insert(
                 db,
@@ -248,7 +248,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
                 project.name,
                 if succeeded { "completed" } else { "failed" }
             );
-            let dedupe = format!("backup:{id}:{status}");
+            let dedupe = format!("backup:{}:{id}:{status}", project.id);
             let recipients = members(db, &project).await?;
             insert(
                 db,
@@ -276,7 +276,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
                 body.push_str(&format!(" for {period}"));
             }
             body.push('.');
-            let dedupe = format!("usage:{metric}:{period}:{}", threshold.unwrap_or_default());
+            let dedupe = format!("usage:{}:{metric}:{period}:{}", project.id, threshold.unwrap_or_default());
             let recipients = members(db, &project).await?;
             insert(db, &project, &recipients, &dedupe, "warning", "Usage threshold reached", &body, &at).await
         }
@@ -285,7 +285,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
             let Some(recipient) = member(db, &user).await? else { return Ok(0) };
             let team = if team_name.is_empty() { "a team" } else { team_name.as_str() };
             let body = format!("You were invited to join {team}.");
-            let dedupe = format!("invitation:{membership}:{at}");
+            let dedupe = format!("invitation:{}:{membership}:{at}", project.id);
             insert(db, &project, &[recipient], &dedupe, "info", "Team invitation", &body, &at).await
         }
         Event::Transfer { project, team, at, claimed } => {
@@ -295,7 +295,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
             } else {
                 format!("Project '{}' can be transferred to your organization.", project.name)
             };
-            let dedupe = format!("transfer:{}:{team}:{at}", if claimed { "claimed" } else { "offered" });
+            let dedupe = format!("transfer:{}:{}:{team}:{at}", project.id, if claimed { "claimed" } else { "offered" });
             let recipients = team_members(db, &team).await?;
             insert(
                 db,
@@ -315,7 +315,6 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
 #[derive(Deserialize)]
 struct AlertRow {
     project_id: String,
-    id: String,
     monitor_id: String,
     name: String,
     status: String,
@@ -335,7 +334,7 @@ async fn drain_alerts(db: &D1Database) -> Result<usize> {
     let (at, row) = decode_alert_cursor(&previous);
     let alerts = db
         .prepare(
-            "SELECT project_id,id,monitor_id,name,status,metric,comparator,threshold,value,severity,
+            "SELECT project_id,monitor_id,name,status,metric,comparator,threshold,value,severity,
                     resolved_at,created_at,updated_at,rowid AS cursor_row
              FROM platform_monitor_alerts
              WHERE updated_at>?1 OR (updated_at=?1 AND rowid>?2)
@@ -360,15 +359,11 @@ async fn drain_alerts(db: &D1Database) -> Result<usize> {
 
 async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
     let Some(project) = load_project(db, &alert.project_id).await? else { return Ok(0) };
-    let firing = alert.status == "firing";
-    let changed = if firing {
-        alert.created_at.clone()
-    } else {
-        alert.resolved_at.clone().unwrap_or_else(|| alert.updated_at.clone())
-    };
-    let status = if firing { "firing" } else { "resolved" };
-    let dedupe = format!("monitor:{}:{status}:{changed}", alert.monitor_id);
-    let headline = format!("[{}] {} · {}", if firing { "Firing" } else { "Resolved" }, alert.name, project.name);
+    let recipients = members(db, &project).await?;
+    if recipients.is_empty() {
+        return Ok(0);
+    }
+    let kind = if alert.severity.is_empty() { "warning" } else { alert.severity.as_str() };
     let comparator = match alert.comparator.as_str() {
         "greaterThan" => "above",
         "greaterThanEqual" => "at or above",
@@ -376,17 +371,41 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
         "lessThanEqual" => "at or below",
         _ => "beyond",
     };
-    let body = if firing {
-        format!("{} reached {}, {comparator} the {} threshold.", alert.metric, alert.value, alert.threshold)
-    } else {
-        format!(
-            "{} is back to {}, no longer {comparator} the {} threshold.",
-            alert.metric, alert.value, alert.threshold
-        )
-    };
-    let kind = if alert.severity.is_empty() { "warning" } else { alert.severity.as_str() };
-    let recipients = members(db, &project).await?;
-    insert(db, &project, &recipients, &dedupe, kind, &headline, &body, &alert.updated_at).await
+    let firing_headline = format!("[Firing] {} · {}", alert.name, project.name);
+    let firing_body =
+        format!("{} reached {}, {comparator} the {} threshold.", alert.metric, alert.value, alert.threshold);
+    let firing = insert(
+        db,
+        &project,
+        &recipients,
+        &format!("monitor:{}:{}:firing:{}", project.id, alert.monitor_id, alert.created_at),
+        kind,
+        &firing_headline,
+        &firing_body,
+        &alert.created_at,
+    )
+    .await?;
+    if alert.status == "firing" {
+        return Ok(firing);
+    }
+    let resolved_headline = format!("[Resolved] {} · {}", alert.name, project.name);
+    let resolved_body = format!(
+        "{} is back to {}, no longer {comparator} the {} threshold.",
+        alert.metric, alert.value, alert.threshold
+    );
+    let resolved_at = alert.resolved_at.as_deref().unwrap_or(&alert.updated_at);
+    let resolved = insert(
+        db,
+        &project,
+        &recipients,
+        &format!("monitor:{}:{}:resolved:{resolved_at}", project.id, alert.monitor_id),
+        kind,
+        &resolved_headline,
+        &resolved_body,
+        &alert.updated_at,
+    )
+    .await?;
+    Ok(firing + resolved)
 }
 
 #[derive(Deserialize)]
