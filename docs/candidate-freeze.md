@@ -1,10 +1,10 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `bdd339f6a7706ca5e7fab15bbf2bd24833ec688a` — *Record the build18 relation-join finding*, 2026-11-25 04:26:42 UTC
-**Frozen at:** 2026-11-25 04:27 UTC
+**Frozen revision:** `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` — *Record the aggregate and alias fixes and build20*, 2026-11-25 04:49:43 UTC
+**Frozen at:** 2026-11-25 04:50 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
-**Bundle:** `build/index_bg.wasm` — 30,288,728 bytes, SHA-256 `fd5c2918fb28d276abd949d4f2b347a09f885ceb1f10709d409037cd17e8ccf7`
+**Bundle:** `build/index_bg.wasm` — 30,289,510 bytes, SHA-256 `3e93ac1c215337b8d6d74740d155cfccb4e51d62c11bcb6e465cdc1f0bc7a6e9`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
 **Verification:** `verify-candidate` exits `0` against the frozen manifest
 
@@ -15,8 +15,8 @@ are absent from this machine (see [External blockers](#7-external-blockers)).
 
 ## 1. What was frozen
 
-The candidate directory is `/tmp/opencode/candidate-final`, outside the repository. It contains
-the release bundle plus the files a deployment reads around it:
+The candidate directory is `/tmp/opencode/candidate-build20`, outside the repository. It
+contains the release bundle plus the files a deployment reads around it:
 
 | Input | Source in the repository |
 |---|---|
@@ -31,13 +31,13 @@ the release bundle plus the files a deployment reads around it:
 path component ends in `.tmp`; no such file existed at freeze time. The candidate contains no
 `target/`, `node_modules/`, `.wrangler/` or `.git/` path.
 
-**Inventory:** 144 artifacts, 30,874,711 bytes total — 131 migrations, 9 bundle/build files and
+**Inventory:** 144 artifacts, 30,875,493 bytes total — 131 migrations, 9 bundle/build files and
 4 root files. The full inventory with per-file sizes and SHA-256 digests is in
 [Appendix A](#appendix-a--artifact-inventory).
 
 ## 2. Bundle freshness
 
-`build/index_bg.wasm` is the build18 bundle, written at 2026-11-25 04:22:53 UTC. Immediately
+`build/index_bg.wasm` is the build20 bundle, written at 2026-11-25 04:44:38 UTC. Immediately
 before the freeze, both checks printed nothing:
 
 ```sh
@@ -63,18 +63,18 @@ CARGO_TARGET_DIR=/tmp/opencode/freeze-target \
 | Field | Value |
 |---|---|
 | Toolchain | `1.99.1` |
-| Built from | `bdd339f6a7706ca5e7fab15bbf2bd24833ec688a` |
+| Built from | `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` |
 | Binary | `/tmp/opencode/freeze-target/debug/fullboard-migration` |
 | Size | 122,088,672 bytes (debug build) |
 | SHA-256 | `91e3a4dba607897a9e6d3c33fde68544157bf7bb853dd9c8dd004e882e3aa27c` |
 
-The build18 change touches Worker code only; the migration tool's sources are unchanged, so the
+The build20 change touches Worker code only; the migration tool's sources are unchanged, so the
 build is a no-op and the binary keeps the digest recorded for the previous freeze.
 
 ## 4. Working tree at freeze
 
 `git status --porcelain` was empty and `HEAD` was unchanged before and after the freeze
-(`bdd339f6` → `bdd339f6`). The freeze used `--allow-dirty`, so the manifest still records the
+(`1c35880c` → `1c35880c`). The freeze used `--allow-dirty`, so the manifest still records the
 working-tree provenance:
 
 | Manifest field | Value | Meaning |
@@ -88,34 +88,34 @@ the `working_tree` block; its presence labels the manifest "dirty" in `check-can
 even though the tree was clean.
 
 The working copy is shared with other agents and the branch is moving: a re-check must use a
-clean checkout of `bdd339f6a7706`, because a later commit or an untracked path changes the
+clean checkout of `1c35880c1e7f`, because a later commit or an untracked path changes the
 recorded working-tree provenance and the candidate revision.
 
 ## 5. Verification result
 
 ```sh
-git worktree add --detach /tmp/opencode/freeze-verify-final bdd339f6a7706
-cd /tmp/opencode/freeze-verify-final
+git worktree add --detach /tmp/opencode/freeze-verify-build20 1c35880c1e7f
+cd /tmp/opencode/freeze-verify-build20
 /tmp/opencode/freeze-target/debug/fullboard-migration \
-  verify-candidate /tmp/opencode/candidate-final /tmp/opencode/candidate-final-manifest.json
+  verify-candidate /tmp/opencode/candidate-build20 /tmp/opencode/candidate-build20-manifest.json
 ```
 
 | Check | Command | Result |
 |---|---|---|
-| Frozen artifacts | `verify-candidate /tmp/opencode/candidate-final <manifest>` | exit `0`, no output |
-| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30874711 bytes, revision bdd339f6a770…` |
+| Frozen artifacts | `verify-candidate /tmp/opencode/candidate-build20 <manifest>` | exit `0`, no output |
+| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30875493 bytes, revision 1c35880c1e7f…` |
 | Independent re-hash | repository's prebuilt `target/debug/fullboard-migration` | exit `0` |
 
-The manifest is `/tmp/opencode/candidate-final-manifest.json`:
+The manifest is `/tmp/opencode/candidate-build20-manifest.json`:
 
 | Field | Value |
 |---|---|
 | Manifest version | `1` |
 | Reference | `f5ceb0b92ad128b13f81110b85f63d044d426654` |
-| Candidate | `bdd339f6a7706ca5e7fab15bbf2bd24833ec688a` |
-| Artifacts | 144, 30,874,711 bytes |
+| Candidate | `1c35880c1e7f985f93f71b06cd5b5b9ea97b0794` |
+| Artifacts | 144, 30,875,493 bytes |
 | Manifest size | 18,953 bytes |
-| Manifest SHA-256 | `341f6f9cb0eef9d4295d56b4ef458c04d0fe5579714978f05ecefbf6e03325de` |
+| Manifest SHA-256 | `f54ba47cc6089d8b81501921be83099c3fda0dfaa73f3be683ad04d6c5f40a3c` |
 
 `verify-candidate` compares the frozen revision, the recorded working-tree digests and every
 artifact digest. A missing, changed or extra artifact fails the check; so does a checkout at a
@@ -151,7 +151,7 @@ evidence about the candidate bundle, not a comparison with the reference and not
 
 ## Appendix A — artifact inventory
 
-Every file in `/tmp/opencode/candidate-final`, sorted by path. Sizes are bytes; digests are
+Every file in `/tmp/opencode/candidate-build20`, sorted by path. Sizes are bytes; digests are
 SHA-256 of the exact frozen bytes.
 
 | Artifact | Bytes | SHA-256 |
@@ -163,7 +163,7 @@ SHA-256 of the exact frozen bytes.
 | `build/console/oauth.rs` | 10047 | `9cec4f907976356450721ad880363951bf1af99567b5fd2f9dd93edf03621d82` |
 | `build/graphql.rs` | 48178 | `ae18c6113f3526daff6056bc731cd3b9afdae201f584fd18fc0015eabc71f024` |
 | `build/index.js` | 44439 | `b94f4ba0342566cfa66ca6e82ca614ee551735e21acf7578c71e8947afafd08a` |
-| `build/index_bg.wasm` | 30288728 | `fd5c2918fb28d276abd949d4f2b347a09f885ceb1f10709d409037cd17e8ccf7` |
+| `build/index_bg.wasm` | 30289510 | `3e93ac1c215337b8d6d74740d155cfccb4e51d62c11bcb6e465cdc1f0bc7a6e9` |
 | `build/package.json` | 209 | `c09f5f1d3b9b460dad4dcf7a39d83b11a4ee6f4f13c6efdb6b14b10aa400f031` |
 | `build/worker/shim.mjs` | 164 | `ac99177861405a6046923cbacabbd6adfa1853a56d0c679b9f5e09097c2f4728` |
 | `entry.mjs` | 859 | `4ee819043af6670157435f64114a6faaaa9d3cea95e68409e60f82a087081325` |

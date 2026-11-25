@@ -269,27 +269,27 @@ try {
   assert.equal(missing.type, "general_query_invalid", "missing fulltext index is a 400 query error");
 
   // Point distance, coordinate units.
-  page = await list([query("distanceLessThan", "location", [[6, 6], 0.6, false])]);
+  page = await list([query("distanceLessThan", "location", [[[6, 6], 0.6, false]])]);
   assert.deepEqual(ids(page), ["article-1", "article-4"], "planar radius keeps both nearby points");
-  page = await list([query("distanceEqual", "location", [[6, 6], 0, false])]);
+  page = await list([query("distanceEqual", "location", [[[6, 6], 0, false]])]);
   assert.deepEqual(ids(page), ["article-1"], "distance 0 is the exact point");
-  page = await list([query("distanceNotEqual", "location", [[7, 6], 1, false])]);
+  page = await list([query("distanceNotEqual", "location", [[[7, 6], 1, false]])]);
   assert.deepEqual(
     ids(page),
     ["article-2", "article-3", "article-4"],
     "records without the attribute are not a distance match",
   );
-  page = await list([query("distanceGreaterThan", "location", [[6, 6], 5, false])]);
+  page = await list([query("distanceGreaterThan", "location", [[[6, 6], 5, false]])]);
   assert.deepEqual(ids(page), ["article-3"], "far point outside the planar radius");
 
   // Point distance, metres.
   await record(articles, "metre-0", { title: "Metre zero", location: [0, 0] });
   await record(articles, "metre-1", { title: "Metre one", location: [0.009, 0] });
-  page = await list([query("distanceLessThan", "location", [[0, 0], 1500, true])]);
+  page = await list([query("distanceLessThan", "location", [[[0, 0], 1500, true]])]);
   assert.ok(ids(page).includes("metre-0") && ids(page).includes("metre-1"), "1500 m covers both metre points");
-  page = await list([query("distanceLessThan", "location", [[0, 0], 500, true])]);
+  page = await list([query("distanceLessThan", "location", [[[0, 0], 500, true]])]);
   assert.deepEqual(ids(page), ["metre-0"], "500 m keeps only the exact point");
-  page = await list([query("distanceGreaterThan", "location", [[0, 0], 500, true])]);
+  page = await list([query("distanceGreaterThan", "location", [[[0, 0], 500, true]])]);
   assert.ok(ids(page).includes("metre-1"), "500 m excludes the exact point");
 
   // Geometry predicates.
@@ -314,10 +314,10 @@ try {
 
   // A spatial filter before the page cut: four points are within 5 degrees,
   // two pages of two rows must not drop or repeat a row.
-  page = await list([query("distanceLessThan", "location", [[6, 6], 20, false]), query("limit", "", [2])]);
+  page = await list([query("distanceLessThan", "location", [[[6, 6], 20, false]]), query("limit", "", [2])]);
   assert.deepEqual(ids(page), ["article-1", "article-2"], "first spatial page");
   page = await list([
-    query("distanceLessThan", "location", [[6, 6], 20, false]),
+    query("distanceLessThan", "location", [[[6, 6], 20, false]]),
     query("limit", "", [2]),
     query("offset", "", [2]),
   ]);
@@ -326,7 +326,7 @@ try {
   // Invalid geometry and invalid distance values are 400.
   const badGeometry = await list([query("intersects", "area", [[200, 0]])], 400);
   assert.equal(badGeometry.type, "general_query_invalid");
-  const badDistance = await list([query("distanceLessThan", "location", [[6, 6, 6], 1, false])], 400);
+  const badDistance = await list([query("distanceLessThan", "location", [[[6, 6, 6], 1, false]])], 400);
   assert.equal(badDistance.type, "general_query_invalid");
 
   // The search index follows record updates and deletes.
@@ -335,7 +335,7 @@ try {
   });
   page = await list([query("search", "title", ["updated"])]);
   assert.deepEqual(ids(page), ["article-1"], "an update is searchable immediately");
-  await request("DELETE", `/databases/${database}/collections/${articles}/documents/article-1`);
+  await request("DELETE", `/databases/${database}/collections/${articles}/documents/article-1`, { status: 204 });
   page = await list([query("search", "title", ["updated"])]);
   assert.deepEqual(ids(page), [], "a deleted record leaves the search index");
 
