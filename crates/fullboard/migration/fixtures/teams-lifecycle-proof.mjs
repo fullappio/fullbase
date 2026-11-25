@@ -457,7 +457,7 @@ async function run() {
       "project A lists only its own teams",
     );
 
-    const listB = await request("GET", "/teams", { key: KEY_B });
+    const listB = await request("GET", "/teams", { project: B, key: KEY_B });
     assert.deepEqual(listB.body.teams.map((team) => team.$id), ["proof-team-b"], "project B is isolated");
 
     const hidden = await request("GET", "/teams/proof-team", { project: B, key: KEY_B, status: 404 });
