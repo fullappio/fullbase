@@ -454,7 +454,12 @@ try {
   assert.ok(Number((await job("schedules.run")).observed) >= 2);
   passed("console_schedules_dispatch_and_stay_isolated");
 
-  assert.equal(await count("SELECT count(*) AS total FROM platform_worker_jobs"), 15);
+  // `retention.rs` records one sub-ledger row per family (`retention.*`) next to
+  // the Cron task rows; count the scheduler entries themselves.
+  assert.equal(
+    await count("SELECT count(*) AS total FROM platform_worker_jobs WHERE name NOT LIKE 'retention.%'"),
+    15,
+  );
   assert.equal(await count("SELECT count(*) AS total FROM platform_worker_jobs WHERE last_error IS NOT NULL"), 0);
   for (const name of [
     "schedules.run",

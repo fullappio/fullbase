@@ -199,18 +199,9 @@ function siteProgram() {
 function sqlStatements(sql) {
   const statements = [];
   let current = "";
+  let depth = 0;
+  let cases = 0;
   let quote = null;
-  let trigger = false;
-  let begin = 0;
-  let word = "";
-  const flushWord = () => {
-    if (!word) return;
-    const upper = word.toUpperCase();
-    if (upper === "TRIGGER" && /CREATE\s+TRIGGER\s*$/i.test(current)) trigger = true;
-    if (upper === "BEGIN") begin += 1;
-    if (upper === "END" && trigger && begin > 0) begin -= 1;
-    word = "";
-  };
   for (let index = 0; index < sql.length; index += 1) {
     const character = sql[index];
     if (quote) {
@@ -232,40 +223,28 @@ function sqlStatements(sql) {
     }
     if (sql.startsWith("--", index)) {
       const end = sql.indexOf("\n", index);
-      const stop = end < 0 ? sql.length : end + 1;
-      current += sql.slice(index, stop);
-      index = stop - 1;
-      continue;
-    }
-    if (sql.startsWith("/*", index)) {
-      const end = sql.indexOf("*/", index + 2);
-      const stop = end < 0 ? sql.length : end + 2;
-      current += sql.slice(index, stop);
-      index = stop - 1;
+      index = end < 0 ? sql.length : end;
       continue;
     }
     if (/[A-Za-z_]/.test(character)) {
-      word += character;
-      current += character;
-      continue;
-    }
-    flushWord();
-    if (character === ";") {
-      if (trigger && begin > 0) {
-        current += character;
-      } else {
-        statements.push(current.trim());
-        current = "";
-        trigger = false;
-        begin = 0;
-      }
+      let end = index;
+      while (end < sql.length && /[A-Za-z0-9_]/.test(sql[end])) end += 1;
+      const word = sql.slice(index, end).toUpperCase();
+      current += sql.slice(index, end);
+      index = end - 1;
+      if (word === "BEGIN") depth += 1;
+      else if (word === "CASE") cases += 1;
+      else if (word === "END") cases > 0 ? (cases -= 1) : (depth -= 1);
       continue;
     }
     current += character;
+    if (character === ";" && depth <= 0) {
+      if (current.trim()) statements.push(current.trim());
+      current = "";
+    }
   }
-  flushWord();
   if (current.trim()) statements.push(current.trim());
-  return statements.filter((statement) => statement && !statement.startsWith("--"));
+  return statements;
 }
 
 let runtime;

@@ -192,7 +192,7 @@ try {
     statement(
       `INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,active_deployment_id,document)
        VALUES(?,'function',?,'1','delivery-dep',?)`,
-      project, "delivery-fn", JSON.stringify({ events: ["proof.*"] }),
+      project, "delivery-fn", JSON.stringify({ events: ["buckets.*.files.*.create"] }),
     ),
     statement(
       `INSERT INTO platform_messaging_messages(project_id,id,created_at,updated_at,provider_type,status,data,topics,users,targets,scheduled_at,scheduled_at_ms,dispatch_due_at_ms)
@@ -254,7 +254,8 @@ try {
   // ---- Duplicate publish and redelivery dispatch exactly once. ----
   await statement(
     `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-     VALUES(7101,?,'','proof.delivery.update','','','{"$id":"delivery-record"}',?)`,
+     VALUES(7101,?,'','buckets.delivery-bucket.files.delivery-record.create','file.create','bucket/delivery-bucket',
+            '{"$id":"delivery-record","bucketId":"delivery-bucket"}',?)`,
     project, stamp(now),
   ).run();
   await sendEvent(7101);
@@ -309,7 +310,8 @@ try {
   // and the next Cron replays the still-pending outbox row. ----
   await statement(
     `INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-     VALUES(7102,?,'','proof.delivery.poison','','','{"$id":"poison-record"}',?)`,
+     VALUES(7102,?,'','buckets.delivery-bucket.files.poison-record.create','file.create','bucket/delivery-bucket',
+            '{"$id":"poison-record","bucketId":"delivery-bucket"}',?)`,
     project, stamp(now),
   ).run();
   await statement(

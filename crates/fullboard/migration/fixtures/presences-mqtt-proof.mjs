@@ -998,7 +998,7 @@ try {
   const publicationsBefore = await publicationCount();
   const inbound = await connectMqtt(tenant, "presence-proof-inbound", true);
   assert.deepEqual(await inbound.next(2), connack(0));
-  await subscribe(inbound, [["presence-qos0", 1]], 30);
+  await subscribe(inbound, [["presence-qos1", 1]], 30);
   assert.deepEqual([...packetBody(await inbound.next(9)).subarray(3)], [1]);
 
   await inbound.send(pack(0x32, text("presence-qos1"), [0, 77], "inbound-qos1"));

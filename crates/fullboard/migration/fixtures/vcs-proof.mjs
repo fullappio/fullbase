@@ -884,9 +884,9 @@ try {
     )
     .bind(projectA)
     .first();
-  assert.equal(queuedBuild.status, "done", "the consumer settles a build whose linked resource is absent");
+  assert.equal(queuedBuild.status, "pending", "the build waits for the deployment it just created");
   assert.equal(queuedBuild.attempts, 1);
-  assert.match(queuedBuild.last_error, /removed/);
+  assert.match(queuedBuild.last_error, /Deployment .* was created/);
   const jobs = await request("/vcs/jobs");
   assert.equal(jobs.status, 200);
   assert.ok(jobs.body.total >= 2);

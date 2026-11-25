@@ -157,7 +157,7 @@ async fn drain_outbox(db: &D1Database) -> Result<usize> {
                     OR substr(audit_event,1,7)='backup.' OR substr(audit_event,1,6)='usage.')
              ORDER BY id LIMIT ?3",
         )
-        .bind_refs([&D1Type::Text(&previous), &D1Type::Real(ceiling as f64), &D1Type::Integer(BATCH as i32)])?
+        .bind_refs([&D1Type::Real(floor as f64), &D1Type::Real(ceiling as f64), &D1Type::Integer(BATCH as i32)])?
         .all()
         .await?
         .results::<OutboxRow>()?;

@@ -522,7 +522,6 @@ fn remove_credentials<'a>(
     for table in [
         "platform_sessions",
         "platform_mfa_challenges",
-        "platform_email_tokens",
         "platform_account_tokens",
         "platform_passkeys",
         "platform_passkey_challenges",

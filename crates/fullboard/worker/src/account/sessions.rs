@@ -419,6 +419,7 @@ async fn save_renewal(
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));
+    let expires_at_ms = record.expires_at_ms;
     let model = render_with_provider_credentials(
         request,
         env,
@@ -429,6 +430,14 @@ async fn save_renewal(
         record,
     )?;
     let mut response = private_json(&model, 200)?;
+    // A renewal extends the stored expiry; the client must receive the same
+    // credential again with that new expiry, and the device fallback merge
+    // reads the session value from this header.
+    if user.has_session()
+        && let Some(credential) = session::presented(request, &user.project_id)?
+    {
+        session::headers(&mut response, request, &user.project_id, Some(&credential), expires_at_ms)?;
+    }
     if let Some(device) = device {
         device.refresh(db, request, &mut response, &user.project_id).await?;
     }

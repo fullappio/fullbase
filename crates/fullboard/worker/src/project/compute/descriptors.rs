@@ -51,11 +51,17 @@ pub(crate) fn frameworks(request: &Request, env: &Env) -> Result<Response> {
         .cloned()
         .filter_map(|mut framework| {
             framework.runtimes.retain(|runtime| catalog::supported(env, runtime));
-            if !allowed.is_empty() && !framework.runtimes.is_empty() {
+            if !allowed.is_empty() {
                 framework.runtimes.retain(|runtime| allowed.iter().any(|name| name == runtime));
-                if !framework.runtimes.contains(&framework.build_runtime) {
-                    framework.build_runtime = framework.runtimes.first()?.clone();
-                }
+            }
+            // The reference derives each family from the filtered catalog, so a
+            // framework with no runnable runtime disappears instead of being
+            // advertised with an empty list.
+            if framework.runtimes.is_empty() {
+                return None;
+            }
+            if !framework.runtimes.contains(&framework.build_runtime) {
+                framework.build_runtime = framework.runtimes.first()?.clone();
             }
             Some(framework)
         })

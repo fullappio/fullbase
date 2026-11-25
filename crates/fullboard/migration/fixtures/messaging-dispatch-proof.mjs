@@ -659,6 +659,11 @@ try {
   assert.deepEqual(await subscribeReply(first), [1, 0x80, 0x80, 0x80, 0x80, 0x80]);
   passed("websocket_subprotocol");
   await first.send(Buffer.concat([pack(0x32, text(wire), [0, 42, 0], "ignored"), pack(0xc0)]));
+  assert.deepEqual(
+    await first.receive(4),
+    Buffer.from([0x40, 4, 0, 42, 0x10, 0]),
+    "a client QoS 1 publish is acknowledged when no subscriber matches",
+  );
   assert.deepEqual(await first.receive(13), Buffer.from([0xd0, 0]));
   passed("wire_responses_and_quotas");
   const cursor = () => get(

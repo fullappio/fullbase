@@ -282,6 +282,15 @@ fn credential(request: &Request, project: &str) -> Result<Option<Credential>> {
     named_credential(request, &cookie_name(project), "x-appwrite-session")
 }
 
+/// The encoded credential the caller presented. A renewal re-issues the same
+/// secret with the extended expiry; the database only stores its digest.
+pub(crate) fn presented(request: &Request, project: &str) -> Result<Option<String>> {
+    match credential(request, project)? {
+        Some(credential) => Ok(Some(encode(&credential.id, credential.secret)?)),
+        None => Ok(None),
+    }
+}
+
 pub(crate) fn named_credential(request: &Request, name: &str, header: &str) -> Result<Option<Credential>> {
     let headers = request.headers();
     let legacy = format!("{name}_legacy");

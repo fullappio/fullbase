@@ -179,6 +179,12 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
             "json_set(i.response,'$.providerAccessToken','','$.providerRefreshToken','','$.providerIdToken','')"
         }
     };
+    // The row columns are authoritative for the identity contract; a stored
+    // response imported before those fields existed must not hide them.
+    let response = format!(
+        r#"json_set({response},'$."$id"',i.id,'$.userId',i.user_id,'$.provider',i.provider,
+         '$.providerUid',i.provider_uid,'$.providerEmail',coalesce(i.provider_email,''))"#
+    );
     let source = format!(
         "SELECT i.id AS cursor_key,coalesce(i.source_sequence,i.rowid) AS sequence,
                 i.user_id AS identity_owner,i.provider AS identity_provider,i.provider_uid AS identity_uid,
