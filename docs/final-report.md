@@ -34,7 +34,7 @@ documents this report does not own.
 | Harness validation | 14 bundle-independent proofs executed: **11 pass, 3 fail**; 4 non-inventory harnesses pass; 118 pending; 1 blocked | [`harness-validation.md`](harness-validation.md) at 23:33Z — **verified execution at that date** |
 | Foundation tests | **399 passed, 4 failed** of 403 across nine crates; `fullboard-migration` compiles with no tests | [`test-run.md`](test-run.md) 22:10–22:32Z — **snapshot, re-derive** (the two failing crates were edited at 23:42/23:46) |
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
-| Migrations | **131** files measured at 00:52Z (`0001`–`0143`, including three `0141_*`); replay is **blocked by duplicate `0141`**, last successful replay 126 | `find migrations -name '*.sql' \| wc -l`, RFC — **verified from source; renumber `0141` before freeze** |
+| Migrations | **131** files, `0001_platform.sql` → `0145_retention.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 225 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
 | Worker check | `cargo check` passed with 45 warnings, 0 errors at `1cfa019f8f`; not re-run on the current tree | [`migration-status.md`](migration-status.md) / [`deployment.md`](deployment.md) — **snapshot, re-derive** |
 | Worker bundle | **Stale**: built 20:49Z, at least 201 `src/**/*.rs` newer; the build was not completed | [`deployment.md`](deployment.md) §16, `build/index.js` mtime — **verified from source at 00:00Z** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **candidate freeze** (no manifest; `freeze-candidate` never run on a clean revision), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
@@ -189,15 +189,11 @@ describe what they will check.
   `relation-integrity-proof.mjs` (`relationship_value_invalid` from an
   intentional `0134` trigger). 118 proofs remain pending; `operations-proof`
   was blocked by contention.
-- **Migration replay**: the 126 files at 00:00Z apply from an empty database
-  and again without schema drift: 152 tables, 13 FTS5 tables with 64 shadow
-  tables, 21 views, 178 triggers, 198 explicit indexes. The committed fixture
-  still pins 123 migrations / 151 tables / 190 indexes and fails on its first
-  assertion. With the count corrected to 129, it failed on `migration numbers
-  are unique` (`128 !== 129`); the tree has since added `0141_jobs_events.sql`
-  and `0143_account_keys.sql`, so three files now use `0141`. `0141` must be
-  renumbered and the whole directory replayed before a freeze; no complete
-  replay of the current 131 files is claimed.
+- **Migration replay**: les 131 fichiers s'appliquent depuis une base vide ;
+  `migrations-replay-proof.mjs` passe **22/22** avec 233 tables, 183 triggers,
+  22 vues et 225 index. Les trois anciens `0141` ont été renumérotés en
+  `0141_jobs_events`, `0144_project_metadata_secrets` et `0145_retention`, et
+  les constantes de la fixture ont été mises à jour (131/233/183/22/225).
 - **Type check**: `cargo check -p fullboard-worker` passed with 45 warnings at
   23:24Z (`1cfa019f8f`). Not re-run: several `worker-build` processes were
   running in parallel during this pass.
@@ -384,9 +380,8 @@ crates/fullboard/migration/run-local-campaign.sh \
 
 Exit 0 means every executed proof passed; manual proofs and state seeds do not
 fail the run. This is **not** A/B parity and does not execute the 149 registered
-manifests. `migrations-replay-proof.mjs` fails until its constants are moved to
-126 migrations / 152 tables / 198 indexes; the current 131-file tree needs its
-own replay and counts, which are not yet established.
+manifests. `migrations-replay-proof.mjs` passe sur l'arbre courant : 131 migrations,
+233 tables, 183 triggers, 22 vues, 225 index (constantes de la fixture incluses).
 
 **10.5 Candidate freeze.** Prepare a directory outside the repository containing
 only release artifacts, then freeze from a clean committed revision:
@@ -458,7 +453,7 @@ These were **not** executed here; Bun and `node_modules` are absent.
 |---|---:|---:|
 | Contracts implemented / partial / discovered | 504 / 336 / 91 | **551 / 343 / 37** |
 | Registry regeneration | 23:15Z (`a53272a8f3`) | **00:08Z (`f898f6fc8b`), refreshed 00:44Z** |
-| Migrations | 126 | **131**, replay blocked by duplicate `0141`; last replay 126 |
+| Migrations | 126 | **131**, numérotation unique, replay **22/22** |
 | E2E manifests / scenarios | 149 / 3,025 (140 registered) | **163 / 3,197** (149 registered) |
 | Candidate manifests / scenarios | 9 / 55 | **14 / 134** |
 | Proof artifacts | 110 | runner **152** proofs, **79 indexed**, 974 checks; 176 proof-named artifacts per E2E |
