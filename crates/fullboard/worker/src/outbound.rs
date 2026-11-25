@@ -131,25 +131,25 @@ fn public_v4(ip: Ipv4Addr) -> bool {
     {
         return false;
     }
+    // The ranges PHP's FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE do not
+    // cover: "this network", CGNAT (RFC 6598), IETF protocol assignments, the 6to4
+    // relay anycast, benchmarking, and the reserved/broadcast end of the space.
     !matches!(
         ip.octets(),
-        [0, ..]                 // "this network"
-            | [100, 64..=127, ..]   // CGNAT (RFC 6598)
-            | [192, 0, 0, _]        // IETF protocol assignments
-            | [192, 88, 99, _]      // 6to4 relay anycast
-            | [198, 18..=19, ..]    // benchmarking
-            | [240..=255, ..]       // reserved, broadcast
+        [0, ..] | [100, 64..=127, ..] | [192, 0, 0, _] | [192, 88, 99, _] | [198, 18..=19, ..] | [240..=255, ..]
     )
 }
 
 fn public_v6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
+    // `fec0::/10` is the deprecated site-local range.
+    let site_local = segments[0] & 0xffc0 == 0xfec0;
     if ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_unique_local()
         || ip.is_unicast_link_local()
         || ip.is_multicast()
-        || matches!(segments[0] & 0xffc0, 0xfec0) // deprecated site-local
+        || site_local
     {
         return false;
     }
@@ -161,14 +161,10 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     if segments[..6].iter().all(|segment| *segment == 0) {
         return false;
     }
-    !matches!(
-        (segments[0], segments[1]),
-        (0x0064, 0xff9b) // IPv4/IPv6 translation (64:ff9b::/96, 64:ff9b:1::/48)
-            | (0x0100, 0)    // discard (100::/64)
-            | (0x2001, 0)    // Teredo (2001::/32)
-            | (0x2001, 0x0db8) // documentation
-            | (0x2002, _)    // 6to4, may embed a private IPv4 address
-    )
+    // `64:ff9b::/96` and `64:ff9b:1::/48` translate IPv4;
+    // `100::/64` is discard; `2001::/32` is Teredo; `2001:db8::/32` is documentation;
+    // `2002::/16` is 6to4, which can embed a private IPv4 address.
+    !matches!((segments[0], segments[1]), (0x0064, 0xff9b) | (0x0100, 0) | (0x2001, 0) | (0x2001, 0x0db8) | (0x2002, _))
 }
 
 /// Resolve a host to the address a connection must use, refusing every non-public answer.

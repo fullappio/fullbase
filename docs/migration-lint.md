@@ -13,7 +13,7 @@ Read-only audit, re-snapshotted 2026-11-24T23:50Z. No migration, Rust source, co
 
 ## 0. Verdict
 
-The set now **compiles and replays cleanly**: the two defects that stopped the previous snapshot are gone, and the three findings that were waiting on a repair migration now have one. What remains is operational risk, not a blocking DDL error:
+The set now **compiles and replays cleanly**: the two defects that stopped the previous snapshot are gone, and the findings that were waiting on a repair migration (M-07, M-09) now have one. What remains is operational risk, not a blocking DDL error:
 
 1. **`0134_relation_validation.sql` compiles.** The two triggers use a constant `RAISE(ABORT, 'relationship_value_invalid')`; all 126 files apply in order. `0136`–`0140` are reachable.
 2. **Project deletion still ends in a cascade.** The deletion worker stops at the first short/empty tenant table and then deletes the project row, whose FKs cascade every remaining row on a single-threaded 10 GB D1 database (M-03).
@@ -125,7 +125,7 @@ The migration also hard-codes the final definitions of 20 triggers on other tabl
 
 **Was:** `platform_project_keys` and `platform_client_registrations` were unique on `id` alone, so a user-supplied key/platform ID in project A blocked the same ID in project B and acted as a cross-tenant existence oracle.
 
-**Now:** `0139_project_scoped_ids.sql` replaces `platform_project_keys_ids` with `(project_id,id)`, rebuilds `platform_client_registrations` with `UNIQUE (project_id,id)`, and recreates the host view/triggers unchanged. The api paths use `(project_id,id)` conflict targets.
+**Now:** `0139_project_scoped_ids.sql` replaces `platform_project_keys_ids` with `(project_id,id)`, rebuilds `platform_client_registrations` with a unique index on `(project_id,id)`, and recreates the host view/triggers unchanged. The API paths use `(project_id,id)` conflict targets.
 
 #### M-10 — `0131` fixes relation integrity but silently drops orphan edges
 

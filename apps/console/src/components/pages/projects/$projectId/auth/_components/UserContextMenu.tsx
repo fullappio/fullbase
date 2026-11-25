@@ -106,9 +106,8 @@ export function UserContextMenu({
 
   const navigateToSecurity = () => {
     navigate({
-      to: '/projects/$projectId/auth/users/$userId',
+      to: '/projects/$projectId/auth/users/$userId/security',
       params: { projectId, userId: user.$id },
-      search: { view: 'security' },
     })
   }
 

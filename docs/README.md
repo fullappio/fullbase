@@ -1,174 +1,180 @@
 # Documentation index — Rust/Cloudflare migration
 
-Entry point for the migration and operations documents. This index links all **54
-top-level Markdown documents** in `docs/` (plus the RFC); the per-endpoint
-`docs/references/` corpus is separate. Each document is an audit, plan or runbook
-written against the working tree on 2026-11-24 and states its own snapshot
-commit. The tree moved while these documents were written, so counts and line
-numbers drift: treat the cited code and proof artifacts as authoritative over any
-prose here.
+Entry point to the migration and operations documentation. The set is **55 Markdown
+files at the top level of `docs/`**: this index plus 54 documents. Each document is an
+audit, guide, plan, report or proof log written against the working tree on 2026-11-24/25
+and states its own snapshot commit. The tree moved while they were written, so counts and
+line numbers drift: treat the cited code, scenarios and proof artifacts as authoritative
+over any prose here.
 
-There is no separate docs build: these are plain Markdown files read from the repository.
+There is no docs build; these are plain Markdown files. The generated per-endpoint corpus
+in `docs/references/` (523 files), the per-SDK notes in `docs/sdks/` (38 files), the 16
+`docs/services/*.md` pages, `docs/tutorials/release-sdks.md` and the two `docs/lists/*.json`
+catalogues are reference material maintained separately and are not indexed below.
+
+A first pass for a new contributor: [migration status](migration-status.md) →
+[architecture](architecture.md) → [deployment](deployment.md) → [local campaign](local-campaign.md)
+→ [security review](security-review.md) and [security verification](security-verification.md)
+→ [final gaps](final-gaps.md). Then use [API mapping](api-mapping.md) to locate a handler
+and the coverage tables to judge a surface.
+
+## Status legend
+
+| Status | Meaning |
+|---|---|
+| **current** | Re-checked against the tree late on 2026-11-24 (23:20–23:55Z); its counts still describe that tree. |
+| **snapshot** | Accurate for the commit and date in its header; counts and line numbers drift with the tree. |
+| **historical** | Superseded in whole or in part by a later document; keep for the record, not for status. |
+| **proof log** | Records an executed run on a date; evidence, not a live claim. |
+| **plan** | Design or runbook; not executed. |
+| **change record** | Describes source edits made on this branch; not built or browser-tested. |
+| **reference** | Maintained reference outside the migration set. |
 
 ## Start here
 
-For a new contributor, read in this order:
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [migration-status.md](migration-status.md) | status | current | French point-of-situation: document set, registry state, D1 schema, committed lots and proofs, audit risks, security status, external blockers, known limits. Its “45 documents” count is stale. |
+| [registry-final.md](registry-final.md) | status | current | French contract registry: 1,510 contracts by state and module, with the exact regeneration command. |
+| [final-report.md](final-report.md) | report | current | Consolidated, citation-only report: summary table, done/proven/pending split, audit fix status, external blockers. |
+| [final-gaps.md](final-gaps.md) | audit | current | Remaining code, documentation and cloud-only gaps, 851/851 dispatched routes, top 20 priorities. §7 is the drift table for older reports. |
+| [known-limitations.md](known-limitations.md) | reference | current | LIM-xx registry of every 501/500 refusal, disabled feature and blocked or divergent surface, with code and proof references. |
 
-1. [Migration status](migration-status.md) — what is actually done, what is in flight, the
-   audit risks, and which external blockers stop the rest. Start with the registry table.
-2. [Architecture](architecture.md) — the system that runs on Cloudflare: one Worker, D1,
-   R2, Durable Objects, one Queue, one Cron trigger, and the request pipeline.
-3. [Deployment](deployment.md) — why the tracked configuration is local-only, and the
-   exact provisioning and secret steps that a real deployment needs.
-4. [Local campaign](local-campaign.md) — how to run the candidate-side proofs locally
-   before trusting any status line.
-5. [Security review](security-review.md) — the original findings (VCS authorization,
-   storage key placeholder, S3 SigV4) and their fix status. Follow with
-   [security verification](security-verification.md), then the topic audits below.
-6. [Final gaps](final-gaps.md) — the consolidated list of code, documentation and cloud-only
-   gaps to clear before the final campaign. [Final report](final-report.md) is the
-   consolidated hand-off that replaces it once the tree is frozen.
+## Architecture
 
-After that, use [API mapping](api-mapping.md) to find an endpoint's handler, and the
-coverage reports below to see how much of a surface is served.
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [architecture.md](architecture.md) | reference | snapshot | Worker entry, request lifecycle, D1/R2/Durable Objects/Queue/Cron roles, module layout, trust boundaries, delivery risks. Cites 113 migrations. |
+| [api-mapping.md](api-mapping.md) | reference | snapshot | Static map of every reference HTTP action to its Rust module and route table. Its 15-route missing table is now closed in source. |
+| [api-compatibility.md](api-compatibility.md) | audit | snapshot | Legacy API surface: response-format filters, credential headers/cookies, `/v1` aliases, deprecated models, fields and scopes, GraphQL; 20 ranked risks. |
+| [realtime-protocol.md](realtime-protocol.md) | audit | snapshot | Realtime and MQTT wire contract: frames, packets, limits, auth, close codes; five divergence areas tagged by deployment dependence. |
+| [extension.md](extension.md) | audit | snapshot | The `utopia` PHP extension in `crates/extension`: 48 registered classes mapped to Rust crates, stubs and tests. Not built. |
 
-## Source of truth
+## Deployment and operations
 
-When documents disagree, use this order:
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [deployment.md](deployment.md) | audit | current | Readiness audit of `wrangler.toml`: bindings, 126 migrations, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. |
+| [provisioning.md](provisioning.md) | runbook | current | Executable `provision-cloudflare.sh` runbook: validate, create D1/R2/queue/DLQ, apply, set secrets, build, deploy. Only `--check`/`--dry-run` were run. |
+| [operations.md](operations.md) | runbook | current | Target-state on-call runbook: service map, SLOs and alerts, D1/R2/Queue/DO recovery, key rotation, incident procedure. |
+| [observability.md](observability.md) | reference | current | Workers Logs, trace events and queue retry/DLQ settings added to the Worker config; config only, not deployed. |
+| [observability-code.md](observability-code.md) | change record | snapshot | Correlation-id and redacted 5xx JSON log helper: module and unit tests landed; wiring into `lib.rs`/`http.rs`/`cors.rs` not applied. |
+| [capacity.md](capacity.md) | audit | snapshot | Capacity and cost model from published Cloudflare limits plus local schema measurements; every figure is platform, measured or estimate. |
+| [performance.md](performance.md) | plan | plan | Local performance and resilience gates with diagnostic envelopes; no command was executed and no result is claimed. |
+| [ci.md](ci.md) | reference | snapshot | `.github/workflows/rust-worker.yml`: foundation crate tests plus a Worker bundle and health proof on fresh local D1; no credentials, no deploy. Says 113 migrations. |
+| [dependencies.md](dependencies.md) | audit | snapshot | Rust dependency graph: 12 workspace members, 436 lock entries, 272-package Worker graph, duplicates, licences, pins, wasm-hostile crates. |
 
-1. **The RFC** — [`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md)
-   holds the delivery decision, the pinned reference commit
-   (`f5ceb0b92ad128b13f81110b85f63d044d426654`), the build and proof commands, and the
-   final A/B campaign plan (§3). Its §2 is chronological: an older paragraph that says a
-   capability "reste à porter" is superseded by a later paragraph describing it.
-2. **The contract registry** — generated, not hand-written. `fullboard-migration contracts`
-   writes `target/migration/contracts.jsonl` and `fullboard-migration files` writes
-   `target/migration/files.jsonl`; the registered scenario tables live in
-   [`crates/fullboard/migration/src/parity_http.rs`](../crates/fullboard/migration/src/parity_http.rs)
-   and [`parity_realtime.rs`](../crates/fullboard/migration/src/parity_realtime.rs).
-   Regenerate it instead of editing a count by hand; [registry-final](registry-final.md)
-   is the last recorded state.
-3. **The proofs** — `crates/fullboard/migration/scenarios/*.json` are scenarios, and
-   `crates/fullboard/migration/fixtures/*-proof.*` are the evidence that a lot passed.
-   A status in a report or in the RFC is a claim; the proof artifact is what backs it.
-   A scenario absent from `parity_http::append_scenario_ids()` or
-   `parity_realtime::scenario_ids()` is candidate-only.
-4. **The PHP reference** — `src/`, `app/` and `apps/console` at the pinned commit define
-   the behaviour to match. They are not executed by the Cloudflare deployment.
+## Data and migration
 
-[Final gaps](final-gaps.md) §7 and [known limitations](known-limitations.md) §13 track
-known drift between the older coverage reports and the current tree; re-run a report's
-comparison before quoting its counts.
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [data-model.md](data-model.md) | reference | snapshot | D1 schema and persistence reference: migration set, logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. Written against 123 migrations. |
+| [migration-lint.md](migration-lint.md) | audit | current | Lints the 126-file D1 migration set: numbering, D1 compatibility, tenant keys; 126/126 replay, 151 tables, 13 FTS5 virtual tables, 10 top risks. |
+| [data-import.md](data-import.md) | audit | current | What the `fullboard-migration` importers load into D1 versus what the migrations created; residual import gaps after 126 migrations. |
+| [media-import.md](media-import.md) | plan | plan | Design for the missing `avatars-objects` and `videos-objects` importers that complete final-gaps item B2. Not implemented. |
+| [retention.md](retention.md) | audit | snapshot | What is kept, how long and by what: 44 Cron entries, per-table matrix, R2 orphans, deletion gaps, 15 retention risks, unbounded tables. |
 
-## Migration and architecture
+## Security and privacy
 
-| Document | Purpose | Read when |
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [security-review.md](security-review.md) | audit | historical | Original review of newly ported modules: critical VCS authorization, high storage-key and S3 SigV4 findings, avatars, webhooks, migrations. Fix status lives in verification. |
+| [security-verification.md](security-verification.md) | audit | current | Re-reads the 20 findings: 16 fixed, 2 partially fixed, 2 open, 0 not reproducible; maps each to code and proof fixtures. Static only. |
+| [threat-model.md](threat-model.md) | audit | snapshot | Assets, actors, trust boundaries and STRIDE across HTTP, sessions, console, realtime, MQTT, S3, storage, compute and outbound integrations; runtime claims unverified. |
+| [http-security.md](http-security.md) | audit | snapshot | 46 HTTP response paths: header baseline, early returns, cookies, CORS, redirects, MQTT origin, cache policy; 8 Medium and 7 Low/Low-Medium findings. |
+| [upload-security.md](upload-security.md) | audit | snapshot | 18 upload entry points across 8 families; 20 findings, including 3 High: S3 body read before auth, S3 MIME/SVG bypass, multipart plaintext before encryption. |
+| [sql-safety.md](sql-safety.md) | audit | snapshot | SQL construction and tenant isolation: 1,349 statements, no injection found, 3 confirmed issues and H1–H4 hardening. |
+| [privacy.md](privacy.md) | audit | snapshot | PII handling: 52 personal-data tables, 25 credential stores, exposure channels, 24 findings (6 High) on admin reads, provider tokens, logs, export and deletion. |
+
+## Coverage and audits
+
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [sdk-api-coverage.md](sdk-api-coverage.md) | audit | current | Published SDK surface (789 locked methods) against Worker routes: 731 served, 14 partial, 0 missing normal methods, 44 preview-only; refreshed 23:34Z. |
+| [console-api-coverage.md](console-api-coverage.md) | audit | current | Console call sites against Worker routes: 1,011/1,011 in scope served, 0 missing, 554 Cloud-only; refreshed 23:34Z. |
+| [e2e-coverage.md](e2e-coverage.md) | audit | current | Reference E2E suites to migration scenarios: 158 manifests, 3,118 scenarios, 3,063 registered (3,017 HTTP + 46 realtime), 9 candidate-only manifests. |
+| [console-ui-coverage.md](console-ui-coverage.md) | audit | snapshot | The 512 Console route sources against reference pages and Worker APIs; static, Console not built. Some “blocked” rows are now served. |
+| [console-ui-quality.md](console-ui-quality.md) | audit | snapshot | Console i18n, accessibility and route UX: 3 languages, 400 missing dictionary keys, focus/contrast findings, no automated a11y gate. |
+| [console-cloud-parity.md](console-cloud-parity.md) | plan | current | Per-family plan for Cloud-only, frontend-only and self-hosted-gated Console surfaces: current behaviour, correct gate, Worker support, ship prerequisites. Replaces the pending “console-feature-parity” request. |
+| [console-feature-gaps.md](console-feature-gaps.md) | change record | snapshot | Console feature gaps closed and remaining for the screens the Worker now serves, verified against `api-mapping`. |
+| [console-fixes.md](console-fixes.md) | change record | snapshot | Console source fixes for the highest-impact audit findings: contrast tokens, accessible names, dialogs/focus, tabs and rows, route guards. Not built or browser-tested. |
+| [console-i18n-fixes.md](console-i18n-fixes.md) | change record | snapshot | Duplicate translation keys removed and missing-key fallbacks added in the Console dictionaries; static checks only, no Bun build. |
+| [config-coverage.md](config-coverage.md) | audit | snapshot | What each `app/config` catalogue feeds in the Worker and how `config-coverage-proof.mjs` verifies it. Its two open mismatches are fixed in source. |
+| [unit-test-coverage.md](unit-test-coverage.md) | audit | snapshot | Reference `tests/unit` areas mapped to Rust unit tests with covered/partial/missing/proof-only status; no test was executed. |
+| [pagination.md](pagination.md) | audit | snapshot | Cursor and pagination conformance: 21 findings on 103 list routes, 4 High (cursor documents, missing-cursor 404, dropped filters, video limits). Not re-audited. |
+| [error-consistency.md](error-consistency.md) | audit | snapshot | Status, `code`, `type`, `message` and envelope across REST, GraphQL, realtime, MQTT and S3; no runtime comparison. |
+| [concurrency.md](concurrency.md) | audit | snapshot | Transaction, idempotence and lease audit under D1 single-writer: 89 write paths, 189 batches, 0 High, 9 Medium, 11 Low; runtime pending. |
+
+## Reports and status
+
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [sbom.md](sbom.md) | report | snapshot | Generated SBOM for the Worker: 569 components (436 Cargo crates + 133 npm packages), licences, wasm/native split, toolchain, 123-file migration set. The recorded bundle is stale. |
+| [release-notes.md](release-notes.md) | report | snapshot | Candidate-side release notes by domain, commit map, known limitations, external blockers and verification index. Registry and coverage counts predate the 23:34Z refreshes. |
+| [releases.md](releases.md) | reference | reference | Appwrite self-hosted stable and nightly release process. Outside the migration set and not maintained by it. |
+
+## Proofs and harnesses
+
+| Document | Kind | Status | What it gives you |
+|---|---|---|---|
+| [local-campaign.md](local-campaign.md) | proof log | proof log | `run-local-campaign.sh` inventory and isolated local execution. Last recorded run: 39 passed, 0 failed, 68 manual not run, 3 seeds skipped; the current inventory is 40 automated / 94 manual. |
+| [harness-validation.md](harness-validation.md) | validation | current | Validates every shell script, JavaScript proof and SQL proof query under `crates/fullboard/migration/`, plus the campaign runner; also records the stale counts listed below. |
+| [backup-restore.md](backup-restore.md) | harness guide | current | Local Miniflare D1/R2 backup, verify and restore harness with checksums and row counts; explicitly not a production backup. |
+| [backup-drill.md](backup-drill.md) | proof log | proof log | Executed backup/restore drill on seeded local state: exact round trip, `--force`, non-empty guard and corrupted-manifest negatives. Recorded 124 migrations. |
+| [load-run.md](load-run.md) | harness guide | proof log | HTTP load harness (`nominal`, `peak`, `noisy`) with deterministic two-tenant seeding; `--dry-run` and a 300-request smoke only. The campaigns are unrun. |
+| [test-run.md](test-run.md) | proof log | proof log | Executed foundation test run: 399 passed, 4 failed of 403, with exact commands and exit codes. |
+
+## Known stale snapshots
+
+The following documents cite counts that no longer match the tree. They remain useful for
+their analysis, but re-run the cited comparison before quoting a number. Current anchors:
+**126 migrations** (`0001`–`0140`), **1,510 contracts**, **851/851 routes**, **789 SDK
+methods**, **1,011/1,011 Console call sites**, **158 E2E manifests / 3,118 scenarios**.
+
+| Document | Stale claim | Current state |
 |---|---|---|
-| [rfc/migration-rust-cloudflare.md](../rfc/migration-rust-cloudflare.md) | Delivery decision and chronological migration record: target, reference commit, per-lot proofs, final campaign plan. Mostly French. | You need the intent, constraints or proof commands behind a port. |
-| [migration-status.md](migration-status.md) | Current snapshot: document set, registry state, D1 migrations, committed lots and proofs, audit risks, security status, external blockers, known limits. | You need the honest state of the migration in one page. |
-| [architecture.md](architecture.md) | Runtime architecture of the Cloudflare target: Worker entry and request lifecycle, D1/R2/Durable Objects/Queue/Cron roles, module layout, trust boundaries. | You are orienting yourself or tracing a request end to end. |
-| [data-model.md](data-model.md) | D1 schema and persistence reference: migration set, logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. Counts are snapshot-bound; re-check the migration directory. | You touch a migration, a table or a cascade. |
-| [final-gaps.md](final-gaps.md) | Consolidated gap review: missing-code items, documented limits, cloud-only surfaces, unverified areas, route dispatch, top priorities. | You plan the last coding wave or decide what cannot be closed from this repository. |
-| [final-report.md](final-report.md) | Consolidated final report: every figure cited, the tree snapshot it was written against, and the hand-off state. | You need one document that summarises the whole delivery. |
-| [known-limitations.md](known-limitations.md) | Registry of every explicit limitation, 501/500 refusal, disabled feature and blocked surface, with class (S/R/X/P/C), owner file and closing evidence. | You need to know whether a behaviour is a bug or an accepted limit. |
-| [registry-final.md](registry-final.md) | Final contract registry snapshot: counts by state, route/handler mapping, scenario attribution. Mostly French. | You need the generated contract state rather than a prose summary. |
+| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 126 migrations, `0001`–`0140` |
+| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 126 files, latest `0140`; table count not re-measured |
+| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 126 migrations; write-path counts still as audited |
+| [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 126 migrations |
+| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 126 migrations; regenerate the bundle and SBOM before quoting hashes |
+| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 126 migrations, last `0140`; the drill result itself stands for its 124-file input |
+| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 126 migrations; campaign inventory is 40/94 |
+| [api-mapping.md](api-mapping.md) | 15 routes missing at the 22:00Z candidate snapshot | All 15 now have handlers (final-gaps §7) |
+| [config-coverage.md](config-coverage.md) | Two open catalogue mismatches (`rows.read`, `documents.read`, `war`) | Fixed in source; proof not rerun |
+| [security-review.md](security-review.md) | Findings 1, 2, 3, 5, 6 and 17 listed as open | 16 fixed, 2 partial, 2 open per security-verification |
+| [console-ui-coverage.md](console-ui-coverage.md) | Rows 2–12 “blocked” on missing routes | Routes now served; see the refreshed console-api-coverage |
+| [release-notes.md](release-notes.md) | Registry 99/720/570/112; SDK 703 served / 16 partial / 26 missing; Console 967/1,011 with 44 missing | Registry 504/336/570/91; SDK 731 / 14 / 0 normal (44 preview); Console 1,011/1,011, 0 missing |
+| [final-report.md](final-report.md) | E2E 140 manifests / 2,970 scenarios; local campaign 39 automated / 68 manual | 158 manifests / 3,118 scenarios (149 registered / 3,063); 40 automated / 94 manual |
+| [final-gaps.md](final-gaps.md) | §7 still calls 26 SDK methods and 44 Console sites missing; says the docs set grew to 42 files | Both surfaces now report 0 missing; 55 top-level doc files |
+| [migration-status.md](migration-status.md) | 45 documents; console feature parity listed as undocumented | 55 files; parity covered by console-cloud-parity and console-feature-gaps. Its registry (1,510 / 91 discovered) matches registry-final |
+| [local-campaign.md](local-campaign.md) | 110 artifacts, 39 automated / 68 manual, 140 registered manifests | 137 artifacts, 40 automated / 94 manual, 150 manifests listed (149 unique) |
 
-## API and surface coverage
+This index itself previously repeated the 45-document count, 15/2/3 security split, 967/1,011
+Console total, 26 missing SDK methods and 39/68 campaign counts. Those are corrected above.
 
-| Document | Purpose | Read when |
+## Documents requested but absent
+
+These files do not exist anywhere in the tree as of 2026-11-24. They are genuinely missing,
+not merely unlinked; the closest existing coverage is given so a reader is not blocked.
+
+| Missing document | Topic | Covered today by |
 |---|---|---|
-| [api-mapping.md](api-mapping.md) | Static map of every reference HTTP action under `src/Appwrite/Platform/Modules` to its Rust module and route table. Its missing-route table predates the tree; final-gaps records every declaration dispatched. | You need the handler for an endpoint, or the dispatch order. |
-| [api-compatibility.md](api-compatibility.md) | Legacy API audit: `X-Appwrite-Response-Format` filters, credential headers/cookies, `/v1` aliases, deprecated models, fields and scopes, GraphQL; ranked compatibility risks. | A client or SDK behaves differently against the Worker than against PHP. |
-| [console-api-coverage.md](console-api-coverage.md) | Audit of `apps/console` API call sites against Worker routes. Later route work closed the reported sections; see final-gaps §7. | A Console screen fails and you need to know whether the route exists. |
-| [console-ui-coverage.md](console-ui-coverage.md) | Audit of the 512 Console frontend route sources against reference pages and Worker APIs; static, Console not built. | You work on Console pages, redirects or SSR handlers. |
-| [sdk-api-coverage.md](sdk-api-coverage.md) | Audit of the published SDK surface against Worker routes. Recompute before quoting its count. | You change an SDK-visible route or a `label('sdk', …)`. |
-| [e2e-coverage.md](e2e-coverage.md) | Maps reference E2E suites to migration scenarios, separating registered scenarios from candidate-only ones and fixtures. | You need to know which reference behaviour has a scenario at all. |
-| [config-coverage.md](config-coverage.md) | What each `app/config` catalogue feeds in the Worker, how `config-coverage-proof.mjs` verifies it, and the remaining gaps at its snapshot. | You add or regenerate a catalogue, scope list or runtime descriptor. |
-| [unit-test-coverage.md](unit-test-coverage.md) | Maps `tests/unit` areas to the Rust unit tests that exist, with covered/partial/missing/proof-only status. | You add a Rust unit test or judge whether a reference case is covered. |
-| [extension.md](extension.md) | Audit of the `utopia` PHP extension in `crates/extension`: registered classes mapped to Rust crates, stubs and tests. | You change an extension class, stub or validator leaf. |
+| `deployment-config-audit.md` | Standalone audit of deployment configuration | [deployment.md](deployment.md), [provisioning.md](provisioning.md) |
+| `proof-run.md` | Per-run proof log for the final campaign | [harness-validation.md](harness-validation.md), [local-campaign.md](local-campaign.md) |
+| `proof-runner.md` | Runner design and invocation | [local-campaign.md](local-campaign.md) |
+| `load-results.md` | Measured nominal/peak/noisy results | [load-run.md](load-run.md) — campaigns unrun, no results exist |
+| `ab-parity.md` | PHP-vs-Rust A/B parity results | No PHP/Docker on this machine; the campaign has not run (see [known-limitations.md](known-limitations.md)) |
+| `sbom-report.md` | Narrative SBOM report | [sbom.md](sbom.md) is the generated report |
+| `candidate-freeze.md` | Frozen candidate manifest: commit, tree hash, migration aggregate, bundle hash, scenarios, proof commands | Not written; [known-limitations.md](known-limitations.md) LIM-84 and [final-report.md](final-report.md) §10 track the gap |
+| `console-feature-parity.md` | Console parity plan | Superseded by [console-cloud-parity.md](console-cloud-parity.md) and [console-feature-gaps.md](console-feature-gaps.md) |
 
-## Security and correctness
-
-| Document | Purpose | Read when |
-|---|---|---|
-| [security-review.md](security-review.md) | Initial static security review of newly ported modules, with severity table: critical VCS authorization, high storage-key and S3 SigV4 findings, avatars, webhooks, migrations, outbound fetch. | You touch auth, VCS, S3, storage encryption, avatars, webhooks or migrations. |
-| [security-verification.md](security-verification.md) | Re-reads the security findings: fixed, partially fixed and open, plus residual low gaps; maps each to code and proof fixtures. Static only, runtime not re-verified. | You need the fix status of a security finding before merge or freeze. |
-| [threat-model.md](threat-model.md) | Assets, actors, trust boundaries and a STRIDE analysis of HTTP, sessions, console, realtime, MQTT, S3, storage, compute and outbound integrations. Runtime/edge claims unverified. | You assess a new boundary, integration or attack surface. |
-| [http-security.md](http-security.md) | HTTP-layer audit of 46 response paths: header baseline, early returns, cookies, CORS, redirects, MQTT origin, cache policy; 8 Medium, 2 Low/Medium and 5 Low findings. | You change headers, CORS, cookies, redirects or a response path. |
-| [upload-security.md](upload-security.md) | Upload audit across 18 entry points and 8 families; 20 findings, including 3 High: S3 body read before auth, S3 MIME/SVG bypass, multipart plaintext before encryption. | You touch Storage, S3, avatars, compute archives, migration imports or multipart. |
-| [sql-safety.md](sql-safety.md) | SQL construction and tenant-isolation audit across the Worker: injection, tenant predicates, imports, R2 orphans, health aggregates, hardening. | You write a query, a tenant predicate or a migration import. |
-| [error-consistency.md](error-consistency.md) | Compares status, `code`, `type`, `message` and the error envelope across REST, GraphQL, realtime, MQTT and S3. | You add an error path or an SDK-visible error contract. |
-| [pagination.md](pagination.md) | Pagination and cursor conformance against the PHP reference and `utopia-php/database`: query-bearing routes, findings, cursor documents, missing-cursor 404, dropped filters, video limits. | You change a list route, a cursor, a total or a default limit. |
-| [concurrency.md](concurrency.md) | Transaction, idempotence and lease audit under D1's single-writer model: identity-email uniqueness, OAuth refresh CAS, build leases, R2/D1 partial writes. | You change a write path, a retry, a lease or a multi-statement batch. |
-| [realtime-protocol.md](realtime-protocol.md) | Realtime and MQTT wire contract: frames, packets, limits, auth, close codes; divergence areas (revocation order, cursors, console tail, MQTT behavior, limits). Deployment-dependent items are tagged `[D]`. | You change a socket frame, subscription, presence channel or MQTT packet. |
-
-## Data, migrations and retention
-
-| Document | Purpose | Read when |
-|---|---|---|
-| [migration-lint.md](migration-lint.md) | Lints the D1 migration set: numbering, ordering, D1 compatibility, tenant keys and cleanup. Current snapshot: 126 files replayed 126/126, 151 tables, 178 triggers, 21 views; open findings M-03/M-04/M-05/M-10 and the residual M-08. | You add, edit or review a migration, or plan a production apply. |
-| [data-import.md](data-import.md) | Inventory of the 28 `*-sql` importer families and 4 artifact modes against the 151 application tables; coverage, gaps, import order and validation bar. Media bytes are tracked in media-import. | You import reference data or need the remaining-importer list. |
-| [media-import.md](media-import.md) | Design for the two missing object modes, `avatars-objects` and `videos-objects`: R2 keys, digests, manifests, failure modes and the exact commands. Design only. | You import avatar photos or video artifacts, or complete the B2 gap. |
-| [retention.md](retention.md) | What is kept, for how long, by what: Cron entries, task matrix, per-table matrix, R2 orphans, deletion gaps, top retention risks and unbounded tables. | You change a cleanup task, a delete path, a privacy window or storage growth. |
-| [privacy.md](privacy.md) | Privacy and PII audit: personal-data tables, credential tables, exposure channels, findings on admin reads, provider tokens, plaintext SMTP/LDAP, logs, export and deletion paths. | You change what is stored, returned, logged, exported or erased. |
-
-## Operations, capacity and performance
-
-| Document | Purpose | Read when |
-|---|---|---|
-| [deployment.md](deployment.md) | Read-only readiness audit of `wrangler.toml`: bindings, migration state, env vars and secrets, ingress, runtime gaps; provisioning commands. | You prepare, deploy or explain the deployment gap. |
-| [provisioning.md](provisioning.md) | Executable provisioning runbook for `provision-cloudflare.sh`: validates before mutating, creates D1/R2/queue/DLQ, applies migrations, sets secrets, builds and deploys. Only `--check`/`--dry-run` were run; never applied (no credentials). | You provision a real account or review the exact remote steps. |
-| [operations.md](operations.md) | Target-state on-call runbook: command conventions, service map, SLOs and alerts, D1/R2/Queue/DO recovery, key rotation, incident runbook. | You are on call, or writing a recovery or rotation procedure. |
-| [observability.md](observability.md) | Workers Logs, trace events and queue retry/DLQ settings added to the Worker config, superseding the earlier state in operations §10 and deployment F17/F18. | You need to know what is actually logged or retried today. |
-| [observability-code.md](observability-code.md) | Hand-off guide for request correlation ids and redacted 5xx JSON logs: helper and unit tests landed, wiring into `lib.rs`/`http.rs`/`cors.rs` not applied. | You wire the log helper or review its redaction contract. |
-| [capacity.md](capacity.md) | Capacity and cost model from published Cloudflare limits plus local schema measurements; every figure marked platform, measured or estimate. No remote account or bill asserted. | You plan limits, quotas or spend for a real deployment. |
-| [performance.md](performance.md) | Local performance and resilience test plan with hard gates, diagnostic envelopes and blocked scenarios; plan only, no results claimed. | You run or extend the local performance gates. |
-| [load-run.md](load-run.md) | HTTP load harness (`nominal`, `peak`, `noisy`), deterministic two-tenant seeding, output format. Verified by dry-run and a short smoke; the campaigns are unrun. | You measure local HTTP throughput or reproduce a load run. |
-| [backup-restore.md](backup-restore.md) | Local Miniflare D1/R2 backup, verify and restore harness with checksums, row counts and migration list; explicitly not a production backup mechanism. | You snapshot or restore local state before a proof run. |
-| [backup-drill.md](backup-drill.md) | Executed backup/restore drill on seeded D1 + R2 state: round-trip fixture, checksums, row counts and the result of the last run. | You need evidence that the local backup harness actually restores. |
-| [dependencies.md](dependencies.md) | Rust dependency audit: workspace members, lock entries, Worker graph, duplicates, licences, pins, wasm-hostile crates and unused dependencies. | You add, pin, replace or audit a crate, or check what ships in the Worker. |
-
-## Build, CI and release evidence
-
-| Document | Purpose | Read when |
-|---|---|---|
-| [sbom.md](sbom.md) | Generated software bill of materials for the Worker: components, licences, wasm/native classification, toolchain and migration set. The recorded bundle is stale; rebuild before using its hashes. | You need the dependency inventory or release evidence for a bundle. |
-| [ci.md](ci.md) | `.github/workflows/rust-worker.yml`: foundation crate tests plus a Worker bundle and health proof on a fresh local D1; no credentials, no deploy. A/B and the full campaign stay manual. | You change CI, a pin or a build gate. |
-| [test-run.md](test-run.md) | Executed foundation test run: passed/failed crates, `fullboard-migration` build status, exact commands and exit codes. | You need the last real unit-test evidence, not a plan. |
-| [harness-validation.md](harness-validation.md) | Static validation plus limited execution of every shell script, JavaScript proof and SQL proof under `crates/fullboard/migration/`, the campaign runner and the out-of-tree harnesses. | You need to know which proofs actually run, and which are static only. |
-| [local-campaign.md](local-campaign.md) | How `run-local-campaign.sh` discovers and runs the candidate-side proofs in isolated local state, and how that differs from the final A/B campaign. | You want to reproduce the proof results locally. |
-| [release-notes.md](release-notes.md) | Candidate-side release notes by domain, commit map, known limitations, external blockers and verification index. | You prepare a tag, an upgrade note or a hand-off. |
-| [releases.md](releases.md) | Repository release process (predates the migration): branches, versioning, notes and publish gates. | You prepare a repository release rather than a migration hand-off. |
-
-## Console UI
-
-| Document | Purpose | Read when |
-|---|---|---|
-| [console-ui-quality.md](console-ui-quality.md) | Static audit of Console i18n, accessibility and route UX: 3 languages, missing dictionary keys, focus/contrast findings, 512 routes, automated gates. Console not built. | You change a Console string, dialog, form, table or route state. |
-| [console-fixes.md](console-fixes.md) | Source changes for the highest-impact audit findings: contrast tokens, accessible names, dialogs/focus return, tabs and clickable rows, self-hosted route guards. Not built or browser-tested; §7 lists what remains open. | You review or extend the Console remediation. |
-| [console-i18n-fixes.md](console-i18n-fixes.md) | Change record for duplicate-translation and missing-key findings (I18N-01, I18N-02): dictionary files, the static check script and the result. | You touch `apps/console/src/lib/i18n/**` or a translation key. |
-| [console-feature-gaps.md](console-feature-gaps.md) | Console feature gaps closed and remaining at its snapshot: Security view, passkeys/MFA recovery, advisor, logs/errors, validation performed. | You plan Console work that depends on a Worker API. |
-| [console-cloud-parity.md](console-cloud-parity.md) | Per-family plan for every Console surface that is Cloud-only, frontend-only or gated by the self-hosted profile: current behaviour, correct gate, API feasibility and prerequisites. | You decide whether a Console surface can ship self-hosted. |
-
-## Pending documents
-
-These topics were requested for the index but have no file in the tree as of 2026-11-24.
-They are genuinely missing, not merely unlinked. The i18n topic is covered by
-[console-ui-quality.md](console-ui-quality.md) §3 and
-[console-i18n-fixes.md](console-i18n-fixes.md), so no standalone i18n document is
-listed.
-
-| Pending document | Topic |
-|---|---|
-| `candidate-freeze.md` | Frozen candidate manifest: commit, tree hash, migration aggregate hash, bundle hash, scenario list and proof command set used for the final campaign. |
-| `console-feature-parity.md` | Scheduling doc for Console features that are cloud-only or still missing; [console-cloud-parity.md](console-cloud-parity.md) now holds the per-family decisions, and the coverage reports audit routes rather than schedule the work. |
-
-To promote an entry: add the file, replace the pending row with a link in the right
-section, and verify the link resolves before committing.
+To add one: create the file, replace its row with a link in the matching section above, and
+verify the link and its status line before committing.
 
 ## Outside this index
 
-Repository-wide guidance that predates the migration lives in
-[`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md),
-[`docs/releases.md`](releases.md) and [`rfc/monorepo.md`](../rfc/monorepo.md). They are
-not part of the migration set and are not maintained by it.
+Repository-wide guidance that predates the migration lives in [`AGENTS.md`](../AGENTS.md),
+[`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`rfc/monorepo.md`](../rfc/monorepo.md). The
+delivery decision, reference commit and campaign plan are in
+[`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md).

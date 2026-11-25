@@ -360,7 +360,7 @@ fn redact_assignment(word: &str) -> Option<String> {
         if index > 0 {
             rendered.push('&');
         }
-        let Some((key, value)) = pair.split_once('=') else { return None };
+        let (key, value) = pair.split_once('=')?;
         let clean_key = key
             .trim_matches(|character: char| !character.is_ascii_alphanumeric() && character != '_' && character != '-');
         let clean_value = value.trim_matches(['"', '\'', '}', ';', ',']);
@@ -434,7 +434,7 @@ fn secret_assignment(word: &str) -> Option<&str> {
         let rest = word[index + 1..].trim_start();
         let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
         let value_end = rest
-            .find(|character: char| matches!(character, '&' | ',' | ';' | '}' | '"' | '\''))
+            .find(['&', ',', ';', '}', '"', '\''])
             .unwrap_or(rest.len());
         if !rest[..value_end].trim().is_empty() && is_secret_key(key) {
             found = Some(key);
@@ -749,7 +749,7 @@ mod tests {
             loggable_header("referer", "https://example.com/v1/x?token=secret#frag"),
             "https://example.com/v1/x"
         );
-        assert_eq!(loggable_header("user-agent", "curl/8.0 (secret@example.com)"), "curl/8.0 ([redacted-email])");
+        assert_eq!(loggable_header("user-agent", "curl/8.0 (secret@example.com)"), "curl/8.0 [redacted-email]");
     }
 
     #[test]

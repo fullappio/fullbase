@@ -362,14 +362,14 @@ impl<'a> Route<'a> {
                 }
             }
             Self::Namespaces(id) => list_namespaces(request, env, &db, &caller, id).await,
-            Self::Jobs => jobs::list(env, &db, &caller.project).await,
+            Self::Jobs => jobs::list(&db, &caller.project).await,
             Self::Job(id) => {
                 if query_flag(request, "refresh") {
                     if let Err(error) = jobs::refresh(env).await {
                         worker::console_error!("Failed to consume or prune VCS jobs: {error}");
                     }
                 }
-                match jobs::status(env, &db, &caller.project, id).await? {
+                match jobs::status(&db, &caller.project, id).await? {
                     Some(job) => private_json(&job),
                     None => http::error(
                         404,
@@ -1062,7 +1062,7 @@ async fn valid_token(env: &Env, db: &D1Database, project: &str, installation: &I
     let Ok(tokens) = refresh_token(env, provider, &refresh).await else {
         return Ok(None);
     };
-    token = tokens.access_token;
+    token = tokens.access_token.clone();
     let sealed_access = seal(env, project, &installation.id, &tokens.access_token)?;
     let sealed_refresh = seal(env, project, &installation.id, &tokens.refresh_token)?;
     let expiry = (tokens.expires_in > 0).then_some(now_ms() + tokens.expires_in * 1000);
@@ -1449,6 +1449,13 @@ fn registered_redirect(
 }
 
 fn pkce_enabled(provider: Provider) -> bool {
+    // Bitbucket Cloud OAuth 2.0 supports the authorization-code, client
+    // credentials and JWT grants only; it documents no `code_challenge`
+    // parameter and ignores PKCE, so sending one would not bind the code to
+    // the browser flow. The Bitbucket callback is still bound by the signed
+    // state (project, user, provider, expiry) and the one-time state lock.
+    // GitHub uses the App installation flow rather than an authorization-code
+    // exchange, so it has no PKCE either.
     matches!(provider, Provider::GitLab | Provider::Gitea)
 }
 
@@ -5068,6 +5075,8 @@ async fn fan_out(
                         "resourceId": link.resource_id,
                         "branch": payload.branch,
                         "branchUrl": payload.branch_url,
+                        "branchCreated": payload.branch_created,
+                        "branchDeleted": payload.branch_deleted,
                         "repositoryId": payload.repository_id,
                         "repositoryName": payload.repository_name,
                         "repositoryUrl": payload.repository_url,

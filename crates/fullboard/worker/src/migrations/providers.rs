@@ -304,10 +304,7 @@ async fn destination_host(values: &Map<String, Value>, field: &str) -> std::resu
 /// The first source parameter found in the query string, if any.
 fn query_source_param(request: &Request) -> Result<Option<&'static str>> {
     let url = request.url()?;
-    Ok(url
-        .query_pairs()
-        .map(|(key, _)| key)
-        .find_map(|key| SOURCE_PARAMS.iter().copied().find(|field| key == *field)))
+    Ok(url.query_pairs().map(|(key, _)| key).find_map(|key| SOURCE_PARAMS.iter().copied().find(|field| key == *field)))
 }
 
 fn query_source_param_error(field: &str) -> Response {
@@ -338,9 +335,7 @@ fn invalid_credentials() -> Response {
     response(http::error(
         400,
         "general_argument_invalid",
-        &format!(
-            "Invalid `{CREDENTIALS_HEADER}` header: expected a JSON object with the provider report parameters."
-        ),
+        &format!("Invalid `{CREDENTIALS_HEADER}` header: expected a JSON object with the provider report parameters."),
     ))
 }
 

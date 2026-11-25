@@ -5,13 +5,26 @@
 
 These notes cover **candidate-side work**. They do not claim Appwrite A/B parity or a Cloudflare deployment; both require external resources absent from this machine (see [What is not proven](#what-is-not-proven)).
 
+## Current state — 2026-11-25, 00:00 UTC
+
+Snapshot of the tree at `533b2fd54e`: 272 commits since the reference, working tree still dirty (17 modified tracked files, 4 untracked paths). This section supersedes the counts in the dated sections below; those keep the record of the earlier snapshot.
+
+- **Registry:** **1,510 contracts** — 504 `implemented_unverified` (33.4%), 336 `partially_implemented` (22.3%), 570 `requires_review` (37.7%), 91 `discovered` (6.0%), 8 `requires_resolution`, 1 `blocked`. Regenerated with the out-of-tree binary; identical to [`registry-final.md`](registry-final.md), because the generator reads the reference commit's blobs.
+- **Schema:** **126** D1 migrations, `0001_platform.sql`–`0140_compute_deployment_lookup.sql`; gaps `0102`, `0115`–`0117`, `0120`–`0129` (14). All 126 apply from empty — 152 tables, 13 FTS5 tables + 64 shadow tables, 21 views, 178 triggers, 198 indexes — but the committed `migrations-replay-proof.mjs` still pins 123/151/190 and fails on `126 !== 123` until those three constants are updated.
+- **Proofs:** 153 `*-proof.*` artifacts (66 `.mjs`, 65 `.sql`, 20 `.md`, 1 `.rs`, 1 `.sh`) over 415 fixtures, and 158 scenario manifests: 149 registered (124 HTTP / 3,017 scenarios, 25 realtime / 46) and 9 candidate-only.
+- **Landed since the previous entry:** `database-aggregate-vector`, `database-pagination`, `database-bulk-concurrency`, `database-relation-integrity`, `record-search-index`, `compute-deployment-index`, `storage-pagination`, `project-scoped-ids`, `project-transfers`, `object-keys`, `session-lifecycle`, `compat` (response V16–V30), `console-admin-access`, `console-key` and `impersonation` proofs; migrations `0113_s3`, `0139_project_scoped_ids`, `0140_compute_deployment_lookup`; response-format compatibility; the operational CLI, backup and coverage plans; and nine service manifests (alerts/monitors, avatars, migrations jobs, notifications, reviews/reports, storage file tokens, usage, VCS installations, videos).
+- **Coverage now recorded:** Console **1,011 / 1,011** call sites served, 0 missing, 554 Cloud-only; SDK **789** locked / 731 served / 14 partial / **0 missing** / 44 preview; E2E 149 registered manifests.
+- **Security:** **16 fixed, 2 partial, 2 open** of 20 (`security-verification.md`). Only the storage-encryption proof has a recorded run; VCS/S3/avatar/webhook/migration fixes are source-level.
+- **Geo/search:** distance and geometry predicates plus `join`/`innerJoin` are compiled in `database_queries.rs`; `regex`, `orderRandom`, `leftJoin`, `groupByTimeBucket` and joined/reshaped combinations stay 501. No lot proof covers the new predicates.
+- **Still not run:** A/B parity (no PHP, Composer, Docker or reference endpoint), candidate freeze (`freeze-candidate` never ran on a clean committed revision; no manifest exists), Cloudflare deployment (no credentials, resources or ingress), Console build (no Bun), and the `nominal`/`peak`/`noisy` load campaigns.
+
 ## Status at a glance
 
-The branch is 200+ commits ahead; the committed diff spans ~850 files (~186k inserted lines), plus the working-tree batch still in flight. The generated registry counts **1,510 contracts**: 99 `implemented_unverified` (6.6%), 720 `partially_implemented` (47.7%), 570 `requires_review` (37.7%), 112 `discovered` (7.4%), 8 `requires_resolution`, 1 `blocked`.
+The branch is 270+ commits ahead; the committed diff spans ~1,200 files (~190k inserted lines), plus the working-tree batch still in flight. At the 22:22Z snapshot the generated registry counted 1,510 contracts with 99 `implemented_unverified`, 720 `partially_implemented`, 570 `requires_review`, 112 `discovered`, 8 `requires_resolution` and 1 `blocked`. Those figures are superseded: the counts at the current HEAD are **504 / 336 / 570 / 91 / 8 / 1** (see [Current state](#current-state--2026-11-25-0000-utc) and [`registry-final.md`](registry-final.md)).
 
-- **SDK:** 789 locked methods — 703 served, 16 partial, 26 missing, 44 preview-only ([`sdk-api-coverage.md`](sdk-api-coverage.md)).
-- **Console API:** 967/1,011 call sites (95.6%) served; 44 missing, 554 Cloud-control-plane-only ([`console-api-coverage.md`](console-api-coverage.md)).
-- **E2E:** 1 service covered (Proxy), 18 partial, 4 proof-only, 13 without a dedicated scenario ([`e2e-coverage.md`](e2e-coverage.md)).
+- **SDK:** 789 locked methods — 731 served, 14 partial, 0 missing, 44 preview-only ([`sdk-api-coverage.md`](sdk-api-coverage.md)).
+- **Console API:** 1,011/1,011 in-scope call sites served; 0 missing; 554 Cloud-control-plane-only ([`console-api-coverage.md`](console-api-coverage.md)).
+- **E2E:** 158 manifests, 149 registered, 9 candidate-only; 29 services with at least one registered scenario ([`e2e-coverage.md`](e2e-coverage.md)).
 - **Local campaign:** last recorded run 39 automated proofs passed, 0 failed, 68 manual not run, 3 seeds skipped ([`local-campaign.md`](local-campaign.md)).
 
 The work is grouped into **10 domains**; each states what changed, what was verified, and what remains.

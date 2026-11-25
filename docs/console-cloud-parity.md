@@ -94,13 +94,20 @@ The 241 wired sources include the 25 feature-gated sources from the S1-S5
 records: those routes exist and dispatch, but the feature is off in one or both
 profiles. They are counted once, in the 241, not again in the 143. Native MongoDB
 is a zero-route surface and is covered in the feature matrix (5.1), not counted
-as a route family.
+as a route family. C1b is a behavior variant of C1 (the DocumentsDB/VectorsDB
+`$dbKind` routes), not a 21st family, so it adds no sources to the 143.
 
 Of the 1,565 Console API call sites in
 [`console-api-coverage.md`](console-api-coverage.md), 1,011 are served and 554
 are frontend-only. The 554 are the API-side mirror of the 143 Cloud-only routes
 and the Cloud-only branches of wired screens. They cannot be implemented from
-this repository's PHP reference.
+this repository's PHP reference. Cloud-only branches inside wired screens that
+do not get their own family are: project add-ons/status and console
+regions/plans/suggestions (`projects` 21, `console` 8), dedicated-database
+migrations inside TablesDB (4), the sites analytics toggle (2), and the
+cross-cutting account/growth calls `manager` (12), `zero` (2) and `growth` (1).
+They inherit the profile/feature gate of their host screen; the audit should
+keep them listed as frontend-only call sites, not as route families.
 
 ### 2.1 Master inventory
 
@@ -146,7 +153,8 @@ loaders still run, **N/A** not applicable.
 
 Each record answers the five questions required by this plan: routes, current
 self-hosted behavior, correct gate, Worker capability, and what shipping it
-would require.
+would require. C1b shares C1's route sources (the `$dbKind` variants) and adds
+none to the 143; it is a behavior variant, not a separate family count.
 
 ### C1. Dedicated PostgreSQL/MySQL (49 sources)
 
@@ -164,10 +172,13 @@ direct deep link such as `.../mysql/db/sql`, `mysql-tab-route-loader.ts` calls
 `GET` on the dedicated MySQL service. The Worker has no such route and answers
 `404 general_route_not_found`; the loader throws before the unavailable screen
 can paint. The user sees an error route, not the intended explanation. The
-same pattern exists in `postgres-tab-route-loader.ts`, in every `settings/*`,
-`tables/*`, `roles`, `connections`, `monitor`, `visualizer`, `backups` and
-`sql` child, and in `databases.mysql.$databaseId.index.tsx` /
-`postgres.$databaseId.index.tsx`.
+same pattern exists in `postgres-tab-route-loader.ts`, in the children that
+prefetch the database (`index`, `sql`, `connections`, `monitor`, `roles`,
+`visualizer`, most `settings/*` and `tables/*` children), and in
+`databases.mysql.$databaseId.index.tsx` /
+`postgres.$databaseId.index.tsx`. The feature-gated `backups` child redirects
+before its fetch, so it fails closed, but it still lands inside the same
+blocked layout.
 
 **Correct gate.** In both layouts, replace the early `return` with:
 
@@ -201,6 +212,41 @@ compute tiers, credentials, connection pooling, replication, PITR, backups and
 metrics, plus the plan/region APIs the wizard reads. This is a Cloud service,
 not a Worker module. Out of scope for self-hosted parity. The correct
 self-hosted outcome is a redirect to the databases list, not a product screen.
+
+### C1b. DocumentsDB and VectorsDB product kinds (no extra sources)
+
+These are not additional route sources: the same
+`projects.$projectId.databases.$dbKind.$databaseId.*` routes serve them, with
+`dbKind=documentsdb|vectorsdb`. They are a separate Cloud-only behavior inside
+the 45 wired database routes.
+
+**Current behavior on self-hosted.**
+`lib/database-routes.ts::isProductDatabaseRouteKindEnabled` returns true for
+TablesDB and `isCloudProfile()` for DocumentsDB/VectorsDB. The product
+database layout `routes/_public/projects.$projectId.databases.$dbKind.$databaseId.tsx`
+runs `databaseQueryOptions` and `dedicatedDatabasesQueryOptions` before it
+reaches the `DatabaseTypeUnavailable` branch (around line 229). Child loaders
+can still run. Direct URLs such as
+`/projects/p/databases/vectorsdb/db/tables/t/rows` therefore load an
+unavailable screen only after firing queries and possibly a child loader. The
+database index correctly skips the product prefetch on self-hosted, and the
+create wizard marks these types `comingSoon` (7.1 row 13), but the URL tree is
+not blocked.
+
+**Correct gate.** Check `$dbKind` in `beforeLoad` of the product database
+layout: when `!isCloudProfile()` and the kind is `documentsdb` or `vectorsdb`,
+throw `redirect` to `/projects/$projectId/databases` before any query or child
+loader. Add the same `enabled: isCloudProfile()` guard to
+`productDatabasesQueryOptions` and `databaseQueryOptions` for those kinds.
+
+**Worker capability.** Yes, for Cloud. The Worker serves TablesDB,
+DocumentsDB and VectorsDB routes; the gap is the self-hosted product decision,
+not API coverage. The Worker does not need a new route.
+
+**Requirement.** None. Self-hosted supports TablesDB only; the correct outcome
+is a redirect. If DocumentsDB/VectorsDB are ever wanted on self-hosted, the
+profile gate and the product list filters are the only changes needed, because
+the Worker already dispatches them. That decision is out of scope here.
 
 ### C2. AI agent (29 sources)
 
@@ -955,7 +1001,7 @@ backlog in 7.2 is deliberately outside this count.
 |---:|---|---|---|---|
 | 1 | MySQL deep link calls the Cloud managed-DB API | `routes/_public/projects.$projectId.databases.mysql.$databaseId.tsx`; `components/pages/projects/$projectId/databases/mysql/mysql-tab-route-loader.ts`; child routes `*.index.tsx`, `*.sql.tsx`, `*.connections.tsx`, `*.monitor.tsx`, `*.roles.tsx`, `*.settings.*.tsx`, `*.tables.*.tsx` | Layout returns early; child loaders fire `mysqlDatabaseQueryOptions` and 404 | Throw `redirect` to `/projects/$projectId/databases` in the layout `beforeLoad`; add `enabled: isCloudProfile()` to the query options |
 | 2 | PostgreSQL deep link calls the Cloud managed-DB API | `routes/_public/projects.$projectId.databases.postgres.$databaseId.tsx`; `components/pages/projects/$projectId/databases/postgres/postgres-tab-route-loader.ts`; the equivalent child routes | Same as row 1 | Same as row 1 |
-| 3 | "Unavailable" screen is a dead end and can be replaced by an error | `components/pages/projects/$projectId/databases/_components/DatabaseTypeUnavailable.tsx`; `components/pages/projects/$projectId/databases/mysql/MysqlShell.tsx`; `components/pages/projects/$projectId/databases/postgres/PostgresShell.tsx`; `lib/databases/dedicated-engine.ts` | It only renders when the parent component reaches the branch; a thrown child loader wins; copy does not say Cloud-only | Redirect before render; if the screen remains for Cloud plan states, say "Available on Appwrite Cloud" and keep the back link |
+| 3 | "Unavailable" screen is a dead end and can be replaced by an error | `components/pages/projects/$projectId/databases/_components/DatabaseTypeUnavailable.tsx`; `components/pages/projects/$projectId/databases/mysql/MysqlShell.tsx`; `components/pages/projects/$projectId/databases/postgres/PostgresShell.tsx`; `routes/_public/projects.$projectId.databases.$dbKind.$databaseId.tsx`; `lib/databases/dedicated-engine.ts`; `lib/database-routes.ts` | It renders only when the parent component reaches the branch; a thrown child loader wins; copy does not say Cloud-only; the product layout also uses it for DocumentsDB/VectorsDB after running queries | Redirect before render in both layouts; if the screen remains for Cloud plan states, say "Available on Appwrite Cloud" and keep the back link |
 | 4 | Project environment creation submits to a missing API | `routes/_public/projects.$projectId.environments.create.tsx`; `components/pages/projects/$projectId/environments/create/CreateEnvironmentWizardView.tsx`; `lib/react-query/hooks/project-environments.ts`; `lib/appwrite/project-environments.ts` | No guard; `POST /v1/project/environments` 404s | `beforeLoad`: `isCloudProfile() && features.projectEnvironments`, else redirect to project overview |
 | 5 | OAuth2 consent page loads on self-hosted | `routes/_auth/oauth2.consent.tsx`; `lib/oauth2/cimd.ts`; `components/global/auth/OAuth2ConsentCard.tsx` | No guard; calls `sdk.forConsole.oauth2.*` | `beforeLoad`: `if (!isCloudProfile()) throw notFound()` |
 | 6 | OAuth2 device page loads on self-hosted | `routes/_auth/oauth2.device.tsx`; `components/global/auth/OAuth2DeviceCodeInput.tsx` | No guard; calls `sdk.forConsole.oauth2.createGrant` | Same as row 5 |
@@ -1229,10 +1275,12 @@ rg -n 'getEnvProfileId|getProfileFromEnv|detectProfileFromEndpoint' \
 
 ## 11. Top 10 priorities
 
-1. **Stop the dedicated SQL leak (C1).** Throw a redirect in both
-   `$databaseId.tsx` layouts and make the dedicated query options
-   `enabled: isCloudProfile()`. This closes the 49-route family to self-hosted
-   deep links and removes the largest source of Cloud API noise.
+1. **Stop the Cloud database leak (C1, C1b).** Throw a redirect in both
+   dedicated `$databaseId.tsx` layouts and in the product
+   `databases.$dbKind.$databaseId.tsx` layout for DocumentsDB/VectorsDB, and
+   make the dedicated/product query options `enabled: isCloudProfile()`. This
+   closes the 49-route dedicated family and the Cloud-only product kinds to
+   self-hosted deep links, and removes the largest source of Cloud API noise.
 2. **Guard project environments (C18).** One `beforeLoad` closes a route that
    currently submits to a missing API and creates invisible records.
 3. **404 the OAuth2 protocol pages (C13).** Consent and device are not

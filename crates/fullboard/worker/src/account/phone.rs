@@ -120,8 +120,8 @@ struct Proof {
 }
 
 async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
-    let (project, key, session) = match access::require(request, env, Scope::SessionsWrite).await? {
-        Access::Granted { project, key_digest, session, .. } => (project, key_digest, session),
+    let (project, key) = match access::require(request, env, Scope::SessionsWrite).await? {
+        Access::Granted { project, key_digest, .. } => (project, key_digest),
         Access::Denied(denial) => return denial.response(),
     };
     let input = match input::<TokenInput>(request).await? {
@@ -289,7 +289,9 @@ async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
             "A user with the same phone number already exists in the current project.",
         );
     }
-    if key_is_trusted(&db, &project, key.as_deref()).await? {
+    // An API key that cannot already mint tokens through users.write never sees the
+    // secret. Sessions, JWTs and trusted keys receive the encoded proof.
+    if key.is_none() || key_is_trusted(&db, &project, key.as_deref()).await? {
         model["secret"] = json!(session::encode(&user, secret.clone())?);
     }
     let mut response = private_json(&model, 201)?;

@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{authenticate::country_code, invalid_parameter, iso, policy, sessions};
+use super::{authenticate::country_code, invalid_parameter, iso, policy, sessions, users::no_content};
 use crate::{
     access::{self, Access, Denial, Scope},
     collections::decode_id,
@@ -181,9 +181,10 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>) 
     let count = if total { rows.len() } else { 0 };
     let sessions = rows
         .into_iter()
-        .map(|row| {
-            sessions::render_with_provider_credentials(request, env, &locale, grant.project, grant.user, None, row)
-        })
+        // Privacy finding P-02: an admin key never receives third-party OAuth
+        // tokens for another user. The owner reads them on /v1/account/sessions;
+        // this route keeps the empty token fields the session model requires.
+        .map(|row| sessions::render_record(request, &locale, grant.user, None, row))
         .collect::<Result<Vec<_>>>()?;
     sessions::private_json(&json!({"total": count, "sessions": sessions}), 200)
 }
@@ -195,8 +196,9 @@ async fn delete(db: &D1Database, grant: &Grant<'_>, id: Option<&str>) -> Result<
         r#"INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
            SELECT ?1, '', 'users.' || ?2 || '.sessions' || iif(?7 IS NULL, '', '.' || ?7) || '.delete',
                'session.delete', 'user/' || ?2,
-               CASE WHEN ?7 IS NULL THEN u.account_profile ELSE
-                   json_set(json_remove(s.response, '$.secret', '$.providerAccessToken', '$.providerRefreshToken'),
+               CASE WHEN ?7 IS NULL THEN json_remove(u.account_profile, '$.targets') ELSE
+                   json_set(json_remove(s.response, '$.secret', '$.providerAccessToken', '$.providerRefreshToken',
+                                        '$.providerIdToken'),
                        '$."$id"', s.id, '$.userId', ?2, '$.userName', coalesce(json_extract(u.account_profile,'$.name'), ''))
                END, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            FROM platform_users u LEFT JOIN platform_sessions s ON (u.project_id, u.id, ?7) = (s.project_id, s.user_id, s.id)
@@ -209,5 +211,5 @@ async fn delete(db: &D1Database, grant: &Grant<'_>, id: Option<&str>) -> Result<
     if id.is_some() && results[1].results::<Value>()?.is_empty() {
         return sessions::missing();
     }
-    Ok(Response::empty()?.with_status(204))
+    no_content()
 }

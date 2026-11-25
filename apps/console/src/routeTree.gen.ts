@@ -391,6 +391,7 @@ import { Route as PublicProjectsProjectIdAuthTeamsTeamIdMembersRouteImport } fro
 import { Route as PublicProjectsProjectIdAuthUsersUserIdActivityRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.activity'
 import { Route as PublicProjectsProjectIdAuthUsersUserIdIdentitiesRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.identities'
 import { Route as PublicProjectsProjectIdAuthUsersUserIdMembershipsRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.memberships'
+import { Route as PublicProjectsProjectIdAuthUsersUserIdSecurityRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.security'
 import { Route as PublicProjectsProjectIdAuthUsersUserIdSessionsRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.sessions'
 import { Route as PublicProjectsProjectIdAuthUsersUserIdTargetsRouteImport } from './routes/_public/projects.$projectId.auth.users.$userId.targets'
 import { Route as PublicProjectsProjectIdDatabasesDbKindDatabaseIdIndexRouteImport } from './routes/_public/projects.$projectId.databases.$dbKind.$databaseId.index'
@@ -2675,6 +2676,12 @@ const PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute =
     path: '/memberships',
     getParentRoute: () => PublicProjectsProjectIdAuthUsersUserIdRoute,
   } as any)
+const PublicProjectsProjectIdAuthUsersUserIdSecurityRoute =
+  PublicProjectsProjectIdAuthUsersUserIdSecurityRouteImport.update({
+    id: '/security',
+    path: '/security',
+    getParentRoute: () => PublicProjectsProjectIdAuthUsersUserIdRoute,
+  } as any)
 const PublicProjectsProjectIdAuthUsersUserIdSessionsRoute =
   PublicProjectsProjectIdAuthUsersUserIdSessionsRouteImport.update({
     id: '/sessions',
@@ -4060,6 +4067,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/auth/users/$userId/activity': typeof PublicProjectsProjectIdAuthUsersUserIdActivityRoute
   '/projects/$projectId/auth/users/$userId/identities': typeof PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute
   '/projects/$projectId/auth/users/$userId/memberships': typeof PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute
+  '/projects/$projectId/auth/users/$userId/security': typeof PublicProjectsProjectIdAuthUsersUserIdSecurityRoute
   '/projects/$projectId/auth/users/$userId/sessions': typeof PublicProjectsProjectIdAuthUsersUserIdSessionsRoute
   '/projects/$projectId/auth/users/$userId/targets': typeof PublicProjectsProjectIdAuthUsersUserIdTargetsRoute
   '/projects/$projectId/databases/$dbKind/$databaseId/$tableId': typeof PublicProjectsProjectIdDatabasesDbKindDatabaseIdTableIdRoute
@@ -4519,6 +4527,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/auth/users/$userId/activity': typeof PublicProjectsProjectIdAuthUsersUserIdActivityRoute
   '/projects/$projectId/auth/users/$userId/identities': typeof PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute
   '/projects/$projectId/auth/users/$userId/memberships': typeof PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute
+  '/projects/$projectId/auth/users/$userId/security': typeof PublicProjectsProjectIdAuthUsersUserIdSecurityRoute
   '/projects/$projectId/auth/users/$userId/sessions': typeof PublicProjectsProjectIdAuthUsersUserIdSessionsRoute
   '/projects/$projectId/auth/users/$userId/targets': typeof PublicProjectsProjectIdAuthUsersUserIdTargetsRoute
   '/projects/$projectId/databases/$dbKind/$databaseId/$tableId': typeof PublicProjectsProjectIdDatabasesDbKindDatabaseIdTableIdRoute
@@ -5027,6 +5036,7 @@ export interface FileRoutesById {
   '/_public/projects/$projectId/auth/users/$userId/activity': typeof PublicProjectsProjectIdAuthUsersUserIdActivityRoute
   '/_public/projects/$projectId/auth/users/$userId/identities': typeof PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute
   '/_public/projects/$projectId/auth/users/$userId/memberships': typeof PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute
+  '/_public/projects/$projectId/auth/users/$userId/security': typeof PublicProjectsProjectIdAuthUsersUserIdSecurityRoute
   '/_public/projects/$projectId/auth/users/$userId/sessions': typeof PublicProjectsProjectIdAuthUsersUserIdSessionsRoute
   '/_public/projects/$projectId/auth/users/$userId/targets': typeof PublicProjectsProjectIdAuthUsersUserIdTargetsRoute
   '/_public/projects/$projectId/databases/$dbKind/$databaseId/$tableId': typeof PublicProjectsProjectIdDatabasesDbKindDatabaseIdTableIdRoute
@@ -5538,6 +5548,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/auth/users/$userId/activity'
     | '/projects/$projectId/auth/users/$userId/identities'
     | '/projects/$projectId/auth/users/$userId/memberships'
+    | '/projects/$projectId/auth/users/$userId/security'
     | '/projects/$projectId/auth/users/$userId/sessions'
     | '/projects/$projectId/auth/users/$userId/targets'
     | '/projects/$projectId/databases/$dbKind/$databaseId/$tableId'
@@ -5997,6 +6008,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/auth/users/$userId/activity'
     | '/projects/$projectId/auth/users/$userId/identities'
     | '/projects/$projectId/auth/users/$userId/memberships'
+    | '/projects/$projectId/auth/users/$userId/security'
     | '/projects/$projectId/auth/users/$userId/sessions'
     | '/projects/$projectId/auth/users/$userId/targets'
     | '/projects/$projectId/databases/$dbKind/$databaseId/$tableId'
@@ -6504,6 +6516,7 @@ export interface FileRouteTypes {
     | '/_public/projects/$projectId/auth/users/$userId/activity'
     | '/_public/projects/$projectId/auth/users/$userId/identities'
     | '/_public/projects/$projectId/auth/users/$userId/memberships'
+    | '/_public/projects/$projectId/auth/users/$userId/security'
     | '/_public/projects/$projectId/auth/users/$userId/sessions'
     | '/_public/projects/$projectId/auth/users/$userId/targets'
     | '/_public/projects/$projectId/databases/$dbKind/$databaseId/$tableId'
@@ -9372,6 +9385,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicProjectsProjectIdAuthUsersUserIdMembershipsRouteImport
       parentRoute: typeof PublicProjectsProjectIdAuthUsersUserIdRoute
     }
+    '/_public/projects/$projectId/auth/users/$userId/security': {
+      id: '/_public/projects/$projectId/auth/users/$userId/security'
+      path: '/security'
+      fullPath: '/projects/$projectId/auth/users/$userId/security'
+      preLoaderRoute: typeof PublicProjectsProjectIdAuthUsersUserIdSecurityRouteImport
+      parentRoute: typeof PublicProjectsProjectIdAuthUsersUserIdRoute
+    }
     '/_public/projects/$projectId/auth/users/$userId/sessions': {
       id: '/_public/projects/$projectId/auth/users/$userId/sessions'
       path: '/sessions'
@@ -10891,6 +10911,7 @@ interface PublicProjectsProjectIdAuthUsersUserIdRouteChildren {
   PublicProjectsProjectIdAuthUsersUserIdActivityRoute: typeof PublicProjectsProjectIdAuthUsersUserIdActivityRoute
   PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute: typeof PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute
   PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute: typeof PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute
+  PublicProjectsProjectIdAuthUsersUserIdSecurityRoute: typeof PublicProjectsProjectIdAuthUsersUserIdSecurityRoute
   PublicProjectsProjectIdAuthUsersUserIdSessionsRoute: typeof PublicProjectsProjectIdAuthUsersUserIdSessionsRoute
   PublicProjectsProjectIdAuthUsersUserIdTargetsRoute: typeof PublicProjectsProjectIdAuthUsersUserIdTargetsRoute
 }
@@ -10903,6 +10924,8 @@ const PublicProjectsProjectIdAuthUsersUserIdRouteChildren: PublicProjectsProject
       PublicProjectsProjectIdAuthUsersUserIdIdentitiesRoute,
     PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute:
       PublicProjectsProjectIdAuthUsersUserIdMembershipsRoute,
+    PublicProjectsProjectIdAuthUsersUserIdSecurityRoute:
+      PublicProjectsProjectIdAuthUsersUserIdSecurityRoute,
     PublicProjectsProjectIdAuthUsersUserIdSessionsRoute:
       PublicProjectsProjectIdAuthUsersUserIdSessionsRoute,
     PublicProjectsProjectIdAuthUsersUserIdTargetsRoute:

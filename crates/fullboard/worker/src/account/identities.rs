@@ -236,5 +236,5 @@ async fn delete(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
             "The identity could not be found. Please sign in with OAuth provider to create identity first.",
         );
     }
-    Ok(Response::empty()?.with_status(204))
+    no_content()
 }

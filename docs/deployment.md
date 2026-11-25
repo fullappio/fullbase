@@ -6,12 +6,33 @@ config, Rust source, migration or RFC was changed.
 
 | | |
 |---|---|
-| Audited on | 2026-11-24 (refreshed 23:29 UTC) |
+| Audited on | 2026-11-24, refreshed 2026-11-25 00:00 UTC |
 | Branch | `work/migration-rust-cloudflare` |
-| Commit | `1cfa019f8f`, working tree under active edit; line numbers and counts verified at 2026-11-24 23:29 UTC |
+| Commit | `aaff04034b`, working tree under active edit; counts re-derived at 2026-11-25 00:00 UTC, line numbers only re-checked where this refresh touched the paragraph |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tool versions used | Wrangler 4.166.0, worker-build 0.8.7, Rust 1.99.1, `wasm32-unknown-unknown` |
-| Verification level | Static audit + config schema validation (`wrangler deploy --dry-run`, `wrangler d1 migrations list`) + `cargo check -p fullboard-worker`. No remote call: this machine is not authenticated (see [§16](#16-external-blockers)). |
+| Verification level | Static audit + config schema validation (`wrangler deploy --dry-run --no-bundle`, 14 bindings) + `provision-cloudflare.sh --check`/`--dry-run` (exit 2 / exit 0) + a read-only query of the local D1 file. **No remote call and no Cloudflare resource exists**; the machine is not authenticated (see [§16](#16-external-blockers)). The Worker was **not** rebuilt or type-checked in this refresh. |
+
+### Snapshot counts (re-derived for this refresh)
+
+Commands are run from the repository root unless stated.
+
+| Count | Value | Command |
+|---|---:|---|
+| Migration files | **126** (`0001_platform.sql` … `0140_compute_deployment_lookup.sql`) | `ls crates/fullboard/worker/migrations/*.sql \| wc -l` |
+| Numbering gaps | **14** (`0102`, `0115`–`0117`, `0120`–`0129`) | `ls migrations/*.sql \| sed 's/_.*//' \| sort -n \| awk …` |
+| Declared bindings (dry-run) | **14** | `wrangler deploy --dry-run --no-bundle` in a build-free config copy ([§14.6](#146-config-only-preflight)) |
+| `env.d1("PLATFORM")` call sites | **196** | `grep -rho 'd1("PLATFORM")' crates/fullboard/worker/src \| wc -l` |
+| Rust sources | **276** `.rs` files; **59** module declarations in `src/lib.rs` (56 `mod`, 3 `#[path]`) | `find crates/fullboard/worker/src -name '*.rs' \| wc -l` |
+| Route dispatch families | **42** (`realtime` + `graphql` + **40** in `dispatch_rest`) | `crates/fullboard/worker/src/lib.rs`, `dispatch`/`dispatch_rest` |
+| Cron work | **32** un-gated sweeps + **14** gated `platform_worker_jobs` tasks per tick | `crates/fullboard/worker/src/events.rs` `schedule()` |
+| Transactional scripts | **4** (`backup-local.sh`, `provision-cloudflare.sh`, `run-local-campaign.sh`, `sbom.sh`) | `ls crates/fullboard/migration/*.sh \| wc -l` |
+| Docs in `docs/` | **54** top-level Markdown files besides `README.md` | `ls docs/*.md \| wc -l` |
+| Environment variables | **3 declared**, **21** read by a literal `env.var`/`env.secret` call (see [§11](#11-environment-variables)) | `grep -rhoE 'env\\.(var\|secret)\\("[A-Z0-9_]+"\\)' src \| sort -u` |
+
+The tree was being edited while this refresh ran; HEAD moved between `4f96c7a7e8`
+and `aaff04034b` during the session. Re-run the commands above before quoting a
+number.
 
 Citations are repository-root-relative (`crates/fullboard/worker/...`); commands
 that need the Worker directory say `cd crates/fullboard/worker` explicitly. Line
@@ -22,9 +43,10 @@ edited during the audit, so re-grep the symbol if a line has moved.
 
 | Check | State | Evidence |
 |---|---|---|
-| Worker type-check | **Pass** — `cargo +1.99.1 check --offline -p fullboard-worker` exits 0 (45 warnings) | re-run against this tree at 2026-11-24 23:24 UTC |
-| Final build and proof suite | **Running** — the `worker-build` release bundle and the local proof scripts are in flight; no frozen-candidate result exists yet | `rfc/migration-rust-cloudflare.md` §3 |
-| Proofs already recorded | 17 batches (listed below) | RFC, “Statut consolidé au 24 novembre 2026” |
+| Config schema | **Pass** — `deploy --dry-run --no-bundle` lists 14 bindings, no config error | re-run at 2026-11-25 00:00 UTC ([§14.6](#146-config-only-preflight)) |
+| Provisioning readiness | **Blocked** — `provision-cloudflare.sh --check` exits 2 with 2 credential blockers and 3 post-resource blockers (placeholder D1 id, no ingress, 8/8 names `-local`) | re-run at 2026-11-25 00:00 UTC ([`docs/provisioning.md`](provisioning.md) §10) |
+| Worker type-check | **Not re-run in this refresh** — the last recorded run (`cargo +1.99.1 check --offline -p fullboard-worker`, exit 0, 45 warnings) is from 2026-11-24 23:24 UTC and predates later commits | RFC §3; treat as stale |
+| Final build and proof suite | **Not run since the last bundle** — `crates/fullboard/worker/build/index_bg.wasm` is dated 2026-11-24 20:49 and **201** `src/**/*.rs` files are newer | measured mtimes |
 | A/B parity and remote deployment | **Not run** — no PHP/Composer/Docker and no Cloudflare credentials | [§16](#16-external-blockers) |
 
 Proven and recorded in the RFC/status document (do not list these as pending):
@@ -34,10 +56,14 @@ relation update 17/17, one-way 53/53, select expansion 32/32; two-level nesting
 linked-collection delete 23/23; storage upload policy 10 checks; messaging
 delivery 7 checks; GraphQL 22/22; storage compression 11 checks; messaging
 recipient order (Miniflare); spatial attributes/indexes 28/28; realtime
-admin/impersonation 3/3 candidate-only.
+admin/impersonation 3/3 candidate-only. These statuses are carried over from the
+RFC, not re-executed here.
 
 Still pending: the section 3 final campaign (frozen candidate, A/B comparison,
 load, restore) and every remote step in [§16](#16-external-blockers).
+[`docs/harness-validation.md`](harness-validation.md) is the most recent
+static-plus-partial-execution report for the proof harnesses; consult it before
+quoting a proof as passing.
 
 ---
 
@@ -51,22 +77,23 @@ unchanged cannot work.
 
 | Area | State | Evidence |
 |---|---|---|
-| Wrangler schema | Pass — `deploy --dry-run` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-96` |
+| Wrangler schema | Pass — `deploy --dry-run --no-bundle` lists 14 bindings, no config error | `crates/fullboard/worker/wrangler.toml:1-96` |
 | D1 binding / migrations dir | Declared, but placeholder id and local name | `crates/fullboard/worker/wrangler.toml:34-38` |
-| D1 migrations content | Pass — 126 files counted at 23:29 UTC, 61 use triggers, 91 use `STRICT` (both D1-supported) | `migrations/` |
-| Local D1 state | **Stale** — 99 of 126 applied (last `0099_list_cache.sql`) | `.wrangler/state/v3/d1/…/*.sqlite` |
+| D1 migrations content | Pass — 126 files counted at 2026-11-25 00:00 UTC, 61 use triggers, 91 use `STRICT` (both D1-supported) | `migrations/` |
+| Local D1 state | **Stale** — 99 of 126 applied (last `0099_list_cache.sql`); 167 tables, 165 `platform_*` | `crates/fullboard/worker/.wrangler/state/v3/d1/…/*.sqlite` (read-only query) |
 | Queue producer + consumer | Declared with `max_retries = 5` and a local dead-letter queue name | `crates/fullboard/worker/wrangler.toml:69-80` |
 | R2 buckets | 5 declared with local names, including `AVATARS` | `crates/fullboard/worker/wrangler.toml:40-58` |
-| Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:82-95`, `crates/fullboard/worker/src/lib.rs:69-70` |
-| Cron | Declared (`* * * * *`); handler runs ~45 tasks per tick | `crates/fullboard/worker/wrangler.toml:63-64`, `crates/fullboard/worker/src/events.rs:34-182` |
-| Send Email | Declared; no sender address configured, sending not provisioned | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:10` |
-| Worker Loader (Dynamic Workers) | Declared; beta feature, account allowlist | `crates/fullboard/worker/wrangler.toml:60-61`, `crates/fullboard/worker/src/compute_runtime.rs:334` |
+| Durable Objects | 2 classes, 2 SQLite migration tags, names match the Rust exports | `crates/fullboard/worker/wrangler.toml:82-95`, `crates/fullboard/worker/src/lib.rs` (`pub use mqtt::MqttBroker`, `pub use realtime::Realtime`) |
+| Cron | Declared (`* * * * *`); handler runs 32 un-gated sweeps + 14 interval-gated tasks per tick | `crates/fullboard/worker/wrangler.toml:63-64`, `crates/fullboard/worker/src/events.rs` `schedule()` |
+| Send Email | Declared; no sender address configured, sending not provisioned | `crates/fullboard/worker/wrangler.toml:66-67`, `crates/fullboard/worker/src/email.rs:9-12` |
+| Worker Loader (Dynamic Workers) | Declared; beta feature, account allowlist | `crates/fullboard/worker/wrangler.toml:60-61`, `crates/fullboard/worker/src/compute_runtime.rs:365` |
 | Observability | Declared — Workers Logs + trace events, 10% head sampling, query strings redacted; persistence requires Workers Paid | `crates/fullboard/worker/wrangler.toml:16-32`, [`docs/observability.md`](observability.md) |
-| Environment variables | 3 declared; 115 distinct names are read by the code | `crates/fullboard/worker/wrangler.toml:11-14`, [§11](#11-environment-variables) |
-| Secrets | None declared; `_APP_OPENSSL_KEY_V1` is mandatory for auth, storage encryption and signing | `crates/fullboard/worker/src/auth_secrets.rs:31-37`, `crates/fullboard/worker/src/jwt.rs:88-91` |
+| Request correlation | **Wired** — every fetch response carries `x-request-id` (echoed when safe, generated otherwise) and every 5xx emits one structured `http_error` line | `crates/fullboard/worker/src/lib.rs` `fetch`, `crates/fullboard/worker/src/http.rs` `log_server_error`, `crates/fullboard/worker/src/observability.rs` |
+| Environment variables | 3 declared; only 21 names are read by a literal `env.var`/`env.secret` call, the rest go through prefix helpers with defaults ([§11](#11-environment-variables)) | `crates/fullboard/worker/wrangler.toml:11-14` |
+| Secrets | None declared; `_APP_OPENSSL_KEY_V1` is mandatory for auth, storage encryption and signing | `crates/fullboard/worker/src/auth_secrets.rs`, `crates/fullboard/worker/src/jwt.rs` |
 | Ingress | **None** — `workers_dev = false`, `preview_urls = false`, no `routes`/`custom_domains` | `crates/fullboard/worker/wrangler.toml:5-6` |
-| Build artifacts | **Stale** — 156 `crates/fullboard/worker/src/**/*.rs` files are newer than `crates/fullboard/worker/build/index_bg.wasm` | measured mtimes |
-| Credentials | Absent — `wrangler whoami` reports "not authenticated", no `CLOUDFLARE_*` env var | verified on this machine |
+| Build artifacts | **Stale** — 201 `crates/fullboard/worker/src/**/*.rs` files are newer than `crates/fullboard/worker/build/index_bg.wasm` (built 20:49) | measured mtimes |
+| Credentials | Absent — `wrangler whoami` reported "not authenticated" on this machine at the previous audit; not re-run because `--check` already fails on the missing variables | `provision-cloudflare.sh --check` exit 2 |
 
 ### Hard blockers (deploy cannot succeed or the service cannot run)
 
@@ -93,15 +120,26 @@ unchanged cannot work.
 
 - `[observability]` is declared, but persisted logs/traces are a Workers Paid
   feature and there is still no alerting or external log destination
-  (`crates/fullboard/worker/wrangler.toml:16-32`).
+  (`crates/fullboard/worker/wrangler.toml:16-32`). The code now emits a
+  correlation header and a structured 5xx line ([`docs/observability.md`](observability.md),
+  [`docs/operations.md`](operations.md) §10).
 - The consumer declares `max_retries = 5` and `dead_letter_queue =
   "fullboard-events-dlq-local"`, but neither queue exists; create both before
   deploying. The outbox/recovery cron remains the authoritative safety net.
-- Migration numbering has 15 gaps (see [§4](#4-d1-and-migrations)); harmless for
-  Wrangler, worth confirming no remote state references them.
+- Migration numbering has **14** gaps (see [§4](#4-d1-and-migrations)); harmless
+  for Wrangler, worth confirming no remote state references them.
 - Production config has no `[env.production]` section, so `wrangler deploy` ships
   the local resource names. Queue blocks do not inherit into an environment
   section; repeat them with production names (see `docs/observability.md`).
+- Webhook delivery is now drained by the Cron tick (`crate::webhooks::drain` in
+  `crates/fullboard/worker/src/events.rs` `schedule()`), in addition to the
+  authenticated `/v1/webhooks` request path. An older revision of
+  [`docs/operations.md`](operations.md) §10.4 said the cron never drains; that
+  statement is obsolete.
+- `crates/fullboard/migration/provision-cloudflare.sh` automates the ordering in
+  [§15](#15-production-workflow-exact-commands-and-ordering) but **has never
+  been applied**; only its `--check`/`--dry-run` modes were exercised
+  ([`docs/provisioning.md`](provisioning.md)).
 
 ---
 
@@ -111,7 +149,7 @@ unchanged cannot work.
 
 | Binding | Type | Declared | Referenced by (Rust) | Migration / tag | Production note |
 |---|---|---|---|---|---|
-| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 157 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs:105`, `crates/fullboard/worker/src/events.rs:186`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 126 files at 23:29 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
+| `PLATFORM` | D1 | `crates/fullboard/worker/wrangler.toml:34-38` | 196 direct `env.d1("PLATFORM")` call sites, e.g. `crates/fullboard/worker/src/health.rs`, `crates/fullboard/worker/src/events.rs`, `crates/fullboard/worker/src/lib.rs` boot paths | `migrations_dir = "migrations"`, 126 files at 2026-11-25 00:00 UTC, tracked by Wrangler's `d1_migrations` | Create `fullboard-platform`, replace `database_id`, apply every migration present **before** the first request. Single database for every tenant. |
 | `FILES` | R2 | `crates/fullboard/worker/wrangler.toml:40-42` | `crates/fullboard/worker/src/storage/files/delivery.rs:43`, `crates/fullboard/worker/src/s3.rs:313,477,872,1169`, `crates/fullboard/worker/src/project/compute/uploads.rs:159`, `crates/fullboard/worker/src/migrations/transfer.rs:1360`, `crates/fullboard/worker/src/avatars/photo.rs:385` (fallback) | — | Primary object store; also the avatar fallback when `AVATARS` is absent. |
 | `FUNCTIONS` | R2 | `crates/fullboard/worker/wrangler.toml:44-46` | `crates/fullboard/worker/src/project/function_executions/jobs.rs:82,345` | — | Function build inputs. |
 | `SITES` | R2 | `crates/fullboard/worker/wrangler.toml:48-50` | `crates/fullboard/worker/src/static_sites/delivery.rs:50`, `crates/fullboard/worker/src/compute_builds/artifacts.rs:185`, `crates/fullboard/worker/src/compute_builds/objects.rs:52` | — | Static site assets and site build outputs. |
@@ -123,7 +161,7 @@ unchanged cannot work.
 | `EVENTS` | Queue consumer | `crates/fullboard/worker/wrangler.toml:73-80` (`max_batch_size = 20`, `max_batch_timeout = 5`, `max_retries = 5`, `dead_letter_queue = "fullboard-events-dlq-local"`) | `crates/fullboard/worker/src/events.rs:274-389` | — | Same queue as the producer. A failing message is retried five times, then moved to the DLQ; the outbox/cron recovery remains authoritative. Create both queues. |
 | `REALTIME` | Durable Object | `crates/fullboard/worker/wrangler.toml:82-84` | `crates/fullboard/worker/src/realtime.rs:236,246` (stub), `crates/fullboard/worker/src/lib.rs:70`, `crates/fullboard/worker/src/health.rs:216-227` | `realtime-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:86-88`) | Applied by `wrangler deploy`. Class name is part of the storage identity: never rename it; add a new tag + class instead. One object per project id (`id_from_name`). |
 | `MQTT` | Durable Object | `crates/fullboard/worker/wrangler.toml:90-92` | `crates/fullboard/worker/src/mqtt.rs:91`, `crates/fullboard/worker/src/lib.rs:69` | `mqtt-v1`, `new_sqlite_classes` (`crates/fullboard/worker/wrangler.toml:94-95`) | Same rules as `REALTIME`. 16 shards per project are derived in code, not configured. |
-| cron | Trigger | `crates/fullboard/worker/wrangler.toml:63-64`, `* * * * *` | `crates/fullboard/worker/src/events.rs:34-182` | — | Runs every minute on deploy. Paid plan; ~45 tasks, most gated by `platform_worker_jobs` intervals. |
+| cron | Trigger | `crates/fullboard/worker/wrangler.toml:63-64`, `* * * * *` | `crates/fullboard/worker/src/events.rs` `schedule()` | — | Runs every minute on deploy. Paid plan; 32 un-gated sweeps then 14 tasks gated by `platform_worker_jobs` intervals and single-flighted by the `cron.matrix` lease. |
 | `Fullboard` (default), `AppwriteApi`, `RuntimeGateway` | Worker entrypoints (module exports) | `main = "entry.mjs"` (`crates/fullboard/worker/wrangler.toml:2`), classes at `crates/fullboard/worker/entry.mjs:6,16,18` | `crates/fullboard/worker/entry.mjs:9-11,22` | — | `AppwriteApi`/`RuntimeGateway` are reachable only through `ctx.exports`; they require `enable_ctx_exports`. |
 
 ### 2.2 Referenced but not declared
@@ -166,7 +204,7 @@ are `var`, `secret`, `d1`, `bucket`, `durable_object` and `queue`.
 | Wrangler | `4.166.0` | `crates/fullboard/worker/package.json:5` | `npm ci` before any command. |
 | Cargo profile | `worker` = release + `strip = "none"` | `Cargo.toml:108-110` | Required by wasm-bindgen; do not strip. |
 | Network during build | `CARGO_NET_OFFLINE=true`, `--locked` | `crates/fullboard/worker/wrangler.toml:9` | The deploy machine needs a warm Cargo cache and an up-to-date `Cargo.lock`. |
-| Bundle size | 17,677,085 B raw, **5,734,840 B gzip** (`build/index_bg.wasm`, 2026-11-24 20:49) | measured | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. Persisted Workers Logs/traces also require Paid. |
+| Bundle size | 17,677,085 B raw, **5,758,784 B gzip** (`build/index_bg.wasm` built 2026-11-24 20:49; gzip measured with `gzip -c \| wc -c`) | measured at this refresh | Over the 3 MiB free-plan limit, under the 10 MiB paid limit → **Workers Paid required**. Persisted Workers Logs/traces also require Paid. The bundle predates 201 source files, so rebuild before trusting its size. |
 | Build inputs outside the crate | PHP config and sources parsed by `crates/fullboard/worker/build.rs` | `crates/fullboard/worker/build.rs:11-18,32-35`; `crates/fullboard/worker/build/compute.rs:10,73,75`; `crates/fullboard/worker/build/console.rs:15,38`; `crates/fullboard/worker/build/graphql.rs:592-600` | The build must run inside the full repository: `app/config/{events,frameworks}.php`, `app/config/template-runtimes.php`, `app/config/scopes/{project,organization}.php`, `app/config/sdks.php`, `app/config/locale/translations/*.json`, `packages/auth/src/Proofs/Phrase.php`, `src/Appwrite/Utopia/Response.php`, `src/Appwrite/Utopia/Response/Model`, `src/Appwrite/Platform/Modules`, `app/controllers`, `app/init/models.php`, `crates/fullboard/runtime_catalog.jsonl`. |
 
 `build/` is git-ignored (`crates/fullboard/worker/.gitignore:1`), so the deploy
@@ -177,12 +215,22 @@ machine must build; nothing is committed to upload.
 ## 4. D1 and migrations
 
 - Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:34-38`).
-- 126 migration files counted at 23:29 UTC, `0001_platform.sql` … `0140_compute_deployment_lookup.sql`. The tree was still adding and renumbering migrations during this refresh; run `ls migrations | wc -l` and `ls migrations | sort | tail -1` before provisioning.
-- Numbering gaps: **0102, 0115, 0116, 0117, 0120–0129**. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
-- Content uses D1-supported features: `STRICT` tables in 91 files, `CREATE TRIGGER` in 61 files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables.
-- `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs:104-117`).
+- **126** migration files at this refresh, `0001_platform.sql` … `0140_compute_deployment_lookup.sql`. The tree was still being edited during the refresh; re-derive before provisioning:
+  ```sh
+  ls crates/fullboard/worker/migrations/*.sql | wc -l
+  ls crates/fullboard/worker/migrations/*.sql | sort | tail -1
+  ```
+- Numbering gaps: **14** — `0102`, `0115`, `0116`, `0117`, `0120`–`0129`. `git log --diff-filter=D` shows no migration file was ever deleted, so these are authoring gaps, not removed history. Wrangler tracks applied files by name and ignores missing numbers; do not renumber (renaming an applied file makes Wrangler re-run it).
+- Re-derive the gap list with:
+  ```sh
+  ls crates/fullboard/worker/migrations/*.sql | sed 's/_.*//' | sort -n \
+    | awk 'NR>1 && $1+0 != p+1 {for(i=p+1;i<$1;i++) printf "%04d\n", i} {p=$1+0}'
+  ```
+- Content uses D1-supported features: `STRICT` tables in **91** files, `CREATE TRIGGER` in **61** files, FTS5 in **11** files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables other than FTS5.
+- `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs`).
 - Recent batches include `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0113_s3.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0133_record_batch_previous.sql`, `0134_relation_validation.sql`, `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`, `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql` and `0140_compute_deployment_lookup.sql`.
-- The local database is **27 migrations behind**:
+- `0137_worker_cron.sql` adds the single-flight lease columns (`lease_token`, `lease_until_ms`, `revision`) to `platform_worker_jobs` and the partial index `platform_outbox_delivered (dispatched_at, id)`. Without it the Cron matrix keeps working (the lease read fails open) but runs a full-table scan every retention sweep.
+- The local database is **27 migrations behind** (read from the SQLite file, read-only):
 
   | Local state | Value |
   |---|---|
@@ -190,12 +238,19 @@ machine must build; nothing is committed to upload.
   | Pending | `0100`, `0101`, `0103`–`0114`, `0118`, `0119`, `0130`–`0140` |
   | Observed | 167 tables, 165 of them `platform_*` |
 
-  Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, schedules, the worker-job/cron lease, relation search/integrity, the storage upload envelope and the batch previous-state guard fail with `no such table` or keep their earlier behaviour, and the scheduled handler logs an error every minute (`crates/fullboard/worker/src/events.rs:133-181`).
+  Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, schedules, the worker-job/cron lease, relation search/integrity, the storage upload envelope and the batch previous-state guard fail with `no such table` or keep their earlier behaviour, and the scheduled handler logs an error every minute.
+
+  Re-derive:
+  ```sh
+  python3 -c "import sqlite3,glob;db=sqlite3.connect(glob.glob('crates/fullboard/worker/.wrangler/state/v3/d1/*/*.sqlite')[0]);rows=db.execute('select name from d1_migrations order by id').fetchall();print(len(rows),rows[-1])"
+  ```
 
 **Production:** create the database, put the real `database_id` in the config,
 then `wrangler d1 migrations apply PLATFORM --remote`. No remote state exists
 for this deployment, so the first apply runs every file present at deploy time
-(126 at this refresh).
+(126 at this refresh). `provision-cloudflare.sh --apply` performs the same apply
+and then compares the remote `d1_migrations` count with the directory
+([`docs/provisioning.md`](provisioning.md) §4); that path has never been run.
 
 Capacity note: one database serves every project and tenant; D1's per-database
 limit applies to the whole platform, including `platform_data_records`,
@@ -214,17 +269,19 @@ limit applies to the whole platform, including `platform_data_records`,
 | Message body | `Delivery { id, schema, function_project, function_schedule, build, message_plan }` | `crates/fullboard/worker/src/events.rs:19-32` |
 
 Producer call sites, all in `crates/fullboard/worker/src/events.rs`: batch
-outbox flush (`:195`), schema jobs (`:207`), function executions (`:211`),
-delayed function schedule (`:235`), messaging plans (`:245`), project outbox
-(`:274`).
+outbox flush (`publish_pending`), schema jobs (`publish_schema_pending`),
+function executions (`send_function_execution`/`send_function_executions`),
+delayed function schedule (`defer_function_schedule`), messaging plans
+(`send_message_plans`), project outbox (`publish_project`), and build wakes
+(`send_builds`).
 
 Notes:
 
-- The consumer retries a message on any handler error (`message.retry()` in every branch). After five failed attempts Cloudflare moves the body to
-  `fullboard-events-dlq-local`; neither queue exists yet, and the DLQ has no
-  consumer by design, so create both before deploying. The outbox and the
-  recovery cron remain the authoritative re-publish path (`crates/fullboard/worker/src/events.rs:248-277`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs:120-175`).
-- Delays stay inside the queue limit: schedules are planned 60 s ahead (`crates/fullboard/worker/src/project/function_executions/recurring.rs:12,123-125`) and messaging wakes use a one-cron window (`crates/fullboard/worker/src/messaging/dispatch.rs:40-46`).
+- The consumer retries a message on any handler error (`message.retry()` in every branch) and acks on success (`message.ack()`). A body that fails to deserialize logs `Invalid platform event delivery` and is **neither acked nor retried**, so it is dropped when the batch returns. After five failed attempts Cloudflare moves the body to `fullboard-events-dlq-local`; neither queue exists yet, and the DLQ has no consumer by design, so create both before deploying. The outbox and the recovery cron remain the authoritative re-publish path (`crates/fullboard/worker/src/events.rs`, `crates/fullboard/worker/src/compute_builds.rs` scheduled path, `crates/fullboard/worker/src/project/function_executions/jobs.rs`).
+- The DLQ is declared without a consumer on purpose: the Worker has one `#[event(queue)]` handler and it never inspects the queue name, so binding the DLQ would re-execute the original body. [`docs/observability.md`](observability.md) §5.3 explains why and what a guarded consumer would need.
+- The outbox row is marked dispatched only after the consumer writes `platform_event_log` (`ON CONFLICT (outbox_id) DO NOTHING`) and copies the timestamp into `platform_outbox.dispatched_at` in one batch; the ack follows. A crash between those steps leaves the row pending and the next cron tick republishes it.
+- Webhook delivery is **not** a queue message: the Cron tick calls `webhooks::drain(&env, None)` directly (`crates/fullboard/worker/src/events.rs` `schedule()`), and the authenticated `/v1/webhooks` request drains that project. There is no `v1-webhooks` queue consumer on this target.
+- Delays stay inside the queue limit: schedules are planned 60 s ahead (`crates/fullboard/worker/src/project/function_executions/recurring.rs`) and messaging wakes use a one-cron window (`crates/fullboard/worker/src/messaging/dispatch.rs`). Cloudflare Queues retention (4 days, per [`docs/observability.md`](observability.md) §5.2 — platform documentation, not measured here) is the outer bound on a delayed or parked message.
 - `max_batch_size = 20` × one D1 batch per message is well inside the subrequest budget; keep it small if D1 latency rises.
 
 ---

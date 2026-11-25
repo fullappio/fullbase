@@ -237,7 +237,7 @@ impl<'a> Route<'a> {
         match self {
             Self::List { .. } if is_organization_key(&user) => list_team(request, env, &db, &team, format).await,
             Self::Get(id) if is_organization_key(&user) => get_team(env, &db, &team, id, format).await,
-            Self::List { .. } => list(request, env, &db, &user, &team, format).await,
+            Self::List { organization } => list(request, env, &db, &user, &team, organization, format).await,
             Self::Get(id) => get(env, &db, &user, &team, id, format).await,
             Self::Create { .. } => write::create(request, env, &db, &user, &team, organization, format).await,
             Self::Update { id, .. } => write::update(request, env, &db, &user, &team, id, organization, format).await,
@@ -423,9 +423,10 @@ async fn list(
     db: &D1Database,
     user: &SessionUser,
     team: &str,
+    organization: bool,
     format: Format,
 ) -> Result<Response> {
-    let visible = visible_projects();
+    let visible = if organization { organization_visible() } else { visible_projects() };
     let source = format!(
         r#"SELECT p.id AS cursor_key,p.rowid AS project_rowid,1 AS eligible,
             coalesce(nullif(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS INTEGER),0),p.rowid) AS sequence,
@@ -510,6 +511,16 @@ async fn get_team(_env: &Env, db: &D1Database, team: &str, raw: &str, format: Fo
     }
 }
 
+fn organization_visible() -> String {
+    format!(
+        "FROM platform_projects p
+         JOIN platform_teams t ON {TEAM_BINDING}
+         JOIN platform_memberships m ON {CONFIRMED_MEMBER}
+         WHERE p.id<>'console' AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
+           AND (?7='' OR t.id=?7) AND EXISTS ({ACTIVE_ACCOUNT})"
+    )
+}
+
 async fn get(
     env: &Env,
     db: &D1Database,
@@ -521,7 +532,7 @@ async fn get(
     let Some(id) = decode_id(raw) else {
         return invalid_parameter("projectId", "Value is not a valid identifier");
     };
-    let sql = format!("SELECT {RAW_PROJECT} AS response {} AND p.id=?8", visible_projects());
+    let sql = format!("SELECT {RAW_PROJECT} AS response {} AND p.id=?8", organization_visible());
     let row = db
         .prepare(sql)
         .bind_refs(

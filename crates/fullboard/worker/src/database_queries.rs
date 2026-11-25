@@ -510,6 +510,11 @@ pub struct QueryPlan<'a> {
     pub cursor: Option<Cursor>,
     pub limit: i32,
     pub offset: i32,
+    /// `orderRandom` asks the database for a random order. The reference drops
+    /// a cursor given with it, so this plan carries no cursor either.
+    pub random: bool,
+    /// Patterns the read evaluates after the SQL predicates, in query order.
+    pub regex: Vec<RegexFilter>,
     pub include_total: bool,
     pub selections: Vec<String>,
     /// Relationship keys selected as `<key>.*`, expanded by the record read path.
@@ -610,6 +615,8 @@ impl<'a> QueryPlan<'a> {
             cursor: None,
             limit,
             offset: 0,
+            random: false,
+            regex: Vec::new(),
             include_total: true,
             selections: Vec::new(),
             relations: Vec::new(),
@@ -693,7 +700,7 @@ impl<'a> QueryPlan<'a> {
                                 "" => Field::DEFAULT_SEQUENCE,
                                 attr => Field::parse(attr, catalog)?,
                             };
-                            if matches!(field.kind, ValueKind::TextArray) {
+                            if field.kind.array() {
                                 return Err(QueryError::Invalid);
                             }
                             if field.kind.spatial().is_some() {
@@ -706,6 +713,13 @@ impl<'a> QueryPlan<'a> {
                             });
                             query.order_explicit = true;
                         }
+                        "orderRandom" => {
+                            // Query::orderRandom() carries no attribute; a random order
+                            // is the whole clause. The reference accepts it on every
+                            // adapter with the OrderRandom capability.
+                            query.random = true;
+                            query.order_explicit = true;
+                        }
                         "cursorAfter" | "cursorBefore" => {
                             let id = cursor_id(&wire.values).ok_or(QueryError::Invalid)?;
                             if !valid_id(id) {
@@ -716,30 +730,26 @@ impl<'a> QueryPlan<'a> {
                                     Some(Cursor { id: id.to_owned(), before: wire.method == "cursorBefore" });
                             }
                         }
-                        "join" | "innerJoin" => {
+                        "join" | "innerJoin" | "leftJoin" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
-                                return Err(QueryError::Unsupported);
+                                return Err(QueryError::Invalid);
                             }
-                            let join = parse_join(&wire)?;
+                            let mut join = parse_join(&wire)?;
+                            join.outer = wire.method == "leftJoin";
                             if query.joins.iter().any(|existing| existing.alias == join.alias) {
                                 return Err(QueryError::Invalid);
                             }
                             query.joins.push(join);
                         }
-                        "leftJoin" => {
-                            // The joined document must be attached to the main row for a
-                            // left join; the single-table read path cannot project it.
-                            return Err(QueryError::Unsupported);
-                        }
                         "count" | "countDistinct" | "sum" | "avg" | "min" | "max" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
-                                return Err(QueryError::Unsupported);
+                                return Err(QueryError::Invalid);
                             }
                             query.aggregates.push(query.aggregate_of(&wire)?);
                         }
                         "groupBy" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
-                                return Err(QueryError::Unsupported);
+                                return Err(QueryError::Invalid);
                             }
                             if wire.values.is_empty() || wire.values.len() > 16 {
                                 return Err(QueryError::Invalid);
@@ -747,7 +757,7 @@ impl<'a> QueryPlan<'a> {
                             for value in &wire.values {
                                 let name = value.as_str().ok_or(QueryError::Invalid)?;
                                 let field = Field::parse(name, catalog)?;
-                                if matches!(field.kind, ValueKind::TextArray)
+                                if field.kind.array()
                                     || field.kind.spatial().is_some()
                                     || field.kind.vector().is_some()
                                 {
@@ -760,7 +770,7 @@ impl<'a> QueryPlan<'a> {
                         }
                         "having" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
-                                return Err(QueryError::Unsupported);
+                                return Err(QueryError::Invalid);
                             }
                             if wire.values.is_empty() || wire.values.len() > 32 {
                                 return Err(QueryError::Invalid);
@@ -785,12 +795,24 @@ impl<'a> QueryPlan<'a> {
                         }
                         "vectorDot" | "vectorCosine" | "vectorEuclidean" => {
                             if !matches!(catalog, Catalog::RecordList(..)) {
-                                return Err(QueryError::Unsupported);
+                                return Err(QueryError::Invalid);
                             }
                             if query.vector.is_some() {
                                 return Err(QueryError::Invalid);
                             }
                             query.vector = Some(vector_of(&wire, catalog)?);
+                        }
+                        "regex" => {
+                            let field = Field::parse(&wire.attribute, catalog)?;
+                            if !matches!(field.kind, ValueKind::Text | ValueKind::Dynamic) {
+                                return Err(QueryError::Invalid);
+                            }
+                            let [Value::String(pattern)] = wire.values.as_slice() else {
+                                return Err(QueryError::Invalid);
+                            };
+                            let compiled = Pattern::compile(pattern).map_err(|()| QueryError::Invalid)?;
+                            query.predicates.push(query.regex_prefilter(&field, &wire.attribute, pattern)?);
+                            query.regex.push(RegexFilter { attribute: wire.attribute.clone(), pattern: compiled });
                         }
                         "select" => match catalog {
                             Catalog::Projects => {
@@ -825,26 +847,47 @@ impl<'a> QueryPlan<'a> {
                                 }
                                 for value in &wire.values {
                                     let name = value.as_str().ok_or(QueryError::Invalid)?;
-                                    if let Some(key) =
-                                        name.strip_suffix(".*").filter(|key| !key.is_empty() && !key.contains('.'))
-                                        && columns
-                                            .iter()
-                                            .any(|column| column.key == key && column.kind == "relationship")
+                                    if let Some(key) = name.strip_suffix(".*").filter(|key| !key.is_empty())
+                                        && let Some((root, _)) = key.split_once('.')
                                     {
-                                        if !columns.iter().any(|column| column.key == key && column.available()) {
-                                            return Err(QueryError::Invalid);
+                                        // A wildcard under a relationship (`key.*` or a
+                                        // nested `key.related.*`) expands that relation.
+                                        if columns.iter().any(|column| {
+                                            column.key == root && column.kind == "relationship" && column.available()
+                                        }) {
+                                            if !query.relations.iter().any(|relation| relation == root) {
+                                                query.relations.push(root.to_owned());
+                                            }
+                                            continue;
                                         }
-                                        if !query.relations.iter().any(|relation| relation == key) {
-                                            query.relations.push(key.to_owned());
-                                        }
-                                        continue;
                                     }
-                                    if name.contains('.') {
-                                        return Err(QueryError::Unsupported);
+                                    if let Some((root, _)) = name.split_once('.') {
+                                        if columns.iter().any(|column| column.key == root && column.kind == "relationship")
+                                        {
+                                            // The reference validates the nested path and
+                                            // selects it inside the related documents; this
+                                            // runtime expands the relationship whole.
+                                            if !columns.iter().any(|column| column.key == root && column.available()) {
+                                                return Err(QueryError::Invalid);
+                                            }
+                                            if !query.relations.iter().any(|relation| relation == root) {
+                                                query.relations.push(root.to_owned());
+                                            }
+                                            continue;
+                                        }
+                                        if family == Family::Documents && document_path(name).is_ok() {
+                                            // Schemaless documents keep the top-level object
+                                            // that holds the selected path.
+                                            let root = root.to_owned();
+                                            if !query.selections.contains(&root) {
+                                                query.selections.push(root);
+                                            }
+                                            continue;
+                                        }
+                                        return Err(QueryError::Invalid);
                                     }
                                     if name != "*"
                                         && !STORED_FIELDS.contains(&name)
-                                        && !(family == Family::Documents && document_path(name).is_ok())
                                         && !columns.iter().any(|column| {
                                             column.key == name && column.available() && column.kind != "relationship"
                                         })
@@ -867,7 +910,7 @@ impl<'a> QueryPlan<'a> {
                             | Catalog::FunctionExecutions => {
                                 return Err(QueryError::Invalid);
                             }
-                            _ => return Err(QueryError::Unsupported),
+                            _ => return Err(QueryError::Invalid),
                         },
                         _ => {
                             let mut include_expired = false;
@@ -898,7 +941,13 @@ impl<'a> QueryPlan<'a> {
         if query.order.len() > 16 {
             return Err(QueryError::Unsupported);
         }
-        if query.order.is_empty() {
+        // The reference drops a cursor given with orderRandom: a random order
+        // cannot be paged, and 7.x read the request as a random page from the
+        // start.
+        if query.random {
+            query.cursor = None;
+        }
+        if query.order.is_empty() && !query.random {
             query.order.push(Order {
                 field: Field::DEFAULT_SEQUENCE,
                 descending: matches!(catalog, Catalog::SiteLogs | Catalog::FunctionExecutions),
@@ -908,23 +957,29 @@ impl<'a> QueryPlan<'a> {
         // The reference always ends the order with `$sequence`, using the leading
         // `$createdAt`/`$updatedAt` direction (ASC otherwise), then `$id` in the same
         // direction. A cursor captured on two rows with equal sort values therefore
-        // addresses the same boundary on both engines.
-        if !query.order.iter().any(|order| order.field.sql() == "sequence") {
-            let leading = &query.order[0];
-            let descending = leading.descending
-                && matches!(
-                    leading.field.sql(),
-                    "json_extract(response, '$.\"$createdAt\"')" | "json_extract(response, '$.\"$updatedAt\"')"
-                );
-            query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending, name: String::new() });
-        }
-        let sequence_descending =
-            query.order.iter().find(|order| order.field.sql() == "sequence").is_some_and(|order| order.descending);
-        if !query.order.iter().any(|order| order.field.sql() == "cursor_key") {
-            query.order.push(Order { field: Field::TIE_BREAKER, descending: sequence_descending, name: String::new() });
+        // addresses the same boundary on both engines. Random orders need neither:
+        // the tie-breakers cannot make a random page stable and no cursor survives.
+        if !query.random {
+            if !query.order.iter().any(|order| order.field.sql() == "sequence") {
+                let leading = &query.order[0];
+                let descending = leading.descending
+                    && matches!(
+                        leading.field.sql(),
+                        "json_extract(response, '$.\"$createdAt\"')" | "json_extract(response, '$.\"$updatedAt\"')"
+                    );
+                query.order.push(Order { field: Field::DEFAULT_SEQUENCE, descending, name: String::new() });
+            }
+            let sequence_descending =
+                query.order.iter().find(|order| order.field.sql() == "sequence").is_some_and(|order| order.descending);
+            if !query.order.iter().any(|order| order.field.sql() == "cursor_key") {
+                query.order.push(Order { field: Field::TIE_BREAKER, descending: sequence_descending, name: String::new() });
+            }
         }
         let joins = std::mem::take(&mut query.joins);
         for join in &joins {
+            if join.outer {
+                continue;
+            }
             let predicate = query.join_predicate(join)?;
             query.predicates.push(predicate);
         }
@@ -951,6 +1006,9 @@ impl<'a> QueryPlan<'a> {
             return Ok(None);
         }
         let mut parts = Vec::new();
+        if self.random {
+            parts.push("RANDOM()".to_owned());
+        }
         for order in &self.order {
             if order.name.is_empty() {
                 continue;
@@ -971,14 +1029,20 @@ impl<'a> QueryPlan<'a> {
         if self.vector.is_some() && (shaped || self.distinct) {
             return Err(QueryError::Invalid);
         }
-        if shaped && !self.selections.is_empty() {
+        if self.random && self.distinct {
+            // `SELECT DISTINCT ... ORDER BY RANDOM()` is rejected by SQL itself;
+            // the reference surfaces the database error.
             return Err(QueryError::Invalid);
         }
-        if shaped && !self.relations.is_empty() {
-            return Err(QueryError::Unsupported);
-        }
-        if !self.joins.is_empty() && (shaped || self.distinct || self.vector.is_some()) {
-            return Err(QueryError::Unsupported);
+        if shaped {
+            // An aggregation row holds its groups and aggregates only. A select
+            // may name `*` or one of the groupBy attributes, as `Select::
+            // isGroupedSelection()` requires; anything else is ungrouped.
+            for selection in &self.selections {
+                if selection != "*" && !self.group_by.iter().any(|(_, name)| name == selection) {
+                    return Err(QueryError::Invalid);
+                }
+            }
         }
         if self.joins.is_empty() && self.order.iter().any(|order| order.name.contains('.')) {
             return Err(QueryError::Unsupported);

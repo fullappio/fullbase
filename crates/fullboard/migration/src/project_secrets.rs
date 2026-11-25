@@ -14,16 +14,18 @@
 //! {"id":"<project>","project_metadata":"{\"smtp\":{\"password\":\"…\"}}"}
 //! ```
 //!
-//! `{"projectId":"<project>","metadata":{…}}` is accepted too; an object cannot
-//! be compared with the stored text, so its `UPDATE` has no optimistic
-//! `project_metadata` predicate and the caller must serialize writes.
+//! `{"projectId":"<project>","metadata":{…}}` is accepted too.
 //!
-//! Output is SQL for `wrangler d1 execute --file`, one guarded `UPDATE` per row
-//! that still holds a clear value or an envelope at an older key version. The
-//! command is idempotent: a row sealed at the current version emits nothing.
+//! Output is SQL for `wrangler d1 execute --file`, one `UPDATE` per row that
+//! still holds a clear value or an envelope at an older key version. The update
+//! is guarded by the row's `$updatedAt` stamp, never by the stored metadata
+//! itself: the clear value must not appear in the generated file or its logs.
+//! A row without the stamp is updated unguarded and marked as such.
+//!
+//! The command is idempotent: a row sealed at the current version emits nothing.
 //! `sealed:unavailable` is preserved, a malformed envelope is refused instead of
 //! being dropped, and a missing or placeholder instance key aborts the command
-//! before any SQL is printed. The clear value never appears in the output.
+//! before any SQL is printed.
 //!
 //! Rotation: `_APP_OPENSSL_KEY_CURRENT` selects the version written; an older
 //! value is opened with `_APP_OPENSSL_KEY_V<version>` and resealed, so running
@@ -65,13 +67,13 @@ const FIELDS: [Field; 2] = [
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut statements = Vec::new();
     let mut projects = BTreeSet::new();
-    for (index, line) in input.lines().enumerate() {
+    for (index, raw) in input.lines().enumerate() {
         let line = index + 1;
-        let line = line?;
-        if line.trim().is_empty() {
+        let raw = raw?;
+        if raw.trim().is_empty() {
             continue;
         }
-        let (project, metadata, stored) = parse_row(line, &line)?;
+        let (project, metadata) = parse_row(line, &raw)?;
         if !projects.insert(project.clone()) {
             return Err(format!("project secrets record {line}: duplicate project ID").into());
         }
@@ -83,19 +85,19 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         }
         let encoded =
             serde_json::to_string(&metadata).map_err(|_| format!("project secrets record {line}: metadata"))?;
-        if encoded.contains('\0') || stored.contains('\0') {
+        if encoded.contains('\0') || project.contains('\0') {
             return Err(format!("project secrets record {line}: metadata contains a NUL byte").into());
         }
         let comment = fields.join(",");
-        match stored {
-            Some(stored) => statements.push(format!(
-                "-- {project}: sealed {comment}\nUPDATE platform_projects SET project_metadata={} WHERE id={} AND project_metadata={};",
+        match metadata.get("$updatedAt").and_then(Value::as_str) {
+            Some(stamp) => statements.push(format!(
+                "-- {project}: sealed {comment}\nUPDATE platform_projects SET project_metadata={} WHERE id={} AND json_extract(project_metadata,'$.$updatedAt')={};",
                 literal(&encoded),
                 literal(&project),
-                literal(&stored)
+                literal(stamp)
             )),
             None => statements.push(format!(
-                "-- {project}: sealed {comment} (unguarded: metadata was passed as an object)\nUPDATE platform_projects SET project_metadata={} WHERE id={};",
+                "-- {project}: sealed {comment} (unguarded: no $updatedAt stamp)\nUPDATE platform_projects SET project_metadata={} WHERE id={};",
                 literal(&encoded),
                 literal(&project)
             )),
@@ -108,10 +110,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     Ok(())
 }
 
-fn parse_row(
-    line: usize,
-    raw: &str,
-) -> Result<(String, Map<String, Value>, Option<String>)> {
+fn parse_row(line: usize, raw: &str) -> Result<(String, Map<String, Value>)> {
     let record: Map<String, Value> =
         serde_json::from_str(raw).map_err(|error| format!("project secrets record {line}: invalid JSON: {error}"))?;
     let project = match record.get("id").or_else(|| record.get("projectId")) {
@@ -122,13 +121,12 @@ fn parse_row(
         Some(Value::String(text)) => {
             let metadata = serde_json::from_str(text)
                 .map_err(|_| format!("project secrets record {line}: project_metadata is not JSON"))?;
-            let metadata = match metadata {
-                Value::Object(metadata) => metadata,
-                _ => return Err(format!("project secrets record {line}: project_metadata is not an object").into()),
-            };
-            Ok((project, metadata, Some(text.clone())))
+            match metadata {
+                Value::Object(metadata) => Ok((project, metadata)),
+                _ => Err(format!("project secrets record {line}: project_metadata is not an object").into()),
+            }
         }
-        Some(Value::Object(metadata)) => Ok((project, metadata.clone(), None)),
+        Some(Value::Object(metadata)) => Ok((project, metadata.clone())),
         _ => Err(format!("project secrets record {line}: project_metadata is required").into()),
     }
 }
@@ -147,12 +145,16 @@ fn prepare(
         let Some(section) = section.as_object_mut() else {
             return Err(format!("project secrets record {line}: {} is not an object", field.section).into());
         };
-        let clear = match section.remove(field.clear) {
-            None | Some(Value::Null) => None,
-            Some(Value::String(value)) if value.is_empty() => None,
+        let mut clear = None;
+        match section.remove(field.clear) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(value)) if value.is_empty() => {}
             Some(Value::String(value)) if value == SEALED_UNAVAILABLE => {
-                section.insert(field.sealed.to_owned(), Value::String(value));
-                continue;
+                // Mark the field unusable only if no sealed value already exists:
+                // a usable envelope wins over a stale placeholder.
+                if section.get(field.sealed).and_then(Value::as_str).is_none_or(str::is_empty) {
+                    section.insert(field.sealed.to_owned(), Value::String(value));
+                }
             }
             Some(Value::String(value)) if is_sealed(&value) => {
                 return Err(format!(
@@ -161,9 +163,9 @@ fn prepare(
                 )
                 .into());
             }
-            Some(Value::String(value)) => Some(value),
+            Some(Value::String(value)) => clear = Some(value),
             Some(_) => return Err(format!("project secrets record {line}: {} is not a string", field.name).into()),
-        };
+        }
         if let Some(value) = clear {
             section.insert(field.sealed.to_owned(), Value::String(seal(project, field.name, &value, line)?));
             fields.push(field.name);
@@ -186,9 +188,8 @@ fn prepare(
 
 /// `Some(value)` when the stored envelope names an older key version.
 fn rotate(project: &str, field: &str, current: u32, value: &str, line: usize) -> Result<Option<String>> {
-    let sealed: Sealed = serde_json::from_str(value).map_err(|_| {
-        format!("project secrets record {line}: {field} is neither an envelope nor sealed:unavailable")
-    })?;
+    let sealed: Sealed = serde_json::from_str(value)
+        .map_err(|_| format!("project secrets record {line}: {field} is neither an envelope nor sealed:unavailable"))?;
     if sealed.version == 0 {
         return Err(format!("project secrets record {line}: {field} names key version 0").into());
     }
@@ -208,9 +209,10 @@ fn rotate(project: &str, field: &str, current: u32, value: &str, line: usize) ->
         .ok_or_else(|| format!("project secrets record {line}: {field} could not be opened with its key version"))?;
     let resealed = Sealed::seal(current, &key(current, line)?, &context, &opened)
         .ok_or_else(|| format!("project secrets record {line}: {field} could not be resealed"))?;
-    Ok(Some(serde_json::to_string(&resealed).map_err(|_| {
-        format!("project secrets record {line}: {field} could not be encoded")
-    })?))
+    Ok(Some(
+        serde_json::to_string(&resealed)
+            .map_err(|_| format!("project secrets record {line}: {field} could not be encoded"))?,
+    ))
 }
 
 fn seal(project: &str, field: &str, value: &str, line: usize) -> Result<String> {

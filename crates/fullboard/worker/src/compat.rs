@@ -193,6 +193,12 @@ impl Version {
         }
         (len > 0).then_some(Self { parts, len: len as u8, prerelease })
     }
+
+    /// The `major.minor.patch` tuple call sites compare against the legacy bounds.
+    /// A value parsed with fewer components reads the missing ones as `0`.
+    pub fn components(self) -> (u32, u32, u32) {
+        (self.parts[0], self.parts[1], self.parts[2])
+    }
 }
 
 impl PartialOrd for Version {

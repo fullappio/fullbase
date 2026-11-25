@@ -88,6 +88,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Pagination } from '@/components/global/shared/Pagination'
 import { MembershipUpdateDrawer } from '../_components/MembershipUpdateDrawer'
 import { MembershipContextMenu } from '../_components/MembershipContextMenu'
+import { SecurityTab } from './Security'
 import {
   useUser,
   useUserMemberships,
@@ -247,7 +248,7 @@ export function View() {
     if (userIdIndex >= 0 && pathParts[userIdIndex + 1]) {
       const tabFromPath = pathParts[userIdIndex + 1]
       if (
-        ['memberships', 'identities', 'targets', 'sessions'].includes(
+        ['memberships', 'identities', 'targets', 'sessions', 'security'].includes(
           tabFromPath,
         )
       ) {
@@ -302,6 +303,15 @@ export function View() {
         id: 'sessions',
         label: t('Sessions'),
         to: '/projects/$projectId/auth/users/$userId/sessions',
+        params: {
+          projectId: projectId as string,
+          userId: userId as string,
+        },
+      },
+      {
+        id: 'security',
+        label: t('Security'),
+        to: '/projects/$projectId/auth/users/$userId/security',
         params: {
           projectId: projectId as string,
           userId: userId as string,
@@ -515,6 +525,15 @@ export function View() {
                 projectId={projectId!}
                 userId={userId!}
                 displayName={displayName}
+              />
+            </div>
+          )}
+          {activeTab === 'security' && (
+            <div className="px-4 py-4 sm:px-6 sm:py-6">
+              <SecurityTab
+                projectId={projectId!}
+                userId={userId!}
+                mfaEnabled={!!user.mfa}
               />
             </div>
           )}

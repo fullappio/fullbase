@@ -1,0 +1,1090 @@
+{
+  "version": 1,
+  "description": "Local campaign index: maps every runnable proof fixture to its prerequisites, expected labelled checks and the parity manifests it complements. The runner validates this list against its execution inventory, skips bundle-dependent proofs when no bundle is available, and records the reason in summary.jsonl/summary.md.",
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "seeds": {
+    "health.json": [
+      "project-keys-projects.jsonl",
+      "project-keys-teams.jsonl",
+      "project-keys-users.jsonl"
+    ],
+    "webhooks.json": [
+      "project-keys-projects.jsonl",
+      "project-keys-teams.jsonl",
+      "project-keys-users.jsonl"
+    ],
+    "embeddings.json": [
+      "project-keys-projects.jsonl",
+      "project-keys-teams.jsonl",
+      "project-keys-users.jsonl"
+    ],
+    "storage-buckets.json": [
+      "storage-acl-projects.jsonl",
+      "storage-acl-buckets.jsonl"
+    ]
+  },
+  "proofs": [
+    {
+      "name": "abuse-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 2,
+      "manifests": []
+    },
+    {
+      "name": "abuse-writes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 4,
+      "manifests": []
+    },
+    {
+      "name": "access-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 2,
+      "manifests": [
+        "project-keys.json"
+      ]
+    },
+    {
+      "name": "account-flow-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 21,
+      "manifests": [
+        "account-tokens.json",
+        "account-contact.json"
+      ]
+    },
+    {
+      "name": "alerts-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 24,
+      "manifests": [
+        "alerts-monitors.json"
+      ]
+    },
+    {
+      "name": "avatars-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 19,
+      "manifests": [
+        "avatars.json"
+      ]
+    },
+    {
+      "name": "catalog-schema-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 31,
+      "manifests": [
+        "database-families.json"
+      ]
+    },
+    {
+      "name": "cleanup-indexes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": []
+    },
+    {
+      "name": "compute-deployment-index-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": true
+      },
+      "expected_checks": 4,
+      "manifests": [
+        "deployment-mutations.json"
+      ]
+    },
+    {
+      "name": "compute-execution-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": true
+      },
+      "expected_checks": 19,
+      "manifests": [
+        "function-executions.json",
+        "site-static.json"
+      ],
+      "reason": "Needs the Worker source/build tree"
+    },
+    {
+      "name": "config-coverage-proof.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 18,
+      "manifests": [],
+      "reason": "Needs cargo build output under target/"
+    },
+    {
+      "name": "console-admin-access-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 1,
+      "manifests": [
+        "console-bootstrap.json"
+      ]
+    },
+    {
+      "name": "console-admin-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": [
+        "console-bootstrap.json"
+      ]
+    },
+    {
+      "name": "console-key-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 1,
+      "manifests": [
+        "console-bootstrap.json"
+      ]
+    },
+    {
+      "name": "database-aggregate-vector-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": [
+        "database-families.json"
+      ]
+    },
+    {
+      "name": "database-bulk-concurrency-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 4,
+      "manifests": [
+        "record-bulk-upserts.json"
+      ]
+    },
+    {
+      "name": "database-pagination-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 4,
+      "manifests": [
+        "record-filter-operators.json"
+      ]
+    },
+    {
+      "name": "database-query-operators-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 6,
+      "manifests": [
+        "record-filter-operators.json"
+      ]
+    },
+    {
+      "name": "database-relation-integrity-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 3,
+      "manifests": [
+        "database-relationship-select.json"
+      ]
+    },
+    {
+      "name": "database-relation-join-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 3,
+      "manifests": [
+        "database-relationship-select.json"
+      ]
+    },
+    {
+      "name": "database-transaction-lifecycle-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 16,
+      "manifests": [
+        "database-transactions.json"
+      ]
+    },
+    {
+      "name": "embeddings-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 22,
+      "manifests": [
+        "embeddings.json"
+      ]
+    },
+    {
+      "name": "fuzz-http.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 60,
+      "manifests": []
+    },
+    {
+      "name": "graphql-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 11,
+      "manifests": []
+    },
+    {
+      "name": "health-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 18,
+      "manifests": [
+        "health.json"
+      ]
+    },
+    {
+      "name": "http-core-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 21,
+      "manifests": [
+        "http-origins.json"
+      ]
+    },
+    {
+      "name": "impersonation-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 1,
+      "manifests": [
+        "users-impersonation.json"
+      ]
+    },
+    {
+      "name": "media-objects-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 15,
+      "manifests": []
+    },
+    {
+      "name": "messaging-delivery-hardening-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 6,
+      "manifests": [
+        "messaging-providers.json"
+      ]
+    },
+    {
+      "name": "messaging-dispatch-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 8,
+      "manifests": [
+        "messaging-message-write.json"
+      ]
+    },
+    {
+      "name": "messaging-providers-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 15,
+      "manifests": [
+        "messaging-providers.json"
+      ]
+    },
+    {
+      "name": "messaging-target-sequence-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 0,
+      "manifests": [
+        "messaging-targets.json"
+      ]
+    },
+    {
+      "name": "migrations-api-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 23,
+      "manifests": [
+        "migrations-jobs.json"
+      ]
+    },
+    {
+      "name": "migrations-replay-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": [
+        "migrations-jobs.json"
+      ]
+    },
+    {
+      "name": "mock-routes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 13,
+      "manifests": [
+        "mock-routes.json"
+      ]
+    },
+    {
+      "name": "new-services-smoke.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 25,
+      "manifests": [
+        "health.json",
+        "mock-routes.json",
+        "webhooks.json",
+        "embeddings.json",
+        "storage-buckets.json",
+        "alerts-monitors.json",
+        "avatars.json",
+        "migrations-jobs.json",
+        "notifications.json",
+        "reviews-reports.json",
+        "usage.json",
+        "vcs-installations.json",
+        "videos.json"
+      ]
+    },
+    {
+      "name": "notifications-usage-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 20,
+      "manifests": [
+        "notifications.json",
+        "usage.json"
+      ]
+    },
+    {
+      "name": "object-keys-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": [
+        "avatars.json"
+      ]
+    },
+    {
+      "name": "operations-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": []
+    },
+    {
+      "name": "origin-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 2,
+      "manifests": [
+        "http-origins.json"
+      ]
+    },
+    {
+      "name": "outbox-autoincrement-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": [
+        "realtime.json"
+      ]
+    },
+    {
+      "name": "passkey-device-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": [
+        "passkeys.json",
+        "account-devices.json"
+      ]
+    },
+    {
+      "name": "presences-mqtt-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 12,
+      "manifests": [
+        "presences.json",
+        "realtime.json"
+      ]
+    },
+    {
+      "name": "project-platform-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 16,
+      "manifests": [
+        "project-platforms.json"
+      ]
+    },
+    {
+      "name": "project-routes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": []
+    },
+    {
+      "name": "project-scoped-ids-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": [
+        "project-platforms.json"
+      ]
+    },
+    {
+      "name": "project-transfers-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 8,
+      "manifests": [
+        "organization-transfers.json"
+      ]
+    },
+    {
+      "name": "realtime-edges-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": [
+        "realtime.json",
+        "realtime-limits.json"
+      ]
+    },
+    {
+      "name": "record-relations-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 8,
+      "manifests": [
+        "database-many-to-many.json"
+      ]
+    },
+    {
+      "name": "record-search-index-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": [
+        "record-filter-operators.json"
+      ]
+    },
+    {
+      "name": "relation-integrity-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": [
+        "database-many-to-many.json"
+      ]
+    },
+    {
+      "name": "reviews-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 23,
+      "manifests": [
+        "reviews-reports.json"
+      ]
+    },
+    {
+      "name": "runtimes-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 18,
+      "manifests": [
+        "runtimes.json"
+      ]
+    },
+    {
+      "name": "s3-gateway-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 27,
+      "manifests": []
+    },
+    {
+      "name": "services-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 20,
+      "manifests": []
+    },
+    {
+      "name": "session-lifecycle-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 11,
+      "manifests": [
+        "session-jwt.json",
+        "session-refresh.json"
+      ]
+    },
+    {
+      "name": "static-sites-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 23,
+      "manifests": [
+        "site-static.json",
+        "site-preview.json"
+      ]
+    },
+    {
+      "name": "storage-acl-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": [
+        "storage-buckets.json",
+        "storage-acl.json"
+      ]
+    },
+    {
+      "name": "storage-compression-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 12,
+      "manifests": [
+        "storage-compression.json"
+      ]
+    },
+    {
+      "name": "storage-encryption-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 12,
+      "manifests": []
+    },
+    {
+      "name": "storage-pagination-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": [
+        "storage-buckets.json",
+        "storage-acl.json"
+      ]
+    },
+    {
+      "name": "storage-tokens-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 8,
+      "manifests": [
+        "storage-file-tokens.json"
+      ]
+    },
+    {
+      "name": "storage-upload-policy-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 13,
+      "manifests": [
+        "storage-upload-policy.json"
+      ]
+    },
+    {
+      "name": "teams-lifecycle-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": [
+        "teams.json"
+      ]
+    },
+    {
+      "name": "users-admin-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 12,
+      "manifests": [
+        "users.json"
+      ]
+    },
+    {
+      "name": "users-alerts-unsubscribed-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 5,
+      "manifests": [
+        "users.json"
+      ]
+    },
+    {
+      "name": "vcs-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 29,
+      "manifests": [
+        "vcs-installations.json"
+      ]
+    },
+    {
+      "name": "videos-api-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 26,
+      "manifests": [
+        "videos.json"
+      ]
+    },
+    {
+      "name": "webhooks-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 21,
+      "manifests": [
+        "webhooks.json"
+      ]
+    },
+    {
+      "name": "worker-harness.mjs",
+      "mode": "library",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 0,
+      "manifests": [],
+      "reason": "Shared helper module; not a standalone proof."
+    },
+    {
+      "name": "worker-scheduler-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 16,
+      "manifests": []
+    }
+  ]
+}

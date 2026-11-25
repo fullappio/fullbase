@@ -70,6 +70,12 @@ struct Options {
     commands: String,
     output: String,
     adapter: String,
+    /// Set when a deployment can only be built by the open-runtimes jobs
+    /// service (a Git-only provider or a template push into a connected
+    /// repository). The native pipeline fails the build deterministically with
+    /// this message instead of pretending it can fetch the source.
+    #[serde(default)]
+    external: String,
 }
 
 const CLAIMED: &str = "EXISTS (

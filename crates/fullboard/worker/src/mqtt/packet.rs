@@ -432,7 +432,7 @@ pub(super) fn acknowledgment(header: u8, id: u16, reasons: &[u8], version: u8) -
 
 /// A PUBACK for an inbound QoS 1 publish. 3.1.1 has no reason code, so only the packet id is
 /// echoed there; MQTT 5 carries the reason and an empty property block when it is not success.
-pub(super) fn puback(id: u16, reason: u8, version: u8) -> Vec<u8> {
+pub(super) fn puback_reply(id: u16, reason: u8, version: u8) -> Vec<u8> {
     let mut body = Vec::from(id.to_be_bytes());
     if version >= 5 && reason != 0 {
         body.push(reason);

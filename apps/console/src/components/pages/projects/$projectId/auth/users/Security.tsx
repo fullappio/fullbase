@@ -370,7 +370,7 @@ function PasskeysCard({
             ) : null}
           </>
         }
-        confirmLabel="Delete"
+        confirmLabel={t('Delete')}
         confirmVariant="destructive"
         onConfirm={handleDelete}
         isConfirming={deletePasskey.isPending}
@@ -604,11 +604,11 @@ function RecoveryCodesCard({
       <ConfirmActionDialog
         open={regenerateDialogOpen}
         onOpenChange={setRegenerateDialogOpen}
-        title="Regenerate recovery codes"
+        title={t('Regenerate recovery codes')}
         description={t(
           'Every recovery code issued for this user stops working immediately. Share the new codes with the user after they are generated.',
         )}
-        confirmLabel="Regenerate"
+        confirmLabel={t('Regenerate')}
         onConfirm={handleRegenerate}
         isConfirming={updateCodes.isPending}
       />

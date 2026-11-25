@@ -393,7 +393,7 @@ async fn handle_packet(
             // publish is acknowledged as having no matching subscribers (nothing is routed), and
             // QoS 2 is refused because the broker grants at most QoS 1.
             Ok(packet::Incoming::Qos0) => {}
-            Ok(packet::Incoming::Qos1(id)) => send(&packet::puback(id, 0x10, socket.version)).await?,
+            Ok(packet::Incoming::Qos1(id)) => send(&packet::puback_reply(id, 0x10, socket.version)).await?,
             Ok(packet::Incoming::Qos2(_)) => return Ok(Some(0x9b)),
             Err(_) => return Ok(Some(0x82)),
         },

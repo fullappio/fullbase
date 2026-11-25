@@ -113,8 +113,8 @@ tables it writes. Function names are stable; line numbers drift.
 | `migrations-sql`, `migration-jobs-sql` | `src/services.rs` `write_migrations_sql` | `{projectId, migration}` | `platform_migrations` | upsert `(project_id,id)`, unique `(project_id,sequence)` and `(project_id,idempotencyKey)`; **rejects any `credentials` field** |
 | `reviews-sql` | `src/services.rs` `write_reviews_sql` | `{projectId, installation\|repository\|review\|learning\|report\|…}` with nested `findings`, `events`, `usage`, `insights` | `platform_review_installations`, `_repositories`, `_reviews`, `_findings`, `_learnings`, `_events`, `_usage`, `platform_reports`, `platform_insights` | upsert by `(project_id,id)`; sequences preserved |
 | `reports-sql` | `src/services.rs` `write_reports_sql` | same `report`/`insights` shape as `reviews-sql` | `platform_reports`, `platform_insights` | alias of `write_reviews_sql` |
-| `notifications-sql` | `src/services.rs` `write_notifications_sql` | `{projectId, notification}` | `platform_notifications` | upsert `(project_id,id)`; dedupe index on `(message_id,channel,recipient_hash)`; `permissions` kept as the reference ACL |
-| `usage-sql` | `src/services.rs` `write_usage_sql` | `{projectId, event\|gauge}` | `platform_usage_events`, `platform_usage_gauges` | insert-or-update on `(project_id,metric,time_ms)`; the table is chosen by `kind`/`type` |
+| `notifications-sql` | `src/services.rs` `write_notifications_sql` | `{projectId, notification}` | `platform_notifications` | upsert `(project_id,id)`; unique `(project_id,message_id,channel,recipient_hash)` dedupes a message per recipient; `permissions` kept as the reference ACL |
+| `usage-sql` | `src/services.rs` `write_usage_sql` | `{projectId, event\|gauge}` | `platform_usage_events`, `platform_usage_gauges` | `ON CONFLICT(sequence) DO UPDATE` guarded by `project_id`; the table is chosen by `kind`/`type` |
 | `alerts-sql`, `monitors-sql` | `src/services.rs` `write_alerts_sql` | `{projectId, monitor\|alert}` | `platform_monitors`, `platform_monitor_alerts`, `platform_monitor_sequences` | upsert `(project_id,id)`; sequence high-water preserved |
 | `schedules-sql` | `src/services.rs` `write_schedules_sql` | `{projectId, schedule}` | `platform_schedules` | upsert by `id`; distinct from `platform_function_schedules` (derived from the function document) |
 | `project-transfers-sql` | `src/services.rs` `write_transfers_sql` | `{projectId, transfer}` | `platform_project_transfers` | upsert `ON CONFLICT(id)`; `resourceType` must be `projects`, sender must be a team, recipient fields must agree with `status`. Secrets: sealed envelope accepted verbatim, reference `aes-128-gcm` envelope resealed, `sealed:unavailable` stored as the documented placeholder; **plaintext is refused**. See §6.5 for claimability |
@@ -347,14 +347,15 @@ Transactions and query staging: `platform_transactions`,
 `platform_record_batch`, `platform_record_delete_plan`,
 `platform_record_operator_rows`, `platform_record_operator_runs`.
 
-Caches and expandable state: `platform_list_cache`, `platform_schema_jobs`,
-`platform_proxy_hostnames` (Cloudflare claim state; `rules-sql` consults it),
-`platform_mqtt_connections`/`_cursors`/`_rates`,
+Caches, expandable state and operator ledgers: `platform_list_cache`,
+`platform_schema_jobs`, `platform_proxy_hostnames` (Cloudflare claim state;
+`rules-sql` consults it), `platform_mqtt_connections`/`_cursors`/`_rates`,
 `platform_messaging_delivery_plans`/`_recipients`/`_mqtt_users`,
 `platform_messaging_mqtt_publications`, `platform_webhook_deliveries`,
 `platform_vcs_jobs`/`platform_vcs_pkce`/`platform_vcs_state_locks`,
 `platform_monitor_usage_metrics`, `platform_monitor_probe_signals`,
-`platform_project_deletions`, `platform_identity_email_conflicts`.
+`platform_project_deletions`, `platform_identity_email_conflicts` (populated once
+by the `0104` backfill and kept for operator review).
 
 ## 6. Gaps that remain in the import surface
 
@@ -380,9 +381,12 @@ to freshly imported endpoints.
 revision is closed. The **bytes** are not: the reference stores them under
 `_photos/{userId}/{photoId}` / `_photos_teams/{teamId}/{photoId}`, and this port
 serves them from the `AVATARS` bucket (or `FILES`) under a project-namespaced key
-(`crates/fullboard/worker/src/avatars/photo.rs`). No mode copies them, so a
-migrated account or team has a row that points at an object that does not exist
-and falls through to generated initials, silently.
+(`crates/fullboard/worker/src/avatars/photo.rs`). No mode copies them, so an
+imported row points at an object that was never uploaded; without `avatars-sql`
+the side table stays empty and `GET /v1/avatars/photo` falls back to generated
+initials, silently. `users-sql` preserves `photoId`/`photoSize` inside
+`account_profile`, but the side table is written only by `avatars-sql`; do not use
+the profile as the avatar source of truth.
 
 Design and command contract: [`media-import.md`](media-import.md) (`avatars-objects`).
 
@@ -442,7 +446,7 @@ no rejection for the unordered case, and D1 cannot tell the two apart.
 
 | Missing piece | Reference source | Today | Proposed | Order | Notes |
 |---|---|---|---|---|---|
-| Avatar object bytes | `_photos/{userId}/{photoId}`, `_photos_teams/{teamId}/{photoId}` | `avatars-sql` writes the row; no bytes | `avatars-objects` manifest + R2 upload, MD5 named | after `avatars-sql`; users/teams first | [`media-import.md`](media-import.md) |
+| Avatar object bytes | `_photos/{userId}/{photoId}`, `_photos_teams/{teamId}/{photoId}` | `avatars-sql` writes the row; no bytes | `avatars-objects` manifest + R2 upload, SHA-256 named | after `avatars-sql`; users/teams first | [`media-import.md`](media-import.md) |
 | Video artifact bytes | HLS segments, caption VTT, tile sheets/timelines under `videos/{projectId}/…` | `videos-sql` writes rows; `storage-objects` covers the source file only | `videos-objects` manifest + R2 upload, SHA-256 named | after `videos-sql`; videos/storage first | [`media-import.md`](media-import.md) |
 | Review chats | project `reviewChats` | no table, no importer | new table + `reviews-sql` line shape (or documented drop) | after reviews | §6.4 |
 | Claimable transfer secrets | platform `transfers.secret` | sealed/`sealed:unavailable`; claim fails on the placeholder | reissue the transfer, or export a reference envelope | after teams + projects | §6.5 |

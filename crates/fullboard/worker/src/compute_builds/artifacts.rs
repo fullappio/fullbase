@@ -113,6 +113,9 @@ pub(super) async fn prepare(
     lease: &str,
 ) -> Result<std::result::Result<Artifact, String>> {
     let options: Options = serde_json::from_str(&deployment.options)?;
+    if !options.external.is_empty() {
+        return Ok(Err(options.external));
+    }
     if !options.commands.trim().is_empty() {
         return Ok(Err("Native builds require a prepared archive and cannot run shell build commands.".to_owned()));
     }
@@ -122,9 +125,23 @@ pub(super) async fn prepare(
     };
     let owner = Owner { job, deployment, lease };
     match deployment.resource_kind.as_str() {
-        "site" if options.adapter == "static" => static_site(env, db, &owner, archive, &options.output).await,
-        "site" | "function" => match compute_bundle(archive, &options, deployment) {
-            Ok(bytes) => publish_bundle(env, db, &owner, bytes).await.map(Ok),
+        "site" => {
+            // A site template may not pin a rendering mode. An archive that
+            // ships a Worker descriptor is SSR; anything else is static output
+            // the site builder can publish as-is.
+            let static_site = options.adapter == "static"
+                || options.adapter.is_empty() && !archive.contains(&options.output, "worker.json");
+            if static_site {
+                static_site(env, db, &owner, archive, &options.output).await
+            } else {
+                match compute_bundle(archive, &options, deployment) {
+                    Ok(bytes) => publish_bundle(env, db, &owner, bytes, "ssr").await.map(Ok),
+                    Err(error) => Ok(Err(error)),
+                }
+            }
+        }
+        "function" => match compute_bundle(archive, &options, deployment) {
+            Ok(bytes) => publish_bundle(env, db, &owner, bytes, "").await.map(Ok),
             Err(error) => Ok(Err(error)),
         },
         _ => Err("Unknown native build resource type.".into()),

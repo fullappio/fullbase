@@ -11,9 +11,29 @@ use sha2::{Digest, Sha256};
 
 use crate::{REFERENCE, Result, write_record};
 
+/// Manifest shape. A verifier refuses any other version instead of guessing
+/// which fields it can ignore.
+const VERSION: u32 = 1;
+
+/// Release artifacts every candidate must carry. The bundle outputs are what a
+/// deployment uploads, `entry.mjs`, `wrangler.toml` and the migrations are what
+/// `wrangler deploy` reads around them, and the remaining build inputs plus the
+/// lock file pin how the bundle was produced.
+const REQUIRED: &[&str] = &[
+    "Cargo.lock",
+    "entry.mjs",
+    "runtime_catalog.jsonl",
+    "wrangler.toml",
+    "build/graphql.rs",
+    "build/index.js",
+    "build/index_bg.wasm",
+    "build/worker/shim.mjs",
+];
+
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    version: u32,
     reference: String,
     candidate: String,
     /// Present only for a candidate frozen with `--allow-dirty`.
@@ -32,6 +52,9 @@ struct WorkingTree {
     /// as a list, so a manifest written inside the repository does not
     /// invalidate itself.
     status_sha256: String,
+    /// SHA-256 of `git diff --binary HEAD`, so that editing an already modified
+    /// tracked file fails verification even though its status code is unchanged.
+    diff_sha256: String,
     /// Sorted untracked paths (`??`), minus the candidate directory and, when
     /// verifying, the manifest itself (wherever it is written, it cannot be
     /// part of the tree it describes).
@@ -70,6 +93,10 @@ pub fn verify(args: &[String]) -> Result<()> {
         return Err("usage: fullboard-migration verify-candidate <candidate-directory> <frozen-manifest>".into());
     };
     let expected: Manifest = serde_json::from_reader(BufReader::new(File::open(manifest)?))?;
+    if expected.version != VERSION {
+        return Err(format!("unsupported frozen manifest version: {}", expected.version).into());
+    }
+    validate(&expected)?;
     let mode = if expected.working_tree.is_some() { Mode::Dirty } else { Mode::Clean };
     let (current, scope) = snapshot(Path::new(root), mode, Some(Path::new(manifest)))?;
     if current.reference != expected.reference || current.candidate != expected.candidate {
@@ -87,6 +114,40 @@ pub fn verify(args: &[String]) -> Result<()> {
     }
     if let Some(extra) = current.artifacts.keys().find(|name| !expected.artifacts.contains_key(*name)) {
         return Err(format!("artifact is absent from the frozen manifest: {extra}").into());
+    }
+    Ok(())
+}
+
+/// Rejects a manifest that a freeze could not have produced, before any of it
+/// is trusted: artifact names must stay inside the candidate directory and the
+/// inventory must still cover the release artifacts.
+fn validate(manifest: &Manifest) -> Result<()> {
+    for name in manifest.artifacts.keys() {
+        validate_name(name)?;
+    }
+    coverage(&manifest.artifacts)
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    let invalid = name.is_empty()
+        || name.starts_with('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || is_temporary(name);
+    if invalid {
+        return Err(format!("invalid artifact path in the frozen manifest: {name}").into());
+    }
+    Ok(())
+}
+
+fn coverage(artifacts: &BTreeMap<String, Artifact>) -> Result<()> {
+    let missing: Vec<&str> = REQUIRED.iter().copied().filter(|name| !artifacts.contains_key(*name)).collect();
+    if !missing.is_empty() {
+        return Err(format!("the candidate is missing required release artifacts: {}", missing.join(", ")).into());
+    }
+    if !artifacts.keys().any(|name| name.strip_prefix("migrations/").is_some_and(|name| name.ends_with(".sql"))) {
+        return Err("the candidate is missing the D1 migrations".into());
     }
     Ok(())
 }
@@ -111,6 +172,7 @@ fn snapshot(path: &Path, mode: Mode, manifest: Option<&Path>) -> Result<(Manifes
     if artifacts.is_empty() {
         return Err("the candidate contains no release artifacts".into());
     }
+    coverage(&artifacts)?;
     let unchanged = match mode {
         Mode::Clean => clean_revision()? == candidate,
         Mode::Dirty => head()? == candidate && Some(status_snapshot(&git_root, &scope)?) == working_tree,
@@ -121,7 +183,7 @@ fn snapshot(path: &Path, mode: Mode, manifest: Option<&Path>) -> Result<(Manifes
             Mode::Dirty => "the working tree changed during the read".into(),
         });
     }
-    Ok((Manifest { reference: REFERENCE.to_string(), candidate, working_tree, artifacts }, scope))
+    Ok((Manifest { version: VERSION, reference: REFERENCE.to_string(), candidate, working_tree, artifacts }, scope))
 }
 
 fn compare_working_tree(frozen: &WorkingTree, actual: &WorkingTree, manifest: Option<&str>) -> Result<()> {
@@ -137,42 +199,59 @@ fn compare_working_tree(frozen: &WorkingTree, actual: &WorkingTree, manifest: Op
     if frozen.status_sha256 != actual.status_sha256 {
         return Err("the working tree status differs from the frozen candidate".into());
     }
+    if frozen.diff_sha256 != actual.diff_sha256 {
+        return Err("tracked changes differ from the frozen candidate".into());
+    }
     Ok(())
 }
 
 fn visit(root: &Path, directory: &Path, artifacts: &mut BTreeMap<String, Artifact>) -> Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        let kind = entry.file_type()?;
         let path = entry.path();
+        let relative = path.strip_prefix(root)?.to_str().ok_or("artifact paths must be UTF-8")?;
+        // `worker-build` leaves a `build/.tmp` scratch directory behind; it is
+        // not a release artifact and its contents change on every build.
+        if is_temporary(relative) {
+            continue;
+        }
+        let kind = entry.file_type()?;
         if kind.is_dir() {
             visit(root, &path, artifacts)?;
             continue;
         }
-        let relative = path.strip_prefix(root)?.to_str().ok_or("artifact paths must be UTF-8")?;
         if !kind.is_file() {
             return Err(format!("artifact is not a regular file: {relative}").into());
         }
-        let mut reader = BufReader::new(File::open(&path)?);
-        let before = reader.get_ref().metadata()?;
-        let mut bytes = 0u64;
-        let mut hasher = Sha256::new();
-        let mut buffer = [0; 32_768];
-        loop {
-            let count = reader.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-            bytes += count as u64;
-        }
-        let after = reader.get_ref().metadata()?;
-        if bytes != before.len() || before.len() != after.len() || before.modified()? != after.modified()? {
-            return Err(format!("artifact changed during the read: {relative}").into());
-        }
-        artifacts.insert(relative.to_owned(), Artifact { sha256: format!("{:x}", hasher.finalize()), bytes });
+        validate_name(relative)?;
+        artifacts.insert(relative.to_owned(), hash_file(&path, relative)?);
     }
     Ok(())
+}
+
+fn is_temporary(name: &str) -> bool {
+    name.split('/').any(|part| part.ends_with(".tmp"))
+}
+
+fn hash_file(path: &Path, relative: &str) -> Result<Artifact> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let before = reader.get_ref().metadata()?;
+    let mut bytes = 0u64;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 32_768];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+        bytes += count as u64;
+    }
+    let after = reader.get_ref().metadata()?;
+    if bytes != before.len() || before.len() != after.len() || before.modified()? != after.modified()? {
+        return Err(format!("artifact changed during the read: {relative}").into());
+    }
+    Ok(Artifact { sha256: format!("{:x}", hasher.finalize()), bytes })
 }
 
 fn clean_revision() -> Result<String> {
@@ -259,7 +338,34 @@ fn status_snapshot(git_root: &Path, scope: &Scope) -> Result<WorkingTree> {
         hasher.update(path.as_bytes());
         hasher.update(b"\n");
     }
-    Ok(WorkingTree { status_sha256: format!("{:x}", hasher.finalize()), untracked })
+    Ok(WorkingTree {
+        status_sha256: format!("{:x}", hasher.finalize()),
+        diff_sha256: tracked_diff(root)?,
+        untracked,
+    })
+}
+
+/// Hashes every tracked change relative to HEAD, including its content. The
+/// status digest only carries paths and codes, so this is what notices an edit
+/// to an already modified file. Rename detection and the diff algorithm are
+/// pinned so the hash does not depend on the local diff configuration.
+fn tracked_diff(root: &str) -> Result<String> {
+    let diff = git(&[
+        "-C",
+        root,
+        "-c",
+        "diff.algorithm=myers",
+        "-c",
+        "diff.renames=false",
+        "diff",
+        "--binary",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "HEAD",
+        "--",
+    ])?;
+    Ok(format!("{:x}", Sha256::digest(diff.as_bytes())))
 }
 
 fn git(args: &[&str]) -> Result<String> {

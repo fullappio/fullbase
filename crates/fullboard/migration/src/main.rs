@@ -18,6 +18,7 @@ mod parity_http;
 mod parity_realtime;
 mod passkey_challenges;
 mod presences;
+mod project_secrets;
 mod projects;
 mod proxy_edge_proof;
 mod records;
@@ -1423,7 +1424,7 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|mode| mode == "verify-candidate") {
         return candidate::verify(&args[1..]);
     }
-    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-transfers-sql|avatars-sql|avatars-objects|videos-objects|vcs-sql|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
+    const USAGE: &str = "usage: fullboard-migration <files|contracts|graphql-contracts|runtime-contracts|runtime-catalog|projects-sql|compute-sql|rules-sql|teams-sql|users-sql|devices-sql|passkey-challenges-sql|presences-sql|messaging-sql|databases-sql|collections-sql|records-sql|record-relations-sql|storage-sql|storage-objects|webhooks-sql|videos-sql|migrations-sql|migration-jobs-sql|reviews-sql|reports-sql|notifications-sql|usage-sql|alerts-sql|monitors-sql|schedules-sql|project-secrets-sql|project-transfers-sql|avatars-sql|avatars-objects|videos-objects|vcs-sql|parity-http|parity-realtime|realtime-proof|proxy-edge-proof|oauth2-provider-proof|site-assets|site-assets-local|site-logs-sql|function-executions-sql|worker-bundle|worker-bundle-local|compute-archive|compute-archive-local|oidc-mock-jwk|freeze-candidate|verify-candidate|queue-count-failed|queue-count-processing|queue-count-success|queue-retry|maintenance|stats-resources|usage-setup|vars|doctor>";
     let [mode] = args.as_slice() else {
         return Err(USAGE.into());
     };
@@ -1457,6 +1458,7 @@ fn main() -> Result<()> {
         "usage-sql" => Some(services::write_usage_sql as fn(_, _) -> _),
         "alerts-sql" | "monitors-sql" => Some(services::write_alerts_sql as fn(_, _) -> _),
         "schedules-sql" => Some(services::write_schedules_sql as fn(_, _) -> _),
+        "project-secrets-sql" => Some(project_secrets::write_sql as fn(_, _) -> _),
         "project-transfers-sql" => Some(services::write_transfers_sql as fn(_, _) -> _),
         "avatars-sql" => Some(services::write_avatars_sql as fn(_, _) -> _),
         "vcs-sql" => Some(services::write_vcs_sql as fn(_, _) -> _),

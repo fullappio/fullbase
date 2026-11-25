@@ -329,11 +329,13 @@ async fn test(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Resu
             "Param \"baseDn\" must be configured on the project to test LDAP.",
         );
     }
-    for field in ["username", "password"] {
-        if let Some(value) = input.get(field).filter(|value| !value.is_null()) {
-            if !value.is_string() {
-                return invalid_parameter(field, "Value must be a valid string");
-            }
+    for (field, maximum) in [("username", 256usize), ("password", 256)] {
+        let Some(value) = input.get(field).filter(|value| !value.is_null()) else { continue };
+        let Some(text) = value.as_str() else {
+            return invalid_parameter(field, &format!("Value must be a valid string and no longer than {maximum} chars"));
+        };
+        if text.chars().count() > maximum {
+            return invalid_parameter(field, &format!("Value must be a valid string and no longer than {maximum} chars"));
         }
     }
     // The Worker runtime has no LDAP transport. Config presence is validated so the

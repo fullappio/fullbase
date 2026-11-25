@@ -63,13 +63,17 @@
 //! VCS refresh token) may be absent or empty, which means "not configured".
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, Write};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::Command;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{
-    Result,
+    Result, write_record,
     projects::{literal, timestamp},
     users::secrets::{decoded_text, seal},
 };

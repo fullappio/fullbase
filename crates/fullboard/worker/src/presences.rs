@@ -442,7 +442,14 @@ async fn write(
         }
         match change {
             Change::Upsert(source) => payload["source"] = json!(source),
-            Change::Socket(_) => payload["source"] = json!("realtime"),
+            Change::Socket(_) => {
+                payload["source"] = json!("realtime");
+                // The socket response and its `presences.[presenceId].upsert` event are the same
+                // payload readers receive on the realtime channel. Strip the bookkeeping columns
+                // the reference keeps on the row but never exposes, so a row written by an older
+                // build cannot leak them to a subscriber.
+                scrub(&mut payload);
+            }
             Change::Patch => {}
         }
         let expiry = expiry.or_else(|| item.as_ref().map(|item| item.expires_at_ms)).expect("new presences expire");

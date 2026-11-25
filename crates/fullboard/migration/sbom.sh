@@ -857,8 +857,69 @@ npm_gaps = [
     if component["licenseStatus"] == "missing"
 ]
 
+# --- License policy and duplicate versions --------------------------------
+
+policy_categories = Counter()
+policy_flagged = []
+versions_by_name = {}
+for component in components:
+    category, identifiers = license_category(component["license"])
+    policy_categories[category] += 1
+    versions_by_name.setdefault(
+        (component["ecosystem"], component["name"]), set()
+    ).add(component["version"])
+    if category == "allowed":
+        continue
+    policy_flagged.append({
+        "id": component["id"],
+        "ecosystem": component["ecosystem"],
+        "name": component["name"],
+        "version": component["version"],
+        "license": component["license"],
+        "licenseStatus": component["licenseStatus"],
+        "category": category,
+        "identifiers": identifiers,
+        "products": component["products"],
+        "class": component["class"],
+        "source": component["source"],
+    })
+
+duplicate_versions = [
+    {
+        "ecosystem": ecosystem,
+        "name": name,
+        "versions": sorted(versions),
+        "count": len(versions),
+    }
+    for (ecosystem, name), versions in versions_by_name.items()
+    if len(versions) > 1
+]
+duplicate_versions.sort(key=lambda entry: (entry["ecosystem"], entry["name"].lower()))
+
+license_policy = {
+    "allowList": ALLOWED_LICENSES,
+    "reviewList": REVIEW_LICENSES,
+    "forbiddenPrefixes": list(FORBIDDEN_PREFIXES),
+    "categories": sorted_counts(policy_categories),
+    "flagged": policy_flagged,
+    "duplicateVersions": duplicate_versions,
+}
+
+product_summary = {}
+for product in ("worker", "migration"):
+    cargo_count = len(product_ids.get(product, []))
+    npm_count = npm_total if product == "worker" else 0
+    product_summary[product] = {
+        "crate": "fullboard-" + product,
+        "version": product_versions.get(product),
+        "cargoComponents": cargo_count,
+        "npmComponents": npm_count,
+        "components": cargo_count + npm_count,
+    }
+
 summary = {
     "components": cargo_total + npm_total,
+    "products": product_summary,
     "cargo": {
         "total": cargo_total,
         "root": cargo_relations.get("root", 0),
@@ -887,6 +948,11 @@ summary = {
         "licenseFamilies": sorted_counts(npm_families),
     },
     "licenseGaps": cargo_gaps + npm_gaps,
+    "licensePolicy": {
+        category: policy_categories.get(category, 0)
+        for category in ("allowed", "review", "forbidden", "unknown", "missing")
+    },
+    "duplicateVersions": len(duplicate_versions),
 }
 
 # --- Toolchain ------------------------------------------------------------
@@ -920,15 +986,71 @@ toolchain = {
     "target": "wasm32-unknown-unknown",
 }
 
+# --- Vendored and pinned build assets -------------------------------------
+
+wasm_bindgen_package = next(
+    (package for package in metadata_packages if package["name"] == "wasm-bindgen"), None
+)
+wasm_bindgen_version = wasm_bindgen_package["version"] if wasm_bindgen_package else None
+wrangler_package = npm_lock["packages"].get("node_modules/wrangler", {})
+
+vendored_assets = [
+    {
+        "name": "wasm-bindgen",
+        "kind": "cargo-crate",
+        "declared": None,
+        "locked": wasm_bindgen_version,
+        "source": source_kind(wasm_bindgen_package.get("source")) if wasm_bindgen_package else None,
+        "checksum": lock_checksums.get(("wasm-bindgen", wasm_bindgen_version)),
+        "note": "JS/wasm glue crate linked into the wasm module; version follows the worker dependency graph. No independent pin.",
+    },
+    {
+        "name": "worker-build",
+        "kind": "build-tool",
+        "declared": None,
+        "locked": None,
+        "source": "cargo-install",
+        "checksum": None,
+        "note": "Invoked by the Wrangler build command and not pinned in-tree; the `worker` crate is pinned to " + str(worker_crate_pin) + ".",
+    },
+    {
+        "name": "wrangler",
+        "kind": "npm-package",
+        "declared": wrangler_pin,
+        "locked": wrangler_package.get("version"),
+        "source": "registry",
+        "checksum": wrangler_package.get("integrity"),
+        "resolved": wrangler_package.get("resolved"),
+        "note": "Declared in crates/fullboard/worker/package.json devDependencies and locked in package-lock.json.",
+    },
+]
+
+metadata_notes = [
+    "Components cover Cargo.lock (all workspace members) and the Worker npm lockfile.",
+    "The `products` field on each component lists the roots that reach it: fullboard-worker (deployed wasm) and fullboard-migration (CLI tool).",
+    "npm packages are build tooling and are never shipped in the wasm bundle.",
+    "A cargo package is wasm when cargo tree reaches it from fullboard-worker through normal edges for wasm32, excluding proc-macro subtrees.",
+    "Licenses are the SPDX expressions declared in cargo metadata or package-lock.json; license files are not copied.",
+    "License policy categories are computed from the SPDX identifiers: allowed (allow-list), review (permissive or weak copyleft outside the allow-list), forbidden (GPL/AGPL/SSPL), unknown, missing.",
+]
+if not DETERMINISTIC:
+    metadata_notes.append(
+        "Staleness compares artifact mtime with HEAD commit time and the newest build input mtime."
+    )
+else:
+    metadata_notes.append(
+        "Deterministic document: git state, mtimes, artifact hashes and detected tool versions are omitted."
+    )
+
 # --- Document -------------------------------------------------------------
 
 bom = {
     "bomFormat": "Fullboard-Worker-SBOM",
-    "specVersion": "1.0",
+    "specVersion": "1.1",
     "metadata": {
         "generator": {
             "name": "crates/fullboard/migration/sbom.sh",
-            "version": "1",
+            "version": "2",
         },
         "commit": commit,
         "shortCommit": short_commit,
@@ -940,13 +1062,7 @@ bom = {
         "degraded": MODE != "cargo-metadata",
         "wasmClassification": classification,
         "network": "disabled (cargo --locked --offline)",
-        "notes": [
-            "Components cover Cargo.lock (all workspace members) and the Worker npm lockfile.",
-            "npm packages are build tooling and are never shipped in the wasm bundle.",
-            "A cargo package is wasm when cargo tree reaches it from fullboard-worker through normal edges for wasm32, excluding proc-macro subtrees.",
-            "Licenses are the SPDX expressions declared in cargo metadata or package-lock.json; license files are not copied.",
-            "Staleness compares artifact mtime with HEAD commit time and the newest build input mtime.",
-        ],
+        "notes": metadata_notes,
     },
     "worker": {
         "crate": {
@@ -966,6 +1082,14 @@ bom = {
             "devDependencies": package_manifest.get("devDependencies", {}),
         },
     },
+    "migration": {
+        "crate": {
+            "name": "fullboard-migration",
+            "version": migration_version,
+            "manifest": "crates/fullboard/migration/Cargo.toml",
+        },
+    },
+    "vendoredAssets": vendored_assets,
     "lockfiles": [
         {
             "path": "Cargo.lock",
@@ -984,9 +1108,22 @@ bom = {
     "bundle": bundle,
     "migrations": migrations,
     "toolchain": toolchain,
+    "licensePolicy": license_policy,
     "summary": summary,
     "components": components,
 }
+
+if DETERMINISTIC:
+    bom["metadata"]["deterministic"] = True
+    for key in ("commit", "shortCommit", "commitTime", "branch", "dirty", "dirtyEntries"):
+        bom["metadata"].pop(key, None)
+    bom.pop("artifacts", None)
+    bom.pop("bundle", None)
+    toolchain.pop("detected", None)
+else:
+    for asset in vendored_assets:
+        if asset["name"] == "worker-build":
+            asset["detected"] = detected["workerBuild"]
 
 rendered = json.dumps(bom, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 if OUTPUT:

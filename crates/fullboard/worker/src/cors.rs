@@ -146,12 +146,8 @@ mod tests {
 
     #[test]
     fn a_wildcard_is_never_the_allowed_origin() {
-        for reflect in [
-            None,
-            Some(String::new()),
-            Some("*".to_owned()),
-            Some("https://browser.example\r\n".to_owned()),
-        ] {
+        for reflect in [None, Some(String::new()), Some("*".to_owned()), Some("https://browser.example\r\n".to_owned())]
+        {
             assert_eq!(Cors { reflect, denial: None }.allowed_origin(), None);
         }
         assert_eq!(

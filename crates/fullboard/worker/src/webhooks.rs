@@ -37,8 +37,6 @@ const PASSWORD_PURPOSE: &str = "webhook-password";
 const MAX_EVENTS: usize = 100;
 const READ_SCOPE: &[&str] = &["webhooks.read"];
 const WRITE_SCOPE: &[&str] = &["webhooks.write"];
-const PROJECT_READ_SCOPE: &[&str] = &["project.read"];
-const PROJECT_WRITE_SCOPE: &[&str] = &["project.write"];
 
 const COLUMNS: &str = "id,name,description,url,events,enabled,tls,http_user,secret,logs,attempts,\
                        created_at,created_at_ms,updated_at,sequence,revision";
@@ -124,6 +122,7 @@ enum Route<'a> {
     Update(&'a str),
     Delete(&'a str),
     Secret(&'a str),
+    Retry(&'a str),
 }
 
 impl<'a> Route<'a> {

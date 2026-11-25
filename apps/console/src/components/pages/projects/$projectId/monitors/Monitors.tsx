@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
+  AlertCircle,
   BellOff,
   BellRing,
   ChevronRight,
@@ -26,6 +27,7 @@ import {
   useDeleteMonitor,
   useUpdateMonitor,
 } from '@/lib/react-query/hooks'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -185,7 +187,7 @@ export function Monitors({
   onOpenMonitorConsumed,
 }: MonitorsProps) {
   const t = useT()
-  const { monitors, isLoading } = useMonitors(projectId)
+  const { monitors, isLoading, error, refetch } = useMonitors(projectId)
   const updateMutation = useUpdateMonitor(projectId)
   const deleteMutation = useDeleteMonitor(projectId)
   const resourceNames = useResourceNames(projectId, monitors)

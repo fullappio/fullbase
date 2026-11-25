@@ -271,7 +271,7 @@ async fn record_signal(
             &D1Type::Text(&monitor.id),
             &D1Type::Real(now as f64),
             &D1Type::Text(check.result),
-            &check.latency_ms.map(|value| D1Type::Real(value as f64)).unwrap_or(D1Type::Null),
+            &D1Type::Real(check.latency_ms as f64),
             &check.code.map(|value| D1Type::Real(value as f64)).unwrap_or(D1Type::Null),
             &check.certificate_expires_at.as_deref().map(D1Type::Text).unwrap_or(D1Type::Null),
             &D1Type::Text(claim),

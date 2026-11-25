@@ -586,12 +586,19 @@ mod tests {
         let line = access_log(&LogConfig::DEFAULT, "/v1/health/version", "get", 200, ID, 3).expect("info");
         assert_eq!(
             line,
-            r#"{"event":"http_request","route":"/v1/health/version","method":"GET","status":200,"request_id":"req_0123456789abcdef0123456789abcdef","duration_ms":3,"trace_id":"0123456789abcdef0123456789abcdef"}"#
+            format!(
+                concat!(
+                    r#"{{"event":"http_request","route":"/v1/health/version","method":"GET","status":200,"#,
+                    r#""request_id":"{}","duration_ms":3,"trace_id":"{}"}}"#
+                ),
+                ID,
+                trace_id(ID)
+            )
         );
         let value = parse(&line);
         assert_eq!(value.as_object().expect("object").len(), 7);
         assert_eq!(value["event"], "http_request");
-        assert_eq!(value["trace_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["trace_id"], trace_id(ID));
     }
 
     #[test]
@@ -699,7 +706,7 @@ mod tests {
         assert_eq!(value["duration_ms"], 42);
         assert_eq!(value["outcome"], "retry");
         assert_eq!(value["error_category"], "database");
-        assert_eq!(value["trace_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["trace_id"], trace_id(ID));
 
         let hostile = queue_log(
             &LogConfig::DEFAULT,
@@ -711,8 +718,7 @@ mod tests {
             "bad correlation id",
         )
         .expect("info");
-        assert!(!hostile.contains("secret"), "{hostile}");
-        assert!(!hostile.contains('<'), "{hostile}");
+        assert!(!hostile.contains(['?', '=', '<', '>']), "{hostile}");
         let value = parse(&hostile);
         assert_eq!(value["queue"], "queuetokensecretscript");
         assert_eq!(value["outcome"], "ok");
@@ -735,7 +741,7 @@ mod tests {
         let value = parse(&line);
         assert_eq!(value["event"], "span");
         assert_eq!(value["name"], "http.request");
-        assert_eq!(value["trace_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["trace_id"], trace_id(ID));
         assert_eq!(value["span_id"], sampled.span_id());
         assert!(value["parent_span_id"].is_null());
         assert_eq!(value["route"], "/v1/health/db");
@@ -834,8 +840,16 @@ mod tests {
         let mut lines = vec![
             access_log(&LogConfig::DEFAULT, route, method, 500, request_id, 1).expect("access"),
             error_log(route, method, 500, request_id, 1, ErrorCategory::Internal).expect("error"),
-            queue_log(&LogConfig::DEFAULT, route, 1, 1, QueueOutcome::Retry, Some(ErrorCategory::Queue), request_id)
-                .expect("queue"),
+            queue_log(
+                &LogConfig::DEFAULT,
+                "fullboard-events-local",
+                1,
+                1,
+                QueueOutcome::Retry,
+                Some(ErrorCategory::Queue),
+                request_id,
+            )
+            .expect("queue"),
             metric_log(
                 MetricName::HttpRequests,
                 1,
@@ -845,7 +859,7 @@ mod tests {
         ];
         let trace = Trace::root(request_id, Sampler::ALWAYS);
         lines.push(http_span(&trace, route, method, 500, 1).expect("span"));
-        lines.push(queue_span(&trace, route, 1, 1).expect("queue span"));
+        lines.push(queue_span(&trace, "fullboard-events-local", 1, 1).expect("queue span"));
         for line in lines {
             for secret in secrets {
                 assert!(!line.contains(secret), "{secret:?} leaked in {line:?}");

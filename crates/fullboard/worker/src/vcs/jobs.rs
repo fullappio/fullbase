@@ -20,14 +20,14 @@
 //! that one line is the remaining deployment step.
 
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use worker::{
-    Date, Env, Fetch, Headers, Method, RequestInit, Response, Result,
+    Date, Env, Fetch, Headers, Method, RequestInit, Result,
     d1::{D1Database, D1Type},
 };
 
-use super::{Installation, Provider};
+use super::Provider;
 use crate::{
     account::iso,
     compute_builds::{self, BuildWake},
@@ -49,7 +49,6 @@ const STAGING_LIFETIME_MS: i64 = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS: u32 = 30_000;
 const DEFAULT_SIZE_LIMIT: u64 = 30_000_000;
 const ARCHIVE_HARD_LIMIT: u64 = 128 * 1024 * 1024;
-const TOKEN_PURPOSE: &str = "vcs-installation";
 
 /// Consume a bounded batch and prune expired rows.
 pub(crate) async fn scheduled(env: &Env) -> Result<()> {
@@ -646,7 +645,7 @@ async fn create_deployment(
                 D1Type::Text(&resource.source_sequence),
                 D1Type::Real(now as f64),
                 D1Type::Text(&payload.branch),
-                D1Type::Text(&job_document_installation(model)),
+                D1Type::Text(text_value(model, "installationId")),
                 D1Type::Text(adapter),
                 D1Type::Text(fallback),
                 D1Type::Text(&document),
@@ -766,10 +765,6 @@ async fn create_deployment(
     }
 }
 
-fn job_document_installation(model: &Value) -> String {
-    text_value(model, "installationId").to_owned()
-}
-
 fn repository_name(model: &Value, payload: &BuildPayload) -> String {
     first_non_empty(&[&payload.repository_name, text_value(model, "providerRepositoryName")])
 }
@@ -828,7 +823,7 @@ struct JobRow {
 const JOB_COLUMNS: &str = "project_id,id,provider,kind,event,delivery_id,installation_id,resource_type,resource_id,\
                            status,attempts,last_error,created_at_ms,finished_at_ms,created_at,updated_at";
 
-pub(crate) async fn list(env: &Env, db: &D1Database, project: &str) -> Result<Value> {
+pub(crate) async fn list(db: &D1Database, project: &str) -> Result<Value> {
     let rows = db
         .prepare(format!(
             "SELECT {JOB_COLUMNS} FROM platform_vcs_jobs WHERE project_id=?1
@@ -840,19 +835,19 @@ pub(crate) async fn list(env: &Env, db: &D1Database, project: &str) -> Result<Va
         .results::<JobRow>()?;
     let mut jobs = Vec::with_capacity(rows.len());
     for row in &rows {
-        jobs.push(model(env, db, row).await?);
+        jobs.push(model(db, row).await?);
     }
     Ok(json!({ "total": jobs.len(), "jobs": jobs }))
 }
 
-pub(crate) async fn status(env: &Env, db: &D1Database, project: &str, id: &str) -> Result<Option<Value>> {
+pub(crate) async fn status(db: &D1Database, project: &str, id: &str) -> Result<Option<Value>> {
     let row = db
         .prepare(format!("SELECT {JOB_COLUMNS} FROM platform_vcs_jobs WHERE project_id=?1 AND id=?2"))
         .bind_refs([D1Type::Text(project), D1Type::Text(id)].iter())?
         .first::<JobRow>(None)
         .await?;
     match row {
-        Some(row) => Ok(Some(model(env, db, &row).await?)),
+        Some(row) => Ok(Some(model(db, &row).await?)),
         None => Ok(None),
     }
 }
@@ -861,22 +856,22 @@ pub(crate) async fn refresh(env: &Env) -> Result<()> {
     scheduled(env).await
 }
 
-async fn model(env: &Env, db: &D1Database, row: &JobRow) -> Result<Value> {
+async fn model(db: &D1Database, row: &JobRow) -> Result<Value> {
     let mut value = json!({
-        "$id": row.id,
-        "$createdAt": row.created_at,
-        "$updatedAt": row.updated_at,
-        "projectId": row.project_id,
-        "provider": row.provider,
-        "kind": row.kind,
-        "event": row.event,
-        "deliveryId": row.delivery_id,
-        "installationId": row.installation_id,
-        "resourceType": row.resource_type,
-        "resourceId": row.resource_id,
-        "status": row.status,
+        "$id": &row.id,
+        "$createdAt": &row.created_at,
+        "$updatedAt": &row.updated_at,
+        "projectId": &row.project_id,
+        "provider": &row.provider,
+        "kind": &row.kind,
+        "event": &row.event,
+        "deliveryId": &row.delivery_id,
+        "installationId": &row.installation_id,
+        "resourceType": &row.resource_type,
+        "resourceId": &row.resource_id,
+        "status": &row.status,
         "attempts": row.attempts,
-        "lastError": row.last_error,
+        "lastError": &row.last_error,
         "finishedAt": row.finished_at_ms.map(iso).transpose()?,
     });
     if row.kind == "build" {
@@ -886,10 +881,9 @@ async fn model(env: &Env, db: &D1Database, row: &JobRow) -> Result<Value> {
             .bind_refs([D1Type::Text(&row.project_id), D1Type::Text(&id)].iter())?
             .first::<String>(Some("status"))
             .await?;
-        value["deploymentId"] = id.into();
+        value["deploymentId"] = Value::String(id);
         value["deploymentStatus"] = deployment.map_or(Value::Null, Value::String);
     }
-    let _ = env;
     Ok(value)
 }
 
