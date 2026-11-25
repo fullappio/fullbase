@@ -82,7 +82,7 @@ impl Fixture {
                 return Err("invalid WebAuthn user handle".into());
             }
             let mut signed = authenticator.clone();
-            signed.extend(Sha256::digest(client.as_bytes()));
+            signed.extend(Sha256::digest(&client));
             let signature = signing.sign(&signed)?;
             json!({
                 "clientDataJSON":URL_SAFE_NO_PAD.encode(client),

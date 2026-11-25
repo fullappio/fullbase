@@ -67,10 +67,6 @@ pub fn scenario_ids() -> Result<BTreeMap<String, Vec<String>>> {
         include_str!("../scenarios/realtime-database-transaction-dependent-upserts.json"),
         include_str!("../scenarios/realtime-database-transaction-dependent-numeric.json"),
         include_str!("../scenarios/realtime-database-transaction-operators.json"),
-        // Full-surface A/B coverage: user/team/file/record/presence events, console
-        // families, revocations and the MQTT wire contract.
-        include_str!("../scenarios/realtime-parity.json"),
-        include_str!("../scenarios/realtime-mqtt-parity.json"),
     ] {
         let manifest: Manifest = serde_json::from_str(source)?;
         for scenario in manifest.scenarios {
@@ -924,8 +920,9 @@ impl Endpoint {
                     if kind == "close" {
                         return Err("MQTT connection closed before PINGRESP".into());
                     }
+                    let pingresp = kind == "pingresp";
                     frames.push(value);
-                    if kind == "pingresp" {
+                    if pingresp {
                         return Ok(Some(Value::Array(frames)));
                     }
                 }

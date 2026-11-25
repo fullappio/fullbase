@@ -1050,8 +1050,8 @@ try {
   });
   assert.equal(blockedRefresh.body.type, "general_conflict");
   await db
-    .prepare("DELETE FROM platform_session_refresh WHERE (project_id,user_id,session_id)=(?,?,?)")
-    .bind(project, "oauth-link-user", currentOAuth.body.$id)
+    .prepare("DELETE FROM platform_session_refresh WHERE project_id=?")
+    .bind(project)
     .run();
   const refreshPair = await Promise.all([
     request("PATCH", "/account/sessions/current", { cookie: oauthAgain.cookie, status: null }),

@@ -115,6 +115,10 @@ struct Prepared {
     statements: Vec<String>,
 }
 
+fn record_error(index: usize, reason: impl std::fmt::Display) -> String {
+    format!("messaging record {}: {reason}", index + 1)
+}
+
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut topics = Vec::new();
     let mut subscribers = Vec::new();
@@ -131,22 +135,21 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let invalid = |reason| format!("messaging record {}: {reason}", index + 1);
-        let record: Record = serde_json::from_str(&line).map_err(|_| invalid("invalid messaging document"))?;
+        let record: Record = serde_json::from_str(&line).map_err(|_| record_error(index, "invalid messaging document"))?;
         let project = &record.project_id;
         if !identifier(project) {
-            return Err(invalid("invalid project ID").into());
+            return Err(record_error(index, "invalid project ID").into());
         }
-        let mut document_keys = |kind: &str, document: &Document| -> Result<(Option<i64>, i64)> {
+        let mut document_keys = |kind: &'static str, document: &Document| -> Result<(Option<i64>, i64)> {
             if !identifier(&document.id) || !ids.insert((kind, project.clone(), document.id.clone())) {
-                return Err(invalid("invalid or duplicate document ID").into());
+                return Err(record_error(index, "invalid or duplicate document ID").into());
             }
-            let sequence = parse_sequence(&document.sequence).map_err(|_| invalid("invalid sequence"))?;
+            let sequence = parse_sequence(&document.sequence).map_err(|_| record_error(index, "invalid sequence"))?;
             if sequence.is_some_and(|value| value <= 0 || !sequences.insert((kind, project.clone(), value))) {
-                return Err(invalid("sequence must be positive and unique within its project and collection").into());
+                return Err(record_error(index, "sequence must be positive and unique within its project and collection").into());
             }
-            let created = timestamp(&document.created_at).map_err(|_| invalid("invalid creation date"))?;
-            timestamp(document.updated_at()).map_err(|_| invalid("invalid update date"))?;
+            let created = timestamp(&document.created_at).map_err(|_| record_error(index, "invalid creation date"))?;
+            timestamp(document.updated_at()).map_err(|_| record_error(index, "invalid update date"))?;
             Ok((sequence, created))
         };
         let (kind, id, sequence, created) = match &record.item {
@@ -171,23 +174,23 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                 ("pushLedger", entry.document.id.clone(), sequence, created)
             }
             Item::DeliveryPlan(plan) => {
-                let sequence = plan.sequence().map_err(|error| invalid(&format!("invalid delivery plan: {error}")))?;
+                let sequence = plan.sequence().map_err(|error| record_error(index, &format!("invalid delivery plan: {error}")))?;
                 if !identifier(&plan.message_id)
                     || !plan_keys.insert((project.clone(), plan.message_id.clone(), sequence))
                 {
-                    return Err(invalid("invalid or duplicate delivery plan identity").into());
+                    return Err(record_error(index, "invalid or duplicate delivery plan identity").into());
                 }
-                let touched = plan.touched().map_err(|error| invalid(&format!("invalid delivery plan: {error}")))?;
+                let touched = plan.touched().map_err(|error| record_error(index, &format!("invalid delivery plan: {error}")))?;
                 ("deliveryPlan", plan.message_id.clone(), Some(sequence), touched)
             }
             Item::Target(_) => {
-                return Err(invalid(
+                return Err(record_error(index, 
                     "target documents are carried inside their user; run users-sql before messaging-sql",
                 )
                 .into());
             }
             Item::MessageTarget(_) => {
-                return Err(invalid("message targets are the targets array of a message record").into());
+                return Err(record_error(index, "message targets are the targets array of a message record").into());
             }
         };
         let statements = match &record.item {
@@ -199,7 +202,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                     || topic.expiry.is_some_and(|value| !(0..=604800).contains(&value))
                     || topic.delivery_sequence < 0
                 {
-                    return Err(invalid("topic fields are outside their supported range").into());
+                    return Err(record_error(index, "topic fields are outside their supported range").into());
                 }
                 let name = literal(&topic.name);
                 let description = literal(topic.description.as_deref().unwrap_or_default());
@@ -245,7 +248,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
                     || !matches!(subscriber.provider_type.as_str(), "email" | "sms" | "push")
                     || !memberships.insert((project.clone(), subscriber.topic_id.clone(), subscriber.target_id.clone()))
                 {
-                    return Err(invalid("invalid or duplicate topic and target binding").into());
+                    return Err(record_error(index, "invalid or duplicate topic and target binding").into());
                 }
                 vec![format!(
                     "INSERT INTO platform_messaging_subscribers (project_id,id,sequence,topic_id,target_id,user_id,provider_type,created_at,updated_at) VALUES
@@ -268,7 +271,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         };
         for statement in &statements {
             if statement.len() > 100_000 {
-                return Err(invalid("SQL statement exceeds 100000 bytes after escaping").into());
+                return Err(record_error(index, "SQL statement exceeds 100000 bytes after escaping").into());
             }
         }
         let group = match kind {

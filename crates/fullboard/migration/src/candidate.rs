@@ -198,7 +198,7 @@ fn check_working_tree(tree: Option<&WorkingTree>) -> Result<()> {
 fn check_artifacts(artifacts: &BTreeMap<String, Artifact>) -> Result<()> {
     for (name, artifact) in artifacts {
         if !digest(&artifact.sha256) {
-            return Err(format!("artifact {name} records an invalid sha256")).into();
+            return Err(format!("artifact {name} records an invalid sha256").into());
         }
     }
     coverage(artifacts)?;

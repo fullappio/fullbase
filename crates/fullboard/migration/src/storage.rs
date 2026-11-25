@@ -265,7 +265,7 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                     .as_str()
                     .filter(|signature| !signature.is_empty())
                     .ok_or_else(|| invalid("missing historical signature"))?;
-                signature_shape(signature, chunks_total).map_err(invalid)?;
+                signature_shape(signature, chunks_total).map_err(|error| format!("storage record {number}: {error}"))?;
                 let encrypted = match file.get("encryption") {
                     None | Some(Value::Null) => false,
                     Some(Value::Bool(value)) => *value,
@@ -282,7 +282,7 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                     let expected = encrypted_size(plaintext_size)
                         .ok_or_else(|| invalid("encrypted size overflows the 64-bit size space"))?;
                     if actual_size != expected {
-                        return Err(invalid(format!(
+                        return Err(invalid(&format!(
                             "encrypted sizeActual {actual_size} does not match the segmented envelope size {expected} for {plaintext_size} plaintext bytes"
                         ))
                         .into());
@@ -290,7 +290,7 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                 } else if actual_size != plaintext_size {
                     return Err(invalid("sizeActual does not match sizeOriginal for a plaintext object").into());
                 }
-                let custom_metadata = encryption_metadata(&custom_metadata, encrypted).map_err(invalid)?;
+                let custom_metadata = encryption_metadata(&custom_metadata, encrypted).map_err(|error| format!("storage record {number}: {error}"))?;
                 let blob = blob.ok_or_else(|| invalid("missing local blob path"))?;
                 let expected_size = if encrypted { actual_size } else { plaintext_size };
                 let digests = verify_blob(&blob, expected_size)
@@ -336,8 +336,8 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                     .and_then(Value::as_u64)
                     .filter(|length| *length > 0)
                     .ok_or_else(|| invalid("part length must be a positive whole number"))?;
-                let sha256 = hex_digest(&part, "sha256", 64).map_err(invalid)?;
-                let md5 = hex_digest(&part, "md5", 32).map_err(invalid)?;
+                let sha256 = hex_digest(&part, "sha256", 64).map_err(|error| format!("storage record {number}: {error}"))?;
+                let md5 = hex_digest(&part, "md5", 32).map_err(|error| format!("storage record {number}: {error}"))?;
                 let etag = match part.get("etag") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(etag))

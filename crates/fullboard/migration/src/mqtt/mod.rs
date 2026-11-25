@@ -39,7 +39,7 @@ pub fn target(url: &str) -> Result<SocketAddr> {
         || uri.path().is_empty()
         || !uri.path().starts_with('/')
         || uri.query().is_some()
-        || uri.fragment().is_some()
+        || url.contains('#')
         || !host.parse::<IpAddr>()?.is_loopback()
     {
         return Err("MQTT URL must be ws:// on a numeric loopback host with an explicit port and path".into());

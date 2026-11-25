@@ -193,6 +193,7 @@ async function addUser(projectId, id, options = {}) {
     )
     .bind(projectId, id, JSON.stringify(profile(id, options)), options.email || null)
     .run();
+  return profile(id, options);
 }
 
 async function addSession(projectId, user, secret) {
@@ -412,7 +413,7 @@ try {
   });
   assert.equal(ldapIsolated.body.type, "user_auth_method_unsupported");
   await db.prepare("UPDATE platform_projects SET auth_policy=json_set(auth_policy,'$.duration',3600) WHERE id=?").bind(other).run();
-  const ldapTooLong = await request(project, "POST", "/account/sessions/ldap", {
+  const ldapTooLong = await request(other, "POST", "/account/sessions/ldap", {
     json: { ...ldapInput, duration: 7200 },
     status: 400,
   });
@@ -544,9 +545,9 @@ try {
   await request(project, "POST", "/account/verifications/phone", { status: 401 });
   const otherProjectConfirm = await request(other, "PUT", "/account/verifications/phone", {
     json: { userId: "phone-user", secret: "246810" },
-    status: 404,
+    status: 401,
   });
-  assert.equal(otherProjectConfirm.body.type, "user_not_found");
+  assert.equal(otherProjectConfirm.body.type, "user_invalid_token");
   passed("phone_verification_success_aliases_errors_and_isolation");
 
   // --- OAuth2 mock session and token --------------------------------------
@@ -676,7 +677,7 @@ try {
     project,
     "GET",
     `/account/sessions/oauth2/mock/redirect?state=${encodeURIComponent(errorState)}&error=access_denied&error_description=Cancelled`,
-    { status: 301 },
+    { cookie: cookieHeader(errorJar), status: 301 },
   );
   assert.match(providerError.location, /user_oauth2_provider_error/);
   assert.match(providerError.location, /access_denied/);
@@ -686,7 +687,7 @@ try {
     other,
     "GET",
     `/account/sessions/oauth2/mock/redirect?state=${encodeURIComponent(isolationState)}`,
-    { status: 401 },
+    { cookie: cookieHeader(errorJar), status: 401 },
   );
   assert.equal(crossProjectCallback.body.type, "user_oauth2_state_invalid");
   passed("oauth2_callback_case_validation_state_binding_and_project_isolation");

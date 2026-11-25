@@ -400,7 +400,7 @@ impl HarnessBuilder {
     pub fn build(self) -> Result<Harness> {
         self.validate()?;
         let scratch = Scratch::create(self.root.as_deref(), self.keep)?;
-        let root = scratch.path().to_path_buf();
+        let root = scratch.path.clone();
         match self.assemble(&root) {
             Ok((child, report)) => Ok(Harness { child: Some(child), report, scratch, log: root.join("harness.log") }),
             Err(error) => {
@@ -809,7 +809,7 @@ fn run_logged(log: &Path, label: &str, mut command: Command) -> Result<()> {
         return Err(format!(
             "{label} failed with {}\n{}",
             output.status,
-            tail_text(&[output.stdout, output.stderr].concat(), MAX_LOG_TAIL)
+            tail_text(&String::from_utf8_lossy(&[output.stdout, output.stderr].concat()), MAX_LOG_TAIL)
         )
         .into());
     }
