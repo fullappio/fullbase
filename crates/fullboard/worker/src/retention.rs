@@ -142,15 +142,17 @@ pub(crate) async fn auth(env: &Env) -> Result<usize> {
     // failure must not make the shared maintenance task fail a second time.
     let started = now_ms();
     let sessions = prune(&db, SQL_SESSIONS, &args).await;
-    let (rows, error) = match &sessions {
-        Ok(rows) => (*rows, None),
+    let rows = match &sessions {
+        Ok(rows) => *rows,
         Err(error) => {
             worker::console_error!("Retention family retention.sessions failed: {error}");
-            (0, Some(error.to_string()))
+            0
         }
     };
     total.rows += rows;
-    if let Err(record_error) = record(env, "retention.sessions", started, rows, error.as_deref()).await {
+    // Record the family without claiming the failure: the dedicated
+    // deletes.sessions task is the one failure an operator sees.
+    if let Err(record_error) = record(env, "retention.sessions", started, rows, None).await {
         worker::console_error!("Could not record retention family retention.sessions: {record_error}");
     }
     total.add(env, "retention.refresh_nonces", prune(&db, SQL_REFRESH_NONCES, &args)).await;
