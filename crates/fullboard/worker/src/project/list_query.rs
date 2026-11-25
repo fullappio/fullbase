@@ -5,10 +5,9 @@ use worker::{Request, d1::D1Type};
 /// The reference caps every reported list total at `APP_LIMIT_COUNT` (5000).
 pub(crate) const TOTAL_LIMIT: u32 = 5000;
 
-/// A list may not ask for more rows than the reference count cap; a larger
-/// page cannot be observed through `total` anyway and a bounded page keeps the
-/// expensive orders on the project catalogs from scanning the whole table.
-const LIMIT_MAX: usize = 5000;
+/// The largest page a D1 integer bind can express. The reference `Query\Limit`
+/// has no 5000 cap of its own; only the reported total is capped.
+const LIMIT_MAX: usize = i32::MAX as usize;
 const QUERIES_MAX: usize = 100;
 const QUERY_BYTES_MAX: usize = 4096;
 const VALUES_MAX: usize = 100;

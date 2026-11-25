@@ -3,7 +3,10 @@ use std::io::{BufRead, Write};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, projects::literal};
+use crate::{
+    Result,
+    projects::{literal, timestamp},
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +87,13 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let key = (record.project_id, record.database.id.clone());
         let source_sequence = parse_sequence(&record.database.sequence)
             .map_err(|_| format!("database record {number}: invalid sequence"))?;
+        if source_sequence.is_some_and(|sequence| sequence <= 0) {
+            return Err(format!("database record {number}: sequence must be positive").into());
+        }
+        timestamp(&record.database.created_at)
+            .map_err(|_| format!("database record {number}: invalid creation timestamp"))?;
+        timestamp(&record.database.updated_at)
+            .map_err(|_| format!("database record {number}: invalid update timestamp"))?;
         if records.insert(key, (record.database, source_sequence)).is_some() {
             return Err(format!("database record {number}: duplicate database in project").into());
         }
@@ -97,7 +107,7 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         let sequence = source_sequence.map_or_else(|| "NULL".to_owned(), |sequence| sequence.to_string());
         writeln!(
             output,
-            "INSERT INTO platform_database_catalog (project_id, id, type, response, source_sequence) VALUES ({project}, {id}, '{kind}', {response}, {sequence}) ON CONFLICT(project_id, id) DO UPDATE SET type = excluded.type, response = excluded.response, source_sequence = excluded.source_sequence, mutation_token = NULL;"
+            "INSERT INTO platform_database_catalog (project_id, id, type, response, source_sequence) VALUES ({project}, {id}, '{kind}', {response}, {sequence}) ON CONFLICT(project_id, id) DO UPDATE SET type = excluded.type, response = excluded.response, source_sequence = coalesce(excluded.source_sequence, source_sequence), mutation_token = NULL;"
         )?;
     }
     output.flush()?;

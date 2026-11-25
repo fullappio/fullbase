@@ -332,6 +332,44 @@ try {
   assert.equal(reread.body.current, true);
   passed("provider_rotation_reissues_tokens_masks_audit_and_keeps_cookie");
 
+  // ------------------------------------------------ device/session binding
+  const createdDevice = await request("POST", `/account/devices`, {
+    sessionCookie: cookie(projectA, userId, secretA),
+    status: 201,
+  });
+  const deviceName = `a_device_${projectA}`;
+  const deviceSecret = createdDevice.cookies
+    .find((line) => line.startsWith(deviceName + "="))
+    ?.split(";")[0]
+    .slice(deviceName.length + 1);
+  assert.ok(deviceSecret, "device creation sets the device cookie");
+  const deviceId = createdDevice.body.$id;
+  assert.ok(deviceId, "device creation returns the device ID");
+  const adopted = await sessionRow(projectA);
+  assert.equal(adopted.device_id, deviceId, "the current session is bound to the device");
+  await db
+    .prepare("UPDATE platform_auth_devices SET expires_at_ms=? WHERE project_id=? AND id=?")
+    .bind(Date.now() + 60_000, projectA, deviceId)
+    .run();
+  const deviceRenewal = await request("PATCH", `/account/sessions/current`, {
+    sessionCookie: `${cookie(projectA, userId, secretA)}; ${deviceName}=${encodeURIComponent(deviceSecret)}`,
+  });
+  assert.equal(deviceRenewal.status, 200);
+  assertDuration(deviceRenewal.body.expire, 3600);
+  const deviceRow = await db
+    .prepare("SELECT expires_at_ms FROM platform_auth_devices WHERE project_id=? AND id=?")
+    .bind(projectA, deviceId)
+    .first();
+  assert.ok(deviceRow.expires_at_ms >= Date.now() + 3_500_000, "the device expiry follows the renewed session");
+  assert.ok(
+    deviceRenewal.cookies.some((line) => line.startsWith(deviceName + "=")),
+    "renewal refreshes the bound device cookie",
+  );
+  const fallback = JSON.parse(deviceRenewal.headers.get("x-fallback-cookies"));
+  assert.ok(fallback[deviceName], "the fallback cookie map carries the device credential");
+  assert.ok(fallback[`a_session_${projectA}`], "the fallback cookie map keeps the session credential");
+  passed("device_bound_renewal_extends_and_refreshes_the_device_cookie");
+
   // ------------------------------------------------------- single-use lease
   const otherLease = sha256("session-refresh-proof-other-lease");
   const activeLease = sha256("session-refresh-proof-active-lease");

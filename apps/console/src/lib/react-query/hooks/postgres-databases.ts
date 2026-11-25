@@ -12,6 +12,7 @@ import {
 import { Query } from '@appwrite.io/console'
 import type { Models } from '@appwrite.io/console'
 import { sdk } from '@/lib/appwrite/sdk'
+import { isCloudProfile } from '@/lib/console-profiles'
 import {
   invalidateDatabaseModel,
   refetchProjectDatabaseLists,
@@ -792,7 +793,7 @@ export function postgresDatabaseQueryOptions(
   return queryOptions({
     queryKey: ['postgres-database', 'project', projectId, databaseId],
     queryFn: () => fetchPostgresDatabase(projectId!, databaseId!),
-    enabled: !!projectId && !!databaseId,
+    enabled: isCloudProfile() && !!projectId && !!databaseId,
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,
@@ -920,7 +921,7 @@ export function postgresDatabaseCredentialsQueryOptions(
     ],
     queryFn: () =>
       fetchPostgresDatabaseCredentials(projectId!, databaseId!),
-    enabled: !!projectId && !!databaseId,
+    enabled: isCloudProfile() && !!projectId && !!databaseId,
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,

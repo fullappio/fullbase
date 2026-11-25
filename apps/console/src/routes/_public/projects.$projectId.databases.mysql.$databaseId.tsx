@@ -8,7 +8,6 @@ import {
 } from '@/lib/react-query/hooks'
 import { throwRedirectIfDedicatedDatabaseProvisioning } from '@/lib/databases/dedicated-database-provisioning-access'
 import { mysqlNav } from '@/lib/mysql-database-routes'
-import { DatabaseTypeUnavailable } from '@/components/pages/projects/$projectId/databases/_components/DatabaseTypeUnavailable'
 import { MysqlSidebarProvider } from '@/components/pages/projects/$projectId/databases/mysql/_components/MysqlSidebarContext'
 import { MysqlShell } from '@/components/pages/projects/$projectId/databases/mysql/MysqlShell'
 
@@ -63,11 +62,7 @@ export const Route = createFileRoute(
 })
 
 function MysqlDatabaseLayout() {
-  const { projectId, databaseId } = Route.useParams()
-
-  if (!isCloudProfile()) {
-    return <DatabaseTypeUnavailable projectId={projectId} />
-  }
+  const { databaseId } = Route.useParams()
 
   return (
     <MysqlSidebarProvider key={databaseId} databaseId={databaseId}>

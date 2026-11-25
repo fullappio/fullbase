@@ -12,6 +12,7 @@ import {
 import { Query } from '@appwrite.io/console' // pragma: allowlist secret
 import type { Models } from '@appwrite.io/console' // pragma: allowlist secret
 import { sdk } from '@/lib/appwrite/sdk' // pragma: allowlist secret
+import { isCloudProfile } from '@/lib/console-profiles'
 import {
   invalidateDatabaseModel,
   refetchProjectDatabaseLists,
@@ -798,7 +799,7 @@ export function mysqlDatabaseQueryOptions(
   return queryOptions({
     queryKey: ['mysql-database', 'project', projectId, databaseId],
     queryFn: () => fetchMysqlDatabase(projectId!, databaseId!),
-    enabled: !!projectId && !!databaseId,
+    enabled: isCloudProfile() && !!projectId && !!databaseId,
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,
@@ -926,7 +927,7 @@ export function mysqlDatabaseCredentialsQueryOptions(
     ],
     queryFn: () =>
       fetchMysqlDatabaseCredentials(projectId!, databaseId!),
-    enabled: !!projectId && !!databaseId,
+    enabled: isCloudProfile() && !!projectId && !!databaseId,
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,

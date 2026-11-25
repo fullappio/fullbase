@@ -32,8 +32,9 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrations = process.env.FULLBOARD_MIGRATIONS_DIR ?? resolve(here, "../../worker/migrations");
-const migration = "0141_retention.sql";
 const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+const migration = files.find((name) => /^\d{4}_retention\.sql$/.test(name));
+assert.ok(migration, `the retention migration is missing from ${migrations}`);
 assert.ok(files.includes(migration), `${migration} is missing from ${migrations}`);
 
 const source = readFileSync(resolve(here, "../../worker/src/retention.rs"), "utf8").replace(/\s+/g, "");
@@ -706,13 +707,12 @@ for (const name of [
   "platform_messaging_messages_retention",
   "platform_schedules_message",
   "platform_notifications_retention",
-  "platform_notifications_target",
   "platform_project_transfers_expiry",
   "platform_migrations_retention",
   "platform_auth_devices_anonymous",
 ]) {
   assert.ok(indexes.includes(name), `missing retention index ${name}`);
 }
-pass(`${migration} adds the 8 retention access paths`);
+pass(`${migration} adds the 7 retention access paths`);
 
 console.log(`retention-proof: ${passed.length} scenarios passed`);

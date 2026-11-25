@@ -157,25 +157,14 @@ pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &BuildWake) -> Res
         .map(|_| ());
     }
     let deadline = now + build_timeout_ms(env);
-    let outcome: std::result::Result<Artifact, String> =
-        match serde_json::from_str::<Options>(&deployment.options) {
-            // A deployment whose source only the external jobs service can fetch
-            // fails deterministically here, before any source read.
-            Ok(options) if !options.external.is_empty() => Err(options.external),
-            _ => {
-                with_heartbeat(
-                    env,
-                    db,
-                    &job,
-                    &deployment,
-                    &lease,
-                    lease_duration,
-                    deadline,
-                    fixture_delay_ms(env),
-                )
-                .await?
-            }
-        };
+    let outcome: std::result::Result<Artifact, String> = match serde_json::from_str::<Options>(&deployment.options) {
+        // A deployment whose source only the external jobs service can fetch
+        // fails deterministically here, before any source read.
+        Ok(options) if !options.external.is_empty() => Err(options.external),
+        _ => {
+            with_heartbeat(env, db, &job, &deployment, &lease, lease_duration, deadline, fixture_delay_ms(env)).await?
+        }
+    };
     finish(db, &job, &deployment, &lease, outcome).await.map(|_| ())
 }
 

@@ -83,7 +83,7 @@ async fn process(db: &D1Database, env: &Env, project: Option<&str>) -> Result<()
 }
 
 async fn claim(db: &D1Database, lease: &str, now: i64, project: Option<&str>) -> Result<Vec<ClaimedJob>> {
-    let scope = if project.is_some() { " AND project_id=?6" } else { "" };
+    let scope = " AND (?6='' OR project_id=?6)";
     db.prepare(format!(
         "UPDATE platform_vcs_jobs
          SET status='processing', lease=?1, lease_until_ms=?2, attempts=attempts+1, updated_at=?3

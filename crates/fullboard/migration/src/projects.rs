@@ -90,8 +90,6 @@ struct PlatformRow {
 
 pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut projects = BTreeMap::new();
-    let mut key_ids = BTreeSet::new();
-    let mut platform_ids = BTreeSet::new();
     for (index, line) in input.lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() {
@@ -101,12 +99,6 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             format!("project record {}: invalid project JSON at column {}", index + 1, error.column())
         })?;
         let project = prepare(project, index + 1)?;
-        if project.keys.iter().filter_map(|key| key.id.as_ref()).any(|id| !key_ids.insert(id.clone())) {
-            return Err(format!("project record {}: duplicate stored key ID", index + 1).into());
-        }
-        if project.platforms.iter().filter_map(|client| client.id.as_ref()).any(|id| !platform_ids.insert(id.clone())) {
-            return Err(format!("project record {}: duplicate client platform ID", index + 1).into());
-        }
         if projects.insert(project.id.clone(), project).is_some() {
             return Err(format!("project record {}: duplicate project ID", index + 1).into());
         }
@@ -127,12 +119,23 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             output,
             "INSERT INTO platform_projects (id, rest_enabled, graphql_enabled, locale_enabled, account_enabled, sessions_invalidated_at_ms, services, auth_policy, display_name, platform_hosts, project_metadata) VALUES ({id}, {rest}, {graphql}, {locale}, {account}, {invalidated_at}, {services}, {policy}, {name}, '[]', {metadata}) ON CONFLICT(id) DO UPDATE SET rest_enabled = excluded.rest_enabled, graphql_enabled = excluded.graphql_enabled, locale_enabled = excluded.locale_enabled, account_enabled = excluded.account_enabled, sessions_invalidated_at_ms = excluded.sessions_invalidated_at_ms, services = excluded.services, auth_policy = excluded.auth_policy, display_name = excluded.display_name, platform_hosts = excluded.platform_hosts, project_metadata = excluded.project_metadata;"
         )?;
-        let retained = serde_json::to_string(&project.keys.iter().map(|key| &key.digest).collect::<Vec<_>>())?;
-        let retained = literal(&retained);
+        let mut digests = project.keys.iter().map(|key| &key.digest).collect::<Vec<_>>();
+        digests.sort();
+        let retained = literal(&serde_json::to_string(&digests)?);
         writeln!(
             output,
             "DELETE FROM platform_project_keys WHERE project_id = {id} AND ephemeral=0 AND secret_digest NOT IN (SELECT value FROM json_each({retained}));"
         )?;
+        let mut ids = project.keys.iter().filter_map(|key| key.id.as_deref()).collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            let ids = literal(&serde_json::to_string(&ids)?);
+            writeln!(
+                output,
+                "DELETE FROM platform_project_keys WHERE project_id = {id} AND id IN (SELECT value FROM json_each({ids})) AND secret_digest NOT IN (SELECT value FROM json_each({retained}));"
+            )?;
+        }
         writeln!(output, "DELETE FROM platform_client_registrations WHERE project_id={id};")?;
         if let Some((sequence, sealed)) = &project.oauth2 {
             let sequence = literal(sequence);
@@ -168,10 +171,11 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             let sealed = key.sealed_secret.as_deref().map_or_else(|| "NULL".to_owned(), literal);
             writeln!(
                 output,
-                "INSERT INTO platform_project_keys (project_id, id, secret_digest, scopes, expires_at_ms, profile, sealed_secret)
-                 VALUES ({project_id}, {id}, '{digest}', {scopes}, {expires}, {profile}, {sealed})
+                "INSERT INTO platform_project_keys (project_id, id, secret_digest, scopes, expires_at_ms, profile, sealed_secret, ephemeral)
+                 VALUES ({project_id}, {id}, '{digest}', {scopes}, {expires}, {profile}, {sealed}, 0)
                  ON CONFLICT(project_id, secret_digest) DO UPDATE SET id=excluded.id, scopes=excluded.scopes,
-                 expires_at_ms=excluded.expires_at_ms, profile=excluded.profile, sealed_secret=excluded.sealed_secret;"
+                 expires_at_ms=excluded.expires_at_ms, profile=excluded.profile, sealed_secret=excluded.sealed_secret,
+                 ephemeral=0;"
             )?;
         }
     }

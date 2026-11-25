@@ -169,22 +169,29 @@ define(
   [
     "abuse-proof",
     "abuse-writes-proof",
+    "account-keys-proof",
     "access-proof",
     "console-admin-access-proof",
+    "console-redirects-proof",
     "console-admin-proof",
     "console-key-proof",
     "cors-proof",
+    "http-hardening-proof",
     "impersonation-proof",
     "jwt-jwks-proof",
     "messaging-delivery-hardening-proof",
     "messaging-providers-proof",
     "mock-routes-proof",
+    "mock-service-proof",
     "origin-proof",
     "permissions-proof",
+    "project-smtp-proof",
     "project-list-query-proof",
+    "project-metadata-proof",
     "project-platform-proof",
     "project-routes-proof",
     "presences-mqtt-proof",
+    "security-headers-proof",
     "users-admin-proof",
     "vcs-proof",
     "worker-delivery-proof",
@@ -192,7 +199,7 @@ define(
   ],
   { class: "bundle", state: "self", args: ["bundle", "state"] },
 );
-define(["catalog-schema-proof", "project-scoped-ids-proof"], {
+define(["catalog-schema-proof", "project-scoped-ids-proof", "vectorsdb-proof"], {
   class: "bundle",
   state: "self",
   args: ["bundle", "state", "migrations"],
@@ -237,6 +244,8 @@ define(["account-router-proof"], { class: "bundle", state: "none", args: ["bundl
 // Bundle proofs that read a state pre-migrated by the runner.
 define(
   [
+    "adversarial-query-proof",
+    "adversarial-storage-proof",
     "avatars-proof",
     "database-aggregate-vector-proof",
     "database-pagination-proof",

@@ -106,7 +106,13 @@ impl Pattern {
         false
     }
 
-    fn expression_ends(&self, expression: &[Vec<Piece>], text: &[char], position: usize, budget: &mut u32) -> Vec<usize> {
+    fn expression_ends(
+        &self,
+        expression: &[Vec<Piece>],
+        text: &[char],
+        position: usize,
+        budget: &mut u32,
+    ) -> Vec<usize> {
         let mut ends = Vec::new();
         for sequence in expression {
             ends.extend(self.sequence_ends(sequence, text, position, budget));
@@ -208,24 +214,19 @@ impl Pattern {
                 }
             }
             Atom::WordBoundary => {
-                let before = position.checked_sub(1).and_then(|index| text.get(index)).is_some_and(|value| value.is_alphanumeric() || *value == '_');
+                let before = position
+                    .checked_sub(1)
+                    .and_then(|index| text.get(index))
+                    .is_some_and(|value| value.is_alphanumeric() || *value == '_');
                 let after = text.get(position).is_some_and(|value| value.is_alphanumeric() || *value == '_');
-                if before != after {
-                    vec![position]
-                } else {
-                    Vec::new()
-                }
+                if before != after { vec![position] } else { Vec::new() }
             }
             Atom::Group(expression) => self.expression_ends(expression, text, position, budget),
         }
     }
 
     fn equal(&self, actual: char, expected: char) -> bool {
-        if self.case_insensitive {
-            actual.eq_ignore_ascii_case(&expected)
-        } else {
-            actual == expected
-        }
+        if self.case_insensitive { actual.eq_ignore_ascii_case(&expected) } else { actual == expected }
     }
 }
 
@@ -241,8 +242,11 @@ impl Class {
                 }
             }
             ClassItem::Range(start, end) => {
-                let (start, end) =
-                    if case_insensitive { (start.to_ascii_lowercase(), end.to_ascii_lowercase()) } else { (*start, *end) };
+                let (start, end) = if case_insensitive {
+                    (start.to_ascii_lowercase(), end.to_ascii_lowercase())
+                } else {
+                    (*start, *end)
+                };
                 start <= value && value <= end
             }
         });
@@ -413,6 +417,11 @@ impl Parser {
         let mut first = true;
         loop {
             let character = self.peek().ok_or(())?;
+            // POSIX character classes (`[[:alpha:]]`) and collating symbols
+            // (`[[.a.]]`, `[[=a=]]`) are not part of the supported dialect.
+            if character == '[' && matches!(self.chars.get(self.at + 1), Some(':') | Some('.') | Some('=')) {
+                return Err(());
+            }
             if character == ']' && !first {
                 self.at += 1;
                 break;
@@ -462,19 +471,27 @@ impl Parser {
         };
         Ok(match character {
             'd' => class(&[('0', '9')]),
-            'D' => Atom::Class(Class {
-                negated: true,
-                items: vec![ClassItem::Range('0', '9')],
-            }),
+            'D' => Atom::Class(Class { negated: true, items: vec![ClassItem::Range('0', '9')] }),
             'w' => class(&[('0', '9'), ('A', 'Z'), ('a', 'z'), ('_', '_')]),
             'W' => Atom::Class(Class {
                 negated: true,
-                items: vec![ClassItem::Range('0', '9'), ClassItem::Range('A', 'Z'), ClassItem::Range('a', 'z'), ClassItem::Char('_')],
+                items: vec![
+                    ClassItem::Range('0', '9'),
+                    ClassItem::Range('A', 'Z'),
+                    ClassItem::Range('a', 'z'),
+                    ClassItem::Char('_'),
+                ],
             }),
             's' => class(&[(' ', ' '), ('\t', '\t'), ('\n', '\n'), ('\r', '\r'), ('\x0b', '\x0c')]),
             'S' => Atom::Class(Class {
                 negated: true,
-                items: vec![ClassItem::Char(' '), ClassItem::Char('\t'), ClassItem::Char('\n'), ClassItem::Char('\r'), ClassItem::Range('\x0b', '\x0c')],
+                items: vec![
+                    ClassItem::Char(' '),
+                    ClassItem::Char('\t'),
+                    ClassItem::Char('\n'),
+                    ClassItem::Char('\r'),
+                    ClassItem::Range('\x0b', '\x0c'),
+                ],
             }),
             'b' if !in_class => Atom::WordBoundary,
             'n' => Atom::Literal('\n'),
@@ -523,7 +540,9 @@ pub(crate) fn literal_run(pattern: &str) -> Option<(bool, String)> {
         match character {
             '.' | '*' | '+' | '?' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '^' | '$' => break,
             '\\' => match chars.next() {
-                Some(escaped @ ('.' | '*' | '+' | '?' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '^' | '$' | '\\')) => {
+                Some(
+                    escaped @ ('.' | '*' | '+' | '?' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '^' | '$' | '\\'),
+                ) => {
                     literal.push(escaped);
                 }
                 _ => break,

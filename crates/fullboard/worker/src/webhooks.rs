@@ -26,6 +26,7 @@ use worker::{
 use crate::{
     access::{self, Denial},
     account::{input_with_limit, invalid_parameter, iso},
+    compat,
     auth_secrets,
     collections::decode_id,
     databases::valid_id,
@@ -306,7 +307,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
             let Some(id) = decode_id(raw) else {
                 return invalid_parameter("webhookId", "Value must be a valid UID");
             };
-            retry(&db, &grant, &id).await
+            retry(&db, &grant, &id, &plan).await
         }
     }
 }
@@ -337,6 +338,11 @@ async fn authorize(
     }
     let proof = json!({"key": digest}).to_string();
     Ok(Ok(Grant { project: project.to_owned(), proof, actor: String::new(), scope: names }))
+}
+
+/// Serializes a webhook model through the selected response filters.
+fn shaped(plan: &compat::Plan, data: &Value) -> Result<Response> {
+    http::json_response_shaped(plan.selection(), "webhook", &compat::Context::default(), data)
 }
 
 fn reject(message: impl AsRef<str>) -> Response {
@@ -465,11 +471,20 @@ async fn load(db: &D1Database, project: &str, id: &str) -> Result<Option<Row>> {
         .await
 }
 
-async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant) -> Result<Response> {
-    let body = match body(request).await? {
+async fn create(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant,
+    plan: &compat::Plan,
+) -> Result<Response> {
+    let mut body = match body(request).await? {
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
+    if let Err(error) = compat::shape_request(plan, "webhooks.create", &mut body, &compat::Context::default()) {
+        return http::request_error(error);
+    }
     let id = match text(&body, "webhookId") {
         Ok(Some("unique()")) => identifiers::unique()?,
         Ok(Some(value)) if valid_id(value) => value.to_owned(),
@@ -612,7 +627,7 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         sequence: 0,
         revision: 0,
     };
-    Ok(http::json_response(&row.model(&clear_secret))?.with_status(201))
+    Ok(shaped(plan, &row.model(&clear_secret))?.with_status(201))
 }
 
 /// Webhook documents for the legacy `< 1.9.5` project expansion, in stored
@@ -628,7 +643,7 @@ pub(crate) async fn documents(db: &D1Database, project: &str) -> Result<Vec<Valu
     Ok(rows.into_iter().map(|row| row.model("")).collect())
 }
 
-async fn list(request: &Request, db: &D1Database, grant: &Grant) -> Result<Response> {
+async fn list(request: &Request, db: &D1Database, grant: &Grant, plan: &compat::Plan) -> Result<Response> {
     let list = match query::parse(request)? {
         Ok(list) => list,
         Err(response) => return Ok(response),
@@ -646,23 +661,38 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant) -> Result<Respo
     match query::evaluate(&list, rows)? {
         Ok((total, page)) => {
             let webhooks: Vec<Value> = page.into_iter().map(|row| Value::Object(row.model)).collect();
-            http::json_response(&json!({"total": total, "webhooks": webhooks}))
+            http::json_response_shaped(
+                plan.selection(),
+                "webhookList",
+                &compat::Context::default(),
+                &json!({"total": total, "webhooks": webhooks}),
+            )
         }
         Err(response) => Ok(response),
     }
 }
 
-async fn get(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+async fn get(db: &D1Database, grant: &Grant, id: &str, plan: &compat::Plan) -> Result<Response> {
     let Some(row) = load(db, &grant.project, id).await? else { return missing() };
-    http::json_response(&row.model(""))
+    shaped(plan, &row.model(""))
 }
 
-async fn update(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+async fn update(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant,
+    id: &str,
+    plan: &compat::Plan,
+) -> Result<Response> {
     let Some(current) = load(db, &grant.project, id).await? else { return missing() };
-    let body = match body(request).await? {
+    let mut body = match body(request).await? {
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
+    if let Err(error) = compat::shape_request(plan, "webhooks.update", &mut body, &compat::Context::default()) {
+        return http::request_error(error);
+    }
     let url = match required_text(&body, "url") {
         Ok(url) => url,
         Err(response) => return Ok(response),
@@ -796,10 +826,17 @@ async fn update(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         sequence: current.sequence,
         revision: current.revision + 1,
     };
-    http::json_response(&row.model(""))
+    shaped(plan, &row.model(""))
 }
 
-async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+async fn rotate(
+    request: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    grant: &Grant,
+    id: &str,
+    plan: &compat::Plan,
+) -> Result<Response> {
     let Some(current) = load(db, &grant.project, id).await? else { return missing() };
     let body = match body(request).await? {
         Ok(body) => body,
@@ -854,7 +891,7 @@ async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
     if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
         return conflict();
     }
-    http::json_response(&row.model(&clear_secret))
+    shaped(plan, &row.model(&clear_secret))
 }
 
 /// Puts every delivery the worker parked as `failed` back in the queue and
@@ -863,7 +900,7 @@ async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
 /// delivery id are kept, so a receiver can still deduplicate the replay.
 /// Attempts on both the webhook and the delivery start again at zero; otherwise
 /// the first replayed failure would immediately hit the pause threshold.
-async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
+async fn retry(db: &D1Database, grant: &Grant, id: &str, plan: &compat::Plan) -> Result<Response> {
     let Some(current) = load(db, &grant.project, id).await? else { return missing() };
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
@@ -910,7 +947,7 @@ async fn retry(db: &D1Database, grant: &Grant, id: &str) -> Result<Response> {
     }
     let retried =
         results.get(2).and_then(|result| result.meta().ok().flatten()).and_then(|meta| meta.changes).unwrap_or(0);
-    let mut response = http::json_response(&row.model(""))?;
+    let mut response = shaped(plan, &row.model(""))?;
     response.headers_mut().set("X-Appwrite-Webhook-Retried", &retried.to_string())?;
     Ok(response)
 }

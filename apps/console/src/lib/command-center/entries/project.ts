@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Plug,
+  Radio,
   Settings,
   Users,
   Zap,
@@ -226,6 +227,28 @@ const PROJECT_NAV: CommandEntry[] = [
       Boolean(ctx.features.activity) &&
       canSeeActivityNav(ctx.access, ctx.features),
     to: (ctx) => `/projects/${ctx.projectId}/activity`,
+  },
+  {
+    id: 'project.nav.live-tail',
+    scopes: ['project'],
+    kind: 'navigation',
+    label: 'Live tail',
+    description: 'Stream project events as they happen',
+    icon: Radio,
+    shortcut: 'G T',
+    keywords: [
+      'tail',
+      'live',
+      'events',
+      'stream',
+      'realtime',
+      'websocket',
+      'console',
+      'debug',
+    ],
+    available: (ctx) =>
+      canSeeProjectNavItem(ctx.access, ctx.features, 'live-tail'),
+    to: (ctx) => `/projects/${ctx.projectId}/live-tail`,
   },
   {
     id: 'project.nav.usage',

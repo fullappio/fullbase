@@ -218,20 +218,37 @@ try {
   assert.match(anonymous.body.message, /health\.read/);
   passed("auth_denial_without_key");
 
+  // The time probe carries the same `health.read` gate as the other routes.
+  const anonymousTime = await request("/v1/health/time", { keyed: false });
+  assert.equal(anonymousTime.status, 401);
+  assert.equal(anonymousTime.body.type, "general_unauthorized_scope");
+  assert.match(anonymousTime.body.message, /health\.read/);
+  passed("time_auth_denial");
+
   const http = await request("/v1/health");
   assert.equal(http.status, 200);
   assert.deepEqual(http.body, { name: "http", status: "pass", ping: 0 });
 
-  // Time: the platform clock is the only source, so both readings match and
-  // the reported gap is zero.
+  // Time: the runtime clock (`worker::Date::now()`) is the only source, so both
+  // readings are the same unix-second value and the reported gap is zero.
   const time = await request("/v1/health/time");
   assert.equal(time.status, 200);
+  assert.deepEqual(Object.keys(time.body).sort(), ["diff", "localTime", "remoteTime"]);
   assert.ok(Number.isInteger(time.body.remoteTime));
   assert.ok(Number.isInteger(time.body.localTime));
   assert.equal(time.body.remoteTime, time.body.localTime);
   assert.equal(time.body.diff, 0);
   assert.ok(Math.abs(time.body.localTime - Math.floor(Date.now() / 1000)) < 120);
   passed("time_shape");
+
+  // Two calls on the same isolate never go backwards, and the second reading
+  // stays unix seconds rather than milliseconds.
+  const laterTime = await request("/v1/health/time");
+  assert.equal(laterTime.status, 200);
+  assert.ok(laterTime.body.localTime >= time.body.localTime);
+  assert.equal(laterTime.body.remoteTime, laterTime.body.localTime);
+  assert.ok(Math.abs(laterTime.body.localTime - Math.floor(Date.now() / 1000)) < 120);
+  passed("time_monotonic");
 
   // Cache: a real write/read/delete through platform_list_cache, then the probe
   // row is gone.

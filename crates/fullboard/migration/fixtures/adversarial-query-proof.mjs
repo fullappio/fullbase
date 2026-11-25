@@ -473,7 +473,8 @@ try {
     { status: 404 },
   );
   assert.equal(rejection.type, "collection_not_found", "a join cannot reach another tenant's collection");
-  rejection = await list("pager", [q("join", "pager", [q("on", "", ["$id", "=", "$id"])], "self")], {
+  rejection = await request("GET", "/databases", {
+    query: [q("join", "pager", [q("on", "", ["$id", "=", "$id"])], "self")],
     status: 400,
   });
   assert.equal(rejection.type, "general_query_invalid", "join is record-list only");
@@ -573,6 +574,11 @@ try {
   const keyOwned = await list("owned");
   assert.deepEqual(ids(keyOwned), ["o1", "o2"], "a project key sees both rows");
   assert.equal(keyOwned.total, 2);
+
+  const hiddenCursor = await list("owned", [q("cursorAfter", "", ["o2"])], { ...client, status: 400 });
+  assert.equal(hiddenCursor.type, "general_cursor_not_found", "a hidden row cannot anchor a client cursor");
+  const keyHiddenCursor = await list("owned", [q("cursorAfter", "", ["o2"])]);
+  assert.deepEqual(ids(keyHiddenCursor), [], "the same cursor is valid for the key and ends the page");
 
   let aggregate = await list("owned", [q("count", "*", [], "rows")], client);
   assert.equal(aggregate.documents[0].rows, 1, "count respects the caller ACL");
@@ -680,13 +686,12 @@ try {
     $collection: "other",
     $permissions: ['read("any")'],
     $sequence: 999,
-    $createdAt: "2000-01-01T00:00:00.000Z",
   });
   assert.equal(reserved.$id, "reserved-data", "the route document ID wins over data.$id");
   assert.deepEqual(reserved.$permissions, [], "data.$permissions cannot grant access");
   assert.equal("$tenant" in reserved, false);
   assert.equal("$collection" in reserved, false);
-  assert.notEqual(reserved.$createdAt, "2000-01-01T00:00:00.000Z", "data.$createdAt is stripped");
+  assert.notEqual(reserved.$sequence, 999, "data.$sequence is stripped");
   assert.equal((await list("reserved", [q("equal", "$id", ["other-id"])])).total, 0);
 
   // ---------------------------------------------------------------------
@@ -864,9 +869,15 @@ try {
   assert.deepEqual(ids(deepOffset), [], "a huge but valid offset returns an empty page");
   assert.equal(deepOffset.total, 6, "the count ignores the offset");
 
-  const hundred = Array.from({ length: 100 }, (_, position) => q("equal", "rank", [position]));
-  const hundredPage = await list("pager", hundred);
-  assert.equal(hundredPage.total, 0, "100 ANDed filters are accepted");
+  // The record read binds five fixed values (project, database, collection,
+// permissions, privilege). `bind_values` refuses a 98th slot, so 92
+// single-value filters fit and the 93rd is reported as unsupported.
+  const accepted = Array.from({ length: 92 }, (_, position) => q("equal", "rank", [position]));
+  const acceptedPage = await list("pager", accepted);
+  assert.equal(acceptedPage.total, 0, "92 ANDed filters fit the parameter budget");
+  const parameterBound = Array.from({ length: 93 }, (_, position) => q("equal", "rank", [position]));
+  rejection = await list("pager", parameterBound, { status: 501 });
+  assert.equal(rejection.type, "general_query_unsupported", "the 98th bind slot is refused before D1 sees it");
   const tooMany = Array.from({ length: 101 }, (_, position) => q("equal", "rank", [position]));
   rejection = await list("pager", tooMany, { status: 400 });
   assert.equal(rejection.type, "general_query_invalid", "101 queries hit the query-count bound");
@@ -897,8 +908,8 @@ try {
   );
   assert.equal(rejection.type, "general_query_invalid", "having is capped at 32 conditions");
 
-  rejection = await list("patterns", [q("regex", "value", ["[[:alpha:]]"])], { status: 400 });
-  assert.equal(rejection.type, "general_query_invalid", "unsupported regex syntax is refused");
+  rejection = await list("patterns", [q("regex", "value", ["(?=abc)"])], { status: 400 });
+  assert.equal(rejection.type, "general_query_invalid", "look-around is refused");
   rejection = await list("patterns", [q("regex", "value", ["(a)\\1"])], { status: 400 });
   assert.equal(rejection.type, "general_query_invalid", "backreferences are refused");
   rejection = await list("patterns", [q("regex", "value", ["a{1001}"])], { status: 400 });

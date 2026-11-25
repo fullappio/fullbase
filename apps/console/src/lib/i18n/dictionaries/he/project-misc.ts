@@ -4085,6 +4085,7 @@ export const heProjectMiscDictionary: Record<string, string> = {
 
   // Monitors
   'Failed to load monitors': 'טעינת המוניטורים נכשלה',
+  'Failed to load domains': 'טעינת הדומיינים נכשלה',
   'Could not refresh monitors': 'לא ניתן לרענן את המוניטורים',
   'Showing the last loaded monitors.': 'מוצגים המוניטורים האחרונים שנטענו.',
 

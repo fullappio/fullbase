@@ -30,7 +30,7 @@ struct Team {
     #[serde(rename = "$createdAt")]
     created_at: String,
     #[serde(rename = "$updatedAt")]
-    updated_at: String,
+    updated_at: Option<String>,
     #[serde(default)]
     prefs: Value,
     billing_plan: Option<String>,
@@ -64,31 +64,25 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
             return Err(problem("team sequence must be positive").into());
         }
         let created = timestamp(&team.created_at).map_err(|_| problem("invalid team creation date"))?;
-        timestamp(&team.updated_at).map_err(|_| problem("invalid team update date"))?;
+        let updated_at =
+            team.updated_at.as_deref().filter(|value| !value.is_empty()).unwrap_or(&team.created_at).to_owned();
+        timestamp(&updated_at).map_err(|_| problem("invalid team update date"))?;
         let prefs = serde_json::to_string(&prefs)?;
         let billing = team.billing_plan.as_deref().map_or_else(|| "NULL".to_owned(), literal);
-        teams.push((
-            project_id,
-            sequence,
-            created,
-            team.id,
-            team.name,
-            team.created_at,
-            team.updated_at,
-            prefs,
-            billing,
-        ));
+        teams.push((project_id, sequence, created, team.id, team.name, team.created_at, updated_at, prefs, billing));
     }
     teams.sort_by(|a, b| (&a.0, a.1.is_none(), a.1, a.2, &a.3).cmp(&(&b.0, b.1.is_none(), b.1, b.2, &b.3)));
     for (project, sequence, _, id, name, created, updated, prefs, billing) in teams {
         let (project, id, name, created, updated, prefs) =
             (literal(&project), literal(&id), literal(&name), literal(&created), literal(&updated), literal(&prefs));
         let sequence = nullable_number(sequence);
-        writeln!(output,
+        writeln!(
+            output,
             "INSERT INTO platform_teams (project_id,id,name,prefs,created_at,updated_at,source_sequence,billing_plan)
              VALUES ({project},{id},{name},{prefs},{created},{updated},{sequence},{billing})
              ON CONFLICT(project_id,id) DO UPDATE SET name = excluded.name, prefs = excluded.prefs,
-               created_at = excluded.created_at, updated_at = excluded.updated_at, source_sequence = excluded.source_sequence,
+               created_at = excluded.created_at, updated_at = excluded.updated_at,
+               source_sequence = coalesce(excluded.source_sequence, platform_teams.source_sequence),
                billing_plan = excluded.billing_plan;"
         )?;
     }

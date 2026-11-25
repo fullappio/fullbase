@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use md5::Md5;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -29,7 +30,19 @@ enum Resource {
         #[serde(rename = "projectId")]
         project: String,
         file: Map<String, Value>,
-        blob: PathBuf,
+        #[serde(default)]
+        blob: Option<PathBuf>,
+        #[serde(default, rename = "customMetadata", alias = "custom_metadata")]
+        custom_metadata: Map<String, Value>,
+    },
+    Part {
+        #[serde(rename = "projectId")]
+        project: String,
+        #[serde(rename = "bucketId")]
+        bucket: String,
+        #[serde(rename = "fileId")]
+        file: String,
+        part: Map<String, Value>,
     },
     FileToken {
         #[serde(rename = "projectId")]
@@ -41,12 +54,18 @@ enum Resource {
 }
 
 #[derive(Serialize)]
-struct Object<'a> {
+struct Object {
+    bucket: &'static str,
     object_key: String,
-    path: &'a Path,
+    path: PathBuf,
     sha256: String,
     size: u64,
-    mime_type: &'a str,
+    mime_type: String,
+    plaintext_size: u64,
+    signature: String,
+    encrypted: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    custom_metadata: BTreeMap<String, String>,
 }
 
 struct BlobDigests {
@@ -55,7 +74,72 @@ struct BlobDigests {
     multipart_md5: String,
 }
 
+struct BucketRow {
+    project: String,
+    id: String,
+    sequence: Option<u64>,
+    generation: String,
+    response: String,
+}
+
+struct FileRow {
+    project: String,
+    bucket: String,
+    id: String,
+    sequence: Option<u64>,
+    object_key: String,
+    response: String,
+    preview_name: Option<String>,
+    mime_type: String,
+    signature: String,
+    plaintext_size: u64,
+    stored_size: u64,
+    stored_sha256: String,
+    encrypted: bool,
+    custom_metadata: BTreeMap<String, String>,
+    chunks_total: u64,
+    blob: PathBuf,
+}
+
+struct PartRow {
+    project: String,
+    bucket: String,
+    file: String,
+    number: u64,
+    length: u64,
+    sha256: String,
+    md5: String,
+    etag: Option<String>,
+}
+
+struct TokenRow {
+    project: String,
+    id: String,
+    sequence: Option<u64>,
+    bucket: String,
+    file: String,
+    bucket_sequence: u64,
+    file_sequence: u64,
+    orphaned: bool,
+    statement: String,
+}
+
+#[derive(Default)]
+struct Rows {
+    buckets: Vec<BucketRow>,
+    files: Vec<FileRow>,
+    parts: Vec<PartRow>,
+    tokens: Vec<TokenRow>,
+    resources: BTreeSet<(String, String, String)>,
+    token_ids: BTreeSet<String>,
+    part_keys: BTreeSet<(String, String, String, u64)>,
+}
+
 const CHUNK_SIZE: usize = 5 * 1024 * 1024;
+const ENCRYPTION_SEGMENT: u64 = 65_536;
+const ENCRYPTION_OVERHEAD: u64 = 28;
+const ENCRYPTION_CIPHER: &str = "aes-256-gcm-segmented";
+const ENCRYPTION_FIELDS: &[&str] = &["open-ssl-cipher", "open-ssl-key", "open-ssl-version"];
 
 const BUCKET_FIELDS: &[&str] = &[
     "$id",
@@ -103,8 +187,7 @@ pub fn write_objects(input: impl BufRead, output: impl Write) -> Result<()> {
 }
 
 fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
-    let mut resources = BTreeSet::new();
-    let mut tokens = BTreeSet::new();
+    let mut rows = Rows::default();
     for (index, line) in input.lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() {
@@ -119,7 +202,7 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                 let sequence = source_sequence(&bucket).map_err(invalid)?;
                 bucket.retain(|key, _| BUCKET_FIELDS.contains(&key.as_str()));
                 let id = identifier(&bucket, "$id").ok_or_else(|| invalid("invalid bucket ID"))?;
-                if !valid_id(&project) || !resources.insert((project.clone(), id.to_owned(), String::new())) {
+                if !valid_id(&project) || !rows.resources.insert((project.clone(), id.to_owned(), String::new())) {
                     return Err(invalid("invalid project or duplicate bucket").into());
                 }
                 validate_metadata(&bucket).map_err(invalid)?;
@@ -130,22 +213,18 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                 {
                     return Err(invalid("incomplete bucket policy or size").into());
                 }
-                if sql {
-                    let generation = format!("imported-{:x}", Sha256::digest(serde_json::to_vec(&(&project, id))?));
-                    writeln!(
-                        output,
-                        "INSERT INTO platform_storage_buckets (project_id, id, generation, source_sequence, response)
-                         VALUES ({}, {}, {}, {}, {}) ON CONFLICT(project_id, id) DO UPDATE SET
-                             source_sequence = excluded.source_sequence, response = excluded.response;",
-                        literal(&project),
-                        literal(id),
-                        literal(&generation),
-                        nullable_text(sequence.as_deref()),
-                        literal(&serde_json::to_string(&bucket)?),
-                    )?;
-                }
+                let generation = bucket_generation(&project, id)?;
+                let response = serde_json::to_string(&bucket)?;
+                reject_nul(&response).map_err(invalid)?;
+                rows.buckets.push(BucketRow {
+                    project,
+                    id: id.to_owned(),
+                    sequence,
+                    generation,
+                    response,
+                });
             }
-            Resource::File { project, mut file, blob } => {
+            Resource::File { project, mut file, blob, custom_metadata } => {
                 let sequence = source_sequence(&file).map_err(invalid)?;
                 let preview_name = file
                     .get("path")
@@ -153,20 +232,28 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                     .and_then(|path| path.rsplit('/').next())
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned);
+                if preview_name.as_deref().is_some_and(invalid_file_name) {
+                    return Err(invalid("invalid historical preview path").into());
+                }
                 file.retain(|key, _| FILE_FIELDS.contains(&key.as_str()));
                 let file_id = identifier(&file, "$id").ok_or_else(|| invalid("invalid file ID"))?;
                 let bucket = identifier(&file, "bucketId").ok_or_else(|| invalid("invalid bucket ID"))?;
-                if !valid_id(&project) || !resources.insert((project.clone(), bucket.to_owned(), file_id.to_owned())) {
+                if !valid_id(&project)
+                    || !rows.resources.insert((project.clone(), bucket.to_owned(), file_id.to_owned()))
+                {
                     return Err(invalid("invalid project or duplicate file").into());
                 }
                 validate_metadata(&file).map_err(invalid)?;
-                let size = file["sizeOriginal"].as_u64().ok_or_else(|| invalid("missing original size"))?;
-                if !file["sizeActual"].is_u64()
-                    || !file["chunksTotal"].is_u64()
-                    || file["chunksTotal"] != file["chunksUploaded"]
-                {
+                let chunks_total = file["chunksTotal"]
+                    .as_u64()
+                    .filter(|total| *total > 0)
+                    .ok_or_else(|| invalid("missing storage chunk count"))?;
+                let chunks_uploaded = file["chunksUploaded"].as_u64().ok_or_else(|| invalid("missing chunk progress"))?;
+                if chunks_total != chunks_uploaded {
                     return Err(invalid("incomplete upload or missing storage measurements").into());
                 }
+                let plaintext_size = file["sizeOriginal"].as_u64().ok_or_else(|| invalid("missing original size"))?;
+                let actual_size = file["sizeActual"].as_u64().ok_or_else(|| invalid("missing stored size"))?;
                 let mime_type = file["mimeType"]
                     .as_str()
                     .filter(|value| {
@@ -174,67 +261,352 @@ fn write(input: impl BufRead, mut output: impl Write, sql: bool) -> Result<()> {
                             && !value.bytes().any(|byte| byte < 32 || byte == 127)
                     })
                     .ok_or_else(|| invalid("invalid MIME type"))?;
-                let digests = verify_blob(&blob, size)
-                    .map_err(|error| format!("storage record {number}: failed to verify the local blob: {error}"))?;
                 let signature = file["signature"]
                     .as_str()
                     .filter(|signature| !signature.is_empty())
                     .ok_or_else(|| invalid("missing historical signature"))?;
-                let expected = if is_md5(signature) {
-                    Some(digests.md5.as_str())
-                } else if signature
-                    .split_once('-')
-                    .is_some_and(|(hash, count)| is_md5(hash) && count.parse::<u64>().is_ok_and(|count| count > 0))
-                {
-                    Some(digests.multipart_md5.as_str())
-                } else {
-                    None
+                signature_shape(signature, chunks_total).map_err(invalid)?;
+                let encrypted = match file.get("encryption") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(value)) => *value,
+                    Some(_) => return Err(invalid("file encryption must be a boolean").into()),
                 };
-                if expected.is_some_and(|expected| !signature.eq_ignore_ascii_case(expected)) {
-                    return Err(invalid("historical signature does not match the plaintext blob").into());
+                let compression = file["compression"].as_str().unwrap_or("none");
+                if compression != "none" && !compression.is_empty() {
+                    return Err(invalid(
+                        "compressed storage files must be exported as plaintext (compression=none); the port would not decompress an imported object",
+                    )
+                    .into());
                 }
-                let sha256 = digests.sha256;
-                let key = Sha256::digest(serde_json::to_vec(&(&project, bucket, file_id, &sha256))?);
-                let object_key = format!("fullboard/imports/{key:x}");
-                if sql {
-                    let project = literal(&project);
-                    let bucket = literal(bucket);
-                    let file_id = literal(file_id);
-                    let key = literal(&object_key);
-                    let sequence = nullable_text(sequence.as_deref());
-                    let preview_name = nullable_text(preview_name.as_deref());
-                    let response = literal(&serde_json::to_string(&file)?);
-                    writeln!(output,
-                        "INSERT INTO platform_storage_files (project_id, bucket_id, bucket_generation, id, object_key, state,
-                                                             reserved_until_ms, source_sequence, preview_name, response)
-                         VALUES ({project}, {bucket}, (SELECT generation FROM platform_storage_buckets WHERE project_id = {project} AND id = {bucket}),
-                                 {file_id}, {key}, 'ready', 0, {sequence}, {preview_name}, {response})
-                         ON CONFLICT(project_id, bucket_id, id) DO UPDATE SET
-                             object_key = excluded.object_key, source_sequence = excluded.source_sequence, preview_name = excluded.preview_name,
-                             state = excluded.state, response = excluded.response;"
-                    )?;
-                } else {
-                    write_record(&mut output, &Object { object_key, path: &blob, sha256, size, mime_type })?;
+                if encrypted {
+                    let expected = encrypted_size(plaintext_size)
+                        .ok_or_else(|| invalid("encrypted size overflows the 64-bit size space"))?;
+                    if actual_size != expected {
+                        return Err(invalid(format!(
+                            "encrypted sizeActual {actual_size} does not match the segmented envelope size {expected} for {plaintext_size} plaintext bytes"
+                        ))
+                        .into());
+                    }
+                } else if actual_size != plaintext_size {
+                    return Err(invalid("sizeActual does not match sizeOriginal for a plaintext object").into());
                 }
+                let custom_metadata = encryption_metadata(&custom_metadata, encrypted).map_err(invalid)?;
+                let blob = blob.ok_or_else(|| invalid("missing local blob path"))?;
+                let expected_size = if encrypted { actual_size } else { plaintext_size };
+                let digests = verify_blob(&blob, expected_size)
+                    .map_err(|error| format!("storage record {number}: failed to verify the local blob: {error}"))?;
+                if !encrypted {
+                    let expected = if chunks_total == 1 { &digests.md5 } else { &digests.multipart_md5 };
+                    if !signature.eq_ignore_ascii_case(expected) {
+                        return Err(invalid("historical signature does not match the plaintext blob").into());
+                    }
+                }
+                let object_key = object_key(&project, bucket, file_id, &digests.sha256)?;
+                let response = serde_json::to_string(&file)?;
+                reject_nul(&response).map_err(invalid)?;
+                let mime_type = mime_type.to_owned();
+                let signature = signature.to_owned();
+                rows.files.push(FileRow {
+                    project,
+                    bucket: bucket.to_owned(),
+                    id: file_id.to_owned(),
+                    sequence,
+                    object_key,
+                    response,
+                    preview_name,
+                    mime_type,
+                    signature,
+                    plaintext_size,
+                    stored_size: expected_size,
+                    stored_sha256: digests.sha256,
+                    encrypted,
+                    custom_metadata,
+                    chunks_total,
+                    blob,
+                });
+            }
+            Resource::Part { project, bucket, file, part } => {
+                let number = part
+                    .get("number")
+                    .and_then(Value::as_u64)
+                    .filter(|number| (1..=10_000).contains(number))
+                    .ok_or_else(|| invalid("part number must be between 1 and 10000"))?;
+                let length = part
+                    .get("length")
+                    .and_then(Value::as_u64)
+                    .filter(|length| *length > 0)
+                    .ok_or_else(|| invalid("part length must be a positive whole number"))?;
+                let sha256 = hex_digest(&part, "sha256", 64).map_err(invalid)?;
+                let md5 = hex_digest(&part, "md5", 32).map_err(invalid)?;
+                let etag = match part.get("etag") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(etag))
+                        if !etag.is_empty()
+                            && etag.len() <= 256
+                            && !etag.bytes().any(|byte| byte < 32 || byte == 127) =>
+                    {
+                        Some(etag.clone())
+                    }
+                    Some(_) => return Err(invalid("part etag must be a non-empty string without control characters").into()),
+                };
+                if !valid_id(&project) || !valid_id(&bucket) || !valid_id(&file) {
+                    return Err(invalid("invalid project, bucket or file ID for part").into());
+                }
+                if !rows.part_keys.insert((project.clone(), bucket.clone(), file.clone(), number)) {
+                    return Err(invalid("duplicate multipart part number").into());
+                }
+                rows.parts.push(PartRow { project, bucket, file, number, length, sha256, md5, etag });
             }
             Resource::FileToken { project, token, orphaned } => {
+                if !sql {
+                    continue;
+                }
                 let id = identifier(&token, "$id").ok_or_else(|| invalid("invalid token ID"))?;
-                if !valid_id(&project) || !tokens.insert(id.to_owned()) {
+                let sequence = source_sequence(&token).map_err(invalid)?;
+                if !valid_id(&project) || !rows.token_ids.insert(id.to_owned()) {
                     return Err(invalid("invalid project or ambiguous historical token ID").into());
                 }
-                let statement = token_sql(&project, id, &token, orphaned)
+                let prepared = token_sql(&project, id, &token, orphaned)
                     .map_err(|error| format!("storage record {number}: {error}"))?;
-                if sql {
-                    writeln!(output, "{statement}")?;
-                }
+                rows.tokens.push(TokenRow {
+                    project,
+                    id: id.to_owned(),
+                    sequence,
+                    bucket: prepared.bucket,
+                    file: prepared.file,
+                    bucket_sequence: prepared.bucket_sequence,
+                    file_sequence: prepared.file_sequence,
+                    orphaned,
+                    statement: prepared.statement,
+                });
             }
         }
+    }
+    rows.validate_parts()?;
+    rows.validate_tokens()?;
+    if sql {
+        rows.write_sql(&mut output)?;
+    } else {
+        rows.write_objects(&mut output)?;
     }
     output.flush()?;
     Ok(())
 }
 
-fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool) -> Result<String> {
+struct PreparedToken {
+    bucket: String,
+    file: String,
+    bucket_sequence: u64,
+    file_sequence: u64,
+    statement: String,
+}
+
+impl Rows {
+    fn validate_parts(&self) -> Result<()> {
+        let files: BTreeMap<(&str, &str, &str), &FileRow> = self
+            .files
+            .iter()
+            .map(|file| ((file.project.as_str(), file.bucket.as_str(), file.id.as_str()), file))
+            .collect();
+        let mut grouped: BTreeMap<(&str, &str, &str), Vec<&PartRow>> = BTreeMap::new();
+        for part in &self.parts {
+            grouped
+                .entry((part.project.as_str(), part.bucket.as_str(), part.file.as_str()))
+                .or_default()
+                .push(part);
+        }
+        for ((project, bucket, file), parts) in grouped {
+            let Some(row) = files.get(&(project, bucket, file)) else { continue };
+            if parts.len() as u64 != row.chunks_total {
+                return Err(format!(
+                    "storage part set for {project}/{bucket}/{file}: {} part(s) do not cover all {} chunks",
+                    parts.len(),
+                    row.chunks_total
+                )
+                .into());
+            }
+            let mut numbers = parts.iter().map(|part| part.number).collect::<Vec<_>>();
+            numbers.sort_unstable();
+            if numbers != (1..=row.chunks_total).collect::<Vec<_>>() {
+                return Err(format!(
+                    "storage part set for {project}/{bucket}/{file}: part numbers must be contiguous from 1 to {}",
+                    row.chunks_total
+                )
+                .into());
+            }
+            let mut total = 0u64;
+            for part in &parts {
+                total = total
+                    .checked_add(part.length)
+                    .ok_or("storage part lengths overflow the 64-bit size space")?;
+            }
+            if total != row.plaintext_size {
+                return Err(format!(
+                    "storage part set for {project}/{bucket}/{file}: part lengths sum to {total} but the file declares {} plaintext bytes",
+                    row.plaintext_size
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_tokens(&self) -> Result<()> {
+        if self.tokens.is_empty() {
+            return Ok(());
+        }
+        let buckets: BTreeMap<(&str, &str), Option<u64>> = self
+            .buckets
+            .iter()
+            .map(|bucket| ((bucket.project.as_str(), bucket.id.as_str()), bucket.sequence))
+            .collect();
+        let files: BTreeMap<(&str, &str, &str), Option<u64>> = self
+            .files
+            .iter()
+            .map(|file| ((file.project.as_str(), file.bucket.as_str(), file.id.as_str()), file.sequence))
+            .collect();
+        for token in &self.tokens {
+            if token.orphaned {
+                continue;
+            }
+            if let Some(sequence) = buckets.get(&(token.project.as_str(), token.bucket.as_str())) {
+                if *sequence != Some(token.bucket_sequence) {
+                    return Err(format!(
+                        "storage token {}: bucket sequence {} does not match the imported bucket's {:?}",
+                        token.id, token.bucket_sequence, sequence
+                    )
+                    .into());
+                }
+            }
+            if let Some(sequence) = files.get(&(token.project.as_str(), token.bucket.as_str(), token.file.as_str())) {
+                if *sequence != Some(token.file_sequence) {
+                    return Err(format!(
+                        "storage token {}: file sequence {} does not match the imported file's {:?}",
+                        token.id, token.file_sequence, sequence
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_sql(mut self, output: &mut impl Write) -> Result<()> {
+        self.buckets.sort_by(|left, right| {
+            (&left.project, left.sequence.is_none(), left.sequence, &left.id)
+                .cmp(&(&right.project, right.sequence.is_none(), right.sequence, &right.id))
+        });
+        self.files.sort_by(|left, right| {
+            (&left.project, left.sequence.is_none(), left.sequence, &left.bucket, &left.id).cmp(&(
+                &right.project,
+                right.sequence.is_none(),
+                right.sequence,
+                &right.bucket,
+                &right.id,
+            ))
+        });
+        self.parts.sort_by(|left, right| {
+            (&left.project, &left.bucket, &left.file, left.number).cmp(&(
+                &right.project,
+                &right.bucket,
+                &right.file,
+                right.number,
+            ))
+        });
+        self.tokens.sort_by(|left, right| {
+            (&left.project, left.sequence.is_none(), left.sequence, &left.id)
+                .cmp(&(&right.project, right.sequence.is_none(), right.sequence, &right.id))
+        });
+
+        for bucket in &self.buckets {
+            let project = literal(&bucket.project);
+            let id = literal(&bucket.id);
+            let generation = literal(&bucket.generation);
+            let sequence = nullable_number(bucket.sequence);
+            let response = literal(&bucket.response);
+            writeln!(
+                output,
+                "INSERT INTO platform_storage_buckets (project_id, id, generation, source_sequence, response)
+                 VALUES ({project}, {id}, {generation}, {sequence}, {response}) ON CONFLICT(project_id, id) DO UPDATE SET
+                     source_sequence = excluded.source_sequence, response = excluded.response;"
+            )?;
+        }
+        for file in &self.files {
+            let project = literal(&file.project);
+            let bucket = literal(&file.bucket);
+            let file_id = literal(&file.id);
+            let key = literal(&file.object_key);
+            let sequence = nullable_number(file.sequence);
+            let preview_name = file.preview_name.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+            let mime = literal(&file.mime_type);
+            let multipart = u8::from(file.chunks_total > 1);
+            let envelope = if file.encrypted {
+                literal(&serde_json::to_string(&file.custom_metadata)?)
+            } else {
+                "''".to_owned()
+            };
+            let response = literal(&file.response);
+            writeln!(
+                output,
+                "INSERT INTO platform_storage_files (project_id, bucket_id, bucket_generation, id, object_key, state,
+                                                      reserved_until_ms, multipart, upload_mime, encryption_envelope,
+                                                      source_sequence, preview_name, response)
+                 VALUES ({project}, {bucket}, (SELECT generation FROM platform_storage_buckets WHERE project_id = {project} AND id = {bucket}),
+                         {file_id}, {key}, 'ready', 0, {multipart}, {mime}, {envelope}, {sequence}, {preview_name}, {response})
+                 ON CONFLICT(project_id, bucket_id, id) DO UPDATE SET
+                     object_key = excluded.object_key, state = excluded.state, reserved_until_ms = 0,
+                     multipart = excluded.multipart, upload_mime = excluded.upload_mime,
+                     encryption_envelope = excluded.encryption_envelope, source_sequence = excluded.source_sequence,
+                     preview_name = excluded.preview_name, response = excluded.response;"
+            )?;
+        }
+        for part in &self.parts {
+            let project = literal(&part.project);
+            let bucket = literal(&part.bucket);
+            let file = literal(&part.file);
+            let sha256 = literal(&part.sha256);
+            let md5 = literal(&part.md5);
+            let etag = part.etag.as_deref().map_or_else(|| "NULL".to_owned(), literal);
+            writeln!(
+                output,
+                "INSERT INTO platform_storage_parts (object_key, number, length, sha256, md5, etag)
+                 VALUES ((SELECT object_key FROM platform_storage_files WHERE project_id = {project} AND bucket_id = {bucket} AND id = {file}),
+                         {}, {}, {sha256}, {md5}, {etag})
+                 ON CONFLICT(object_key, number) DO UPDATE SET length = excluded.length, sha256 = excluded.sha256,
+                     md5 = excluded.md5, etag = excluded.etag;",
+                part.number, part.length
+            )?;
+        }
+        for token in &self.tokens {
+            writeln!(output, "{}", token.statement)?;
+        }
+        Ok(())
+    }
+
+    fn write_objects(mut self, output: &mut impl Write) -> Result<()> {
+        self.files.sort_by(|left, right| left.object_key.cmp(&right.object_key));
+        for file in &self.files {
+            write_record(
+                output,
+                &Object {
+                    bucket: "FILES",
+                    object_key: file.object_key.clone(),
+                    path: file.blob.clone(),
+                    sha256: file.stored_sha256.clone(),
+                    size: file.stored_size,
+                    mime_type: file.mime_type.clone(),
+                    plaintext_size: file.plaintext_size,
+                    signature: file.signature.clone(),
+                    encrypted: file.encrypted,
+                    custom_metadata: file.custom_metadata.clone(),
+                },
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool) -> Result<PreparedToken> {
     if token.get("resourceType").and_then(Value::as_str) != Some("files") {
         return Err("invalid resource token type".into());
     }
@@ -249,6 +621,8 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
         .split_once(':')
         .filter(|(bucket, file)| valid_sequence(bucket) && valid_sequence(file))
         .ok_or("invalid token resource sequence")?;
+    let bucket_sequence = bucket_sequence.parse::<u64>()?;
+    let file_sequence = file_sequence.parse::<u64>()?;
     let field_time = |field: &str| -> Result<Option<(&str, i64)>> {
         match token.get(field) {
             None | Some(Value::Null) => Ok(None),
@@ -261,8 +635,8 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
         .filter(|(_, timestamp)| *timestamp >= 0)
         .ok_or("missing or invalid token creation timestamp")?;
     let updated = field_time("$updatedAt")?.map_or(created, |(date, _)| date);
-    let expiry = field_time("expire")?;
-    let accessed = field_time("accessedAt")?;
+    let expiry = field_time("expire")?.filter(|(_, timestamp)| *timestamp >= 0);
+    let accessed = field_time("accessedAt")?.filter(|(_, timestamp)| *timestamp >= 0);
     let response = literal(&serde_json::to_string(&json!({
         "$id": id,
         "$createdAt": created,
@@ -275,24 +649,35 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
     let issued_at = issued_at / 1000;
     let millis = |value: Option<(&str, i64)>| value.map_or_else(|| "NULL".to_owned(), |(_, ms)| ms.to_string());
     let (expiry, accessed) = (millis(expiry), millis(accessed));
-    let [project, id, bucket, file, internal, bucket_sequence, file_sequence] =
-        [project, id, bucket, file, internal, bucket_sequence, file_sequence].map(literal);
-    let sequence = source_sequence(&token)
-        .map_err(|_| "invalid token sequence")?
-        .map_or_else(|| "NULL".to_owned(), |value| literal(&value));
+    let project_literal = literal(project);
+    let id_literal = literal(id);
+    let bucket_literal = literal(bucket);
+    let file_literal = literal(file);
+    let internal_literal = literal(internal);
+    let bucket_sequence_literal = bucket_sequence.to_string();
+    let file_sequence_literal = file_sequence.to_string();
+    let sequence = nullable_number(source_sequence(token).map_err(|_| "invalid token sequence")?);
     let object = if orphaned {
         "NULL".to_owned()
     } else {
         format!(
             "COALESCE((SELECT f.object_key FROM platform_storage_files f JOIN platform_storage_buckets b
               ON f.project_id = b.project_id AND f.bucket_id = b.id AND f.bucket_generation = b.generation
-              WHERE f.project_id = {project} AND f.bucket_id = {bucket} AND f.id = {file}
-                AND b.source_sequence = {bucket_sequence} AND f.source_sequence = {file_sequence}), '')"
+              WHERE f.project_id = {project_literal} AND f.bucket_id = {bucket_literal} AND f.id = {file_literal}
+                AND b.source_sequence = {bucket_sequence_literal} AND f.source_sequence = {file_sequence_literal}),
+              (SELECT '' FROM platform_projects WHERE id = {project_literal}))"
         )
     };
-    Ok(format!("INSERT INTO platform_file_tokens (project_id, id, bucket_id, file_id, object_key, resource_internal_id,
+    Ok(PreparedToken {
+        bucket: bucket.to_owned(),
+        file: file.to_owned(),
+        bucket_sequence,
+        file_sequence,
+        statement: format!(
+            "INSERT INTO platform_file_tokens (project_id, id, bucket_id, file_id, object_key, resource_internal_id,
                     issued_at, expires_at_ms, accessed_at_ms, legacy, source_sequence, response)
-                VALUES ({project}, {id}, {bucket}, {file}, {object}, {internal}, {issued_at}, {expiry}, {accessed}, 1, {sequence}, {response})
+                VALUES ({project_literal}, {id_literal}, {bucket_literal}, {file_literal}, {object}, {internal_literal},
+                        {issued_at}, {expiry}, {accessed}, 1, {sequence}, {response})
                 ON CONFLICT(project_id, id) DO UPDATE SET
                     object_key = excluded.object_key, expires_at_ms = excluded.expires_at_ms,
                     accessed_at_ms = excluded.accessed_at_ms, source_sequence = excluded.source_sequence,
@@ -300,17 +685,35 @@ fn token_sql(project: &str, id: &str, token: &Map<String, Value>, orphaned: bool
                     resource_internal_id = CASE WHEN platform_file_tokens.legacy = 1
                       AND platform_file_tokens.resource_internal_id = excluded.resource_internal_id
                       AND platform_file_tokens.bucket_id = excluded.bucket_id AND platform_file_tokens.file_id = excluded.file_id
-                      AND platform_file_tokens.issued_at = excluded.issued_at THEN excluded.resource_internal_id END;"))
+                      AND platform_file_tokens.issued_at = excluded.issued_at THEN excluded.resource_internal_id END;"
+        ),
+    })
 }
 
-fn source_sequence(resource: &Map<String, Value>) -> std::result::Result<Option<String>, &'static str> {
-    let Some(sequence) = resource.get("$sequence") else { return Ok(None) };
-    let sequence = sequence.as_str().map(str::to_owned).or_else(|| sequence.as_u64().map(|value| value.to_string()));
-    sequence.filter(|value| valid_sequence(value)).map(Some).ok_or("invalid storage resource sequence")
+fn bucket_generation(project: &str, id: &str) -> Result<String> {
+    Ok(format!("imported-{:x}", Sha256::digest(serde_json::to_vec(&(project, id))?)))
+}
+
+fn object_key(project: &str, bucket: &str, file: &str, sha256: &str) -> Result<String> {
+    let key = Sha256::digest(serde_json::to_vec(&(project, bucket, file, sha256))?);
+    Ok(format!("fullboard/imports/{key:x}"))
+}
+
+fn source_sequence(resource: &Map<String, Value>) -> std::result::Result<Option<u64>, &'static str> {
+    match resource.get("$sequence") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() && valid_sequence(value) => Ok(value.parse().ok()),
+        Some(Value::Number(value)) => value.as_u64().filter(|sequence| *sequence > 0).map(Some).ok_or("invalid storage resource sequence"),
+        _ => Err("invalid storage resource sequence"),
+    }
 }
 
 fn valid_sequence(value: &str) -> bool {
     value.parse::<u64>().is_ok_and(|number| number > 0 && number.to_string() == value)
+}
+
+fn nullable_number(value: Option<u64>) -> String {
+    value.map_or_else(|| "NULL".to_owned(), |value| value.to_string())
 }
 
 fn nullable_text(value: Option<&str>) -> String {
@@ -321,11 +724,19 @@ fn validate_metadata(metadata: &Map<String, Value>) -> std::result::Result<(), &
     if !["$createdAt", "$updatedAt", "name"].iter().all(|field| metadata.get(*field).is_some_and(Value::is_string)) {
         return Err("incomplete metadata");
     }
-    if !metadata.get("$permissions").and_then(Value::as_array).is_some_and(|values| values.iter().all(Value::is_string))
-    {
+    if !metadata.get("$permissions").and_then(Value::as_array).is_some_and(|values| values.iter().all(Value::is_string)) {
         return Err("invalid permissions");
     }
+    if ["$createdAt", "$updatedAt", "name"].iter().any(|field| {
+        metadata.get(*field).and_then(Value::as_str).is_some_and(|value| value.contains('\0'))
+    }) {
+        return Err("metadata contains a NUL byte");
+    }
     Ok(())
+}
+
+fn reject_nul(value: &str) -> std::result::Result<(), &'static str> {
+    if value.contains('\0') { Err("metadata contains a NUL byte") } else { Ok(()) }
 }
 
 fn identifier<'a>(value: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
@@ -338,14 +749,92 @@ fn valid_id(id: &str) -> bool {
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
 
+fn invalid_file_name(name: &str) -> bool {
+    name.bytes().any(|byte| byte < 32 || byte == 127 || byte == b'\\')
+}
+
 fn is_md5(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn hex_digest(map: &Map<String, Value>, field: &str, length: usize) -> std::result::Result<String, String> {
+    map.get(field)
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| format!("{field} must be {length} hexadecimal characters"))
+}
+
+fn signature_shape(signature: &str, chunks: u64) -> std::result::Result<(), String> {
+    if chunks == 1 && is_md5(signature) {
+        return Ok(());
+    }
+    if chunks > 1
+        && signature.split_once('-').is_some_and(|(hash, count)| {
+            is_md5(hash) && count.parse::<u64>().is_ok_and(|count| count == chunks)
+        })
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "historical signature must be an MD5 digest for one chunk or an <md5>-<parts> multipart digest naming all {chunks} chunks"
+    ))
+}
+
+fn encrypted_size(size: u64) -> Option<u64> {
+    let segments = size.div_ceil(ENCRYPTION_SEGMENT).max(1);
+    size.checked_add(segments.checked_mul(ENCRYPTION_OVERHEAD)?)
+}
+
+fn encryption_metadata(
+    raw: &Map<String, Value>,
+    encrypted: bool,
+) -> std::result::Result<BTreeMap<String, String>, String> {
+    let mut metadata = BTreeMap::new();
+    for (key, value) in raw {
+        let Value::String(value) = value else {
+            return Err(format!("custom metadata {key} must be a string"));
+        };
+        if key.is_empty()
+            || key.len() > 128
+            || key.bytes().any(|byte| byte < 32 || byte == 127 || byte.is_ascii_uppercase())
+        {
+            return Err("custom metadata keys must be lowercase ASCII without control characters".to_owned());
+        }
+        if value.len() > 1024 || value.bytes().any(|byte| byte < 32 || byte == 127) {
+            return Err(format!("custom metadata {key} is not a valid header value"));
+        }
+        metadata.insert(key.clone(), value.clone());
+    }
+    let envelope = ENCRYPTION_FIELDS.iter().any(|field| metadata.contains_key(*field));
+    if encrypted {
+        if metadata.get("open-ssl-cipher").map(String::as_str) != Some(ENCRYPTION_CIPHER) {
+            return Err(format!(
+                "encrypted file must carry open-ssl-cipher={ENCRYPTION_CIPHER}; plaintext is not importable for an encrypted file"
+            ));
+        }
+        let version = metadata.get("open-ssl-version").ok_or("encrypted file is missing open-ssl-version")?;
+        if version.parse::<u32>().is_err() || version.parse::<u32>() == Ok(0) {
+            return Err("open-ssl-version must be a positive whole number".to_owned());
+        }
+        let wrapped = metadata.get("open-ssl-key").ok_or("encrypted file is missing open-ssl-key")?;
+        let length = STANDARD.decode(wrapped).map_err(|_| "open-ssl-key is not base64")?.len();
+        if length != 12 + 32 + 16 {
+            return Err("open-ssl-key must wrap a 32-byte file key (60 bytes with nonce and tag)".to_owned());
+        }
+    } else if envelope {
+        return Err(
+            "plaintext object carries open-ssl encryption metadata; the port would try to decrypt plaintext and fail closed"
+                .to_owned(),
+        );
+    }
+    Ok(metadata)
 }
 
 fn verify_blob(path: &Path, expected: u64) -> Result<BlobDigests> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() || meta.len() != expected {
-        return Err("expected a regular file with the exported original size".into());
+        return Err("expected a regular file with the exported size".into());
     }
     let mut input = File::open(path)?;
     let mut sha = Sha256::new();
@@ -384,7 +873,6 @@ fn verify_blob(path: &Path, expected: u64) -> Result<BlobDigests> {
         multipart_md5: format!("{:x}-{count}", combined.finalize()),
     })
 }
-
 // ---------------------------------------------------------------------------
 // Media object manifests: avatars-objects and videos-objects
 // ---------------------------------------------------------------------------

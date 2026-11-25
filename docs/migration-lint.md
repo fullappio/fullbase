@@ -5,9 +5,9 @@ Read-only audit, re-snapshotted 2026-11-25T00:24Z. No migration, Rust source, co
 | | |
 |---|---|
 | Scope | All SQL under `crates/fullboard/worker/migrations/`; cross-checks against `crates/fullboard/worker/src/**` |
-| Migration snapshot | 2026-11-25T00:32Z, **130 files**, aggregate SHA-256 of the sorted per-file hashes `ca1e002cee10104b79cd2632651d15150eea08e9d242afe84c98762b1fce0d05` |
+| Migration snapshot | 2026-11-25T00:55Z, **131 files**, aggregate SHA-256 of the sorted per-file hashes `9ca7c49ce5e03bc36b94d086e48287df4f1b84e2efe3999bc47f2987dc375577` |
 | Repository snapshot | HEAD `2c30e55b20` plus the working tree |
-| Verification | Every file applied in order with `node:sqlite` and `PRAGMA foreign_keys=ON`: **130/130 apply**, 0 statement errors. Schema read back from `sqlite_master`: 153 application tables (all `STRICT`), 13 FTS5 virtual tables, 65 shadow tables, 22 views, 182 triggers, 224 explicit indexes, 232 `sqlite_master` tables including `sqlite_sequence` |
+| Verification | Every file applied in order with `node:sqlite` and `PRAGMA foreign_keys=ON`: **131/131 apply**, 0 statement errors. Schema read back from `sqlite_master`: 154 application tables (all `STRICT`), 13 FTS5 virtual tables, 65 shadow tables, 22 views, 183 triggers, 225 explicit indexes, 233 `sqlite_master` tables including `sqlite_sequence` |
 | Not re-run | The static "prepare every Rust SQL literal" sweep of the previous revision; remote D1/Miniflare apply; any write. The local `.wrangler` D1 database is still at `0099_list_cache.sql` (99 applied), not at this snapshot |
 | Audience | Migration author / on-call operator. Line numbers are a snapshot; prefer the cited object name when a file moves |
 
@@ -15,7 +15,7 @@ Read-only audit, re-snapshotted 2026-11-25T00:24Z. No migration, Rust source, co
 
 The set now **compiles and replays cleanly**: the two defects that stopped the previous snapshot are gone, and the findings that were waiting on a repair migration (M-07, M-09) now have one. What remains is operational risk, not a blocking DDL error:
 
-1. **`0134_relation_validation.sql` compiles.** The two triggers use a constant `RAISE(ABORT, 'relationship_value_invalid')`; all 130 files apply in order. `0136`–`0142` are reachable.
+1. **`0134_relation_validation.sql` compiles.** The two triggers use a constant `RAISE(ABORT, 'relationship_value_invalid')`; all 131 files apply in order. `0136`–`0142` are reachable.
 2. **Project deletion still ends in a cascade.** The deletion worker stops at the first short/empty tenant table and then deletes the project row, whose FKs cascade every remaining row on a single-threaded 10 GB D1 database (M-03).
 3. **`0130` fixes future outbox id reuse only for non-empty tables, and is a full-table rewrite.** Its webhook scratch list still predates `claim_token` (M-04).
 4. **In-place edits to applied files remain a delivery problem.** `0139`–`0142` show the correct pattern — repairs as new migrations — but a database that applied the old `0104`/`0106`/`0111`/`0112` does not receive the current DDL through Wrangler (M-05).
@@ -25,15 +25,15 @@ The set now **compiles and replays cleanly**: the two defects that stopped the p
 
 | Object | Count | Notes |
 |---|---:|---|
-| Migration files | 130 | `0001`–`0142`; three files share `0141`; gaps in §2 |
-| Application tables | 153 | All 153 `STRICT` |
+| Migration files | 131 | `0001`–`0145`; one file per number; gaps in §2 |
+| Application tables | 154 | All 154 `STRICT` |
 | FTS5 virtual tables | 13 | `platform_*_search` |
 | FTS5 shadow tables | 65 | 12 tables × 5; `platform_record_search` is external-content and has `_index` instead of `_content` |
 | `sqlite_sequence` | 1 | Outbox autoincrement ledger |
-| Total `sqlite_master` tables | 232 | 153 + 13 + 65 + 1 |
+| Total `sqlite_master` tables | 233 | 154 + 13 + 65 + 1 |
 | Views | 22 | |
-| Explicit indexes | 224 | Does not count implicit PK/UNIQUE autoindexes |
-| Triggers | 182 | All 182 created |
+| Explicit indexes | 225 | Does not count implicit PK/UNIQUE autoindexes |
+| Triggers | 183 | All 183 created |
 | Largest SQL statement | 3,419 bytes | `0118_alerts.sql`; far below D1's 100 KB limit |
 | Largest column count | 43 | `platform_monitors`; below D1's 100-column limit |
 
@@ -41,18 +41,18 @@ Trigger density is high: `platform_users` has 21 triggers, `platform_proxy_rules
 
 ## 2. Numbering, naming and collisions
 
-- **Duplicates:** `0141` is used three times (`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`, `0141_retention.sql`). Wrangler tracks filenames, so both apply in lexicographic order, but the number is ambiguous for humans and for any tool that keys on it. Every other number from `0001` to `0142` is used at most once.
+- **Duplicates:** none. `0141` briefly had three files; they were renumbered to `0141_jobs_events.sql`, `0144_project_metadata_secrets.sql` and `0145_retention.sql`. Each number from `0001` to `0145` is now used at most once.
 - **Gaps:** `0102`, `0115`, `0116`, `0117`, and the whole `0120`–`0129` block. `0113` and `0135` **exist** (`0113_s3.sql`, `0135_cleanup_indexes.sql`); earlier revisions listed them as gaps and listed `0132` twice — those were snapshot errors. `git log --diff-filter=D -- 'crates/fullboard/worker/migrations/*.sql'` returns no deleted file, so these are authoring gaps, not removed history. Wrangler tracks applied files by filename; do not renumber an applied file.
-- **Documentation drift:** `docs/deployment.md` still describes an earlier count. The current tree has 130 files; the gaps are the five numbers above plus `0120`–`0129`.
-- **Stale local state:** the local `.wrangler` D1 database has 99 applied migrations, newest `0099_list_cache.sql`; 31 current files are not applied locally. Routes using later tables fail until the schema is applied. `docs/deployment.md` already describes this class of drift.
+- **Documentation drift:** `docs/deployment.md` still describes an earlier count. The current tree has 131 files; the gaps are the five numbers above plus `0120`–`0129`.
+- **Stale local state:** the local `.wrangler` D1 database has 99 applied migrations, newest `0099_list_cache.sql`; 32 current files are not applied locally. Routes using later tables fail until the schema is applied. `docs/deployment.md` already describes this class of drift.
 - **Current collisions:** none. The final schema has no duplicate table, view, index, or trigger name; no trigger points at a missing relation.
 - **Redefinitions:** many object names are defined more than once. All are intentional replacements preceded by `DROP`/`DROP VIEW` or by a table rebuild: `0025`→`0026`→`0027` email/account tokens, `0028` contact trigger, `0030` session trigger, `0036`/`0037` proxy hostname objects, `0046`/`0051` function-job triggers, `0048`/`0049` compute variables, `0066`/`0067`/`0101` messaging targets view, `0069`/`0100` messaging triggers, `0074`/`0076`/`0097` realtime ACL trigger, the 26 outbox-writing triggers plus three outbox indexes in `0130`, the six record-search triggers replaced by `0132_record_search_index.sql`, the `0104` identity owner guards, and the `0139` rebuild of `platform_client_registrations` (drops three triggers and the `platform_registered_hosts` view, then recreates them unchanged). This is safe when applied once in order, but fragile under any replay mechanism that re-executes files or statements without the Wrangler ledger.
 
 ## 3. Migration ordering and Rust usage
 
-- **No forward table references.** Every table/view referenced by a migration is created earlier in the same or an earlier file. All 130 files apply in order with foreign keys on.
-- **Repairs ship as new migrations.** `0139_project_scoped_ids.sql` replaces the global unique indexes on project keys and client registrations with `(project_id,id)`; `0140_compute_deployment_lookup.sql` adds `platform_compute_deployments_by_resource`; `0142_sql_hot_path_indexes.sql` adds the remaining hot-list and FK-support indexes; `0141_retention.sql` adds the retention access paths; `0141_jobs_events.sql` adds the durable jobs-service inbox. None edits an applied file, which is the pattern M-05 asks for.
-- **A transient parse defect in `0141_project_metadata_secrets.sql` is fixed.** Its `INSERT … SELECT … FROM platform_project_plaintext_secrets ON CONFLICT` was first written without a `WHERE` guard; SQLite parsed `ON` as a join clause and rejected the file (`near "DO": syntax error`). The current file adds the guard and applies. This is exactly the class of defect the full-set replay gate is for.
+- **No forward table references.** Every table/view referenced by a migration is created earlier in the same or an earlier file. All 131 files apply in order with foreign keys on.
+- **Repairs ship as new migrations.** `0139_project_scoped_ids.sql` replaces the global unique indexes on project keys and client registrations with `(project_id,id)`; `0140_compute_deployment_lookup.sql` adds `platform_compute_deployments_by_resource`; `0142_sql_hot_path_indexes.sql` adds the remaining hot-list and FK-support indexes; `0145_retention.sql` adds the retention access paths; `0141_jobs_events.sql` adds the durable jobs-service inbox; `0143_account_keys.sql` adds `platform_account_keys` and its credential-revocation trigger. None edits an applied file, which is the pattern M-05 asks for.
+- **A transient parse defect in `0144_project_metadata_secrets.sql` is fixed.** Its `INSERT … SELECT … FROM platform_project_plaintext_secrets ON CONFLICT` was first written without a `WHERE` guard; SQLite parsed `ON` as a join clause and rejected the file (`near "DO": syntax error`). The current file adds the guard and applies. This is exactly the class of defect the full-set replay gate is for.
 - **Late fixes landed during earlier audits.** `0104_identity_email_ownership.sql` adds the identity-email owner guard, `0106_webhooks.sql` detaches deliveries from the outbox, `0111_project_platform.sql` adds the project-deletion job table, and `0112_vcs.sql` adds the VCS lock claim and expiry. `0130`/`0131` rebuild the outbox and relations. `0132`–`0138` add the record-search mapping, upload envelope, worker cron and schedules. These are evaluated below rather than assumed correct because they target known bugs.
 - **A fix that is wired but still falls back to the cascade.** `0111_project_platform.sql` creates `platform_project_deletions`; `project/deletions.rs` implements `enqueue`/`advance`/`advance_pending`, and the project delete route and scheduler call them. The `advance()` loop breaks on the first table with fewer than `BATCH` rows, including an empty table, so it can advance to `stage='project'` and trigger the old cascade before draining the tenant (M-03). The migration alone does not fix project deletion.
 - **`platform_video_profiles` moved between migrations.** `0107_videos.sql` creates renditions with `profile_id` but the profile table is created later in `0111_project_platform.sql`. There is no FK, so this applies. It is a logical/module-boundary smell: a future FK cannot be added in `0107`, and the video schema is split across two unrelated migrations.
@@ -70,7 +70,7 @@ None open at this snapshot.
 
 **Was:** `RAISE(ABORT, 'literal:' || NEW.id)` is rejected by SQLite (`near "||": syntax error`); the set stopped at `0134` and `0136`–`0138` never applied.
 
-**Now:** both triggers use `SELECT RAISE(ABORT, 'relationship_value_invalid');`. The two `BEFORE INSERT` guards are present in the replayed schema and all 130 files apply. Keep a CI step that applies the full set to a fresh SQLite/D1 instance and fails on any statement error; that is what would have caught this.
+**Now:** both triggers use `SELECT RAISE(ABORT, 'relationship_value_invalid');`. The two `BEFORE INSERT` guards are present in the replayed schema and all 131 files apply. Keep a CI step that applies the full set to a fresh SQLite/D1 instance and fails on any statement error; that is what would have caught this.
 
 #### M-02 — Closed: project-transfer bearer secret is sealed at rest
 
@@ -145,7 +145,7 @@ The migration also hard-codes the final definitions of 20 triggers on other tabl
 | M-13 | Review FKs are indexed by sequence, not by the FK id | `0109_reviews.sql` | Deleting a review scans all findings/events in the project to resolve the FK | Add `(project_id, review_id)` indexes; keep sequence indexes for ordering |
 | M-14 | Missing FK support indexes on several tables | `0039_static_site_assets.sql` (asset_set), `0063_oauth2_login_proofs` (identity), `0072_messaging_push_ledger.sql` (ledger_id), `0013_storage.sql` (bucket_generation), `0038` (worker bundle resource); the `platform_schema_jobs` collection FK is now covered by `0142_sql_hot_path_indexes.sql` | Cascades scan the child table by project prefix; noticeable at scale, invisible in small tests | Add the remaining child-key indexes; verify plans for each cascade |
 | M-15 | Closed: VCS PKCE/state locks now have a TTL and a prune | `0112_vcs.sql:85-104` adds `expires_at_ms` + indexes on `platform_vcs_pkce`/`platform_vcs_state_locks`; `vcs.rs` `prune_jobs` deletes expired rows in bounded batches | Abandoned flows no longer accumulate; the prune runs whenever the VCS consumer runs (see M-08 residual) | Wire `vcs::scheduled` to Cron (M-08) |
-| M-16 | Closed: expired project transfers are pruned | `0141_retention.sql` adds `platform_project_transfers_expiry`; `retention.rs` deletes rows past `expires_at_ms` with a one-day grace in the `delivery` sweep | Expired rows now leave in bounded batches on the Cron matrix | Keep the grace window if a slow recipient must still claim |
+| M-16 | Closed: expired project transfers are pruned | `0145_retention.sql` adds `platform_project_transfers_expiry`; `retention.rs` deletes rows past `expires_at_ms` with a one-day grace in the `delivery` sweep | Expired rows now leave in bounded batches on the Cron matrix | Keep the grace window if a slow recipient must still claim |
 | M-17 | Probe signals and usage gauges have no retention | `0118_alerts.sql` (`platform_monitor_probe_signals`), `0110_notifications_usage.sql` (`platform_usage_gauges`), writers `alerts/evaluate.rs` and `workers/stats.rs` | Probe readings per monitor per check and gauge points per change accumulate forever; the 10 GB limit is reached by time alone | Prune probe signals before the monitor's window needs them; compact gauges to one point per bucket or apply a per-project retention window |
 | M-18 | Two read-only tables still have no producer in this Worker | `0110_notifications_usage.sql` (`platform_usage_events`), `0118_alerts.sql` (`platform_monitor_usage_metrics`); readers `usage.rs`, `alerts.rs` | The API can read empty series forever, and a usage monitor never fires because its metric source is empty. Notifications and probe signals now have producers (`notifications/producer.rs`, `alerts/evaluate.rs`) | Land the request-metrics and usage-metrics producers with bounded retention, or mark those charts/features unsupported |
 | M-19 | Closed: migration history has a retention window | `retention.rs` `SQL_MIGRATIONS` deletes terminal (`failed`/`completed`) rows after 30 days once the claim has expired, bounded by `LIMIT` | History no longer grows forever; a running job is never deleted | Keep failures longer if audit requires (`_APP_MAINTENANCE_RETENTION_MIGRATIONS`) |
@@ -187,12 +187,12 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 | Assumption | Status | Action |
 |---|---|---|
-| `STRICT` tables | Supported; all 153 application tables use it | Keep it |
+| `STRICT` tables | Supported; all 154 application tables use it | Keep it |
 | FTS5 (`fts5`, `unicode61 remove_diacritics 2`) | Supported by D1 | Safe after `0132_record_search_index.sql`; test the external-content mapping under load |
 | JSON functions (`json_valid`, `json_type`, `json_extract`, `json_each`, `json_group_array`) | Supported | Fine; note `json_group_array` order is not guaranteed |
 | Partial and expression indexes | Supported; all expressions here are deterministic (`lower`, `json_extract`, `length`) | Fine. Verify `platform_sessions_provider_subject` and `platform_compute_branch_deployments` on a remote staging DB |
 | `GENERATED ALWAYS ... VIRTUAL` | Supported by SQLite/D1 | Fine, but the generated-column FK in M-12 needs its own index |
-| `ALTER TABLE ... RENAME` rebuilds | Supported; all 130 files apply with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
+| `ALTER TABLE ... RENAME` rebuilds | Supported; all 131 files apply with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
 | `unixepoch('subsec')` | Requires SQLite ≥ 3.42 | The repository does not pin the D1 SQLite version. Verify on the target D1 before promotion; if unavailable, replace with `CAST(strftime('%s','now') AS INTEGER)*1000` |
 | `WITH ... MATERIALIZED`, window functions, `ON CONFLICT ... WHERE` | Supported by modern SQLite | Fine |
 | `CREATE TABLE ... AS SELECT` (0130 scratch tables) | SQLite core; not called out in the D1 SQL-statements page | Verify on a remote staging database; if D1 rejects it, replace the scratch copies with explicit `CREATE TABLE` + `INSERT ... SELECT` |
@@ -270,7 +270,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 |---:|---|---|---|---|
 | 1 | Project deletion falls back to the unbounded cascade because the deletion worker stops at the first short/empty table | High | M-03 (`project/deletions.rs`, `0111`) | Fix the scan loop; delete only after every tenant table is drained |
 | 2 | `0130` cannot recover an already-deleted outbox high-water, copies every ledger, and its stale webhook scratch list loses `claim_token` on restore | High | M-04 (`0004`, `0130`, `0106`, `realtime/delivery.rs`) | Seed a durable high-water, force one cursor reset, remove the webhook copy, size-test the rebuild |
-| 3 | In-place edits to applied migrations cannot reach a database that applied the old file, while the Worker expects the new columns | High | M-05 (`0106`, `0112`, `0111`, `0104`) | Freeze applied files, ship repairs as new migrations (`0139`–`0142` pattern), lock hashes in CI |
+| 3 | In-place edits to applied migrations cannot reach a database that applied the old file, while the Worker expects the new columns | High | M-05 (`0106`, `0112`, `0111`, `0104`) | Freeze applied files, ship repairs as new migrations (`0139`–`0145` pattern), lock hashes in CI |
 | 4 | `0131` silently drops pre-existing relation edges that fail its new FKs | High | M-10 (`0131`) | Quarantine/count orphans before dropping them |
 | 5 | No retention for JWT ownership, usage gauges, probe signals, review history and identity conflicts | High | M-11, M-17, M-13, M-32; §7 | Add bounded prunes per table and a per-tenant capacity alarm |
 | 6 | One 10 GB D1 database holds every tenant | High | §1, §5 | Archive old tenants or split per-tenant databases before the limit |
@@ -283,7 +283,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 “Safe” here means **no open Critical or High finding of its own** in this audit. Every file still inherits the platform-wide risks (single 10 GB D1 database, trigger write amplification, raw replay is not supported) and any later migration that alters its tables.
 
-**Files named by an open Critical/High finding:** `0004`, `0038`, `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130`, `0131`. `0139`–`0142` are repair/access-path migrations; they are safe to apply and are the model for future fixes. All other files carry only Medium/Low caveats (§4) or none.
+**Files named by an open Critical/High finding:** `0004`, `0038`, `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130`, `0131`. `0139`–`0145` are repair/access-path migrations; they are safe to apply and are the model for future fixes. All other files carry only Medium/Low caveats (§4) or none.
 
 Notes:
 
@@ -302,7 +302,7 @@ Notes:
 ## 10. Verification limits
 
 - The replay proves SQLite syntax, ordering, FK targets and trigger creation. It does not prove D1 remote behavior, D1's current SQLite version, or Miniflare parity.
-- The local D1 state is at 99 applied migrations, so no route using `0100`–`0142` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
+- The local D1 state is at 99 applied migrations, so no route using `0100`–`0145` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
 - The static Rust-literal prepare sweep of the previous revision was not re-run; a schema change can still break a dynamic query that only a compile/prepare pass would find.
 - The Worker and migration trees are under active edit. Re-run the replay after any migration edit, especially for line numbers, the in-place migration drift in M-05, and the trigger definitions recreated by `0130`/`0131`/`0139`.
 - No remote credentials, Cloudflare account, or network were used. No migration, Rust, configuration, RFC, or existing document was modified.

@@ -2,6 +2,7 @@ const CHUNK: u64 = 5 * 1024 * 1024;
 const MAX_CHUNKS: u64 = 10_000;
 const MAX_TOTAL: u64 = CHUNK * MAX_CHUNKS;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChunkRange {
     pub total: u64,
     pub start: u64,

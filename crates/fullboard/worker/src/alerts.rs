@@ -57,7 +57,7 @@ use crate::{
 };
 
 // The Cron entry point. `events.rs` owns the scheduled handler and calls it as
-// `workers::run(&env, ..., "alerts.monitors", workers::MINUTE, alerts::evaluate(&env))`;
+// `workers::run(&env, ..., "alerts.monitors", workers::MINUTE, alerts::scheduled(&env))`;
 // wiring it there is outside this module's file scope. Until that call lands,
 // the evaluator and its check modules have no in-crate caller, so their items
 // are allowed to be unused rather than reported as dead code.

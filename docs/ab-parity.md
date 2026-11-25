@@ -1,0 +1,450 @@
+# A/B parity campaign
+
+`crates/fullboard/migration/run-ab-parity.sh` boots the frozen PHP reference,
+boots the Rust Worker candidate, seeds both from one shared fixture plan, runs
+`fullboard-migration parity-http` for every registered HTTP manifest, writes a
+JSON and Markdown diff report, and tears everything down.
+
+**Status: the runner is implemented and has not been executed.** No PHP,
+Composer, Docker, reference checkout or reference containers exist on this
+machine. `--check` exits `2` and names each missing prerequisite. **No A/B
+parity result exists**; `docs/deployment.md` and `docs/final-report.md` record
+the same gap. The registered scenarios are comparison inputs, not measured
+parity.
+
+The candidate-only proof campaign is separate; see
+[`local-campaign.md`](local-campaign.md). This document covers only the
+reference-versus-candidate HTTP comparison required by
+[`rfc/migration-rust-cloudflare.md`](../rfc/migration-rust-cloudflare.md) §3.
+
+## 1. What the runner does
+
+Managed mode (the default):
+
+1. **Preflight.** Validate every input, the reference checkout revision, the
+   compose configuration, the pinned Wrangler, the candidate `.dev.vars`, the
+   seed plan and all 124 registered HTTP manifest files. Refuse to continue on
+   any missing item. Nothing is booted.
+2. **Shared seed plan.** Write one resolved `importer:fixture` plan into the
+   evidence directory.
+3. **Reference.** `docker compose` starts the Appwrite checkout at the frozen
+   commit with the `separate` profile, an isolated compose project, and loopback
+   ports. The runner polls `/v1/health/version` and `/v1/health/db` until both
+   answer `200`.
+4. **Candidate.** Apply the D1 migrations to a fresh candidate state, import
+   every seed-plan entry with `fullboard-migration`, then start
+   `wrangler dev --local` on the candidate port. The runner polls the same two
+   health routes.
+5. **Reference seed.** Run the reference-side importer once with the exact same
+   plan and fixture directory (see [Seeding](#6-seeding)).
+6. **Compare.** Run one `parity-http` process per registered manifest against
+   the two origins, capturing its JSONL records, stderr and exit status.
+7. **Report.** Write `report.json` and `report.md` into the output directory.
+8. **Teardown.** Stop `wrangler dev`, then
+   `docker compose down -v --remove-orphans` for the isolated compose project.
+   Teardown also runs after a failure or a signal.
+
+Compare-only mode (`--reference-url` and `--candidate-url`) skips boot, seed and
+teardown. It is for an already running, already seeded pair.
+
+## 2. Prerequisites
+
+Managed mode requires all of the following. `--check` prints one line per item
+and lists exactly what is missing.
+
+| Prerequisite | Why |
+|---|---|
+| Bash 4.4+, GNU coreutils, `jq`, `curl` | Runner mechanics and the report |
+| Docker Engine with the Compose plugin (or `docker-compose`), daemon reachable | Boots the PHP reference |
+| PHP 8.5+ and Composer on the host | RFC reference stack audit; `--check` requires their presence |
+| Git | Verifies the checkout HEAD against the frozen commit |
+| Appwrite checkout at `f5ceb0b92ad128b13f81110b85f63d044d426654` | The reference sources and compose files |
+| `FULLBOARD_PARITY_OPENSSL_KEY` | The same base64 key on both sides; the reference `.env` is overridden with it, and the candidate `.dev.vars` must match |
+| `target/debug/fullboard-migration` | Candidate importers and `parity-http` |
+| Wrangler at `crates/fullboard/worker/node_modules/.bin/wrangler`, matching `package.json` | Boots and seeds the candidate |
+| `crates/fullboard/worker/.dev.vars` | Candidate secrets, including the parity key |
+| A reference seed command | Loads the shared plan into the reference (see [Seeding](#6-seeding)); not needed with `--skip-seed` |
+| Free loopback ports | Reference HTTP (default `8080`), candidate HTTP (`8787`), reference MQTT (`9883`) and MQTT WebSocket (`9084`) |
+
+Compare-only mode only requires `jq`, `curl`, the migration binary, valid
+`http://127.0.0.1:<port>` origins, healthy endpoints and an empty output
+directory. It does not require Docker or PHP.
+
+### Reference checkout
+
+The reference source is the Appwrite commit named in the RFC. A detached Git
+worktree of this repository is the simplest way to obtain it without disturbing
+the migration branch:
+
+```sh
+git worktree add --detach /path/to/appwrite-reference \
+  f5ceb0b92ad128b13f81110b85f63d044d426654
+```
+
+The checkout must contain `docker-compose.yml`, `docker-compose.separate.yml`,
+`.env`, `composer.json`, `app/init.php` and `src/Appwrite/`. `.env` is tracked at
+that commit; the runner does not edit it. The reference HEAD is verified against
+the frozen commit and the run fails if it differs. A dirty checkout produces a
+warning because the evidence would not match the frozen tree.
+
+### Ports and endpoints
+
+`parity-http` accepts only numeric loopback origins with an explicit port and
+refuses equal origins. The runner builds:
+
+| Purpose | Default | Override |
+|---|---|---|
+| Reference HTTP API | `http://127.0.0.1:8080` | `--reference-port` or `FULLBOARD_PARITY_REFERENCE_PORT` |
+| Reference HTTPS (compose publish only) | `8081` | reference port + 1 |
+| Reference MQTT | `9883` | `FULLBOARD_PARITY_MQTT_PORT` |
+| Reference MQTT WebSocket | `9084` | `FULLBOARD_PARITY_MQTT_WSS_PORT` |
+| Candidate HTTP API | `http://127.0.0.1:8787` | `--candidate-port` or `FULLBOARD_PARITY_CANDIDATE_PORT` |
+
+The MQTT host ports are moved away from the standard `8883`/`8084` so a
+developer Appwrite stack on the machine does not collide with the campaign.
+HTTP parity does not exercise MQTT, but the reference containers publish the
+ports.
+
+## 3. Inputs
+
+| Input | Default | Notes |
+|---|---|---|
+| `--out DIR` | none | Required to run. Must be absent or empty unless `--force`. Holds all evidence. |
+| `--reference-dir DIR` | `$FULLBOARD_REFERENCE_DIR`, else `<repo>/../appwrite-reference` | Appwrite checkout at the frozen commit |
+| `--compose-file FILE` | `<reference>/docker-compose.yml` | Relative paths resolve inside the checkout |
+| `--compose-profile NAME` | `separate` | `separate` adds `docker-compose.separate.yml` and `--profile separate`; `default` uses the combined worker/scheduler |
+| `--compose-project NAME` | `fullboard-parity` | Isolates containers and volumes from every other stack |
+| `--seed-plan FILE` | generated | `importer:fixture` per line; fixtures resolve under `crates/fullboard/migration/fixtures` |
+| `--reference-seed-command FILE` | `$FULLBOARD_REFERENCE_SEED_COMMAND` | Executable reference importer; required unless `--skip-seed` |
+| `--candidate-state DIR` | `<out>/candidate-state` | D1/R2 state; reset before migrations |
+| `--only NAME[,NAME...]` | all 124 registered HTTP manifests | Filename or unique stem; repeatable |
+| `--fail-fast` | off | Stop after the first failing manifest; remaining manifests are reported as not run |
+| `--manifest-timeout S` | `1800` | Per-manifest wall clock |
+| `--health-timeout S` | `300` | Budget per side for `/v1/health/version` + `/v1/health/db` |
+| `--keep-reference`, `--keep-candidate` | off | Debug escape only; skips the matching teardown |
+
+`FULLBOARD_PARITY_OPENSSL_KEY` is read from the environment, never from argv, so
+it does not appear in shell history. It must decode to at least 16 bytes. The
+candidate `.dev.vars` is read and compared to it without printing either value.
+`FULLBOARD_PARITY_REFERENCE_EMAIL` and `FULLBOARD_PARITY_REFERENCE_PASSWORD` are
+forwarded to the reference importer when set.
+
+## 4. Commands
+
+All commands run from the repository root. The script is executable.
+
+```sh
+# Inventory: registered HTTP manifests only. No state, no checks.
+crates/fullboard/migration/run-ab-parity.sh --list
+
+# Validate every managed-mode prerequisite. Boots nothing.
+crates/fullboard/migration/run-ab-parity.sh --check
+
+# Validate a specific checkout and port pair.
+crates/fullboard/migration/run-ab-parity.sh --check \
+  --reference-dir /srv/appwrite-reference \
+  --reference-port 18080 --candidate-port 18787
+
+# Print every ordered command with the configured values. Boots nothing.
+crates/fullboard/migration/run-ab-parity.sh --dry-run \
+  --out /tmp/ab-parity-2026-11-25 --reference-dir /srv/appwrite-reference
+
+# Managed campaign, fail-closed on the first missing prerequisite.
+FULLBOARD_PARITY_OPENSSL_KEY=... \
+crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/ab-parity-2026-11-25 \
+  --reference-dir /srv/appwrite-reference \
+  --reference-seed-command /srv/parity/seed-reference
+
+# One manifest while iterating.
+FULLBOARD_PARITY_OPENSSL_KEY=... \
+crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/ab-graphql --only graphql.json --fail-fast \
+  --reference-dir /srv/appwrite-reference \
+  --reference-seed-command /srv/parity/seed-reference
+
+# Compare two already running, already seeded systems.
+crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/ab-existing \
+  --reference-url http://127.0.0.1:8080 \
+  --candidate-url http://127.0.0.1:8787
+
+# An explicit per-suite plan instead of the default project plan.
+FULLBOARD_PARITY_OPENSSL_KEY=... \
+crates/fullboard/migration/run-ab-parity.sh \
+  --out /tmp/ab-teams --only teams.json \
+  --seed-plan /srv/parity/teams.plan \
+  --reference-dir /srv/appwrite-reference \
+  --reference-seed-command /srv/parity/seed-reference
+```
+
+`--dry-run` prints the compose command, the health polls, every candidate
+importer and D1 command, the reference importer invocation, the `wrangler dev`
+command, all 124 (or the selected) `parity-http` commands, the report step and
+the teardown commands. It does not validate anything; run `--check` for that.
+
+## 5. Reference boot
+
+The compose command is equivalent to:
+
+```sh
+cd /path/to/appwrite-reference
+_APP_HTTP_PORT=8080 _APP_HTTPS_PORT=8081 \
+_APP_MQTT_PORT=9883 _APP_MQTT_WSS_PORT=9084 \
+_APP_DOMAIN=127.0.0.1 _APP_CONSOLE_DOMAIN=127.0.0.1 \
+_APP_CONSOLE_URL=http://127.0.0.1:8080/console \
+_APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \
+_APP_ENV=development _APP_EDITION=self-hosted \
+_APP_OPENSSL_KEY_V1="$FULLBOARD_PARITY_OPENSSL_KEY" _APP_OPENSSL_KEY_CURRENT=1 \
+docker compose \
+  --project-name fullboard-parity \
+  --env-file /path/to/appwrite-reference/.env \
+  -f docker-compose.yml -f docker-compose.separate.yml \
+  --profile separate up -d --remove-orphans
+```
+
+`--project-name fullboard-parity` isolates the containers and volumes; teardown
+uses `down -v --remove-orphans` on that project only. The `.env` tracked by the
+reference supplies the remaining configuration; the process environment wins
+over it for the variables above.
+
+Health is ready when both routes answer `200`:
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/health/version
+curl -fsS http://127.0.0.1:8080/v1/health/db
+```
+
+The poll is every 2 seconds for up to `--health-timeout` (300 by default).
+Failure dumps `reference.log` and `reference-health.log` and writes a blocked
+report.
+
+The candidate is booted from `crates/fullboard/worker` with:
+
+```sh
+wrangler dev --local --ip 127.0.0.1 --port 8787 \
+  --persist-to <out>/candidate-state --test-scheduled \
+  --show-interactive-dev-session false \
+  --var _APP_ENV:development --var _APP_DOMAIN:127.0.0.1 \
+  --var _APP_CONSOLE_DOMAIN:127.0.0.1 \
+  --var _APP_CONSOLE_URL:http://127.0.0.1:8787 \
+  --var _APP_OPTIONS_FORCE_HTTPS:disabled
+```
+
+Both sides run with `_APP_ENV=development` so the mock and OAuth fixture routes
+are available to both. The candidate `.dev.vars` must set the parity key and
+should not override `_APP_DOMAIN` with a value that contradicts the loopback
+origins.
+
+## 6. Seeding
+
+Seeding is one resolved plan applied to both sides. A plan line is
+`<importer>:<fixture-file>`:
+
+```text
+projects-sql:graphql-projects.jsonl
+users-sql:graphql-users.jsonl
+teams-sql:teams-teams.jsonl
+```
+
+Blank lines and `#` comments are ignored. Fixtures resolve under
+`crates/fullboard/migration/fixtures`; absolute paths and `..` are refused. The
+candidate side runs the named importer with the parity key, writes its SQL, and
+applies it with `wrangler d1 execute --local --persist-to <state>`. The resolved
+plan is copied to `<out>/seed-plan.txt`, hashed into the report, and handed to
+the reference importer unchanged.
+
+The default plan imports every importable `*-projects.jsonl` fixture (66 at the
+time of writing), excluding `project-oauth2-projects.jsonl`, which requires
+historical OAuth provider keys that this campaign does not configure. This
+creates every synthetic project, project key and project policy used by the
+manifests. It deliberately does **not** import users, teams, databases,
+collections, records, storage or messaging rows: those are per-suite profiles,
+and over-seeding them would break scenarios that create the same identifiers.
+Use `--seed-plan` for a suite that needs them. The runner does not invent the
+per-suite mapping described in RFC §1.
+
+`--check` runs every default/custom importer against its fixture with the
+parity key (in memory, no D1 write) and fails if an importer rejects a fixture.
+
+### Reference importer contract
+
+The reference and the candidate do not share a schema: the candidate importers
+emit SQL for D1, while the reference is Appwrite's own database and API. The
+checkout has no generic JSONL loader. The runner therefore requires one
+operator-supplied executable, `--reference-seed-command`, that loads the same
+plan into the reference. This is the only reference-side adapter; the logical
+input is identical to the candidate's because both receive the same file.
+
+The command is invoked once, from the repository root, with:
+
+| Variable | Value |
+|---|---|
+| `PARITY_SIDE` | `reference` |
+| `PARITY_REFERENCE_URL` | `http://127.0.0.1:<port>` |
+| `PARITY_REFERENCE_DIR` | Absolute reference checkout |
+| `PARITY_REFERENCE_COMMIT` | Frozen commit |
+| `PARITY_COMPOSE_PROJECT` | Isolated compose project |
+| `PARITY_SEED_PLAN` | Absolute path to the resolved plan |
+| `PARITY_FIXTURES_DIR` | Absolute fixtures directory |
+| `PARITY_OPENSSL_KEY_V1` | The shared parity key (never log it) |
+| `PARITY_REFERENCE_EMAIL`, `PARITY_REFERENCE_PASSWORD` | Optional console credentials |
+
+It must exit `0` only after every plan entry is loaded; stdout and stderr are
+captured in `seed/reference.log`. A non-zero exit blocks the campaign before any
+comparison. Until this adapter exists for the profiles under test, use
+`--skip-seed` with two empty fresh sides for a smoke comparison, or use
+compare-only against a reference that was restored from a snapshot prepared
+from the same fixtures.
+
+## 7. Execution and report
+
+Each manifest runs exactly once:
+
+```sh
+target/debug/fullboard-migration parity-http \
+  http://127.0.0.1:8080 \
+  http://127.0.0.1:8787 \
+  crates/fullboard/migration/scenarios/<manifest>.json
+```
+
+The comparator writes one JSON object per scenario to stdout and exits `0` only
+when every scenario passes. The runner records the exit status even when it is
+non-zero; a manifest that writes no record is a fatal entry, not a pass.
+
+The output directory contains:
+
+```text
+<out>/
+  report.json                 machine-readable report
+  report.md                   human-readable report
+  seed-plan.txt               the plan given to both sides
+  manifests.jsonl             one summary object per manifest
+  manifests/<name>.jsonl      raw comparator records
+  manifests/<name>.stderr.log comparator diagnostics
+  reference.log               compose output and failure logs
+  reference-health.log        health poll trace
+  candidate.log               wrangler output
+  candidate-health.log        health poll trace
+  seed/candidate.log          importer and D1 output
+  seed/candidate-commands.txt importer/fixture order
+  seed/reference.log          reference importer output
+  teardown.log                compose teardown output
+```
+
+`report.json` starts with `schema`, `generated_at`, `started_at`, `status`
+(`passed`, `failed` or `blocked`), `executed`, and the reference, candidate,
+seed and execution metadata. `manifests[]` holds `name`, `command`, `exit_status`,
+`duration_ms`, `scenarios`, `states` (`passed`/`failed`/`blocked`),
+`classifications`, `fatal`, `note` and `diffs[]`. `totals` sums the states and
+classification occurrences. A passed report requires every manifest to have at
+least one scenario and every scenario to be `passed`.
+
+### Diff classification
+
+`parity-http` reports assertions, not response payloads; the raw record carries
+the scenario ID, contract ID, state, both statuses and the difference strings.
+The report assigns a primary class to every non-passing scenario:
+
+| Class | Comparator difference strings | Meaning |
+|---|---|---|
+| `status` | `expected HTTP N`, `concurrent request expected HTTP N` | Status mismatch against the manifest expectation |
+| `header` | `header X`, `required header X missing`, `response header X did not match its expected value`, `response Location parameter X did not match its expected value` | Named, required, exact or Location-query header mismatch |
+| `body` | `JSON body`, `response body`, `invalid JSON body`, `response body differs from the expected SHA-256`, `concurrent response body`, `normalization path ...`, `response JSON pattern ...`, `response JSON assertion at ...` | Byte, JSON, SHA-256, normalization or JSON assertion mismatch |
+| `timing` | `duration from ... differs from Ns` | RFC 3339 duration assertion outside tolerance |
+| `capture` | `capture X missing or empty`, `header capture X missing or empty`, `response JSON assertion against capture at ...` | A value needed by a later scenario was unavailable |
+| `blocked` | scenario `state` is `blocked` | Request or capture could not be built |
+| `other` | anything else | Unclassified difference; inspect the raw record |
+
+When a scenario produces several differences, the primary class follows
+`status` > `header` > `timing` > `body` > `capture` > `other`; `blocked`
+overrides all. `classifications` counts occurrences, not scenarios, because one
+scenario can fail more than one dimension. The raw difference list is kept in
+`diffs[].differences` for every failing scenario.
+
+Typical divergence is diagnosed in this order: `status` first (the route or its
+authorization differs), then `header` (cookies, `Allow`, `Location`, caching or
+content type), then `body` (field shapes, defaults, ordering), then `timing`
+(only where the manifest asserts a duration), then `capture` (the scenario
+sequence itself diverged earlier).
+
+### Exit status
+
+| Code | Meaning |
+|---|---|
+| `0` | Campaign passed, `--check` clean, `--dry-run` or `--list` completed |
+| `1` | A boot, seed or report step failed, a scenario failed, or a manifest was fatal/incomplete |
+| `2` | Usage error, missing prerequisite (`--check`), or a pre-run configuration blocker |
+
+A `blocked` report is written whenever a run stops after the output directory
+exists: preflight failure, compose failure, unhealthy boot, seed failure or an
+interrupt. It records the stage and reason, and teardown still runs.
+
+## 8. Teardown
+
+Unless `--keep-reference` or `--keep-candidate` is passed:
+
+- `wrangler dev` receives `SIGTERM`, then `SIGKILL` after 15 seconds if it has
+  not exited; its local state stays under the output directory.
+- Docker runs `docker compose --project-name fullboard-parity -f ... down -v
+  --remove-orphans`, including volumes. Nothing from the campaign remains
+  running.
+- Teardown is registered for normal exit, failures and `INT`/`TERM`/`HUP`.
+
+Compare-only starts nothing and stops nothing.
+
+## 9. Current environment
+
+At the time of writing, `--check` exits `2` with these blockers on this machine:
+
+```text
+missing  docker is not installed (install Docker Engine with the Compose plugin)
+missing  docker compose (or docker-compose) is not available
+missing  php is not installed (the RFC reference stack requires PHP 8.5+)
+missing  composer is not installed (the RFC reference stack requires Composer)
+missing  Appwrite reference checkout not found: <repo>/../appwrite-reference
+missing  cannot build the compose command (check --compose-file and --compose-profile)
+missing  reference port 8080 is already in use (choose --reference-port)
+missing  FULLBOARD_PARITY_OPENSSL_KEY is not set (base64; shared by both sides)
+missing  candidate .dev.vars not found: crates/fullboard/worker/.dev.vars
+missing  reference seed command not set (--reference-seed-command ...)
+```
+
+Also present: Bash 5.2, Node 24, Git, `jq`, `curl`, Wrangler 4.166.0 matching
+the pin, the migration binary, 124 valid HTTP manifests (3,017 scenarios) and a
+default seed plan whose 66 project fixtures are all accepted by their importer.
+Port `8080` is held by an unrelated local Java process; `--reference-port` moves
+the campaign off it. `crates/fullboard/worker/.dev.vars` is git-ignored and must
+be created from `.dev.vars.example`.
+
+The `.env` in the current repository is not the frozen checkout: a managed run
+must point `--reference-dir` at a checkout whose HEAD is exactly
+`f5ceb0b92ad128b13f81110b85f63d044d426654`. `--check` reports the mismatch and
+refuses the run.
+
+## 10. What a pass would and would not prove
+
+A passed report proves that, on this machine, with one shared seed plan and
+these environment variables, the reference and the candidate agreed on every
+scenario in the 124 registered HTTP manifests: status, selected headers, JSON
+or bytes after documented normalization, and the timing assertions. It also
+proves that the candidate ran the same fixtures as the reference according to
+the plan.
+
+It does **not** prove:
+
+- remote SaaS provider delivery, Cloudflare network behaviour, TLS, DNS, or
+  global propagation;
+- parity for the WebSocket comparator (`parity-realtime`) or for scenario
+  manifests outside the HTTP registry, including the candidate-only
+  `database-spatial.json` and `storage-compression.json`;
+- parity for suites whose users, teams, databases or records are absent from the
+  seed plan;
+- behaviour under load, multi-tenant migration, or rollback;
+- that the reference-side importer loaded every field, beyond its own exit
+  status.
+
+A skipped scenario, a substituted local collaborator, a manifest without a
+record, or a failed manifest forbids a full parity claim. Record the report,
+`seed-plan.txt` and the candidate and reference commits with the release
+evidence.

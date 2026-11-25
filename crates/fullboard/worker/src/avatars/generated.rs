@@ -139,6 +139,12 @@ pub(super) async fn respond(request: &mut Request, env: &Env, route: Route<'_>) 
 /// credential is required. The project must still exist and expose the service.
 /// `mode=admin` is accepted here (the console opens project avatars that way);
 /// its session is only used to resolve the initials fallback name.
+#[derive(serde::Deserialize)]
+struct Gate {
+    rest_enabled: u8,
+    services: String,
+}
+
 async fn public_context(request: &Request, env: &Env) -> Result<std::result::Result<Option<SessionUser>, Response>> {
     let project = access::request_project(request)?;
     if !access::admin_mode(request, &project)? {
@@ -155,9 +161,9 @@ async fn public_context(request: &Request, env: &Env) -> Result<std::result::Res
     let row = db
         .prepare("SELECT rest_enabled, services FROM platform_projects WHERE id=?1")
         .bind_refs([&D1Type::Text(&project)])?
-        .first::<(u8, String)>(None)
+        .first::<Gate>(None)
         .await?;
-    let Some((rest_enabled, services)) = row else {
+    let Some(Gate { rest_enabled, services }) = row else {
         return Ok(Err(Denial::ProjectNotFound.response()?));
     };
     if rest_enabled == 0 {

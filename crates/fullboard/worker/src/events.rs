@@ -567,6 +567,13 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
         // The outbox branch: decide from the durable row before event dispatch,
         // function fan-out or the realtime pulse. A duplicate wake for a settled
         // row costs one read and one ack.
+        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+            dropped = true;
+            worker::console_error!(
+                "Dropped malformed platform event delivery {message_id}: outbox id is not an integer"
+            );
+            continue;
+        }
         match outbox_state(&db, id).await {
             Ok(Some(state)) if state.dispatched_at.is_some() => {
                 message.ack();
@@ -604,11 +611,19 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             continue;
         }
         let id_value = D1Type::Text(id);
-        let project = db
-            .prepare("SELECT project_id FROM platform_outbox WHERE id = ?1")
-            .bind_refs([&id_value])?
-            .first::<String>(Some("project_id"))
-            .await?;
+        let project = match db.prepare("SELECT project_id FROM platform_outbox WHERE id = ?1").bind_refs([&id_value]) {
+            Ok(statement) => statement.first::<String>(Some("project_id")).await,
+            Err(error) => Err(error),
+        };
+        let project = match project {
+            Ok(project) => project,
+            Err(error) => {
+                retried = true;
+                failed("the platform outbox project", &message_id, &error);
+                message.retry();
+                continue;
+            }
+        };
         if let Some(project) = project
             && !signaled.contains(&project)
         {

@@ -36,6 +36,7 @@ mod observability;
 mod oidc_mock;
 mod origin;
 mod permissions;
+mod ping;
 mod presences;
 mod project;
 mod public_keys;
@@ -161,6 +162,9 @@ async fn dispatch(request: &mut Request, env: &Env) -> Result<Response> {
 
 async fn dispatch_rest(request: &mut Request, env: &Env) -> Result<Response> {
     let path = request.path();
+    if ping::matches(request) {
+        return ping::respond(request, env).await;
+    }
     if embeddings::matches(&path) {
         return embeddings::respond(&mut *request, env).await;
     }

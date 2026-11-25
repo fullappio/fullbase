@@ -223,8 +223,8 @@ Acceptance:
 - `integrity_check` returns `ok`.
 - The table count is non-zero.
 - The `console` project exists.
-- `d1_migrations` matches the migration count of the release; at this snapshot
-  the directory has 129 files, but re-count before comparing.
+- `d1_migrations` matches the migration count of the release; at the latest
+  re-count the directory has 131 files, but re-count before comparing.
 - If the local SQLite build lacks FTS5, `platform_record_search` fails to
   create. Treat that as a verification-tool limitation, not a backup failure,
   and verify by importing into a scratch D1 database instead.
@@ -557,7 +557,7 @@ net, not a substitute for the independent export in §4.
 | Constraint | Consequence | Rule |
 |---|---|---|
 | Files are tracked by filename in `d1_migrations` | Renaming or renumbering an applied file makes Wrangler run it again | Never rename an applied migration |
-| Numbering gaps are harmless | The tree has gaps at `0102`, `0115`–`0117`, `0120`–`0129`; it also has two files numbered `0141` at this snapshot | Do not fill gaps or renumber; add the next number |
+| Numbering gaps are harmless | The tree has gaps at `0102`, `0115`–`0117`, `0120`–`0129`; at the latest re-count it also has three files numbered `0141` (`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`, `0141_retention.sql`) | Do not fill gaps or renumber; add the next number. Wrangler tracks filenames, so all three run; re-count and inspect `d1_migrations` if ordering matters |
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql` drops `platform_email_tokens`; `0049_project_variables.sql` drops `platform_compute_variables`; `0026_email_login_tokens.sql` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time Travel is whole-database | Restoring schema also restores every tenant's data | Use only with an accepted platform-wide RPO |

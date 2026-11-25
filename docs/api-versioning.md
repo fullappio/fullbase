@@ -69,8 +69,9 @@ through the request path. `format_plan`, `json_response_shaped` and
   (`2.8 < 2.8.0`, so `2.8` selects `V30`);
 - build metadata is ignored (`2.7.2+sha`);
 - a pre-release suffix only makes the version **older** (`2.7.2-rc` selects
-  `V30`); the reference also orders `alpha < beta < rc < release`, which the
-  Worker does not need for the numeric bounds;
+  `V30`); the reference also ranks special forms (`dev < alpha < beta < rc <
+  release`), which the Worker does not implement — it treats any non-numeric
+  value as unknown (see [§9 C5](#c5--malformed-header-semantics-are-unresolved));
 - a value that is not dotted numeric (for example `beta`, `1.9.x`, `latest`) is
   treated as unknown by the Worker.
 
@@ -249,7 +250,7 @@ response field was removed. A write-side break would add a request filter too.
    The enum's `as u8` value is the `Selection` bit index; append, never reorder.
 3. **Bound.** Add `(Version::release(2, 9, 0), ResponseFilter::V31)` at the top of
    `RESPONSE_BOUNDS` (newest first). Request bounds go oldest first, so a new
-   request bound is appended before `V27`'s successor position.
+   request bound is appended after `V27`.
 4. **Implementation.** Add the `v31(model, value)` function and its arm in
    `shape_response_selected`; handle every list model via `handle_list` with the
    reference items key (`projects`, `users`, …). For requests, add

@@ -95,6 +95,19 @@
       ]
     },
     {
+      "name": "account-keys-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 1,
+      "manifests": []
+    },
+    {
       "name": "account-router-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -109,17 +122,29 @@
     },
     {
       "name": "adversarial-query-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
-        "bundle": false,
-        "d1": "manual",
+        "bundle": true,
+        "d1": "wrangler",
         "binary": false,
-        "wrangler": false,
+        "wrangler": true,
         "worker_build": false
       },
       "expected_checks": 0,
-      "manifests": [],
-      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+      "manifests": []
+    },
+    {
+      "name": "adversarial-storage-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 36,
+      "manifests": []
     },
     {
       "name": "alerts-proof.mjs",
@@ -187,7 +212,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 31,
+      "expected_checks": 32,
       "manifests": [
         "database-families.json"
       ]
@@ -323,17 +348,16 @@
     },
     {
       "name": "console-redirects-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
-        "bundle": false,
-        "d1": "manual",
+        "bundle": true,
+        "d1": "self",
         "binary": false,
         "wrangler": false,
         "worker_build": false
       },
       "expected_checks": 6,
-      "manifests": [],
-      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+      "manifests": []
     },
     {
       "name": "cors-proof.mjs",
@@ -504,7 +528,7 @@
         "wrangler": true,
         "worker_build": false
       },
-      "expected_checks": 18,
+      "expected_checks": 20,
       "manifests": [
         "health.json"
       ]
@@ -526,17 +550,16 @@
     },
     {
       "name": "http-hardening-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
-        "bundle": false,
-        "d1": "manual",
+        "bundle": true,
+        "d1": "self",
         "binary": false,
         "wrangler": false,
         "worker_build": false
       },
       "expected_checks": 19,
-      "manifests": [],
-      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+      "manifests": []
     },
     {
       "name": "impersonation-proof.mjs",
@@ -711,6 +734,19 @@
       ]
     },
     {
+      "name": "mock-service-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 26,
+      "manifests": []
+    },
+    {
       "name": "new-services-smoke.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -791,7 +827,7 @@
         "wrangler": true,
         "worker_build": false
       },
-      "expected_checks": 14,
+      "expected_checks": 24,
       "manifests": []
     },
     {
@@ -871,17 +907,29 @@
     },
     {
       "name": "project-list-query-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
-        "bundle": false,
-        "d1": "manual",
+        "bundle": true,
+        "d1": "self",
         "binary": false,
         "wrangler": false,
         "worker_build": false
       },
       "expected_checks": 10,
-      "manifests": [],
-      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+      "manifests": []
+    },
+    {
+      "name": "project-metadata-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": []
     },
     {
       "name": "project-platform-proof.mjs",
@@ -925,6 +973,19 @@
       "manifests": [
         "project-platforms.json"
       ]
+    },
+    {
+      "name": "project-smtp-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": []
     },
     {
       "name": "project-transfers-proof.mjs",
@@ -1086,6 +1147,19 @@
       "manifests": []
     },
     {
+      "name": "security-headers-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 36,
+      "manifests": []
+    },
+    {
       "name": "services-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -1124,7 +1198,7 @@
         "wrangler": false,
         "worker_build": false
       },
-      "expected_checks": 10,
+      "expected_checks": 11,
       "manifests": []
     },
     {
@@ -1321,17 +1395,16 @@
     },
     {
       "name": "vectorsdb-proof.mjs",
-      "mode": "manual",
+      "mode": "auto",
       "prerequisites": {
-        "bundle": false,
-        "d1": "manual",
+        "bundle": true,
+        "d1": "self",
         "binary": false,
         "wrangler": false,
         "worker_build": false
       },
       "expected_checks": 35,
-      "manifests": [],
-      "reason": "Not yet mapped to an automated invocation; inspect the fixture header before running it."
+      "manifests": []
     },
     {
       "name": "videos-api-proof.mjs",

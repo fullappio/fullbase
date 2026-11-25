@@ -2352,6 +2352,7 @@ export function dedicatedDatabaseByIdQueryOptions(
       !!projectId &&
       !!databaseId &&
       !!source &&
+      isCloudProfile() &&
       isDedicatedEngineAccessSupported(),
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
@@ -2368,7 +2369,7 @@ export function dedicatedDatabasesQueryOptions(
   return queryOptions({
     queryKey: ['dedicated-databases', 'project', projectId],
     queryFn: () => fetchProjectDedicatedDatabases(projectId!),
-    enabled: !!projectId && isDedicatedEngineAccessSupported(),
+    enabled: !!projectId && isCloudProfile() && isDedicatedEngineAccessSupported(),
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,
@@ -4468,7 +4469,9 @@ export function productDatabasesQueryOptions(
         search,
         filterQueries,
       ),
-    enabled: !!projectId,
+    enabled:
+      !!projectId &&
+      (backend === DatabaseType.Tablesdb || isCloudProfile()),
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,
@@ -4717,7 +4720,10 @@ export function databaseQueryOptions(
   return queryOptions({
     queryKey: ['database', 'project', projectId, databaseId, dbKind],
     queryFn: () => fetchProjectDatabase(projectId!, databaseId!, dbKind),
-    enabled: !!projectId && !!databaseId,
+    enabled:
+      !!projectId &&
+      !!databaseId &&
+      (dbKind === 'tablesdb' || isCloudProfile()),
     staleTime: DEFAULT_STALE_TIME,
     retry: false, // Don't retry on error
     refetchOnMount: false, // Data is prefetched in route loader, no need to refetch on mount

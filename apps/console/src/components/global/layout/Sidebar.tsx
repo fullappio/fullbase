@@ -57,6 +57,7 @@ import {
   Globe,
   Plug,
   Activity,
+  Radio,
   ScanSearch,
   Package,
   FileText,
@@ -122,6 +123,7 @@ interface SidebarCopy {
     sites: string
     distribution: string
     activity: string
+    liveTail: string
     logs: string
     usage: string
     monitors: string
@@ -255,6 +257,12 @@ const getNavItems = (projectId: string, sidebarCopy: SidebarCopy) => {
           label: sidebarCopy.items.activity,
           icon: Activity,
           path: `/projects/${projectId}/activity`,
+        },
+        {
+          id: 'live-tail',
+          label: sidebarCopy.items.liveTail,
+          icon: Radio,
+          path: `/projects/${projectId}/live-tail`,
         },
         {
           id: 'logs',

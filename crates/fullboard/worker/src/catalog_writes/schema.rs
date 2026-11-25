@@ -452,9 +452,7 @@ fn index_with(
     }
     let lengths = list(entry, "lengths")?;
     let orders = list(entry, "orders")?;
-    if (!lengths.is_empty() && lengths.len() != attributes.len())
-        || (!orders.is_empty() && orders.len() != attributes.len())
-    {
+    if lengths.len() > attributes.len() || orders.len() > attributes.len() {
         return Err(Input::invalid(format!("Orders and lengths for index '{key}' must match its attribute count")));
     }
     if orders.iter().any(|value| !value.is_null() && !matches!(value.as_str(), Some("" | "ASC" | "DESC")))

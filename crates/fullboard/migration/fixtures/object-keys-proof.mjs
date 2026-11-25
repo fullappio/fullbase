@@ -196,13 +196,33 @@ try {
   avatars = await runtime.getR2Bucket("AVATARS");
 
   const digest = (value) => createHash("sha256").update(value).digest("hex");
+  const profile = (id) =>
+    JSON.stringify({
+      $id: id,
+      $createdAt: stamp,
+      $updatedAt: stamp,
+      name: id,
+      registration: stamp,
+      status: true,
+      labels: [],
+      passwordUpdate: "",
+      email: `${id}@example.com`,
+      phone: "",
+      emailVerification: true,
+      phoneVerification: false,
+      mfa: false,
+      prefs: {},
+      targets: [],
+      accessedAt: stamp,
+      impersonator: false,
+    });
   const user = (project, id) =>
     db
       .prepare(
         "INSERT OR IGNORE INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile,email) " +
           "VALUES(?,?,1,0,1,'{}',?,?)",
       )
-      .bind(project, id, JSON.stringify({ name: id, email: `${id}@example.com` }), `${id}@example.com`);
+      .bind(project, id, profile(id), `${id}@example.com`);
   const session = (project, userId) =>
     db
       .prepare(

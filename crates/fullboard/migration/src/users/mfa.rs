@@ -105,7 +105,9 @@ impl MfaRows {
             output,
             "UPDATE platform_mfa SET totp_id = {auth_id}, totp_secret = {auth_secret}, totp_step = {auth_step},
                   totp_verified = {verified}, recovery_codes = {recovery}, revision = revision + 1, mutation_id = NULL
-                  WHERE project_id = {project} AND user_id = {user};"
+                  WHERE project_id = {project} AND user_id = {user}
+                  AND (totp_id IS NOT {auth_id} OR totp_secret IS NOT {auth_secret} OR totp_step <> {auth_step}
+                       OR totp_verified <> {verified} OR recovery_codes IS NOT {recovery} OR mutation_id IS NOT NULL);"
         )?;
         writeln!(output, "DELETE FROM platform_mfa_challenges WHERE project_id = {project} AND user_id = {user};")?;
         for challenge in &self.challenges {

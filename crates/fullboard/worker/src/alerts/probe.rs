@@ -214,7 +214,7 @@ async fn tcp(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
     let latency = elapsed(started);
     let _ = socket.close().await;
     match outcome {
-        Opened::Yes => Probe::new("ok", latency, Some(i64::from(port))),
+        Opened::Yes => Probe::new("ok", latency, None),
         Opened::Refused => Probe::failed("unreachable", latency),
         Opened::TimedOut => Probe::failed("timeout", latency),
     }
@@ -258,8 +258,17 @@ async fn smtp(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
     let latency = elapsed(started);
     let _ = socket.close().await;
     match banner {
-        Ok(banner) if banner.starts_with(b"220") => Probe::new("ok", latency, Some(i64::from(port))),
-        Ok(_) => Probe::failed("banner_mismatch", latency),
+        Ok(greeting) => {
+            let code = greeting
+                .get(..3)
+                .and_then(|head| std::str::from_utf8(head).ok())
+                .and_then(|head| head.parse::<i64>().ok());
+            if greeting.starts_with(b"220") {
+                Probe::new("ok", latency, code)
+            } else {
+                Probe::new("banner_mismatch", latency, code)
+            }
+        }
         Err(result) => Probe::failed(result, latency),
     }
 }
@@ -370,7 +379,7 @@ async fn dns(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
         return Probe::new("dns_error", latency, Some(answer.status));
     }
     if answer.answer.is_empty() {
-        return Probe::failed("no_answer", latency);
+        return Probe::new("no_answer", latency, Some(answer.status));
     }
     let expected = monitor.answer.trim();
     if expected.is_empty() {
@@ -378,12 +387,12 @@ async fn dns(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
             .answer
             .iter()
             .any(|entry| entry.kind == kind)
-            .then(|| Probe::new("ok", latency, Some(answer.answer.len() as i64)))
-            .unwrap_or_else(|| Probe::failed("no_answer", latency));
+            .then(|| Probe::new("ok", latency, Some(answer.status)))
+            .unwrap_or_else(|| Probe::new("no_answer", latency, Some(answer.status)));
     }
     let found = answer.answer.iter().any(|entry| answer_matches(expected, &entry.data, record));
     let result = if found { "ok" } else { "answer_mismatch" };
-    Probe::new(result, latency, Some(answer.answer.len() as i64))
+    Probe::new(result, latency, Some(answer.status))
 }
 
 /// Compares one DNS answer with the monitor's expected value. Addresses are

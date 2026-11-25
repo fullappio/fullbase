@@ -1,0 +1,3 @@
+{"projectId":"parity-realtime-ab","database":{"$id":"ab-db","$sequence":9200,"$createdAt":"2026-11-01T00:00:00.000+00:00","$updatedAt":"2026-11-01T00:00:00.000+00:00","name":"AB tables","description":"","enabled":true,"type":"tablesdb","status":"ready"}}
+{"projectId":"parity-realtime-ab","database":{"$id":"ab-schema","$sequence":9201,"$createdAt":"2026-11-01T00:00:00.000+00:00","$updatedAt":"2026-11-01T00:00:00.000+00:00","name":"AB schema","description":"","enabled":true,"type":"legacy","status":"ready"}}
+{"projectId":"parity-realtime-ab-b","database":{"$id":"ab-db","$sequence":9210,"$createdAt":"2026-11-01T00:00:00.000+00:00","$updatedAt":"2026-11-01T00:00:00.000+00:00","name":"AB tables","description":"","enabled":true,"type":"tablesdb","status":"ready"}}

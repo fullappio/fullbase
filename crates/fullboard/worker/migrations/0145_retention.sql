@@ -42,15 +42,11 @@ CREATE INDEX IF NOT EXISTS platform_schedules_message
     ON platform_schedules (project_id, resource_id)
     WHERE resource_type = 'message';
 
--- Notifications expire by age, and a notification whose target project is gone
--- is removed after a short grace even when the row is newer than the channel
--- window.
+-- Notifications expire by age. The dangling-target branch in the same
+-- statement is evaluated on the age-ordered page, so the retention index covers
+-- both branches without scanning the whole table.
 CREATE INDEX IF NOT EXISTS platform_notifications_retention
     ON platform_notifications (created_at, sequence);
-
-CREATE INDEX IF NOT EXISTS platform_notifications_target
-    ON platform_notifications (target_project_id)
-    WHERE target_project_id <> '';
 
 -- A transfer carries a sealed secret and is useless after its expiry.
 CREATE INDEX IF NOT EXISTS platform_project_transfers_expiry

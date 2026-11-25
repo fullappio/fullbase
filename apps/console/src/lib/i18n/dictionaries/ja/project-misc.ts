@@ -4184,6 +4184,7 @@ export const jaProjectMiscDictionary: Record<string, string> = {
 
   // Monitors
   'Failed to load monitors': 'モニターを読み込めませんでした',
+  'Failed to load domains': 'ドメインを読み込めませんでした',
   'Could not refresh monitors': 'モニターを更新できませんでした',
   'Showing the last loaded monitors.':
     '最後に読み込んだモニターを表示しています。',

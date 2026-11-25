@@ -154,6 +154,12 @@ async fn authorize(
 /// The project must exist and expose the service, and the caller must hold a
 /// confirmed role on the project's organization team. Without that membership
 /// check, any console account could read photos of every project.
+#[derive(serde::Deserialize)]
+struct Gate {
+    rest_enabled: u8,
+    services: String,
+}
+
 async fn admin_grant(
     request: &Request,
     db: &D1Database,
@@ -162,9 +168,9 @@ async fn admin_grant(
     let row = db
         .prepare("SELECT rest_enabled, services FROM platform_projects WHERE id=?1")
         .bind_refs([&D1Type::Text(&project)])?
-        .first::<(u8, String)>(None)
+        .first::<Gate>(None)
         .await?;
-    let Some((rest_enabled, services)) = row else {
+    let Some(Gate { rest_enabled, services }) = row else {
         return Ok(Err(Denial::ProjectNotFound.response()?));
     };
     if rest_enabled == 0 {

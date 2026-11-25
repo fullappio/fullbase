@@ -63,7 +63,7 @@ scale. (5) is unexercised.
 | Layer | What it exercises | Runtime | Typical cost | Release gate |
 |---|---|---|---|---|
 | 1. Rust unit | Pure library contracts: validators, auth crypto, PHP value semantics, Worker helpers | Host `cargo test` | Seconds to a few minutes | Every crate compiles; every test passes |
-| 2. SQL / migration | All D1 migrations on a fresh database; SQL assertions; backup round trip; index plans; retention statements | `node:sqlite` and local D1 | Seconds to a few minutes | 129 migrations apply in order; schema assertions pass |
+| 2. SQL / migration | All D1 migrations on a fresh database; SQL assertions; backup round trip; index plans; retention statements | `node:sqlite` and local D1 | Seconds to a few minutes | Every migration applies in filename order; schema assertions pass |
 | 3. Miniflare HTTP | The real Worker bundle over HTTP, WebSocket and MQTT against local D1, R2, Durable Objects and queues | Miniflare/workerd | Minutes per proof; roughly an hour for the automated set | Every automated proof passes on the frozen bundle |
 | 4. A/B parity | The same frozen manifest against the PHP reference and the Rust candidate | Two loopback endpoints | Hours | Zero unexplained differences on the same candidate |
 | 5. Load | Weighted HTTP mix at fixed closed-loop concurrency | Local origin | 5–20 minutes per profile | No 5xx, error-rate and latency envelopes met, completed-RPS floor met |
@@ -207,10 +207,12 @@ ls crates/fullboard/worker/migrations/*.sql | wc -l
 ls crates/fullboard/worker/migrations/*.sql | sort | tail -1
 ```
 
-At this snapshot the directory has **129** files through
-`0142_sql_hot_path_indexes.sql`, and two files share the `0141` number
-(`0141_project_metadata_secrets.sql`, `0141_retention.sql`). Wrangler tracks
-applied files by filename, so both are applied; do not renumber an applied file.
+At this snapshot the directory has **131** files through
+`0143_account_keys.sql`, and three files share the `0141` number
+(`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`,
+`0141_retention.sql`). The count moved from 129 to 131 while this document was
+being written. Wrangler tracks applied files by filename, so all three run; do
+not renumber an applied file. Re-count before quoting a number.
 
 ### 5.3 Commands
 
@@ -261,8 +263,8 @@ runner prints the exact inspection command for each one; see §6.3.
 
 | Check | Status | Evidence |
 |---|---|---|
-| 129 migrations apply from empty, one transaction per file, FKs on | Partial | The 126-file set applied in the 2026-11-24 drill and the RFC replay; the tree has since gained `0141`/`0142`. Re-run the replay on the current set. |
-| `migrations-replay-proof.mjs` | Pending / failing by inspection | `EXPECTED.migrations = 126`; the directory has 129. The count assertion stops the proof before its schema assertions. Update the three count constants with the migration batch that adds the files. |
+| 131 migrations apply from empty, one transaction per file, FKs on | Partial | The 126-file set applied in the 2026-11-24 drill and the RFC replay; the tree has since gained `0141`–`0143`. Re-run the replay on the current set. |
+| `migrations-replay-proof.mjs` | Pending / failing by inspection | `EXPECTED.migrations = 126`; the directory has 131. The count assertion stops the proof before its schema assertions. Update the three count constants with the migration batch that adds the files. |
 | `outbox-autoincrement-proof.mjs` | Pending | Recorded failure at the 2026-11-24 snapshot: the rebuild changed the schema object set (`platform_outbox_delivered` disappeared). Re-run after the `0137`/`0130` interaction is resolved. |
 | `relation-integrity-proof.mjs` | Pending | Recorded failure: `relationship_value_invalid` aborts the legacy-edge setup; the proof seeds a raw `INSERT` that the `0134` trigger now rejects. |
 | 66 SQL proof/evidence files parse against the migrated schema | Proven (syntax only) | `docs/harness-validation.md`: all executed without SQL or schema errors against 126 migrations; expected values were not compared. |
@@ -368,18 +370,18 @@ Runner facts, from the script at this snapshot:
 - Do not run two campaigns concurrently: `messaging-dispatch-proof.mjs` also
   binds the historical MQTT port `8084`.
 
-The current inventory is:
+The inventory at the latest re-count (it grew twice during this work) is:
 
 | Set | Count |
 |---|---:|
-| Proof artifacts | 148 (77 `.mjs`, 71 `.sql`) |
-| Automated | 68 |
-| Manual | 77 |
+| Proof artifacts | 165 (94 `.mjs`, 71 `.sql`) |
+| Automated | 88 |
+| Manual | 74 |
 | State seeds (skipped) | 3 |
-| Expected labelled checks in the campaign index | 893 |
-| Automated proofs needing a bundle | 54 |
-| Automated proofs needing the migration binary | 10 |
-| Automated proofs needing pinned Wrangler/D1 | 30 |
+| Expected labelled checks in the campaign index | 1,195 |
+| Automated proofs needing a bundle | 65 |
+| Automated proofs needing the migration binary | 14 |
+| Automated proofs needing pinned Wrangler/D1 | 35 |
 | Parity manifests on disk | 163 |
 | Registered manifests | 149 (150 printed, because `storage-acl.json` appears twice) |
 | Candidate-only manifests | 14 |
@@ -392,10 +394,10 @@ every proof. Treat its output as authoritative over this table.
 | Check | Status | Evidence |
 |---|---|---|
 | `health-proof.mjs` as the CI smoke | Pending on the current bundle | CI runs it after applying the migrations and uploads the log; no current-tree pass is recorded here. |
-| Automated campaign | Partial | Last recorded campaign (moving tree, 2026-11-24): **39 passed, 0 failed, 68 manual, 3 skipped**. The inventory has since grown to 148 artifacts / 68 automated, so this is not a current-tree result. |
-| Manual proofs | Pending | 77 entries, mostly SQL with prose expected values; the runner lists them but does not execute them. |
+| Automated campaign | Partial | Last recorded campaign (moving tree, 2026-11-24): **39 passed, 0 failed, 68 manual, 3 skipped**. The inventory has since grown to 165 artifacts / 88 automated, so this is not a current-tree result. |
+| Manual proofs | Pending | 74 entries, mostly SQL with prose expected values; the runner lists them but does not execute them. |
 | Proofs executed without a bundle | Partial | `docs/harness-validation.md`: 11 passed, 3 failed (`migrations-replay`, `outbox-autoincrement`, `relation-integrity`), 1 blocked (`operations-proof.mjs`, terminated after 6 minutes under contention). |
-| Bundle-dependent proofs | Pending | 54 JavaScript proofs were not executed because the bundle was stale (238 newer source/migration files at that snapshot). Rebuild and re-run. |
+| Bundle-dependent proofs | Pending | At the 2026-11-24 harness-validation snapshot, 54 JavaScript proofs were not executed because the bundle was stale (238 newer source/migration files). Rebuild and re-run. |
 | Candidate-only manifests | Pending | 14 manifests are not registered for test-ID attribution; they are candidate files, not parity evidence. |
 
 The automated campaign is the broadest candidate-side signal available. It is
@@ -469,7 +471,8 @@ The exact manifest commands are printed by
 
 **Blocked.** No manifest has run against the PHP reference. PHP, Composer and
 Docker are absent from this machine, and no reference endpoint is listening on
-loopback. The registered manifests, the 3,063 registered scenarios and the
+loopback. The registered manifests, the registered scenario inventory (3,063 at
+the 2026-11-24 E2E audit) and the
 candidate proofs describe the candidate, not a comparison. The RFC's §3 final
 campaign (frozen candidate, A/B comparison, load, restore) remains unrun.
 
@@ -478,7 +481,7 @@ Do not present any of the following as parity evidence:
 - a candidate proof that passes against the Worker bundle;
 - a candidate-only manifest;
 - a registered manifest that was never executed;
-- a scenario count (3,063 registered scenarios is an inventory, not a result).
+- a scenario count (the registered-scenario inventory is not a result).
 
 ## 8. Layer 5 — Load (pending)
 

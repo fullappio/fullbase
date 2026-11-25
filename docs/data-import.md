@@ -2,7 +2,7 @@
 
 **Status: read-only audit, re-derived 2026-11-25T00:24Z (HEAD `2c30e55b20` plus the working tree).**
 This report inventories what the Rust SQL importers under
-`crates/fullboard/migration/src` can load into D1, what the 130 worker
+`crates/fullboard/migration/src` can load into D1, what the 131 worker
 migrations under `crates/fullboard/worker/migrations` created, and what is still
 missing. It cites the CLI usage printed by the migration source (`main.rs`
 `USAGE`) and the replayed schema. No Rust file, migration, fixture or RFC was
@@ -29,19 +29,19 @@ those manifests and the review-chat model; see §6 and §7.
 | Manifest modes (`import-manifest`, `verify-import`) | 2 |
 | Operator/evidence modes (not data importers, Appendix B) | 22 |
 | Total CLI modes in the usage string | 64 |
-| D1 migration files | **130** |
-| Application tables at rest | **153** (all `STRICT`) |
+| D1 migration files | **131** |
+| Application tables at rest | **154** (all `STRICT`) |
 | FTS5 virtual tables | 13 |
 | FTS5 shadow tables | 65 |
-| `sqlite_master` tables (153 + 13 + 65 + `sqlite_sequence`) | 232 |
+| `sqlite_master` tables (154 + 13 + 65 + `sqlite_sequence`) | 233 |
 | Views | 22 |
-| Explicit indexes | 224 |
-| Triggers | 182 |
+| Explicit indexes | 225 |
+| Triggers | 183 |
 | Tables written by a data mode | **78** (51.3 %) |
 | …of which by a `*-sql` mode | 72 |
 | …of which by an artifact mode | 6 |
 | Tables derived by trigger/view (no importer needed) | **15** |
-| Runtime-only tables | **60** |
+| Runtime-only tables | **61** |
 | Tables with no importer, derivation or runtime owner | **0** |
 
 The 78 imported tables are no longer concentrated in Phase 1: webhooks, videos,
@@ -99,7 +99,7 @@ tables it writes. Function names are stable; line numbers drift.
 | Command | Source | Input line | Writes | Replay behaviour |
 |---|---|---|---|---|
 | `projects-sql` | `src/projects.rs` `write_sql` | project document (no wrapper) | `platform_projects`, `platform_project_keys`, `platform_client_registrations`, `platform_project_oauth2`, `platform_compute_variables` (project vars) | upsert project; delete stale non-ephemeral keys; **delete+insert** client registrations; delete oauth2 when absent |
-| `project-secrets-sql` | `src/project_secrets.rs` `write_sql` | `{id, project_metadata}` or `{projectId, metadata}` | `platform_projects.project_metadata` (UPDATE only: `smtp.sealedPassword`, `ldap.sealedBindPassword`) | seals a clear SMTP/LDAP password with the current `_APP_OPENSSL_KEY`, reseals an older envelope, preserves `sealed:unavailable`, refuses a malformed envelope or a missing key; guarded by `$updatedAt`, idempotent. The `0141_project_metadata_secrets.sql` work list and triggers keep the inventory current |
+| `project-secrets-sql` | `src/project_secrets.rs` `write_sql` | `{id, project_metadata}` or `{projectId, metadata}` | `platform_projects.project_metadata` (UPDATE only: `smtp.sealedPassword`, `ldap.sealedBindPassword`) | seals a clear SMTP/LDAP password with the current `_APP_OPENSSL_KEY`, reseals an older envelope, preserves `sealed:unavailable`, refuses a malformed envelope or a missing key; guarded by `$updatedAt`, idempotent. The `0144_project_metadata_secrets.sql` work list and triggers keep the inventory current |
 | `teams-sql` | `src/teams.rs` `write_sql` | `{projectId, team}` | `platform_teams` | `ON CONFLICT(project_id,id) DO UPDATE` |
 | `users-sql` | `src/users.rs` `write_sql` (+ `users/{identities,mfa,passkeys}.rs`) | `{projectId, user}` | `platform_users`, `platform_memberships`, `platform_sessions`, `platform_account_tokens`, `platform_identities`, `platform_legacy_identity_emails`, `platform_mfa` (UPDATE), `platform_mfa_challenges`, `platform_passkeys`, `platform_passkey_tokens`, `platform_oauth2_login_proofs`, `platform_messaging_target_sessions`; **clears** `platform_passkey_handles` | user upsert (including `alerts_unsubscribed`); delete+insert children per user; targets rewritten only when the export carries targets. Passkey handles are not exported: a migrated passkey re-registers its handle on first use |
 | `devices-sql` | `src/devices.rs` `write_sql` | `{projectId, device}` | `platform_auth_devices` | upsert by `(project_id,id)` |
@@ -146,22 +146,21 @@ the generator.
 
 ## 3. D1 schema inventory
 
-`crates/fullboard/worker/migrations` holds **130** files (`0001`–`0142`; three files
-share number `0141`, and the gaps are listed in
+`crates/fullboard/worker/migrations` holds **131** files (`0001`–`0145`; one file per number), and the gaps are listed in
 [`migration-lint.md`](migration-lint.md) §2). Replaying every file in order with
-`node:sqlite` and `PRAGMA foreign_keys=ON` applies **130/130** without an error
+`node:sqlite` and `PRAGMA foreign_keys=ON` applies **131/131** without an error
 and yields:
 
 | Object | Count |
 |---|---:|
-| Application tables (all `STRICT`) | 153 |
+| Application tables (all `STRICT`) | 154 |
 | FTS5 virtual tables (`platform_*_search`) | 13 |
 | FTS5 shadow tables | 65 |
 | `sqlite_sequence` | 1 |
-| **Total `sqlite_master` tables** | **232** |
+| **Total `sqlite_master` tables** | **233** |
 | Views | 22 |
-| Triggers | 182 |
-| Explicit indexes | 224 |
+| Triggers | 183 |
+| Explicit indexes | 225 |
 
 Which migrations move the shape since the 146-table snapshot:
 
@@ -170,11 +169,11 @@ Which migrations move the shape since the 146-table snapshot:
 - `0140` adds `platform_compute_deployments_by_resource`; `0142` adds the
   remaining hot-path and FK-support indexes (sessions, schema jobs, notifications,
   project deletions, monitors, passkeys, proxy hostnames).
-- `0141_project_metadata_secrets.sql` adds
+- `0144_project_metadata_secrets.sql` adds
   `platform_project_secret_backfill`, the `platform_project_plaintext_secrets`
   view and four triggers that keep the clear SMTP/LDAP password inventory current.
 - `0141_jobs_events.sql` adds `platform_jobs_events`, the durable inbox for signed jobs-service callbacks.
-- `0141_retention.sql` adds indexes only (outbox audit, terminal messages,
+- `0145_retention.sql` adds indexes only (outbox audit, terminal messages,
   schedule-by-message, notification age, and the other retention sweeps).
 
 Most triggers are what makes an import *work* without a per-table importer:
@@ -342,7 +341,7 @@ Two more tables are derived rather than imported:
   backfill and kept current by triggers on `platform_projects`;
   `project-secrets-sql` rewrites the metadata and the trigger drops the row.
 
-### 5.4 Runtime-only tables (60)
+### 5.4 Runtime-only tables (61)
 
 Queue/lease/token state: `platform_auth_attempts`, `platform_jwt_session_owners`,
 `platform_session_refresh`, `platform_oauth2_flows`, `platform_oidc_jwks`,
@@ -375,7 +374,7 @@ Caches, expandable state and operator ledgers: `platform_list_cache`,
 `platform_messaging_mqtt_publications`, `platform_webhook_deliveries`,
 `platform_vcs_jobs`/`platform_vcs_pkce`/`platform_vcs_state_locks`,
 `platform_monitor_usage_metrics`, `platform_monitor_probe_signals`,
-`platform_project_deletions`, `platform_jobs_events`, `platform_identity_email_conflicts` (populated once
+`platform_project_deletions`, `platform_jobs_events`, `platform_account_keys`, `platform_identity_email_conflicts` (populated once
 by the `0104` backfill and kept for operator review).
 
 ## 6. Gaps that remain in the import surface
@@ -476,7 +475,7 @@ and the SMTP/LDAP secret backfill are **no longer gaps**:
 `record-relations-sql` (and the tail of `records-sql`) derives junction rows,
 `users-sql` writes `platform_users.alerts_unsubscribed`, `avatars-objects`/
 `videos-objects` emit the media manifests, and `project-secrets-sql` seals the
-credentials with migration `0141`.
+credentials with migration `0144`.
 
 ## 8. Import order
 
@@ -488,7 +487,7 @@ requires "accès publics fermés", `rfc/migration-rust-cloudflare.md:290`).
 ```
 0.  apply the full migration set (schema only, no data)
 1.  projects-sql                             projects, keys, platforms, oauth2, project vars
-    project-secrets-sql                      seal SMTP/LDAP clear passwords (0141)
+    project-secrets-sql                      seal SMTP/LDAP clear passwords (0144)
 2.  teams-sql      × console, then projects  teams
 3.  users-sql      × console, then projects  users, memberships, sessions, MFA, passkeys, targets
 4.  devices-sql, passkey-challenges-sql, presences-sql
@@ -607,15 +606,15 @@ Modelled on the existing ones (`src/users.rs`, `src/records.rs`, `src/storage.rs
    and rejects `credentials`; skipping it costs history, not correctness, and
    importing credentials is forbidden.
 
-## Appendix A — reconciliation of the 153 tables
+## Appendix A — reconciliation of the 154 tables
 
 | Status | Count | Origin |
 |---|---:|---|
 | Written by a `*-sql` mode | 72 | §2 |
 | Written by an artifact mode | 6 | §2 |
 | Derived (trigger/view/document) | 15 | §5.3 |
-| Runtime-only | 60 | §5.4 |
-| **Total** | **153** | 153 `STRICT` application tables after replaying 130 files |
+| Runtime-only | 61 | §5.4 |
+| **Total** | **154** | 154 `STRICT` application tables after replaying 131 files |
 
 The 13 FTS5 virtual tables and their 65 shadow tables are indexes, not data to
 import; they are rebuilt by triggers from the imported rows.

@@ -291,7 +291,7 @@ pub(super) async fn template(
         Err(response) => return response,
     };
     options["activate"] = activate.into();
-    detect_site_adapter(kind, &model, &mut options, &source);
+    detect_site_adapter(kind, &model, &mut options, Some(&source));
     store(
         env,
         db,
@@ -369,7 +369,11 @@ pub(super) async fn vcs(
         Err(response) => return response,
     };
     options["activate"] = activate.into();
-    detect_site_adapter(kind, &model, &mut options, &source.payload);
+    let bytes = match &source.payload {
+        SourcePayload::Bytes(bytes) => Some(bytes.as_slice()),
+        SourcePayload::External(_) => None,
+    };
+    detect_site_adapter(kind, &model, &mut options, bytes);
     store(
         env,
         db,
@@ -533,11 +537,11 @@ pub(super) async fn connected_template_source(
 /// A site template that does not pin a rendering mode builds as a static site
 /// when its archive has no Worker descriptor. This mirrors the reference's
 /// manifest detection without requiring the open-runtimes jobs service.
-pub(super) fn detect_site_adapter(kind: Kind, model: &Value, options: &mut Value, payload: &SourcePayload) {
+pub(super) fn detect_site_adapter(kind: Kind, model: &Value, options: &mut Value, payload: Option<&[u8]>) {
     if kind != Kind::Site || !text_value(model, "adapter").is_empty() {
         return;
     }
-    let SourcePayload::Bytes(source) = payload else { return };
+    let Some(source) = payload else { return };
     if !has_worker_descriptor(source) {
         options["adapter"] = "static".into();
     }

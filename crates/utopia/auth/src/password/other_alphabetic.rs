@@ -255,3 +255,20 @@ pub(super) const NON_LETTERS: &[(u32, u32)] = &[
     (0x1F150, 0x1F169),
     (0x1F170, 0x1F189),
 ];
+
+/// Whether `codepoint` is an `Alphabetic` character that `\p{L}` excludes.
+pub(super) fn contains(codepoint: u32) -> bool {
+    use std::cmp::Ordering;
+
+    NON_LETTERS
+        .binary_search_by(|&(start, end)| {
+            if end < codepoint {
+                Ordering::Less
+            } else if start > codepoint {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        })
+        .is_ok()
+}

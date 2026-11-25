@@ -69,6 +69,7 @@
 #   FULLBOARD_PARITY_COMPOSE_PROJECT  Compose project name (`fullboard-parity`).
 #   FULLBOARD_PARITY_REFERENCE_PORT   Default reference port.
 #   FULLBOARD_PARITY_CANDIDATE_PORT   Default candidate port.
+#   FULLBOARD_PARITY_MQTT_PORT / _WSS_PORT  Reference MQTT host ports.
 #   FULLBOARD_REFERENCE_SEED_COMMAND  Default reference seed executable.
 #   FULLBOARD_PARITY_REFERENCE_EMAIL / _PASSWORD  Passed to the seed command.
 #   FULLBOARD_MIGRATION_BIN         Migration binary override.
@@ -489,6 +490,14 @@ validate_seed_plan() {
       add_missing "seed plan line $line_no fixture not found: $fixture"
       continue
     fi
+    case "$importer" in
+      *-sql)
+        ;;
+      *)
+        add_missing "seed plan line $line_no importer is not a JSONL stdin importer: $importer"
+        continue
+        ;;
+    esac
     if ! grep -q "\"$importer\" =>" "$MAIN_SOURCE" 2>/dev/null; then
       add_missing "seed plan line $line_no uses an unknown importer: $importer"
       continue
@@ -1236,7 +1245,7 @@ record_manifest() {
         diffs: []
       }')
   else
-    entry=$(jq -s \
+    entry=$(jq -cs \
       --arg name "$name" \
       --arg command "$command" \
       --argjson exit_status "$exit_code" \
@@ -1581,6 +1590,7 @@ print_compose_boot_command() {
   done
   printf 'cd %s && \\\n' "$REFERENCE_DIR_ABS"
   printf '  _APP_HTTP_PORT=%s _APP_HTTPS_PORT=%s _APP_DOMAIN=127.0.0.1 \\\n' "$REFERENCE_PORT" "$((REFERENCE_PORT + 1))"
+  printf '  _APP_MQTT_PORT=%s _APP_MQTT_WSS_PORT=%s \\\n' "$REFERENCE_MQTT_PORT" "$REFERENCE_MQTT_WSS_PORT"
   printf '  _APP_CONSOLE_DOMAIN=127.0.0.1 _APP_CONSOLE_URL=%s/console \\\n' "$REFERENCE_URL"
   printf '  _APP_OPTIONS_FORCE_HTTPS=disabled _APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled \\\n'
   printf '  _APP_ENV=development _APP_EDITION=self-hosted \\\n'
@@ -1876,10 +1886,14 @@ esac
 
 [[ "$REFERENCE_PORT" =~ ^[0-9]+$ ]] || die "--reference-port must be numeric"
 [[ "$CANDIDATE_PORT" =~ ^[0-9]+$ ]] || die "--candidate-port must be numeric"
+[[ "$REFERENCE_MQTT_PORT" =~ ^[0-9]+$ ]] || die "FULLBOARD_PARITY_MQTT_PORT must be numeric"
+[[ "$REFERENCE_MQTT_WSS_PORT" =~ ^[0-9]+$ ]] || die "FULLBOARD_PARITY_MQTT_WSS_PORT must be numeric"
 [[ "$HEALTH_TIMEOUT" =~ ^[0-9]+$ ]] || die "--health-timeout must be numeric"
 [[ "$MANIFEST_TIMEOUT" =~ ^[0-9]+$ ]] || die "--manifest-timeout must be numeric"
 [ "$REFERENCE_PORT" -ge 1 ] && [ "$REFERENCE_PORT" -le 65534 ] || die "--reference-port must be between 1 and 65534"
 [ "$CANDIDATE_PORT" -ge 1 ] && [ "$CANDIDATE_PORT" -le 65535 ] || die "--candidate-port must be between 1 and 65535"
+[ "$REFERENCE_MQTT_PORT" -ge 1 ] && [ "$REFERENCE_MQTT_PORT" -le 65535 ] || die "FULLBOARD_PARITY_MQTT_PORT must be between 1 and 65535"
+[ "$REFERENCE_MQTT_WSS_PORT" -ge 1 ] && [ "$REFERENCE_MQTT_WSS_PORT" -le 65535 ] || die "FULLBOARD_PARITY_MQTT_WSS_PORT must be between 1 and 65535"
 [ "$REFERENCE_PORT" -ne "$CANDIDATE_PORT" ] || die "reference and candidate ports must differ"
 case "$COMPOSE_PROFILE" in
   separate|default) ;;

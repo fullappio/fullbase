@@ -229,6 +229,31 @@ export function SendSMTPTestDialog({
               </Button>
             </>
           ) : null}
+
+          {phase === 'unsupported' ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                className="h-9 text-[13px]"
+                disabled
+                title={t(
+                  'Retry is disabled because this server will answer 501 again.',
+                )}
+              >
+                {t('Try again')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 text-[13px]"
+                onClick={() => handleOpenChange(false)}
+              >
+                {t('Close')}
+              </Button>
+            </>
+          ) : null}
           </div>
         ) : null}
       </DialogContent>

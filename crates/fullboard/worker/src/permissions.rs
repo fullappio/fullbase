@@ -17,7 +17,8 @@ use worker::Result;
 #[allow(unused_imports)]
 pub use grammar::{
     DNS_LABEL_MAX_LENGTH, MAX_DIMENSION_LENGTH, MAX_PERMISSIONS, MAX_ROLES, MAX_UID_LENGTH, PERMISSION_TYPES,
-    ParseError, ROLES, Role, USER_DIMENSIONS, label as valid_label_identifier, parse_role, validate_parts,
+    ParseError, ROLES, Role, USER_DIMENSIONS, dns_label, label as valid_label_identifier, parse_role, permits,
+    validate_parts,
 };
 use grammar::{
     aggregate, parse_permission, validate_permission, validate_role as validate_role_message, validate_roles,
@@ -31,9 +32,9 @@ pub const ROLE_GUESTS: &str = "guests";
 pub const ROLE_USERS: &str = "users";
 /// The permission actions a create endpoint accepts: the reference's default
 /// `Permissions(100)` list, without `create` on a record that does not exist yet.
-pub const CREATE_ACTIONS: [&str; 5] = ["create", "read", "update", "delete", "write"];
+pub const WITH_CREATE_ACTIONS: [&str; 5] = ["create", "read", "update", "delete", "write"];
 /// The permission actions an update endpoint with `Permissions(100)` accepts.
-pub const UPDATE_ACTIONS: [&str; 4] = ["read", "update", "delete", "write"];
+pub const WITHOUT_CREATE_ACTIONS: [&str; 4] = ["read", "update", "delete", "write"];
 /// The actions a `write` grant expands to on a record ACL.
 pub const RECORD_WRITE_ACTIONS: [&str; 3] = ["read", "update", "delete"];
 /// The actions a `write` grant expands to on a collection/table/bucket ACL.
@@ -50,7 +51,7 @@ pub fn format(action: &str, role: &str) -> String {
 /// the update form, which includes it. Both keep the reference's order so an
 /// error reads the same as the validator's.
 pub fn allowed_actions(allow_create: bool) -> &'static [&'static str] {
-    if allow_create { &CREATE_ACTIONS } else { &UPDATE_ACTIONS }
+    if allow_create { &WITH_CREATE_ACTIONS } else { &WITHOUT_CREATE_ACTIONS }
 }
 
 /// A permission parsed into its canonical action and role.
@@ -324,16 +325,16 @@ mod tests {
         let value =
             serde_json::json!([r#"read("users")"#, r#"write("users")"#, r#"read("users")"#, r#"update("users")"#]);
         assert_eq!(
-            validate_and_aggregate(&value, &UPDATE_ACTIONS, &RECORD_WRITE_ACTIONS).unwrap(),
+            validate_and_aggregate(&value, &WITHOUT_CREATE_ACTIONS, &RECORD_WRITE_ACTIONS).unwrap(),
             [r#"read("users")"#, r#"update("users")"#, r#"delete("users")"#]
         );
         assert_eq!(
-            validate_and_aggregate(&value, &CREATE_ACTIONS, &RESOURCE_WRITE_ACTIONS).unwrap(),
+            validate_and_aggregate(&value, &WITH_CREATE_ACTIONS, &RESOURCE_WRITE_ACTIONS).unwrap(),
             [r#"read("users")"#, r#"create("users")"#, r#"update("users")"#, r#"delete("users")"#]
         );
         let too_many = Value::Array((0..=MAX_PERMISSIONS).map(|_| Value::from(r#"read("any")"#)).collect());
         assert_eq!(
-            validate_permissions(&too_many, &UPDATE_ACTIONS).unwrap_err(),
+            validate_permissions(&too_many, &WITHOUT_CREATE_ACTIONS).unwrap_err(),
             "You can only provide up to 100 permissions."
         );
     }
@@ -342,7 +343,7 @@ mod tests {
     fn surfaces_the_exact_validator_description() {
         let value = serde_json::json!([r#"read("label:my-label")"#]);
         assert_eq!(
-            param_error("permissions", &validate_permissions(&value, &UPDATE_ACTIONS).unwrap_err()),
+            param_error("permissions", &validate_permissions(&value, &WITHOUT_CREATE_ACTIONS).unwrap_err()),
             format!(
                 "Invalid `permissions` param: Role \"label\" identifier value is invalid: {}",
                 grammar::label_description()

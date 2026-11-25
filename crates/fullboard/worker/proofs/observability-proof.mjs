@@ -106,6 +106,17 @@ const eventLines = () =>
 const errorEvents = () => eventLines().filter(({ value }) => value.event === "http_error");
 const eventsFor = (requestId) => errorEvents().filter(({ value }) => value.request_id === requestId);
 
+// Miniflare forwards `console.error` asynchronously, and the proof machine can
+// be under load, so wait for the expected line instead of assuming the capture
+// is complete when `dispatchFetch` resolves.
+async function waitFor(predicate, label, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 async function call({ path, method = "GET", headers = {} }) {
   const response = await runtime.dispatchFetch(origin + path, { method, headers });
   // Drain the body so the request finishes before the next scenario.
@@ -212,6 +223,7 @@ try {
   });
   assert.equal(failure.status, 500);
   assert.equal(failure.id, "proof-error-0001");
+  await waitFor(() => eventsFor("proof-error-0001").length === 1, "the 5xx line");
   const failureEvents = eventsFor("proof-error-0001");
   assert.equal(failureEvents.length, 1, "one 5xx response, one line");
   const event = failureEvents[0].value;
@@ -232,7 +244,7 @@ try {
   });
   assert.equal(ray.status, 500);
   assert.equal(ray.id, "8c1f2a3b4c5d6e7f-CDG");
-  assert.equal(eventsFor("8c1f2a3b4c5d6e7f-CDG").length, 1);
+  await waitFor(() => eventsFor("8c1f2a3b4c5d6e7f-CDG").length === 1, "the CF-Ray line");
   passed("cf-ray-fallback-is-echoed-in-the-header-and-the-line");
 
   const uncorrelated = await call({
@@ -241,7 +253,7 @@ try {
   });
   assert.equal(uncorrelated.status, 500);
   assert.match(uncorrelated.id ?? "", /^req_[0-9a-f]{32}$/);
-  assert.equal(eventsFor(uncorrelated.id).length, 1);
+  await waitFor(() => eventsFor(uncorrelated.id).length === 1, "the generated-id line");
   passed("header-and-line-share-the-generated-id");
 
   for (const { line, json, value } of eventLines()) {
@@ -257,6 +269,7 @@ try {
   }
   passed("every-log-line-is-single-line-json-with-the-fixed-field-set");
 
+  await waitFor(() => errorEvents().length === 3, "the three 5xx lines");
   assert.equal(errorEvents().length, 3, "exactly the three 5xx responses are logged, once each");
   const ids = errorEvents().map(({ value }) => value.request_id);
   assert.deepEqual([...ids].sort(), ["8c1f2a3b4c5d6e7f-CDG", "proof-error-0001", uncorrelated.id].sort());

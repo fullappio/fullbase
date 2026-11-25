@@ -149,8 +149,9 @@
 - **2026-11-24 · String encryption and deferred-encryption gaps**
   (`ddd84f9732`, `62c4b75d9d`). The legacy AES-128-GCM database envelope covers
   immediate, deferred and bulk paths; encrypted collections bypass the list
-  cache. Proofs: `database-encryption-proof.mjs` /
-  `database-encryption-proof.sql`, `database-transaction-encryption-proof.md`.
+  cache. Proofs: `database-encryption-proof.sql`,
+  `database-encryption-proof.md`,
+  `database-transaction-encryption-proof.md`.
 - **2026-11-24 · D1 list cache** (`17ae4d0122`). Document and total lists are
   cached in D1 with a 1–86,400 s TTL; encrypted collections are excluded.
   Proof: `database-list-cache-proof.sql`.
@@ -257,22 +258,22 @@
 - **2026-11-23 · Native builds and multipart uploads** (`5ba3cb4ec9`,
   `4737fe621a`). `tar.gz` extraction, multipart source uploads with out-of-order
   parts, output archives and build cleanup. Proofs:
-  `native-build-proof.sql`, `deployment-uploads` manifest,
-  `deployment-downloads`.
+  `native-build-proof.sql`, `native-build-cleanup-proof.sql`,
+  `deployment-uploads` manifest, `deployment-downloads`.
 - **2026-11-23 · Activation, downloads, redeploy and sequences**
   (`cf093cce24`, `197a1e99c5`, `c5fa3530a7`, `b7d761cc74`, `57cb725498`).
   Activation and domain repointing, source/build downloads, redeploy from a
   retained archive, deployment sequence ordering and historical archive import.
-  Proofs: `compute-activation`, `deployment-downloads`,
+  Manifests: `compute-activation`, `deployment-downloads`,
   `deployment-duplicates`, `deployment-mutations`.
 - **2026-11-23 · Executions, events and schedules** (`36f34be583`,
   `0d17ba1984`, `6be4b4ad5c`, `ca4c09e943`). Sync/background executions,
   project-event dispatch, recurring schedules and execution persistence.
-  Proofs: `compute-execution-proof.mjs`, `function-sync`, `function-async`,
-  `function-events`, `function-recurring`.
+  Proof: `compute-execution-proof.mjs`; manifests `function-sync`,
+  `function-async`, `function-events`, `function-recurring`.
 - **2026-11-23 · Runtime, framework and specification catalogues**
   (`ed62210f49`, `609102afe6`). Generated from the reference config; used by
-  descriptors and the Dynamic Worker `env`. Proofs:
+  descriptors and the Dynamic Worker `env`. Manifests:
   `compute-catalog`, `compute-descriptors`, `compute-runtime-metadata`.
 - **2026-11-24 – 2026-11-25 · Static sites and compute uploads**
   (`2c1b247603`, `2c30e55b20`). Static-site fallbacks, byte ranges and

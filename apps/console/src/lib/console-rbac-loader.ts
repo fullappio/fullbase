@@ -24,6 +24,7 @@ import {
   canShowAgentMcpConnectCta,
   canCreateDatabase,
   canSeeActivityNav,
+  canSeeProjectNavItem,
 } from '@/lib/console-access-checks'
 import {
   deriveAccessFromRolesScopes,
@@ -273,4 +274,15 @@ export async function canAccessProjectActivity(
   if (!access) return true
   const features = getActiveProfileFeatures()
   return canSeeActivityNav(access, features)
+}
+
+/** Project live tail. Requires `events.read`, like Activity. */
+export async function canAccessProjectLiveTail(
+  queryClient: QueryClient,
+  projectId: string,
+): Promise<boolean> {
+  const access = await getProjectAccess(queryClient, projectId)
+  if (!access) return true
+  const features = getActiveProfileFeatures()
+  return canSeeProjectNavItem(access, features, 'live-tail')
 }

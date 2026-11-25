@@ -478,28 +478,27 @@ would be sending, based on the changelog corpus.
 | `functions.createExecution` with `data` (SDK `< 1.4`) | `V16.php:12-21` maps `data`→`body` | `project/function_executions/create.rs` has `body` only |
 | `queries[]=equal("x","y")` (SDK `< 1.5`) | `V17.php:20-100` parses the old grammar | `database_queries.rs::QueryPlan::parse` accepts JSON query strings only |
 
-**Fix:** add a request-normalization step before dispatch (or per-module on the
-six missing families), porting `V16`–`V27`; start with `keyId`, `variableId`,
-migration `resourceId`, template fields, webhook fields, variable `secret`, and
-the download `type`. These are the paths where the old SDK does not fail
-loudly but stores the wrong data.
+**Fix:** add the per-route `shape_request_selected` call before validation,
+starting with `keyId`, `variableId`, migration `resourceId`, template fields,
+webhook fields, variable `secret`, and the download `type`. These are the paths
+where the old SDK does not fail loudly but stores the wrong data.
 
-### R5 — `mode=admin` is rejected on every route using `access::require`
+### R5 — `mode=admin` on `access::require` routes — **closed**
 
 | | |
 |---|---|
 | **Reference** | `app/init/resources/request.php:991-1006` selects admin mode; `app/controllers/shared/api.php:301-460` authorizes the console session over the target project |
-| **Rust** | `crates/fullboard/worker/src/access.rs:340-342` returns `501 user_auth_method_unsupported` for `admin_mode` or `Authorization`; only modules with a custom admin path work |
-| **Affected SDK/version** | Console SDK `setMode('admin')` and old Console versions that manage a project through the console session |
-| **Impact** | `/v1/users` (`account/users.rs:115`), `/v1/teams` (`teams.rs:149`), `/v1/storage` (`storage.rs:143`), `/v1/presences` (`presences.rs:88`), avatars/photo, and any remaining `require` caller return 501. Project user management, team membership, file browser, and presence admin screens break. The Console audit already notes this for avatars (`docs/console-api-coverage.md:303`). |
-| **Fix** | In `access::require`, when `admin_mode` is true, resolve `crate::project::console_proof` and the target project’s membership/`project::GRANTED` path instead of denying. Alternatively route those modules through `authorize_named` with the project scopes they need. |
+| **Rust** | `access.rs:347-371` (`admin_access`): a console session is resolved through `project::console_proof`, the target project's `GRANTED` predicate is checked, and the project scopes an owner/admin/developer holds are admitted. Account scopes stay on the console project. |
+| **Status** | **Closed** for routes that call `access::require` with project scopes (`/v1/users`, `/v1/teams`, `/v1/storage`, `/v1/presences`, avatars/photo). `Scope::Account` remains denied by design. |
+| **Residual** | No end-to-end proof was run for admin mode on those four routes; `docs/console-api-coverage.md` still records the older 501 behaviour. |
 
 ### R6 — `< 1.9.3` ephemeral-key response shape is missing
 
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Response/Filters/V24.php:14-47`: strips `$id`/`$createdAt`/`$updatedAt`/`name`/`expire`/`sdks`/`accessedAt`, splits `ephemeral_<jwt>`, decodes `projectId`, returns `jwt` and `projectId` |
-| **Rust** | `crates/fullboard/worker/src/project/keys/ephemeral.rs:99-110` always returns the current object with `secret` |
+| **Rust** | `project/keys/ephemeral.rs` always returns the current object with `secret`; the `V24` mapper exists in `compat.rs` but no ephemeral-key route calls it |
+| **Status** | **Open** |
 | **Affected SDK/version** | SDKs `< 1.9.3` calling `createEphemeralKey` / legacy `POST /v1/projects/:projectId/jwts` |
 | **Impact** | Old SDKs read `jwt` and `projectId`; both are absent, so the key cannot be used and typed models fail. |
 | **Fix** | Thread `Format` into `keys::ephemeral::issue` and shape the response when `format.before((1,9,3))`, mirroring `V24`. |
@@ -509,7 +508,8 @@ loudly but stores the wrong data.
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Response/Filters/V27.php:12-55` |
-| **Rust** | `project/function_executions.rs:296` returns current `resourceId`/`resourceType`; `migrations/transfer.rs:103-177` requires current `databaseId`/`collectionId` and returns the stored current model |
+| **Rust** | `project/function_executions.rs` returns current `resourceId`/`resourceType`; `migrations/jobs.rs` returns the stored current model. The `V27` mapper exists in `compat.rs` but neither route calls it. |
+| **Status** | **Open** |
 | **Affected SDK/version** | Every 1.9.5 SDK (15 of the 16 platform changelogs have a 1.9.5 line) |
 | **Impact** | `Execution.functionId` is absent, so old execution lists/filters read empty; migration `resourceId`/`resourceType` and the legacy request format are rejected or mis-shaped. |
 | **Fix** | Apply `V27` on execution/migration responses and the migration request mapping in R4. |
@@ -519,7 +519,8 @@ loudly but stores the wrong data.
 | | |
 |---|---|
 | **Reference** | `V21.php:73-92` (`buildSpecification`→`specification`), `V19.php:36-58` (`deployment`, `size`, `buildTime`), `V18.php:18-36` (drop `scopes`/`specification`, execution `scheduledAt`/status) |
-| **Rust** | `crates/fullboard/worker/src/project/compute.rs` and `crates/fullboard/compute_models.json` emit the current `buildSpecification`/`runtimeSpecification`/`deploymentId`/`sourceSize`/`buildDuration` fields; no `Format` read in `project/compute*` |
+| **Rust** | `project/compute.rs` and `crates/fullboard/compute_models.json` emit the current `buildSpecification`/`runtimeSpecification`/`deploymentId`/`sourceSize`/`buildDuration` fields; no compute route calls a response shaper |
+| **Status** | **Open** |
 | **Affected SDK/version** | SDKs `< 1.9.0` (1.8.0 generator default), `< 1.7.0`, `< 1.6.0` |
 | **Impact** | Old function/site models require `specification`, `deployment`, `size`, and `buildTime`; current responses omit them and add newer fields. Deployment lists and function settings fail to decode. |
 | **Fix** | Add these models to the central response shaper (R1), including list models; the source objects are already complete. |
@@ -529,7 +530,8 @@ loudly but stores the wrong data.
 | | |
 |---|---|
 | **Reference** | `V22.php:12-58` (`tls`→`security`, `authUsername`→`httpUser`, `authPassword`→`httpPass`, `secret`→`signatureKey`), `V17.php:20-70` (drop `enabled`/`logs`/`attempts`), request `V22.php:53-71` |
-| **Rust** | `webhooks.rs:79-80` emits current `tls`/`authUsername`; `webhooks.rs:479-491,653-664` reads current `tls`/`authUsername`/`authPassword` |
+| **Rust** | `webhooks.rs` emits current `tls`/`authUsername`; the create/update parsers read current `tls`/`authUsername`/`authPassword`. `V22` exists in `compat.rs` but is not called. |
+| **Status** | **Open** |
 | **Affected SDK/version** | SDKs `< 1.9.1` and `< 1.5` |
 | **Impact** | Old response fields are missing; old create/update calls silently lose `security`, `httpUser`, and `httpPass`, producing a webhook with the wrong transport/auth settings. |
 | **Fix** | Add webhook response shaping for `V17`/`V22` and the request mapping; the current storage fields are already correct. |
@@ -539,27 +541,28 @@ loudly but stores the wrong data.
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Utopia/Request/Filters/V17.php:20-100` converts `equal("attr","value")` and arrays into the JSON query form |
-| **Rust** | `crates/fullboard/worker/src/database_queries.rs:535` parses only JSON query strings |
+| **Rust** | `database_queries.rs::QueryPlan::parse` parses only JSON query strings; `compat::shape_request` ports the grammar but no route calls it |
+| **Status** | **Open** |
 | **Affected SDK/version** | SDKs `< 1.5` |
 | **Impact** | Every list/get with legacy queries returns 400 `general_query_invalid`, so old clients cannot list documents, users, teams, buckets, files, functions, deployments, or logs. |
 | **Fix** | Port the parser from `V17::parseQuery` and apply it per response format before query validation. |
 
-### R11 — The two legacy relationship-update aliases return 404
+### R11 — The two legacy relationship-update aliases returned 404 — **closed**
 
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Platform/Modules/Databases/Http/Databases/Collections/Attributes/Relationship/Update.php:42-43` and `.../TablesDB/.../Columns/Relationship/Update.php:37-38` |
-| **Rust** | `crates/fullboard/worker/src/schema_writes.rs:92-122` only matches `.../attributes/relationship/:key` / `.../columns/relationship/:key`; the `:key/relationship` alias does not match any arm |
-| **Affected SDK/version** | Any client using the pre-2.0 relationship-update path — old Console and generated SDKs |
-| **Impact** | 404 `general_route_not_found`; relationship updates cannot be made through the alias. |
-| **Fix** | Add a `(Kind::Attribute, Method::Patch, Some(":key" then "relationship"))` arm, or normalize the path before `Route::lookup`. |
+| **Rust** | `catalog_writes/indexes.rs::Route::lookup` matches `PATCH .../attributes/:key/relationship` / `.../columns/:key/relationship`, builds the canonical `.../relationship/:key` path and dispatches to `schema_writes::Route` (`lib.rs:239` runs `catalog_writes` before `schema_writes`). |
+| **Status** | **Closed.** Both aliases return the canonical handler's response. |
+| **Residual** | No fixture drives the two alias paths; the routing rewrite is a static read. |
 
 ### R12 — The webhook alias derives the project from the header, not the path
 
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43`; alias project extraction at `app/init/resources/request.php:620-680` |
-| **Rust** | `webhooks.rs:99-117` rewrites the path but then `webhooks.rs:230-235` compares `alias_project` with `access::request_project` (query/header/default `console`) |
+| **Rust** | `webhooks.rs::alias` rewrites the path, then `respond` compares `alias_project` with `access::request_project` (query/header/default `console`) and returns `Denial::ProjectNotFound` on a mismatch |
+| **Status** | **Open** |
 | **Affected SDK/version** | Old Console/alias clients calling `/v1/projects/:projectId/webhooks` without a matching `X-Appwrite-Project`, or with `X-Appwrite-Project: console` |
 | **Impact** | 404 `project_not_found` even though the project ID is in the path; the legacy URL is not equivalent to the reference. |
 | **Fix** | Use the alias path as the target project, like `projectIdFromPath`; only validate the header when it is present. |
@@ -569,17 +572,19 @@ loudly but stores the wrong data.
 | | |
 |---|---|
 | **Reference** | `src/Appwrite/Auth/Key.php:304-360`; `app/config/scopes/organization.php` (4 scopes); `app/config/scopes/account.php` (3 scopes) |
-| **Rust** | `crates/fullboard/worker/src/access.rs:519-520` accepts only `standard`/`ephemeral`/`dynamic`/unprefixed; `project/keys/scopes.rs` has only the 117 project scopes |
+| **Rust** | `access.rs:467-518` (`organization_access`) accepts an `organization_` key when `x-appwrite-organization` names its team and the target project belongs to that team. `access.rs:589-594` answers `account_` keys with `401`, not `501`. `project/keys/scopes.rs::PROJECT_SCOPES` lists only the 117 project scopes. |
+| **Status** | **Partial** — organization authentication works; account keys and both non-project scope catalogs are absent |
 | **Affected SDK/version** | Organization-key clients (Console organization API/CLI) and legacy account-key clients using `X-Appwrite-User` |
-| **Impact** | `account_…` and `organization_…` keys return 501; organization keys cannot create or grant project keys; `organization.projects.keys.read/write`, `projects.read`, `projects.write` are rejected on key creation and checks. |
-| **Fix** | Extend `resolve_key` with the two key types and the `X-Appwrite-User`/`X-Appwrite-Organization` bindings; add the organization and account catalogs to scope validation. |
+| **Impact** | `organization_…` keys authenticate for reads/writes their stored scopes name, but creating or updating an organization key with `organization.projects.keys.read/write`, `projects.read` or `projects.write` fails scope validation because those names are not in the project catalog. `account_…` keys and `X-Appwrite-User` are still unsupported. |
+| **Fix** | Add a key-type-aware scope catalog (organization + account) to the create/update validator, and decode account keys with the `X-Appwrite-User` binding. |
 
 ### R14 — `X-Appwrite-Reason` is ignored
 
 | | |
 |---|---|
 | **Reference** | `app/controllers/shared/api.php:723-727` percent-decodes and validates the reason, then records it on the audit entry |
-| **Rust** | no read of `x-appwrite-reason` anywhere in `crates/fullboard/worker/src` |
+| **Rust** | no read of `x-appwrite-reason` anywhere in `crates/fullboard/worker/src` (it is only an allowed CORS request header) |
+| **Status** | **Open** |
 | **Affected SDK/version** | Admin/audit clients and Console operations that send the reason |
 | **Impact** | The audit reason is lost; an invalid reason is accepted rather than rejected with `general_argument_invalid`. |
 | **Fix** | Read and validate the header in the request/audit layer, and persist it on the outbox/audit payload like `app/controllers/shared/api.php`. |
@@ -590,26 +595,27 @@ loudly but stores the wrong data.
 |---|---|
 | **Reference** | `app/init/resources/request.php:500-503` emits `false` for every request and `true` when `X-Fallback-Cookies` was used |
 | **Rust** | no `X-Debug-Fallback` anywhere |
+| **Status** | **Open** |
 | **Affected SDK/version** | SSR/debug clients that detect whether the fallback cookie transport was used |
 | **Impact** | Clients cannot distinguish cookie from fallback authentication; regression harnesses that assert the header fail. |
 | **Fix** | Set the header in the session resolution path: `false` before resolution, `true` when `named_credential` used `x-fallback-cookies`. |
 
-### R16 — The future-SDK warning header is missing
+### R16 — The future-SDK warning header — **closed**
 
 | | |
 |---|---|
 | **Reference** | `app/controllers/general.php:1170-1177` adds `X-Appwrite-Warning` when the requested format is newer than `APP_VERSION_STABLE` |
-| **Rust** | no `X-Appwrite-Warning` in `crates/fullboard/worker/src` |
-| **Affected SDK/version** | SDKs built for `2.8.0` or later, and preview generators |
-| **Impact** | A newer SDK silently talks to a 2.7.2 server without the documented warning; mismatched response shapes are harder to diagnose. |
-| **Fix** | When `Format` parses a version greater than `API_VERSION`, add the warning header on every API response. |
+| **Rust** | `lib.rs:114-130` negotiates the plan, then sets `X-Appwrite-Warning` from `plan.warning` on every matched route; `compat.rs::Plan::negotiate` also reproduces the non-numeric-version edge case |
+| **Status** | **Closed** at the response layer. Verified by `compat-proof.sh` (`proof_newer_header_warns`, `proof_unknown_version_applies_no_filter_and_warns`), which was executed. |
+| **Residual** | The warning is set after `cors.apply`; a response returned before `handle_request` (proxy host, MQTT, OPTIONS, realtime upgrade) does not carry it, matching the reference's early-return shape only for 404s. |
 
 ### R17 — `X-Appwrite-Cache` coverage is narrower than the reference
 
 | | |
 |---|---|
 | **Reference** | Documents (`Databases/.../Documents/XList.php:234`), presences (`Presences/HTTP/XList.php:168`), and the file cache path (`shared/api.php:868,900`) |
-| **Rust** | `records.rs:518` only |
+| **Rust** | `records.rs:544` only (document list cache); `/v1/account/sessions`, presences and file routes do not emit it |
+| **Status** | **Open** |
 | **Affected SDK/version** | All clients, mainly storage/document caches and observability |
 | **Impact** | Clients and tests that read `X-Appwrite-Cache` cannot tell hit from miss on document/presence/file routes; cache behavior is invisible. |
 | **Fix** | Emit the header from the shared cache path used by collections, presences, and files, not only `records.rs`. |

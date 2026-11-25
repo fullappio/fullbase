@@ -1,335 +1,333 @@
-# Appwrite
+# Appwrite — Rust Worker on Cloudflare
 
-Self-hosted Backend-as-a-Service. Hybrid monolithic-microservice architecture on PHP 8.5+ and Swoole 6, delivered as Docker containers.
+This branch ports the Appwrite API to one Rust Worker on Cloudflare: D1 for the database, R2
+for objects, Durable Objects for realtime and MQTT, Queues and Cron for asynchronous work.
+The PHP tree (`app/`, `packages/`, `src/`, `bin/`, `tests/`) is the frozen reference at
+`f5ceb0b92ad128b13f81110b85f63d044d426654`. `crates/fullboard/worker/build.rs` and the
+migration importers read it at build/import time, and the A/B campaign compares against it.
+Do not edit the reference to make Rust code or a proof pass.
+
+Nothing here is deployed and no parity is claimed. A passing candidate proof is evidence about
+the candidate only; read [docs/testing-strategy.md](docs/testing-strategy.md) for the status
+vocabulary before describing a result.
+
+## Start here
+
+| Area | Read |
+|---|---|
+| Delivery decision, campaign, deployment | [rfc/migration-rust-cloudflare.md](rfc/migration-rust-cloudflare.md) |
+| Documentation index and status legend | [docs/README.md](docs/README.md) |
+| Test layers, commands, what is proven | [docs/testing-strategy.md](docs/testing-strategy.md) |
+| Current state and known limits | [docs/migration-status.md](docs/migration-status.md), [docs/known-limitations.md](docs/known-limitations.md) |
+| Architecture and request lifecycle | [docs/architecture.md](docs/architecture.md) |
+| Migration rules and open findings | [docs/migration-lint.md](docs/migration-lint.md) |
+| SQL construction and tenant isolation | [docs/sql-safety.md](docs/sql-safety.md) |
+| Bindings, secrets, provisioning | [docs/deployment.md](docs/deployment.md), [docs/provisioning.md](docs/provisioning.md) |
+
+Counts in those documents are snapshots and drift with the tree. Re-derive with the command
+they cite; the source file wins over the prose.
 
 ## Commands
 
-| Command | Purpose |
-|---------|---------|
-| `docker compose up -d --force-recreate --build` | Build and start all services (combined worker + scheduler by default) |
-| `docker compose -f docker-compose.yml -f docker-compose.separate.yml --profile separate up -d` | Start per-queue worker and scheduler containers instead |
-| `docker compose exec appwrite test tests/e2e/Services/[Service]` | Run E2E tests for a service |
-| `docker compose exec appwrite test tests/e2e/Services/[Service] --filter=[Method]` | Run a single test method |
-| `docker compose exec appwrite test tests/unit/` | Run unit tests |
-| `composer format` | Auto-format code (Pint, PSR-12) |
-| `composer format <file>` | Format a specific file |
-| `composer lint <file>` | Check formatting of a file |
-| `composer analyze` | Static analysis (PHPStan 2, level 4) |
-| `composer check` | Same as `analyze` |
-| `composer refactor:check` | Rector dry-run over `tests/` (CI "Refactor" check) |
-| `composer refactor` | Apply Rector fixes |
-| `bin/monorepo validate` | Check every `packages/<name>` against the standard shape and the root autoload wiring |
-| `bin/monorepo check <name> [--fix]` | Pint, PHPStan (package `phpstan.neon`) and Rector for one package |
-| `bin/monorepo test <name> [--linked]` | Package unit tier (`composer test`), plus `test:e2e` against its compose file when defined |
-| `bin/monorepo absorb <name> [url]` | Import a library with history, strip hoisted QA, write mirror plumbing |
-| `bin/monorepo split <name> --dry-run` | Synthesize the mirror history and print its head without pushing |
-| `bin/monorepo release <name> <version>` | Tag `<name>/<version>` and push it; CI mirrors the tag and publishes the release |
+Run from the repository root unless a row says otherwise. Rust is pinned to **1.99.1** with
+`wasm32-unknown-unknown`, although `Cargo.toml` declares a 1.97 minimum: the default toolchain
+on a machine can be older, so write `cargo +1.99.1` explicitly rather than relying on the
+default.
 
-`composer check` / `composer analyze` over the whole project is very slow. Prefer specific files during development.
+### Toolchain and dependencies
+
+| Command | Purpose |
+|---|---|
+| `rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown` | Install the pinned toolchain, rustfmt/clippy included |
+| `cargo +1.99.1 fetch --locked` | Warm the registry for host targets |
+| `cargo +1.99.1 fetch --locked --target wasm32-unknown-unknown` | Warm the registry for the wasm target |
+| `cargo install worker-build --version 0.8.7 --locked` | Pin the bundle builder (`0.8.7`) |
+| `npm --prefix crates/fullboard/worker ci --no-audit --no-fund` | Install the pinned Wrangler `4.166.0` and Miniflare |
+
+Use `npm ci` and `--locked`; never refresh a lockfile as a side effect of a build.
+
+### Format, check, test
+
+| Command | Purpose |
+|---|---|
+| `cargo fmt --all --check` | Formatting gate (`rustfmt.toml`: edition 2024, width 120) |
+| `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` | Lint gate |
+| `cargo +1.99.1 check --locked --offline -p fullboard-worker` | Host compile check; the wasm bundle is `worker-build`'s job |
+| `cargo +1.99.1 test -p <crate>` | One crate; run the narrowest thing first |
+| `cargo +1.99.1 test --locked --workspace --exclude utopia-extension --all-features` | Whole suite, as CI's Extension job runs it |
+| `cargo +1.99.1 test --locked --offline -p utopia-auth -p utopia-validators -p utopia-image -p utopia-locale -p utopia-emails -p utopia-domains -p utopia-dsn -p utopia-user-agent -p php-std` | CI's offline foundation slice |
+| `cargo +1.99.1 test -p fullboard-migration` | Candidate-freeze integration tests |
+
+`utopia-extension` is excluded because it is a `cdylib` loaded by PHP; its corpus is
+`crates/extension/tests/run.sh`. `utopia-image --all-features` needs the system `libheif` and
+`libwebp`; the default feature set does not.
+
+### Build and run locally
+
+| Command | Purpose |
+|---|---|
+| `cd crates/fullboard/worker && RUSTUP_TOOLCHAIN=1.99.1 CARGO_NET_OFFLINE=true worker-build --profile worker --out-dir build -- --locked` | Build `build/index.js` + `build/index_bg.wasm`; same command as `[build]` in `wrangler.toml` |
+| `cd crates/fullboard/worker && CI=1 ./node_modules/.bin/wrangler d1 migrations apply fullboard-platform-local --local --persist-to <state> --config wrangler.toml` | Apply every D1 migration to a fresh local state |
+| `cd crates/fullboard/worker && npx wrangler dev --local --persist-to <state> --port 8787 --no-bundle` | Serve the built bundle against that state |
+
+The bundle build must run inside a full checkout: `build.rs` parses the PHP reference with
+tree-sitter. Before trusting any proof, check that the bundle is newer than its inputs:
+
+```sh
+cd crates/fullboard/worker
+test -f build/index_bg.wasm
+test -z "$(find src -name '*.rs' -newer build/index_bg.wasm -print -quit)"
+```
+
+If the second line prints a path, every proof below is testing older code.
+
+### Migration and operator tool
+
+`target/debug/fullboard-migration` is the host binary for registries, importers, parity and
+local operations. Its usage string lives in `crates/fullboard/migration/src/main.rs` (`USAGE`);
+a stale binary can list fewer modes than the source, so rebuild before trusting `--help`.
+
+| Command | Purpose |
+|---|---|
+| `cargo +1.99.1 build --locked --offline -p fullboard-migration` | Build the binary and every `*-sql` importer |
+| `target/debug/fullboard-migration doctor` | Config, binding, D1 and secret-presence checks |
+| `target/debug/fullboard-migration files` / `contracts` | Regenerate the file and contract registries (JSONL on stdout) |
+| `target/debug/fullboard-migration <name>-sql < fixture.jsonl` | Importer: JSONL on stdin, SQL on stdout; apply with `wrangler d1 execute --local` |
+| `target/debug/fullboard-migration freeze-candidate <dir>` | Freeze tracked and deploy inputs plus the candidate manifest |
+| `target/debug/fullboard-migration verify-candidate <dir> <manifest>` | Verify a frozen candidate |
+| `target/debug/fullboard-migration parity-http <reference> <candidate> <manifest>` | Compare one HTTP manifest against both origins |
+| `target/debug/fullboard-migration parity-realtime <reference> <candidate> <manifest>` | Same over WebSocket |
+| `target/debug/fullboard-migration realtime-proof <candidate> <manifest>` | Candidate-only realtime proof |
+| `target/debug/fullboard-migration maintenance`, `retention`, `queue-count-*`, `queue-retry`, `stats-resources`, `r2-orphans`, `vars` | Local operator surface replacing the old `bin/*` tasks |
+
+The D1-backed operator modes take the local Wrangler triple first: `<wrangler-binary>
+<wrangler-config> <local-state-dir>`. They are read-mostly and local; see
+[docs/operations.md](docs/operations.md).
+
+### Proofs and campaigns
+
+| Command | Purpose |
+|---|---|
+| `node crates/fullboard/migration/fixtures/migrations-replay-proof.mjs` | Replay the whole migration set with foreign keys on |
+| `node crates/fullboard/migration/fixtures/sql-index-proof.mjs` | Index plans, signature uniqueness and tenant-scoped statements |
+| `node crates/fullboard/migration/run-proofs.mjs --list` (`--bundle <dir>`, `--check-sql`) | Classify or run the proof corpus; bundle-free subset by default |
+| `crates/fullboard/migration/run-local-campaign.sh --list` | Authoritative campaign inventory, prerequisites and exact commands |
+| `crates/fullboard/migration/run-local-campaign.sh crates/fullboard/worker/build /tmp/fullboard-campaign --only health-proof.mjs` | One Miniflare proof |
+| `crates/fullboard/migration/run-local-campaign.sh crates/fullboard/worker/build /tmp/fullboard-campaign` | Full automated campaign, fail fast |
+| `crates/fullboard/migration/run-ab-parity.sh --check` / `--dry-run` | A/B preflight; needs PHP, Composer, Docker and the reference checkout |
+| `crates/fullboard/migration/backup-local.sh backup`, `restore`, `verify`, `tables` | Local D1/R2 backup and restore drill |
+| `crates/fullboard/migration/provision-cloudflare.sh --check` / `--dry-run` | Validate or print the deployment steps; `--apply` is an operator action |
+| `crates/fullboard/migration/sbom.sh --deterministic` | Deterministic SBOM from both lockfiles |
+
+Each proof header documents its own two arguments. The common shape is `node
+crates/fullboard/migration/fixtures/<name>-proof.mjs <bundle> <state>/v3`; proofs that migrate
+themselves take the state root instead. The runner is authoritative for which is which.
 
 ## Stack
 
-- PHP 8.5+, Swoole 6.x (async runtime, replaces PHP-FPM)
-- Utopia PHP (HTTP routing, CLI, DI, queue)
-- PostgreSQL (default platform DB); adapters: postgresql, mariadb, mongodb via utopia-php/database. DocumentsDB defaults to mongodb; VectorsDB to postgresql
-- Redis 7.x (cache, queue, pub/sub); Docker + Traefik 3.x
-- PHPUnit 12, Pint 1 (PSR-12), PHPStan 2 (level 4), Rector 2
+- **Rust** 2024 edition, workspace minimum 1.97, pinned toolchain **1.99.1**, target
+  `wasm32-unknown-unknown`.
+- **Cloudflare Workers** through `worker` **0.8.7**; `worker-build` **0.8.7**; Wrangler
+  **4.166.0**; compatibility date `2026-11-19` with `enable_ctx_exports` (required by
+  `entry.mjs`'s `ctx.exports`).
+- **D1** database `PLATFORM` (SQLite, single writer, `STRICT` tables, FTS5, views, triggers).
+- **R2** buckets `FILES`, `FUNCTIONS`, `SITES`, `BUILDS`, `AVATARS`.
+- **Durable Objects** `Realtime` (`REALTIME`) and `MqttBroker` (`MQTT`), both SQLite-backed.
+- **Queues** producer/consumer `EVENTS` with `fullboard-events-dlq-local` after 5 retries; the
+  D1 outbox remains the authoritative recovery path.
+- **Cron** `* * * * *` drives the scheduler matrix in `src/events.rs`.
+- **`worker_loaders`** `COMPUTE_LOADER` for Dynamic Workers; **`send_email`** `AUTH_EMAIL` for
+  auth mail.
+- **Foundation crates:** `utopia-auth`, `-validators`, `-image`, `-locale`, `-emails`,
+  `-domains`, `-dsn`, `-user-agent` and `php-std` (PHP value semantics). There is no PHP, Redis,
+  PostgreSQL or Docker at runtime: pub/sub is the Realtime DO, queues are D1 + Cloudflare
+  Queues, storage is R2.
+- **Proof runtime:** Node 24 (`node:sqlite`, global `fetch`, `FormData`), Bash 4.4+, `jq`.
+
+Local proofs need no Cloudflare credential, PHP or Docker. The A/B campaign does.
 
 ## Layout
 
-- **src/Appwrite/** -- domain libraries (one directory per problem). Key libraries:
-  - **Auth** -- keys, OAuth, MFA
-  - **Event** -- queue publishers (functions, mails, webhooks, deletes, …)
-  - **Network** -- CORS, origin, DNS, client platforms
-  - **SDK** -- spec and SDK method metadata
-  - **Migration** -- versioned data migrations
-  - **GraphQL** -- schema and resolvers
-  - **Messaging**, **Realtime**, **PubSub** -- realtime fan-out
-  - **Database** -- platform/project DB factory
-  - **Vcs** -- Git provider helpers
-  - **Deployment** -- build and deploy helpers
-  - **Usage** -- metrics
-  - **Utopia** -- extensions of Utopia libraries, `src/Appwrite/Utopia/{Lib}` (`Database`, `Fetch`, `Messaging`, `Request`, `Response`, `WebSocket`, …); see [Libraries](#libraries)
-  - **Extend** -- shared exceptions
-- **src/Appwrite/Platform/** -- HTTP modules, workers, CLI tasks. Register modules in `src/Appwrite/Platform/Appwrite.php`. See [Modules](#modules).
-- **src/Executor/** -- Open Runtimes executor HTTP client (create/run/delete function and site runtimes)
-- **packages/** -- Utopia libraries absorbed into this repository and autoloaded directly (`agents`, `bus`); each is an independent Composer package mirrored to `utopia-php/<name>`, managed with `bin/monorepo`. See [rfc/monorepo.md](rfc/monorepo.md)
-- **apps/** -- deployable applications with their own runtime, image, and release (`console`: the web Console, Bun + TanStack Start, shipped as `appwrite/new`). Not Utopia packages: no Composer autoload, no split mirror. Do not confuse with `app/`, the PHP server. See [apps/README.md](apps/README.md) and [Console](#console).
-- **app/config/** -- static product config (collections, locales, SDKs, runtimes, scopes, errors, OAuth, storage)
-- **app/assets/** -- bundled data (fonts, common-password dictionary)
-- **app/views/** -- server-side templates (installer, errors, proxy)
-- **app/init.php** -- bootstrap; **app/init/** -- constants, models, registers, resources, span, database filters/formats
-- **app/http.php**, **app/worker.php**, **app/realtime.php**, **app/cli.php** -- process entry harnesses
-- **app/controllers/** -- leftover HTTP controllers; new endpoints go in modules
-- **bin/** -- CLI entry points (`worker`, `worker-*`, `schedule`, `schedule-*`, `queue-*`, plus `doctor`, `install`, `migrate`, `realtime`, …)
-- **docs/** -- references, tutorials, SDK getting-started notes, [release process](docs/releases.md)
-- **tests/e2e/**, **tests/unit/** -- tests; **public/** -- fonts, images, generated SDKs
+```text
+crates/fullboard/worker/       Worker crate (cdylib, wasm32)
+  src/                         route modules and shared helpers; dispatch in lib.rs
+  migrations/*.sql             D1 schema, applied by filename
+  proofs/                      Worker-local checks (not in the campaign inventory)
+  entry.mjs                    ES-module entry: WorkerEntrypoint, RuntimeGateway
+  build.rs                     parses PHP config/sources at build time
+  wrangler.toml                bindings, cron, compatibility date, build command
+  build/                       worker-build output (git-ignored)
+crates/fullboard/migration/    Host tool and harness
+  src/                         registries, 29 `*-sql` importers, parity, operator modes
+  fixtures/                    `*-proof.mjs`, `*-proof.sql`, seeds
+  scenarios/                   HTTP and realtime parity manifests
+  run-local-campaign.sh        Candidate campaign runner
+  run-proofs.mjs               Proof corpus runner (bundle-free subset by default)
+  run-ab-parity.sh             A/B reference-vs-candidate harness
+  backup-local.sh              Local D1/R2 backup and restore
+  provision-cloudflare.sh      Provisioning runbook (`--check`, `--dry-run`, `--apply`)
+  sbom.sh                      SBOM generator
+crates/fullboard/*.rs          Shared modules compiled into both crates with `#[path]`
+crates/utopia/*                Generic Utopia libraries (Rust equivalents of packages/*)
+crates/support/php-std/        PHP engine/value semantics
+crates/extension/              `utopia` PHP extension (cdylib); excluded from cargo test
+apps/console/                  Console (TanStack Start + Bun); see apps/console/AGENTS.md
+docs/                          Audits, runbooks, coverage; index in docs/README.md
+rfc/                           Delivery decision and monorepo history
+app/ packages/ src/ bin/ tests/  Frozen PHP reference, read at build/import/parity time
+```
+
+## Modules and routes
+
+- One directory per domain under `crates/fullboard/worker/src/`; a sibling `<domain>.rs` is the
+  dispatcher, with resource submodules in the directory (`account/{sessions,users,mfa,…}`).
+- A family exposes either `matches(path)` + `respond(request, env)`, or a `Route` enum with
+  `lookup(method, path)` + `respond(request, env)`. Match exact paths first, then prefixes;
+  parse and validate path parameters inside the handler.
+- Register every family in `dispatch_rest` in `src/lib.rs`. A handler that is not reachable
+  from that function does not exist, whatever else compiles. Put specific families before
+  general ones.
+- Routes mirror the reference `/v1` paths and aliases. Do not invent a new URL shape or an
+  RPC-style verb to make the Rust side easier.
+- Validate identifiers with the existing `valid_id` / `valid_key` helpers; never trust a path
+  segment, header or query value as a table, column or JSON path.
+- Responses go through `http::json_response` or `http::json_response_shaped` when the
+  `X-Appwrite-Response-Format` filter applies. Errors go through `http::error(status, type,
+  message)`, which emits `{message, code, type, version}` with `code == status`; a status
+  outside 400–599 becomes 500.
+- Authorize with `access::require(request, env, Scope::X)` and then scope every statement by
+  `project_id`. Console/admin branches must prove membership or `project::GRANTED`; a console
+  session alone is not authorization.
+- Keep the Worker wasm-safe: no filesystem, threads, `std::net`, or blocking calls. Outbound
+  HTTP goes through `worker::Fetch`; fixtures stub it with Miniflare's `outboundService`.
+- Shared code belongs in the domain module that owns the table or contract. Do not add
+  `Helper`/`Utils` modules, global functions or callable injection to avoid duplicating a
+  few lines. Prefer a private method, then a shared domain module, then a crate.
+- Avoid regular expressions in the Worker: the crate has no `regex` dependency. Use string
+  functions, the existing validators, and FTS5 expression builders.
+- Never hardcode credentials. Read them from bindings/vars; the proof campaign clears the
+  Cloudflare variables and always passes `--local`.
+
+## Migrations (D1)
+
+- File name `NNNN_snake_case.sql`, four digits, next free number = current maximum + 1. Wrangler
+  tracks applied files by **filename**: never renumber, rename or reuse a number.
+- Once a migration is committed or applied to any state, it is immutable. Fix forward with a
+  new migration; editing an applied file leaves every existing database on the old shape
+  (M-05 in [docs/migration-lint.md](docs/migration-lint.md)).
+- Do not put transaction control (`BEGIN`/`COMMIT`) in a migration; trigger bodies excepted.
+  Wrangler applies one file per transaction with foreign keys on.
+- D1 is SQLite. New tables are `STRICT`, every reference resolves to an earlier file, and a
+  statement stays inside D1's limits (100 KB statement, 100 columns, 30 s statement budget).
+  Treat a full-table rewrite on a large table as a delivery risk, not a normal migration.
+- Every project-scoped table carries `project_id` in its key path and an index that leads with
+  `project_id`. A new tenant table also joins the project-deletion list in
+  `src/project/deletions.rs` (`TABLES`) and, once it grows, the retention matrix.
+- Name an index after the statement that uses it. Prove it with `sql-index-proof.mjs`: the plan
+  must `SEARCH`, not `SCAN <table>`; a documented `USE TEMP B-TREE` for a `rowid` cursor is the
+  only accepted sort.
+- Triggers sit on every write path. Add one only when the invariant cannot live in Rust, and
+  keep the outbox/event triggers consistent with the statements that feed them.
+- Recount before quoting: `ls crates/fullboard/worker/migrations/*.sql | wc -l`. Replay the
+  full set with `migrations-replay-proof.mjs`. When a batch adds files, update that proof's
+  count constants in the same batch; never delete the count assertion.
+- Import order is schema first, then the `*-sql` importers. An importer emits SQL; it does not
+  write D1 directly.
+
+## SQL
+
+- Bind every value (`?N`, `bind_refs`). No request body, path, header, query or search term may
+  reach a SQL literal position. `format!` is allowed only around static `const` fragments and
+  validated identifiers.
+- Dynamic identifiers (table, column, JSON path, alias) come from a closed enum or from
+  `valid_id` / `valid_key` / `valid_alias`. Quote JSON path segments; never hand-build an
+  escaped path.
+- Lists go through `json_each(?N)` with a bound JSON array, not string concatenation.
+- Every project-scoped statement filters on `project_id`, directly or through a subquery that
+  does. Cross-tenant access is a visible predicate (console membership, `project::GRANTED`),
+  never a missing filter.
+- Keep one invariant in one `db.batch`; do not split a reference transaction across awaits.
+- FTS5 expressions are built by the existing helpers and bound as one parameter; never
+  concatenate a term into `MATCH`.
+- R2 keys must be project-namespaced for new families. The D1 row authorizes the object; an
+  unnamespaced key must not be the only boundary.
+- Logs use `observability`; never print a token, cookie, API key or secret. Query strings are
+  redacted for a reason.
+
+## Tests and proofs
+
+The pyramid is in [docs/testing-strategy.md](docs/testing-strategy.md). Pick the lowest layer
+that can catch the regression:
+
+| Change | Evidence |
+|---|---|
+| Pure library, validator, crypto, PHP semantics | `#[cfg(test)]` unit test in that crate, `cargo +1.99.1 test -p <crate>` |
+| Schema, constraint, index, retention, importer | SQL proof (`fixtures/*-proof.sql`) or a `node:sqlite` `.mjs` replay |
+| Route status, body, auth, tenancy, storage bytes, realtime frame | Miniflare proof (`fixtures/*-proof.mjs`) and, when parity matters, a scenario manifest |
+| Cross-surface or asynchronous workflow | Registered scenario manifest, runnable through `parity-http` / `parity-realtime` |
+| Load or negative input | `fixtures/load/load.mjs`, `fuzz-http.mjs` |
+
+Rules:
+
+- Put new proofs in `crates/fullboard/migration/fixtures/` as `<domain>-proof.mjs` or
+  `<domain>-proof.sql`. Give the file a header that states what it proves, its prerequisites and
+  the exact command. `crates/fullboard/worker/proofs/` is for Worker-local checks the campaign
+  does not discover.
+- `*-state.sql` files are seeds, not proofs. Never count one as a passing check.
+- A new automated `.mjs` proof needs an argv mapping in `run-local-campaign.sh`; without it the
+  runner lists the proof as manual. Do not edit the runner to skip a proof.
+- Register a manifest in `parity_http::append_scenario_ids()` or
+  `parity_realtime::scenario_ids()`. An unregistered manifest is candidate-only and is not
+  parity evidence.
+- A proof asserts reference behaviour, exits non-zero on a failed assertion, and prints a
+  scenario report. Use `node:assert/strict`, not a hand-rolled comparison that cannot fail.
+- **Never weaken an assertion to get green.** Do not delete, comment out, skip, loosen a
+  matcher, widen a tolerance, lower an expected count, or add a skip flag/environment variable
+  so a run passes. If the reference genuinely changed, cite the reference commit and update the
+  fixture deliberately; if the code is wrong, fix the code. A proof that cannot pass on the
+  current tree is a finding.
+- Do not call production third-party services. Stub outbound calls in Miniflare; no network in
+  unit tests.
+- Keep proof states, seeds and campaign work under `/tmp`, never in a tracked fixture
+  directory. Do not run two campaigns at once: `messaging-dispatch-proof.mjs` also binds the
+  historical MQTT port 8084.
+- Do not describe a candidate proof, a scenario count or an unexecuted manifest as parity.
+  Parity means both endpoints ran the same frozen manifest through `parity-http` or
+  `parity-realtime`.
 
 ## Console
 
-Console and UI work uses the code in `apps/console`. Follow [apps/console/AGENTS.md](apps/console/AGENTS.md) for that app's agent guidance.
-
-## Libraries
-
-`src/Appwrite/` is domain libraries, not a dumping ground. Each directory solves **one problem**. Do not grow a library into a second concern; add a new directory instead. See [Layout](#layout) for the current set.
-
-Keep Appwrite-specific domain here (product events, SDK specs, GraphQL, usage, migrations, platform modules). If a library is **generic enough to build any kind of app** — validators, storage, cache, queues, HTTP, databases, locks, DNS — it is a Utopia package, not `src/Appwrite/` code. Packages already absorbed live under `packages/<name>` in the standard shape described in [rfc/monorepo.md](rfc/monorepo.md) and are loaded directly through the root autoload; the rest are still Composer dependencies until their absorb PR lands.
-
-Code that extends, subclasses, adapts or wraps a Utopia library goes in `src/Appwrite/Utopia/{Lib}/` (namespace `Appwrite\Utopia\{Lib}`), mirroring the library name: [`Utopia/Database/Validator`](src/Appwrite/Utopia/Database/Validator), [`Utopia/Database/Documents/User.php`](src/Appwrite/Utopia/Database/Documents/User.php), [`Utopia/Request`](src/Appwrite/Utopia/Request), [`Utopia/Response`](src/Appwrite/Utopia/Response). Appwrite-domain logic stays in its own domain namespace or platform module, not under `Utopia/`. Behavior any app would need belongs in the Utopia library itself: fix the library instead of adding an app-side gap-filler.
-
-## Modules
-
-Each module under `src/Appwrite/Platform/Modules/` owns one domain: HTTP endpoints, optional workers, and rarely CLI tasks. Generally each API service is its own module; put related code under one roof. Register new modules in `src/Appwrite/Platform/Appwrite.php`.
-
-A module contains:
-
-- `Module.php` -- registers services from `Services/`
-- `Http/` -- HTTP endpoints
-- `Services/` -- `Http.php`, optionally `Workers.php` / `Tasks.php`
-- `Workers/` -- optional module-specific workers
-- `Tasks/` -- optional; most CLI tasks live in `src/Appwrite/Platform/Tasks/`
-
-Directly under `Http/` there are only service directories. A single-service module uses one directory named after the service (`Modules/Account/Http/Account`). A multi-service module uses one per service (`Modules/Databases/Http/Databases` and `Modules/Databases/Http/TablesDB`).
-
-Nest resources and properties as directories. Top-level resources in the same module are **siblings**, not nested under the parent resource folder. Template deployments live at `Modules/Functions/Http/Deployments/Template/Create.php` (`Deployments/` is a sibling of `Functions/`; `template` is a property). Action file names and constructor methods: [HTTP actions](#http-actions). Init/shutdown/error hooks: [Lifecycle](#lifecycle).
-
-```
-src/Appwrite/Platform/Modules/Functions
-├── Module.php
-├── Workers
-│   └── Builds.php
-├── Http
-│   ├── Functions
-│   │   ├── Create.php
-│   │   ├── XList.php
-│   │   ├── Update.php
-│   │   ├── Delete.php
-│   │   └── Get.php
-│   └── Deployments
-│       ├── XList.php
-│       ├── Delete.php
-│       ├── Get.php
-│       └── Template
-│           └── Create.php
-└── Services
-    ├── Http.php
-    └── Workers.php
-```
-
-## HTTP actions
-
-Action files must be `Get.php`, `Create.php`, `Update.php`, `Delete.php`, or `XList.php` (`List` is reserved). Model non-CRUD work as a property update (`Teams/Http/Memberships/Status/Update.php` → `PATCH /v1/teams/:teamId/memberships/:membershipId/status`). Never RPC-style files (`Verify.php`, `Block.php`).
-
-| REST verb | HTTP | File | SDK `name` | Example |
-|-----------|------|------|------------|---------|
-| `create` | POST | `Create.php` | `create` | `POST /v1/account/verifications` |
-| `get` | GET | `Get.php` | `get` | `GET /v1/teams/:teamId` |
-| `list` | GET | `XList.php` | `list` | `GET /v1/teams` |
-| `update` | PATCH / PUT | `Update.php` | `update` | `PATCH /v1/account/sessions/:sessionId` |
-| `delete` | DELETE | `Delete.php` | `delete` | `DELETE /v1/teams/:teamId` |
-
-Path, directory, action class, `getName()`, and SDK `Method` `name` describe the same REST operation. SDK `name` is a REST verb, plus a qualifier when needed (`createStringColumn`, `updateStatus`). Never RPC verbs (`verify`, `block`, `send`). `getName()` is a stable registered id (legacy values like `createTeam` exist); new code should match the REST verb (+ qualifier).
-
-Skeleton (full example: `src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php`):
-
-```php
-class Create extends Action
-{
-    public static function getName(): string { return 'create'; }
-
-    public function __construct()
-    {
-        $this->setHttpMethod(Action::HTTP_REQUEST_METHOD_POST)
-            ->setHttpPath('/v1/teams')
-            ->label('scope', 'teams.write')
-            ->inject('response')->inject('dbForProject')
-            ->callback($this->action(...));
-    }
-}
-```
-
-Common injections: `$response`, `$request`, `$dbForProject`, `$dbForPlatform`, `$user`, `$project`, `$queueForEvents`, `$queueForMails`, `$queueForDeletes`.
-
-HTTP actions `use Utopia\Platform\Scope\HTTP`. Constructor methods (chain on `$this`):
-
-| Method | Role |
-|--------|------|
-| `setHttpMethod()` | `HTTP_REQUEST_METHOD_GET` / `POST` / `PATCH` / `PUT` / `DELETE` |
-| `setHttpPath()` | Route, with `:param` segments (`/v1/teams/:teamId`) |
-| `httpAlias()` | Extra path that hits the same action (legacy URLs) |
-| `desc()` | Short human description |
-| `groups()` | Hook buckets. Almost always include `api`; add the service (`teams`, `functions`) so matching init/shutdown hooks run. Extra groups opt into extra hooks (`session` → session-limit shutdown) |
-| `label()` | Metadata (see below) |
-| `param($key, $default, $validator, $description, $optional = false, $injections = [])` | Request/route/CLI argument. 5th arg `true` = optional. 6th = inject names when the validator is a closure (e.g. `['dbForProject']`). Named: `optional: true`, `skipValidation: true` |
-| `inject()` | Object dependency from the container — see [Reuse](#reuse) |
-| `callback()` | Handler. Use `$this->action(...)` |
-
-Common `label()` keys: `scope` (`teams.write`), `event` (`teams.[teamId].create`), `audits.event` / `audits.resource`, `sdk` (`new Method(...)`), `resourceType`, `usage.resource` / `usage.metric` / `usage.params`, `abuse` (a list of `Limit::attempts([...parts], ...)` / `Limit::failures(...)`, see [`Abuse/Limit.php`](src/Appwrite/Abuse/Limit.php)), `docs` (`false` for non-public routes). Example: [`Teams/Http/Teams/Create.php`](src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php); aliases: [`Webhooks/Http/Webhooks/XList.php`](src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php); abuse/usage: [`Tokens/Http/Tokens/Buckets/Files/Create.php`](src/Appwrite/Platform/Modules/Tokens/Http/Tokens/Buckets/Files/Create.php).
-
-On list endpoints, do not add a separate `search` parameter; callers pass search queries via `Query.search()` within the `queries` param. On `new Method(...)`, write the `description:` inline as a heredoc (`<<<EOT ... EOT`); do not reference external markdown files.
-
-Workers and tasks are also `Action` classes, without HTTP path/method. Workers: `desc` + `inject('message')` + other objects + `callback` — [`Workers/Mails.php`](src/Appwrite/Platform/Workers/Mails.php). Tasks: `desc` + CLI `param`s + `inject` + `callback` — [`Tasks/QueueRetry.php`](src/Appwrite/Platform/Tasks/QueueRetry.php).
-
-## Lifecycle
-
-Three process entrypoints load `app/init.php`, then register that process type:
-
-| Process | Entrypoint | `platform->init(...)` |
-|---------|------------|------------------------|
-| HTTP | [`app/http.php`](app/http.php) | `Service::TYPE_HTTP` (from [`app/controllers/general.php`](app/controllers/general.php)) |
-| Worker | [`app/worker.php`](app/worker.php) | `Service::TYPE_WORKER` |
-| CLI task | [`app/cli.php`](app/cli.php) | `Service::TYPE_TASK` |
-
-**HTTP request:** matching `Http::init()` hooks (by `groups`) → action → matching `Http::shutdown()` hooks. On exception, `Http::error()` runs instead of remaining shutdown work. CORS/router/locale live in [`app/controllers/general.php`](app/controllers/general.php); auth, scopes, abuse, and event enqueue live in [`app/controllers/shared/api.php`](app/controllers/shared/api.php) (`groups(['api'])`). Add a new cross-cutting hook next to those files with `Http::init()` / `shutdown()` / `error()`, `->groups([...])` matching the actions it should wrap, `->inject(...)`, and `->action(...)`. Do not inject callables; do not invent global functions.
-
-**Worker job:** [`app/worker.php`](app/worker.php) `$worker->init()` (per-message resources, span) → worker action (`inject('message')`) → `$worker->shutdown()`. `$worker->error()` logs failures.
-
-**CLI task:** [`app/cli.php`](app/cli.php) runs the named task action. `$cli->error()` logs; `$cli->shutdown()` clears timers. Tasks do not run HTTP init/shutdown groups.
-
-```mermaid
-flowchart TD
-  boot[init.php container]
-  http[http.php TYPE_HTTP]
-  worker[worker.php TYPE_WORKER]
-  cli[cli.php TYPE_TASK]
-  initHooks[Http::init by groups]
-  action[HTTP action]
-  shutdownHooks[Http::shutdown by groups]
-  errHttp[Http::error]
-  wInit[worker init]
-  wAction[worker action]
-  wShut[worker shutdown]
-  wErr[worker error]
-  tAction[task action]
-  tErr[cli error]
-  boot --> http
-  boot --> worker
-  boot --> cli
-  http --> initHooks --> action --> shutdownHooks
-  initHooks --> errHttp
-  action --> errHttp
-  worker --> wInit --> wAction --> wShut
-  wInit --> wErr
-  wAction --> wErr
-  cli --> tAction
-  tAction --> tErr
-```
-
-## Reuse
-
-Follow existing patterns fanatically. Match the nearest module that already does the job (`Teams/Http/Teams/Create.php`, `Users/Http/Users/Create.php`, `Compute/Base.php`). Do not invent a parallel style.
-
-Favor reuse through existing domain structures over new abstractions. Preferred, in order:
-
-1. **Private methods on the action** when the logic is only for that action. Example: `cancel()` in [`Functions/Http/Deployments/Status/Update.php`](src/Appwrite/Platform/Modules/Functions/Http/Deployments/Status/Update.php); `handlePushEvent()` in [`VCS/Http/GitHub/Events/Create.php`](src/Appwrite/Platform/Modules/VCS/Http/GitHub/Events/Create.php).
-2. **Shared action base** only when sibling actions share a real domain step. Example: [`Users/Base.php`](src/Appwrite/Platform/Modules/Users/Base.php) `createUser()` used by [`Users/Http/Users/Create.php`](src/Appwrite/Platform/Modules/Users/Http/Users/Create.php) and the hash-specific creates; [`Compute/Base.php`](src/Appwrite/Platform/Modules/Compute/Base.php) shared by Functions and Sites. Keep inheritance flat — GitHub/Gitea/GitLab/Bitbucket event handlers duplicate similar private methods rather than a deep `Events/Base`.
-3. **Domain libraries** at `src/Appwrite/{Concept}/` for a clear business concept. Example: [`src/Appwrite/Event`](src/Appwrite/Event) (queue publishers), [`src/Appwrite/Auth`](src/Appwrite/Auth) (password and OAuth validators), [`src/Appwrite/Network`](src/Appwrite/Network), [`src/Appwrite/Deployment`](src/Appwrite/Deployment).
-4. **Extend existing documents** when the behavior belongs on the entity. Example: [`Documents/User.php`](src/Appwrite/Utopia/Database/Documents/User.php) (`isPrivileged()`, `isKey()`, `getRoles()`, `tokenVerify()`) used from [`Teams/Http/Teams/Create.php`](src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php) — not a `UserHelper`.
-
-Do not create a class unless it is a well-defined domain concept. Every new class adds cognitive load. If you cannot explain its purpose in the domain, it should not exist. Do not create `Helper`, `Utils`, or similarly named classes or methods — that usually means the domain is not modeled.
-
-Do not optimize for reuse at all costs. A little duplication is better than an abstraction that is harder to follow. Prioritize readability and consistency with existing patterns over extracting every repeated line.
-
-Do not use dependency injection as a reuse hack. Inject **object dependencies** (`Database $dbForProject`, `Event $queueForEvents`, `User $user` in [`Teams/Http/Teams/Create.php`](src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php)), registered in [`app/init/resources.php`](app/init/resources.php). Never inject a `callable` / `Closure` to share a procedure, and never add a global function, static `Utils` method, or any other global-shaped hook to make code reusable. Put shared behavior on the domain object, a domain library, or a private/base method — or duplicate it.
-
-Actions should read like a story. The `action()` method is the plot: [`Teams/Http/Teams/Create.php`](src/Appwrite/Platform/Modules/Teams/Http/Teams/Create.php) creates the team, then the membership, then events, then the response. Do not jump through extra layers. Extract a method only when it improves clarity, encapsulates meaningful domain behavior, or has genuine reuse — not because a block is used once.
-
-## Conventions
-
-- PSR-12 (Pint), PSR-4 autoloading. Avoid dependencies outside the `utopia-php` ecosystem. Never hardcode credentials — use env vars. Code changes may require a container restart; logs live on the relevant container.
-- Do not add regular expressions (`preg_*`, regex patterns passed to validators). Use string functions (`str_starts_with`, `str_ends_with`, `str_contains`, `strlen`, `substr`, `explode`, `ctype_*`) or an existing validator instead; regex is hard to review and easy to get subtly wrong. If nothing else works, explain why in the PR.
-- Build every command with `Utopia\Console\Command` and run it with `Console::execute()`, never as a string. PHPStan rejects `exec()`, `shell_exec()`, `system()`, `passthru()`, `popen()`, `escapeshellarg()` and `escapeshellcmd()`, and `proc_open()` or `Console::execute()` given a string. A script that needs shell logic is a constant passed to `sh -c`, with its values as positional parameters (`"$1"`): see `Git::cloneCommand()`. `proc_open()` with an argv array is allowed for a child that needs the terminal.
-- When updating documents, pass only changed attributes as a sparse Document:
-
-```php
-// correct
-$dbForProject->updateDocument('users', $user->getId(), new Document([
-    'name' => $name,
-]));
-// incorrect -- passing the full document is inefficient
-$user->setAttribute('name', $name);
-$dbForProject->updateDocument('users', $user->getId(), $user);
-```
-
-  Exceptions: migrations, `array_merge()` with `getArrayCopy()`, updates where nearly all attributes change, complex nested relationship logic requiring full document state.
-
-Follow PSR-12/PSR-4 unless noted. These apply to code, paths, labels, tests, and configuration:
-
-1. **Minimum viable length.** As short as clarity allows, as long as clarity requires.
-2. **Prefer single words** when unambiguous; compound names only to avoid ambiguity.
-3. **Do not repeat enclosing context.** Parent namespaces, paths, and modules already establish scope.
-4. **Prefer established terms** already used in the same module or layer. Do not copy outdated nearby patterns; new code follows this document.
-5. **REST verbs only on the HTTP surface** — see [HTTP actions](#http-actions).
-
-| Context | Avoid | Prefer |
-|---------|-------|--------|
-| `Modules/Teams/Http/Teams/` | `createTeam`, `listTeams` | `create`, `list` |
-| SDK `namespace: 'teams'` | `name: 'createTeam'` | `name: 'create'` |
-| `Modules/Functions/Http/Deployments/` | `createFunctionDeployment` | `create` / `createTemplateDeployment` |
-| `Modules/Project/.../Platforms/Android/` | `createProjectAndroidPlatform` | `create`; SDK `createAndroidPlatform` |
-| Block a user | `blockUser`, `Block.php` | `updateStatus`, `Users/Status/Update.php` |
-| Membership confirm | `confirmMembership`, `Confirm.php` | `updateMembershipStatus`, `Memberships/Status/Update.php` |
-| Session expiry | `expireSession`, `logoutSession` | `updateSession`, `PATCH .../sessions/:sessionId` |
-| Domain/user verification | `verifyDomain`, `Verify.php` | `createVerification` / `updateVerification` |
-| Type-specific column | `createColumn` | `createStringColumn`, `Columns/String/Create.php` |
-| Injected `$project` | `$projectDocument`, `$currentProject` | `$project` |
-| Several publishers in one handler | `$publisher` | `$publisherForBuilds`, `$publisherForDatabase` |
-| Several storage devices | `$device` | `$deviceForLocal`, `$deviceForSites` |
-| Two IDs on one route | `:id` | `:teamId`, `:membershipId` |
-| Attribute on a team document | `teamName` | `name` |
-| Event label | `teams.teams.[teamId].create` | `teams.[teamId].create` |
-| E2E method in a Teams test class | `testCreateTeamsTeam` | `testCreateTeam` |
-| Span key | `functionId`, `realtime.project.id` | `function.id`, `project.id` |
-| Env var | `REDIS_HOST` | `_APP_REDIS_HOST` |
-| `bin/` script | `functions-worker` | `worker-functions` |
-
-Add a qualifier only when the verb or single name is ambiguous (`createStringColumn`, `:deploymentId`, `publisherForBuilds`).
-
-- **PHP:** namespaces PSR-4 mirroring `src/`; classes PascalCase; methods/variables camelCase; constants `SCREAMING_SNAKE_CASE`.
-- **Modules:** PascalCase, prefer one word (`Teams`, `Storage`); standard abbreviations OK (`VCS`, `JWT`, `SMTP`). Workers/tasks: PascalCase domain noun. `bin/` entry points: kebab-case with a role prefix (`worker-functions`).
-- **Identifiers:** HTTP `getName()` is `{restVerb}` or `{restVerb}{Resource}`. Workers: lowercase plural (`functions`). Tasks: lowercase, matching the bin script.
-- **Paths:** lowercase, kebab-case where needed, plural resources. Route params camelCase; `Id` suffix when multiple IDs appear (`:teamId`, `:deploymentId`). JSON camelCase; system fields keep `$` prefixes (`$id`, `$createdAt`).
-- **Scopes:** `{resource}.{read|write}`; special scopes `account`, `public`. Scopes are never removed: keys, functions, sites and OAuth2/MCP clients store them. Retire one with `'deprecated' => true`; `app/config/scopes/lock.json` records every shipped scope and `tests/unit/General/ScopesTest.php` fails on a removal or an unlocked addition. **Events:** `teams.[teamId].create`. **Audits:** `audits.event` `{resource}.{action}`; `audits.resource` `{type}/{id}`.
-- **Collections:** lowercase plural. Attributes camelCase; do not prefix with the collection name. `resourceType` is usually plural (`functions`, `sites`, `deployments`).
-- **DI:** inject object dependencies only (`$dbForProject`, `$queueForEvents`, `$user`). `{role}For{Target}` only when multiple of that role coexist (`dbForProject` / `dbForPlatform`). Register new resources in `app/init/resources.php` and `app/init/resources/request.php`. Never inject callbacks or global-shaped functions to reuse logic — see [Reuse](#reuse).
-- **Models:** class PascalCase; `getName()` matches. `Response::MODEL_*` constants `SCREAMING_SNAKE_CASE`; values camelCase singular (`team`) or `{name}List`. A required rule needs a `default` its schema accepts (an enum member, an array for an array rule), because SDK models fill a field an older server does not send from it; without one, make the rule `required => false`. An object default (`new \stdClass()`) never reaches the spec, so a new nested-model rule needs `required => false`.
-- **Env:** `_APP_` + `SCREAMING_SNAKE_CASE`.
-- **Spans:** in handlers only `Span::add($key, $value)` — never `Span::init`, `setError`, or `Span::finish`. Keys `snake_case`; dots only for child relationships (`project.id`, `storage.bucket.id`). Cross-cutting ids (`project.id`, `function.id`, `user.id`) stay at top level, not under a subsystem.
-
-## Collections
-
-Project collections are defined in [`app/config/collections/projects.php`](app/config/collections/projects.php) (merged with `common.php` into `Config::getParam('collections')['projects']`). That config is the source of truth for which collections a project owns.
-
-When a project is deleted, [`Deletes::cleanDatabaseCollections()`](src/Appwrite/Platform/Workers/Deletes.php) walks every collection in `_metadata`. On a shared-tables host, a collection **in** the config gets only the deleted tenant's rows removed; a collection **not** in the config gets `deleteCollection()`, which drops the shared table and its global (`_tenant` null) metadata for **every project on the host**.
-
-Order matters when a patch script creates a new project collection:
-
-1. **First** add the collection to `app/config/collections/projects.php`, then merge and deploy it.
-2. **Only then** run the patch script that creates the collection.
-
-On a shared-tables host, the patch script must create the collection as a **global shared collection**: call `$dbForProject->setTenant(null)` before `createCollection()` so the table and its `_metadata` row belong to no tenant and are shared by every project on the host. If it is created while a project's tenant is set, its `_metadata` row gets that project's tenant and the collection is missing for every other project on the host.
-
-Never hardcode a collection schema only inside a patch script. If the collection exists before it is in the config, the next project deletion on that host wipes it for every tenant. This happened to `analyticsProperties` on every Cloud shared-tables host within minutes of the patch running.
-
-## Tests
-
-**E2E** (`tests/e2e/Services/{Service}/`) is the contract for the HTTP/API surface. Cover every route for **success and failure** through the real API: status codes, headers, cookies, response shape, SDK-visible contracts, validation, auth, scopes, permissions, project mode, and client vs server vs console sides. Also cover persistence, queue-visible behavior, worker and CLI-task integration, and cross-subsystem workflows users can observe. Shared logic in `{Service}Base` traits; suites `{Feature}{ConsoleClientTest|CustomClientTest|CustomServerTest}`. Use `Tests\E2E\Client` and existing scope traits (`Scope`, `ProjectCustom`, `SideClient`, `SideServer`, `ProjectConsole`). Methods `test{Verb}` or `test{Verb}{Qualifier}`. Group assertions under `Test for SUCCESS` / `Test for FAILURE` blocks. Generate unique IDs, emails, and names so parallel runs do not collide.
-
-**Unit** (`tests/unit/`) covers **local src libraries** (`src/Appwrite/Auth`, `Network`, `URL`, validators, mappers, parsers, filters), plus **contract locks** for configuration clients persist (`tests/unit/General/ScopesTest.php` against `app/config/scopes/lock.json`). A contract lock pins what must never disappear from a published catalog; do not use it to mirror config shape or values. Path mirrors source; class `{ClassUnderTest}Test`. Use `PHPUnit\Framework\TestCase`, data providers for matrices, and named fakes over anonymous mocks. Do **not** unit-test HTTP route actions (`Platform/Modules/**/Http`), CLI tasks, or workers — e2e covers those surfaces; unit-test the libraries they call. If an e2e test finds a library bug and no unit test fails, add a unit regression on that library. Never use reflection to reach private members. Do not run Swoole coroutine work in the shared unit process. Never call production third-party services from automated tests.
-
-CI runs only the e2e lanes a change can affect, using [`.github/ci/e2e.json`](.github/ci/e2e.json). Add a new e2e service there, and list the module and controller paths it covers. Any file the map doesn't claim runs every lane.
-
-Structure tests as Arrange, Act, Assert. Assert observable behavior (status, body fields, error type, permission outcome, persisted value), not private call order. Avoid full-document assertions when a sparse check is enough. Avoid sleeps; prefer existing polling helpers. Run the narrowest command that validates the change (`composer lint <file>`, a single `--filter`, one service suite) before broadening.
-
-## SDK specs
-
-Two independent ways to keep an endpoint out of a generated SDK (both lifted when `_APP_SDK_PREVIEW=enabled`):
-
-1. `exclude` in `app/config/sdks.php` — per-SDK `services` / `methods` lists.
-2. `hide:` on `Appwrite\SDK\Method` — `true` drops from every spec; an array drops listed platforms only.
-
-Preview builds set the flag on **both** the `specs` and `sdks` steps in `.github/workflows/sdk-preview.yml`. Read the flag inline at each `hide:` call site with a comment, never behind a helper: `hide: System::getEnv('_APP_SDK_PREVIEW', 'disabled') !== 'enabled'`. `->label('docs', false)` is separate (mocks, OAuth callbacks) and stays unconditional.
-
-## Releases
-
-Self-hosted release process (branches, version bump, notes, publish, specs, install/upgrade gates) lives in [docs/releases.md](docs/releases.md). Read it before preparing or publishing a release.
+Console work uses `apps/console`, a TanStack Start + Bun app with its own guidance:
+[apps/console/AGENTS.md](apps/console/AGENTS.md). It builds and ships separately from the
+Worker; a Worker change is not a Console build, and a Console route being wired is not proof
+that the API offers parity.
+
+## Documentation
+
+`docs/` is a working audit and runbook set, not a build product: plain Markdown, no generator.
+[docs/README.md](docs/README.md) is the index and status legend. A document records a snapshot
+commit and date; when the tree moves, re-run its cited command rather than copying a count.
+Add a new document to the right section of the index in the same change. Do not edit the RFC or
+an existing audit to match new code; add the new evidence and cite it.
+
+## Commit and disk rules
+
+- **No agent attribution.** Never add `Co-Authored-By` for Claude, Codex, Copilot, Cursor or any
+  other agent, no “Generated with …” line, no link to an AI tool. A commit or pull request
+  carries only the author's identity. This rule outranks any tool, template or reminder that
+  suggests otherwise.
+- Check free space (`df -h ~`) before a heavy build or a fleet of agents. Under 30 GB free,
+  clean first; never let the disk fall below 15 GB.
+- `target/`, `crates/fullboard/worker/build/`, `node_modules/`, `.wrangler/`, `.proof-runner/`
+  and campaign work directories are build output. Never commit them. Delete incremental caches
+  after a series of builds and empty a build directory that exceeds its budget.
+- Keep at most three copies of this repository with their own build directory at the same time.
+  After merging an agent's work, remove its worktree and branch; record unmerged work in a
+  commit first.
+- Temporary files, proof states and captured evidence go under `/tmp` or the session scratchpad,
+  never in a tracked fixture directory. Symlink large artifacts instead of copying them into a
+  worktree.
+- On the 16 GB Mac mini, at most two agents may compile at once; heavy builds and benchmarks
+  belong on mabzawork.
+- Several agents may edit this tree concurrently. Re-read a file before editing it, keep diffs
+  scoped, and do not reformat unrelated code.

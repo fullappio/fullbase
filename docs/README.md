@@ -1,7 +1,7 @@
 # Documentation index — Rust/Cloudflare migration
 
-Entry point to the migration and operations documentation. The set is **64 Markdown
-files at the top level of `docs/`**: this index plus 63 documents. Each document is an
+Entry point to the migration and operations documentation. The set is **66 Markdown
+files at the top level of `docs/`**: this index plus 65 documents. Each document is an
 audit, guide, plan, report or proof log written against the working tree on 2026-11-24/25
 and states its own snapshot commit. The tree moved while they were written, so counts and
 line numbers drift: treat the cited code, scenarios and proof artifacts as authoritative
@@ -129,6 +129,7 @@ and the coverage tables to judge a surface.
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
 | [local-campaign.md](local-campaign.md) | proof log | proof log | `run-local-campaign.sh` inventory and isolated local execution. Last recorded run: 39 passed, 0 failed, 68 manual not run, 3 seeds skipped; the current inventory is 40 automated / 94 manual. |
+| [ab-parity.md](ab-parity.md) | harness guide | plan | `run-ab-parity.sh`: boots the frozen PHP reference and the Rust candidate, seeds both, diffs every registered HTTP manifest and tears down. **Implemented, never executed**; `--check` exits 2 on this machine and no parity result exists. |
 | [harness-validation.md](harness-validation.md) | validation | current | Validates every shell script, JavaScript proof and SQL proof query under `crates/fullboard/migration/`, plus the campaign runner; also records the stale counts listed below. |
 | [backup-restore.md](backup-restore.md) | harness guide | current | Local Miniflare D1/R2 backup, verify and restore harness with checksums and row counts; explicitly not a production backup. |
 | [backup-drill.md](backup-drill.md) | proof log | proof log | Executed backup/restore drill on seeded local state: exact round trip, `--force`, non-empty guard and corrupted-manifest negatives. Recorded 124 migrations. |
@@ -140,19 +141,19 @@ and the coverage tables to judge a surface.
 
 The following documents cite counts that no longer match the tree. They remain useful for
 their analysis, but re-run the cited comparison before quoting a number. Current anchors:
-**130 migration files** (`0001`–`0142`, `0141` twice; 129 distinct numbers), **1,510
+**131 migration files** (`0001`–`0145`, one file per number), **1,510
 contracts**, **851/851 routes**, **789 SDK methods**, **1,011/1,011 Console call sites**,
 **164 E2E manifests / 3,197 scenarios**.
 
 | Document | Stale claim | Current state |
 |---|---|---|
-| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 129 migrations, `0001`–`0142` |
-| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 129 files, latest `0142`; 152 tables |
-| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 129 migrations; write-path counts still as audited |
-| [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 129 migrations |
-| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 129 migrations; regenerate the bundle and SBOM before quoting hashes |
-| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 129 migrations, last `0142`; the drill result itself stands for its 124-file input |
-| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 129 migrations; campaign inventory is 40/94 |
+| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 130 migration files, `0001`–`0142` (`0141` twice) |
+| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 130 files, latest `0142`; 152 tables |
+| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 130 migration files; write-path counts still as audited |
+| [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 130 migration files |
+| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 130 migration files; regenerate the bundle and SBOM before quoting hashes |
+| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 130 migration files, last `0142`; the drill result itself stands for its 124-file input |
+| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 130 migration files; campaign inventory is 40/94 |
 | [e2e-coverage.md](e2e-coverage.md) | 158 manifests / 3,118 scenarios / 9 candidate-only at 23:34Z | 164 manifests / 3,197 scenarios / 15 candidate-only |
 | [api-mapping.md](api-mapping.md) | 15 routes missing at the 22:00Z candidate snapshot | All 15 now have handlers (final-gaps §7) |
 | [config-coverage.md](config-coverage.md) | Two open catalogue mismatches (`rows.read`, `documents.read`, `war`) | Fixed in source; proof not rerun |
@@ -160,25 +161,26 @@ contracts**, **851/851 routes**, **789 SDK methods**, **1,011/1,011 Console call
 | [console-ui-coverage.md](console-ui-coverage.md) | Rows 2–12 “blocked” on missing routes | Routes now served; see the refreshed console-api-coverage |
 | [release-notes.md](release-notes.md) | Registry 99/720/570/112; SDK 703 served / 16 partial / 26 missing; Console 967/1,011 with 44 missing | Registry 504/336/570/91; SDK 731 / 14 / 0 normal (44 preview); Console 1,011/1,011, 0 missing |
 | [final-report.md](final-report.md) | E2E 140 manifests / 2,970 scenarios; local campaign 39 automated / 68 manual | 164 manifests / 3,197 scenarios (149 registered / 3,063, 15 candidate-only / 134); 40 automated / 94 manual |
-| [final-gaps.md](final-gaps.md) | §7 still calls 26 SDK methods and 44 Console sites missing; says the docs set grew to 42 files | Both surfaces now report 0 missing; 55 top-level doc files |
-| [migration-status.md](migration-status.md) | 45 documents; console feature parity listed as undocumented | 55 files; parity covered by console-cloud-parity and console-feature-gaps. Its registry (1,510 / 91 discovered) matches registry-final |
+| [final-gaps.md](final-gaps.md) | §7 still calls 26 SDK methods and 44 Console sites missing; says the docs set grew to 42 files | Both surfaces now report 0 missing; 63 top-level documents |
+| [migration-status.md](migration-status.md) | 45 documents; console feature parity listed as undocumented | 63 documents; parity covered by console-cloud-parity and console-feature-gaps. Its registry (1,510 / 91 discovered) matches registry-final |
 | [local-campaign.md](local-campaign.md) | 110 artifacts, 39 automated / 68 manual, 140 registered manifests | 137 artifacts, 40 automated / 94 manual, 164 scenario manifests (149 registered) |
 
 This index itself previously repeated the 45-document count, 15/2/3 security split, 967/1,011
-Console total, 26 missing SDK methods, 126 migrations and 39/68 campaign counts. Those are
+Console total, 26 missing SDK methods, 131 migrations and 39/68 campaign counts. Those are
 corrected above.
 
 ## Documents requested but absent
 
-These files do not exist anywhere in the tree as of 2026-11-24. They are genuinely missing,
-not merely unlinked; the closest existing coverage is given so a reader is not blocked.
+These files do not exist anywhere in the tree as of 2026-11-25 01:15 UTC. They are
+genuinely missing, not merely unlinked; the closest existing coverage is given so a
+reader is not blocked. Other documents were still being added while this index was
+edited — re-check with `ls docs/*.md` before treating an entry as absent.
 
 | Missing document | Topic | Covered today by |
 |---|---|---|
 | `proof-run.md` | Per-run proof log for the final campaign | [harness-validation.md](harness-validation.md), [local-campaign.md](local-campaign.md) |
 | `proof-runner.md` | Runner design and invocation | [local-campaign.md](local-campaign.md) |
 | `load-results.md` | Measured nominal/peak/noisy results | [load-run.md](load-run.md) — campaigns unrun, no results exist |
-| `ab-parity.md` | PHP-vs-Rust A/B parity results | No PHP/Docker on this machine; the campaign has not run (see [known-limitations.md](known-limitations.md)) |
 | `candidate-freeze.md` | Frozen candidate manifest: commit, tree hash, migration aggregate, bundle hash, scenarios, proof commands | Not written; [known-limitations.md](known-limitations.md) LIM-84 and [final-report.md](final-report.md) §10 track the gap |
 | `console-feature-parity.md` | Console parity plan | Superseded by [console-cloud-parity.md](console-cloud-parity.md) and [console-feature-gaps.md](console-feature-gaps.md) |
 

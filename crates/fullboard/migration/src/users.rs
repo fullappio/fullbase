@@ -533,10 +533,9 @@ fn credentials(user: &User, line: usize) -> Result<Credentials> {
         _ => return Err(error("hashOptions").into()),
     };
     if !hash.is_empty() && !password_hash(&hash, &algorithm, &options) {
-        return Err(format!(
-            "user record {line}: password is not a {algorithm} hash; plaintext secrets are refused"
-        )
-        .into());
+        return Err(
+            format!("user record {line}: password is not a {algorithm} hash; plaintext secrets are refused").into()
+        );
     }
     let history = match fields.get("passwordHistory") {
         None | Some(Value::Null) => "[]".to_owned(),
@@ -621,8 +620,9 @@ fn argon2_hash(value: &str) -> bool {
     let costs: Vec<&str> = parts[3].split(',').collect();
     if costs.len() != 3
         || !costs.iter().all(|cost| {
-            cost.split_once('=')
-                .is_some_and(|(key, value)| matches!(key, "m" | "t" | "p") && !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            cost.split_once('=').is_some_and(|(key, value)| {
+                matches!(key, "m" | "t" | "p") && !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+            })
         })
     {
         return false;
@@ -747,9 +747,7 @@ fn memberships(user: &User, line: usize) -> Result<Vec<MembershipRow>> {
             .filter(|secret| !secret.is_null() && secret.as_str() != Some(""))
             .map(secrets::decoded_digest)
             .transpose()
-            .map_err(|_| {
-                format!("user record {line}: invalid membership digest; plaintext secrets are refused")
-            })?;
+            .map_err(|_| format!("user record {line}: invalid membership digest; plaintext secrets are refused"))?;
         let created = date(membership.created_at.as_deref().or(membership.invited.as_deref()))?;
         let invited = date(membership.invited.as_deref().filter(|value| !value.is_empty()).or(Some(&created)))?;
         let updated = date(
@@ -889,10 +887,9 @@ fn target_sessions(user: &User, session_ids: &BTreeSet<String>, line: usize) -> 
             continue;
         }
         if !valid_id(session) || !session_ids.contains(session) {
-            return Err(format!(
-                "user record {line}: target {target} is bound to a session owned by another user"
-            )
-            .into());
+            return Err(
+                format!("user record {line}: target {target} is bound to a session owned by another user").into()
+            );
         }
         bindings.push((target.to_owned(), session.to_owned()));
     }

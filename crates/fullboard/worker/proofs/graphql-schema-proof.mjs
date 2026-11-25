@@ -637,6 +637,62 @@ try {
   assert.equal(updatedRow.data.tag, "second");
   passed("database_fields");
 
+  // ---- legacy databases/documents aliases --------------------------------
+
+  const legacyDatabase = field(
+    await graphql(
+      `mutation Create($databaseId: String!, $name: String!) { databasesCreate(databaseId: $databaseId, name: $name) { _id name } }`,
+      { variables: { databaseId: "graphql-schema-legacy", name: "GraphQL Schema Legacy" } },
+    ),
+    "databasesCreate",
+    "legacy_database_create",
+  );
+  assert.equal(legacyDatabase._id, "graphql-schema-legacy");
+  const legacyCollection = field(
+    await graphql(
+      `mutation Collection($databaseId: String!, $collectionId: String!, $name: String!) {
+        databasesCreateCollection(databaseId: $databaseId, collectionId: $collectionId, name: $name) { _id name }
+      }`,
+      { variables: { databaseId: "graphql-schema-legacy", collectionId: "graphql-schema-collection", name: "Legacy Collection" } },
+    ),
+    "databasesCreateCollection",
+    "legacy_collection_create",
+  );
+  assert.equal(legacyCollection._id, "graphql-schema-collection");
+  const legacyDocument = field(
+    await graphql(
+      `mutation Document($databaseId: String!, $collectionId: String!, $documentId: String!) {
+        databasesCreateDocument(databaseId: $databaseId, collectionId: $collectionId, documentId: $documentId, data: {}) {
+          _id
+        }
+      }`,
+      {
+        variables: {
+          databaseId: "graphql-schema-legacy",
+          collectionId: "graphql-schema-collection",
+          documentId: "graphql-schema-document",
+        },
+      },
+    ),
+    "databasesCreateDocument",
+    "legacy_document_create",
+  );
+  assert.equal(legacyDocument._id, "graphql-schema-document");
+  const legacyDocuments = field(
+    await graphql(
+      `query Documents($databaseId: String!, $collectionId: String!) {
+        databasesListDocuments(databaseId: $databaseId, collectionId: $collectionId, total: true) { total documents { _id } }
+      }`,
+      { variables: { databaseId: "graphql-schema-legacy", collectionId: "graphql-schema-collection" } },
+    ),
+    "databasesListDocuments",
+    "legacy_document_list",
+  );
+  assert.ok(legacyDocuments.documents.some((entry) => entry._id === "graphql-schema-document"));
+  const legacyDatabases = field(await graphql(`{ databasesList(total: true) { total databases { _id } } }`), "databasesList", "legacy_database_list");
+  assert.ok(legacyDatabases.databases.some((entry) => entry._id === "graphql-schema-legacy"));
+  passed("legacy_database_fields");
+
   // ---- storage ------------------------------------------------------------
 
   const createdBucket = field(

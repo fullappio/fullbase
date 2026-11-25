@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use crate::{
     Result,
     projects::{literal, timestamp},
-    users::secrets::decoded_text,
+    users::secrets::decoded_digest,
 };
 
 #[derive(Deserialize)]
@@ -25,7 +25,7 @@ struct Document {
     #[serde(rename = "$createdAt")]
     created_at: String,
     #[serde(rename = "$updatedAt")]
-    updated_at: String,
+    updated_at: Option<String>,
     secret: Value,
     expire: String,
     active_session_id: Option<String>,
@@ -47,12 +47,11 @@ pub fn write_sql(input: impl BufRead, mut output: impl Write) -> Result<()> {
         if project_id.is_empty() || id.is_empty() || project_id.contains('\0') || id.contains('\0') {
             return Err(field_error("project or device identifier").into());
         }
-        let digest = decoded_text(&secret).map_err(|_| field_error("historical secret digest"))?;
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(field_error("SHA-256 digest").into());
-        }
+        let digest = decoded_digest(&secret)
+            .map_err(|_| field_error("SHA-256 digest (a plaintext device secret is refused)"))?;
         let created = timestamp(&created_at).map_err(|_| field_error("creation timestamp"))?;
-        let updated = timestamp(&updated_at).map_err(|_| field_error("update timestamp"))?;
+        let updated_at = updated_at.as_deref().filter(|value| !value.is_empty()).unwrap_or(&created_at);
+        let updated = timestamp(updated_at).map_err(|_| field_error("update timestamp"))?;
         let expiry = timestamp(&expire).map_err(|_| field_error("expiration timestamp"))?;
         let active = active_session_id.unwrap_or_default();
         if active.contains('\0') {

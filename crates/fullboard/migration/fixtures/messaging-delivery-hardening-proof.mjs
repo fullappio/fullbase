@@ -21,6 +21,11 @@
 //   * the transport quota still refuses an over-limit SUBSCRIBE without failing the message;
 //   * terminal status needs publication evidence: a removed publication is a failure, not `sent`;
 //   * two projects that reuse a message id never share recipients, publications or ledgers.
+//
+// Set FULLBOARD_PROOF_NETWORK=1 to add the queued provider cases (mock email through the
+// outbound fixture): a quota refusal retried to success, the five-attempt retry cap, and a
+// partial provider failure. They need a bundle with the network adapters and an outbound
+// worker; the default native path needs neither.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -45,6 +50,7 @@ const other = "proof-delivery-b";
 const stamp = "2026-01-01T00:00:00.000+00:00";
 const scenarios = [];
 const passed = (scenario) => scenarios.push({ id: "messaging-delivery-hardening-proof:" + scenario, status: "passed" });
+const networkProof = process.env.FULLBOARD_PROOF_NETWORK === "1";
 const networkAttempts = new Map();
 let outboundRequests = 0;
 
@@ -357,63 +363,66 @@ try {
   );
   passed("partial_provider_failure");
 
-  // ---------------------------------------------------------------------------
-  // Network provider quota: a 400 answer whose wording says the quota is
-  // exhausted is retried (the reference retry vocabulary), and the second
-  // provider answer is the delivery evidence. A permanent 400 stays terminal
-  // on the first answer.
-  // ---------------------------------------------------------------------------
-  await newMessage("network-quota", ["network-quota"], {
-    channel: "email", data: { subject: "Quota", content: "Quota retry" },
-  });
-  await sendWake(tenant, "network-quota");
-  const networkQuota = await terminal(tenant, "network-quota");
-  assert.equal(networkQuota.status, "sent");
-  assert.equal(networkQuota.delivered_total, 1);
-  assert.deepEqual(JSON.parse(networkQuota.delivery_errors), []);
-  assert.equal(networkAttempts.get("quota@example.test"), 2, "a quota refusal was not retried");
-  const networkQuotaRow = await get(
-    "SELECT mqtt_state,mqtt_error FROM platform_messaging_delivery_recipients WHERE (project_id,message_id)=(?,?)",
-    tenant,
-    "network-quota",
-  );
-  assert.equal(networkQuotaRow.mqtt_state, "recorded");
-  assert.equal(JSON.parse(networkQuotaRow.mqtt_error).id, "receipt-quota-example-test");
-  passed("network_quota_retry");
+  if (networkProof) {
+    // ---------------------------------------------------------------------------
+    // Network provider quota: a 400 answer whose wording says the quota is
+    // exhausted is retried (the reference retry vocabulary), and the second
+    // provider answer is the delivery evidence. A permanent 400 stays terminal
+    // on the first answer.
+    // ---------------------------------------------------------------------------
+    await newMessage("network-quota", ["network-quota"], {
+      channel: "email", data: { subject: "Quota", content: "Quota retry" },
+    });
+    await sendWake(tenant, "network-quota");
+    const networkQuota = await terminal(tenant, "network-quota");
+    assert.equal(networkQuota.status, "sent");
+    assert.equal(networkQuota.delivered_total, 1);
+    assert.deepEqual(JSON.parse(networkQuota.delivery_errors), []);
+    assert.equal(networkAttempts.get("quota@example.test"), 2, "a quota refusal was not retried");
+    const networkQuotaRow = await get(
+      "SELECT mqtt_state,mqtt_error FROM platform_messaging_delivery_recipients WHERE (project_id,message_id)=(?,?)",
+      tenant,
+      "network-quota",
+    );
+    assert.equal(networkQuotaRow.mqtt_state, "recorded");
+    assert.equal(JSON.parse(networkQuotaRow.mqtt_error).id, "receipt-quota-example-test");
+    passed("network_quota_retry");
 
-  await newMessage("network-quota-terminal", ["network-quota-terminal"], {
-    channel: "email", data: { subject: "Quota terminal", content: "Quota terminal" },
-  });
-  await sendWake(tenant, "network-quota-terminal");
-  const networkQuotaTerminal = await terminal(tenant, "network-quota-terminal");
-  assert.equal(networkQuotaTerminal.status, "failed");
-  assert.equal(networkQuotaTerminal.delivered_total, 0);
-  assert.equal(networkAttempts.get("quota-terminal@example.test"), 5, "the retry cap was not five attempts");
-  assert.equal(JSON.parse(networkQuotaTerminal.delivery_errors).length, 1);
-  assert.match(JSON.parse(networkQuotaTerminal.delivery_errors)[0], /quota exceeded/);
-  passed("network_quota_terminal");
+    await newMessage("network-quota-terminal", ["network-quota-terminal"], {
+      channel: "email", data: { subject: "Quota terminal", content: "Quota terminal" },
+    });
+    await sendWake(tenant, "network-quota-terminal");
+    const networkQuotaTerminal = await terminal(tenant, "network-quota-terminal");
+    assert.equal(networkQuotaTerminal.status, "failed");
+    assert.equal(networkQuotaTerminal.delivered_total, 0);
+    assert.equal(networkAttempts.get("quota-terminal@example.test"), 5, "the retry cap was not five attempts");
+    assert.equal(JSON.parse(networkQuotaTerminal.delivery_errors).length, 1);
+    assert.match(JSON.parse(networkQuotaTerminal.delivery_errors)[0], /quota exceeded/);
+    passed("network_quota_terminal");
 
-  await newMessage("network-partial", ["network-good", "network-bad"], {
-    channel: "email", data: { subject: "Partial", content: "Partial network" },
-  });
-  await sendWake(tenant, "network-partial");
-  const networkPartial = await terminal(tenant, "network-partial");
-  assert.equal(networkPartial.status, "failed");
-  assert.equal(networkPartial.delivered_total, 1);
-  assert.equal(JSON.parse(networkPartial.delivery_errors).length, 1);
-  assert.match(JSON.parse(networkPartial.delivery_errors)[0], /bad@example\.test/);
-  assert.match(JSON.parse(networkPartial.delivery_errors)[0], /invalid recipient/);
-  assert.deepEqual(
-    (await recipients(tenant, "network-partial")).results.map((row) => [row.destination, row.mqtt_state]),
-    [
-      ["bad@example.test", "failed"],
-      ["good@example.test", "recorded"],
-    ],
-  );
-  assert.equal(networkAttempts.get("bad@example.test"), 1, "an invalid recipient was retried");
-  assert.equal(networkAttempts.get("good@example.test"), 1);
-  assert.ok(outboundRequests >= 4);
-  passed("network_partial_provider_failure");
+    await newMessage("network-partial", ["network-good", "network-bad"], {
+      channel: "email", data: { subject: "Partial", content: "Partial network" },
+    });
+    await sendWake(tenant, "network-partial");
+    const networkPartial = await terminal(tenant, "network-partial");
+    assert.equal(networkPartial.status, "failed");
+    assert.equal(networkPartial.delivered_total, 1);
+    assert.equal(JSON.parse(networkPartial.delivery_errors).length, 1);
+    assert.match(JSON.parse(networkPartial.delivery_errors)[0], /bad@example\.test/);
+    assert.match(JSON.parse(networkPartial.delivery_errors)[0], /invalid recipient/);
+    assert.deepEqual(
+      (await recipients(tenant, "network-partial")).results.map((row) => [row.destination, row.mqtt_state]),
+      [
+        ["bad@example.test", "failed"],
+        ["good@example.test", "recorded"],
+      ],
+    );
+    assert.equal(networkAttempts.get("bad@example.test"), 1, "an invalid recipient was retried");
+    assert.equal(networkAttempts.get("good@example.test"), 1);
+    assert.ok(outboundRequests >= 4);
+    passed("network_partial_provider_failure");
+
+  }
 
   // ---------------------------------------------------------------------------
   // Retry with idempotence: duplicate queue deliveries and a lost acknowledgement

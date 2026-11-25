@@ -30,6 +30,10 @@
 //! language PHP cannot use, and so it is here: lookups in it fail with the
 //! same `TypeError` (see [`Error::Type`]). A file whose values are not all
 //! strings is refused ([`Error::Unsupported`]), a recorded deviation.
+//!
+//! PHP: the package has no plural, number, date or currency formatting. A
+//! translation is returned as written, and only `{{name}}` is substituted, so
+//! those concerns stay with the caller here too.
 
 #![warn(missing_docs)]
 
@@ -104,7 +108,10 @@ impl Error {
 
 /// What [`Locale::text`] returns for a key no language has.
 ///
-/// PHP: the `$default` argument of `getText()`.
+/// PHP: the `$default` argument of `getText()`, which accepts any value. This
+/// type carries strings only, so a non-string default PHP lets a caller pass as
+/// a sentinel (`false` in `Locale/Http/Locale/Countries/Phones/XList.php`) is
+/// the caller's to handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Missing<'a> {
     /// The key in double braces, `{{key}}`.

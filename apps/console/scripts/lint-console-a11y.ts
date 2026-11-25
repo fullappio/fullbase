@@ -788,9 +788,40 @@ function stringLiterals(expression: string): StringLiteral[] {
   return literals
 }
 
+const TRANSLATE_CALLEES = new Set(['t', 'translate', 'tr', 'formatMessage', 'tn'])
+
 function isWrappedInTranslate(expression: string, literalStart: number): boolean {
-  const before = expression.slice(0, literalStart)
-  return /(?:^|[^\w$])(?:t|translate|tr|formatMessage|tn)\(\s*$/.test(before)
+  const direct = expression.slice(0, literalStart)
+  if (/(?:^|[^\w$])(?:t|translate|tr|formatMessage|tn)\(\s*$/.test(direct)) {
+    return true
+  }
+
+  // The literal may be a branch or fallback inside `t(…)`:
+  //   t(option.label || 'All use cases')
+  const stack: number[] = []
+  let i = 0
+  while (i < literalStart) {
+    const char = expression[i]
+    if (char === "'" || char === '"') {
+      i = skipString(expression, i)
+      continue
+    }
+    if (char === '`') {
+      i = skipTemplate(expression, i)
+      continue
+    }
+    if (char === '/' && (expression[i + 1] === '/' || expression[i + 1] === '*')) {
+      i = skipComment(expression, i)
+      continue
+    }
+    if (char === '(') stack.push(i)
+    else if (char === ')') stack.pop()
+    i += 1
+  }
+  if (stack.length === 0) return false
+  const open = stack[stack.length - 1]
+  const callee = expression.slice(0, open).match(/([\w$]+)\s*$/)
+  return callee ? TRANSLATE_CALLEES.has(callee[1]) : false
 }
 
 /** A literal compared, indexed or passed as an argument is not rendered. */
@@ -811,6 +842,9 @@ function isNonRenderedLiteral(
 
 /** Remove `${…}` interpolations; only the literal segments are copy. */
 function literalSegments(raw: string): string {
+  if (raw.startsWith("'") || raw.startsWith('"')) {
+    return raw.slice(1, -1).replace(/\\(['"\\])/g, '$1')
+  }
   if (!raw.startsWith('`')) return raw
   let result = ''
   let i = 1
@@ -1048,6 +1082,7 @@ function isTechnicalCopy(text: string): boolean {
   if (/^(?:CPU|RAM|MB RAM|GB RAM)$/i.test(value)) return true
   if (/^\d{3,4}p$/i.test(value)) return true
   if (/^(?:h26[45]|hevc|av1|vp9|kbps|mbps|fps)$/i.test(value)) return true
+  if (/^[a-zA-Z]…$/.test(value)) return true
   if (/^[\w./-]+\s+on\s+(?:GitHub|GitLab)$/i.test(value)) return true
   if (value.includes('=>') || value.includes('</') || /^[a-z]+\([^)]*\)$/.test(value)) return true
   return false
@@ -1238,8 +1273,8 @@ function checkMissingTranslation(
     const line = lineAt(document, match.index)
     const lineText = document.lines[line - 1] ?? ''
     if (/^\s*(?:\/\/|\*)/.test(lineText)) continue
-    const after = source.slice(match.index, match.index + 160)
-    if (/\b(?:t|translate)\(/.test(after.slice(0, 60))) continue
+    const after = source.slice(match.index, match.index + 240)
+    if (/\b(?:t|translate)\(/.test(after)) continue
     addIssue(
       issues,
       document,
@@ -1873,6 +1908,7 @@ function main() {
   const all = args.has('--all')
   const json = args.has('--json')
   const strictWarnings = args.has('--strict-warnings')
+  const verbose = args.has('--verbose')
 
   const scoped = buildScopedFiles()
   const files = all ? listAllSourceFiles() : scoped.map((entry) => entry.file)
@@ -1938,7 +1974,7 @@ function main() {
     console.log(
       `Console accessibility/i18n check (${all ? 'all src' : 'newest screens'}, ${files.length} file(s))\n`,
     )
-    printIssues(issues)
+    printIssues(issues, verbose ? 500 : 40)
     console.log('')
     for (const rule of RULE_ORDER) {
       const bucket = counts.get(rule)

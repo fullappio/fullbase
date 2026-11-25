@@ -645,12 +645,12 @@ impl Case {
             ),
         }
         if self.renews() {
-            steps.extend(self.renewal_steps());
+            steps.extend(self.renewal_steps(code.nonce())?);
         }
-        steps
+        Ok(steps)
     }
 
-    fn renewal_steps(&self) -> Vec<Step> {
+    fn renewal_steps(&self, nonce: &str) -> Result<Vec<Step>> {
         let client = self.client();
         let mut exchange = Step::new(
             "POST",
@@ -662,15 +662,21 @@ impl Case {
         exchange.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
         exchange.form =
             BTreeMap::from([("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), self.refresh())]);
+        exchange.exchange = Some(Exchange::Refresh(Refresh::new(&self.refresh(), nonce)));
+        if self.issues_id_token() {
+            let signed = jwt::sign(self, nonce, chrono::Utc::now().timestamp())?;
+            jwt::verify(&signed, &jwt::jwks()?, self, nonce, chrono::Utc::now().timestamp())?;
+            exchange.response["id_token"] = json!(signed);
+        }
         if self.provider() == "oidc" {
-            return oidc::renewal(self, exchange);
+            return Ok(oidc::renewal(self, exchange));
         }
         if matches!(self.name, "vipps" | "vippsSandbox") {
             exchange.headers.push(("authorization", self.basic_authorization()));
-            return vec![exchange];
+            return Ok(vec![exchange]);
         }
         if matches!(self.name, "auth0" | "instagram" | "workos" | "zoho") {
-            return special::renewal_steps(self, exchange);
+            return Ok(special::renewal_steps(self, exchange));
         }
         if matches!(self.name, "bitly" | "podio") {
             exchange.form.extend([("client_id".into(), client), ("client_secret".into(), SECRET.into())]);
@@ -678,7 +684,7 @@ impl Case {
                 exchange.response.as_object_mut().expect("token object").remove("refresh_token");
                 exchange.form_response = true;
             }
-            return vec![exchange];
+            return Ok(vec![exchange]);
         }
         if self.name == "line" {
             const ID_TOKEN: &str = "synthetic-line-renewal-id-token";
@@ -694,7 +700,7 @@ impl Case {
             );
             verify.headers.push(("content-type", "application/x-www-form-urlencoded".into()));
             verify.form.extend([("id_token".into(), ID_TOKEN.into()), ("client_id".into(), client)]);
-            return vec![exchange, verify];
+            return Ok(vec![exchange, verify]);
         }
         exchange.headers.push(("authorization", format!("Basic {}", STANDARD.encode(format!("{client}:{SECRET}")))));
         let profile = if self.name == "reddit" {
@@ -715,6 +721,6 @@ impl Case {
                 }),
             )
         };
-        vec![exchange, profile]
+        Ok(vec![exchange, profile])
     }
 }

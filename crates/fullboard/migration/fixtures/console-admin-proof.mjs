@@ -73,6 +73,7 @@ const runtime = new Miniflare(
       APP_STORAGE_SIGNATURE: "local",
       _APP_OPENSSL_KEY_V1: secret,
       _APP_CONSOLE_URL: consoleUrl,
+      _APP_CONSOLE_WHITELIST_ROOT: "disabled",
       _APP_DOMAIN: apiHost,
       _APP_OPTIONS_ABUSE: "disabled",
     },

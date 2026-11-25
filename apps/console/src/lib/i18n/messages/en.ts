@@ -228,6 +228,7 @@ export const enCatalog = {
         sites: 'Sites',
         distribution: 'Distribution',
         activity: 'Activity',
+        liveTail: 'Live tail',
         logs: 'Logs',
         usage: 'Usage',
         monitors: 'Monitors',

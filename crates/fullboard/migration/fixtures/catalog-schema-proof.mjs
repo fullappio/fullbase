@@ -56,9 +56,11 @@ const other = "parity-catalog-schema-b";
 const key = "standard_synthetic_catalog_schema";
 const readKey = "standard_synthetic_catalog_schema_read";
 const vectorKey = "standard_synthetic_catalog_schema_vector";
+const columnsKey = "standard_synthetic_catalog_schema_columns";
 const digest = createHash("sha256").update(key).digest("hex");
 const readDigest = createHash("sha256").update(readKey).digest("hex");
 const vectorDigest = createHash("sha256").update(vectorKey).digest("hex");
+const columnsDigest = createHash("sha256").update(columnsKey).digest("hex");
 const readScopes = ["databases.read", "collections.read"];
 const legacyScopes = [
   "databases.read",
@@ -186,7 +188,7 @@ try {
   await db.batch([
     statement("INSERT INTO platform_projects(id) VALUES(?), (?)", project, other),
     statement(
-      "INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?), (?,?,?), (?,?,?), (?,?,?)",
+      "INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES(?,?,?), (?,?,?), (?,?,?), (?,?,?), (?,?,?)",
       project,
       digest,
       JSON.stringify(legacyScopes),
@@ -196,6 +198,9 @@ try {
       project,
       vectorDigest,
       JSON.stringify(vectorScopes),
+      project,
+      columnsDigest,
+      JSON.stringify(["tables.read", "columns.write"]),
       other,
       digest,
       JSON.stringify(legacyScopes),
@@ -405,6 +410,15 @@ try {
     "database cursor missing",
   );
   assert.equal(missingCursor.type, "general_cursor_not_found");
+  const excessiveLimit = expect(
+    await request(
+      "GET",
+      "/v1/databases?queries%5B%5D=%7B%22method%22%3A%22limit%22%2C%22values%22%3A%5B5001%5D%7D",
+    ),
+    400,
+    "database limit above count cap",
+  );
+  assert.equal(excessiveLimit.type, "general_query_invalid");
   passed("database_pagination_cursors");
 
   // ---------------------------------------------------------------------
@@ -592,7 +606,28 @@ try {
     { name: "Bad relationship", attributes: [{ key: "owner", type: "relationship" }] },
     "general_argument_invalid",
   );
+  await rejectedCollection(
+    "reserved-key",
+    { name: "Reserved key", attributes: [{ key: "$id", type: "string", size: 10 }] },
+    "general_argument_invalid",
+  );
+  const internalFilter = await request("POST", "/v1/databases/catalog-db/collections", {
+    collectionId: "internal-filter",
+    name: "Internal filter",
+    attributes: [{ key: "name", type: "string", size: 128, filters: ["subQueryAttributes"] }],
+  });
+  assert.equal(internalFilter.status, 400, JSON.stringify(internalFilter.body));
+  assert.equal(internalFilter.body.type, "general_argument_invalid");
+  assert.equal(internalFilter.body.message, "Invalid filter for attribute 'name': subQueryAttributes");
+  assert.equal(
+    await first(
+      "SELECT id FROM platform_collection_catalog WHERE project_id=? AND database_id='catalog-db' AND id='internal-filter'",
+      project,
+    ),
+    null,
+  );
   passed("collection_validation_atomic");
+  passed("inline_reserved_key_and_internal_filter");
 
   const missingDatabase = expect(
     await request("POST", "/v1/databases/absent/collections", { collectionId: "x", name: "x" }),
@@ -819,6 +854,36 @@ try {
     "duplicate index",
   );
   assert.equal(duplicateIndex.type, "index_already_exists");
+  const invalidDuplicate = expect(
+    await request("POST", "/v1/databases/catalog-db/collections/all-types/indexes", {
+      key: "unique-state",
+      type: "fulltext",
+      attributes: ["count"],
+    }),
+    400,
+    "invalid definition wins over duplicate key",
+  );
+  assert.equal(invalidDuplicate.type, "index_invalid");
+  const noIndexAttributes = expect(
+    await request("POST", "/v1/databases/catalog-db/collections/all-types/indexes", {
+      key: "no-attributes",
+      type: "key",
+      attributes: [],
+    }),
+    400,
+    "index without attributes",
+  );
+  assert.equal(noIndexAttributes.message, "No attributes provided for index");
+  const duplicateAttributes = expect(
+    await request("POST", "/v1/databases/catalog-db/collections/all-types/indexes", {
+      key: "duplicate-attributes",
+      type: "key",
+      attributes: ["state", "state"],
+    }),
+    400,
+    "duplicate index attributes",
+  );
+  assert.equal(duplicateAttributes.message, "Duplicate attributes provided");
   const missingIndex = expect(
     await request("DELETE", "/v1/databases/catalog-db/collections/all-types/indexes/absent"),
     404,

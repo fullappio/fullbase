@@ -46,7 +46,7 @@
 //! evaluation opens at most one alert per firing. A monitor with no reading
 //! (no usage rows in its window) keeps its status and open alert unchanged.
 
-use chrono::DateTime;
+use chrono::{DateTime, NaiveDateTime};
 use md5::{Digest, Md5};
 use worker::{
     Date, Env, Result,
@@ -147,10 +147,23 @@ pub async fn scheduled(env: &Env) -> Result<usize> {
 /// A monitor is due when its last evaluation is at least one cadence old. A
 /// missing or malformed timestamp is due: it was never evaluated here.
 fn due(at: Option<&str>, now: i64, interval_ms: i64) -> bool {
-    let Some(at) = at.and_then(|value| DateTime::parse_from_rfc3339(value).ok()) else {
+    let Some(at) = at.and_then(timestamp) else {
         return true;
     };
-    now.saturating_sub(at.timestamp_millis()) >= interval_ms
+    now.saturating_sub(at) >= interval_ms
+}
+
+/// Parses the two forms a monitor timestamp can take: the Worker's RFC 3339
+/// (`2026-03-01T00:00:00.000Z`) and SQLite's space-separated form an import can
+/// carry (`2026-03-01 00:00:00`).
+fn timestamp(value: &str) -> Option<i64> {
+    if let Ok(date) = DateTime::parse_from_rfc3339(value) {
+        return Some(date.timestamp_millis());
+    }
+    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
+        .ok()
+        .map(|date| date.and_utc().timestamp_millis())
 }
 
 fn due_interval_ms(monitor: &MonitorRow) -> i64 {

@@ -29,6 +29,7 @@ import {
   type PostgresTableActivityRow,
 } from '@/lib/postgres-metrics'
 import { DEFAULT_STALE_TIME } from './constants'
+import { isCloudProfile } from '@/lib/console-profiles'
 
 const METRICS_POLL_INTERVAL_MS = 60_000
 const ACTIVE_CONNECTIONS_POLL_INTERVAL_MS = 30_000
@@ -156,7 +157,7 @@ export function postgresActiveConnectionsQueryOptions(
   return queryOptions({
     queryKey: ['postgres', 'active-connections', projectId, databaseId],
     queryFn: () => fetchPostgresActiveConnections(projectId!, databaseId!),
-    enabled: !!projectId && !!databaseId,
+    enabled: isCloudProfile() && !!projectId && !!databaseId,
     staleTime: 15_000,
     refetchInterval: ACTIVE_CONNECTIONS_POLL_INTERVAL_MS,
     refetchOnMount: false,

@@ -838,8 +838,10 @@ pub(crate) mod multipart {
                 let mut cursor = after + delimiter.len();
                 let Some(rest) = body.get(cursor..) else { return Err(Error::Truncated) };
                 if rest.starts_with(b"--") {
-                    cursor += 2;
-                    if body.get(cursor..).is_none_or(|rest| rest.is_empty() || rest.starts_with(b"\r\n")) {
+                    let after = cursor + 2;
+                    if body.get(after..).is_none_or(|rest| rest.is_empty() || rest.starts_with(b"\r\n")) {
+                        // Point at the close delimiter so the caller's loop
+                        // sees `--` and stops, ignoring any epilogue.
                         return Ok((line, cursor));
                     }
                 } else {

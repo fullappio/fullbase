@@ -199,12 +199,7 @@ pub struct Message {
 pub fn render(template: Template, locale: &str, variables: &Variables) -> Message {
     let subject = line(&substitute(&localized(locale, template, "subject"), variables, false, false, false));
     let preview = line(&substitute(&localized(locale, template, "preview"), variables, false, false, false));
-    Message {
-        subject,
-        preview,
-        html: html(template, locale, variables),
-        text: text(template, locale, variables),
-    }
+    Message { subject, preview, html: html(template, locale, variables), text: text(template, locale, variables) }
 }
 
 fn localized(locale: &str, template: Template, name: &str) -> String {
@@ -272,10 +267,7 @@ fn html(template: Template, locale: &str, variables: &Variables) -> String {
         params.insert(placeholder.name.to_owned(), value);
     }
     for name in ["hello", "thanks", "signature"] {
-        params.insert(
-            name.to_owned(),
-            substitute(&localized(locale, template, name), variables, true, true, true),
-        );
+        params.insert(name.to_owned(), substitute(&localized(locale, template, name), variables, true, true, true));
     }
     for (name, value) in &variables.0 {
         params.entry(name.clone()).or_insert_with(|| escape_html(value));
@@ -287,10 +279,7 @@ fn html(template: Template, locale: &str, variables: &Variables) -> String {
 fn text(template: Template, locale: &str, variables: &Variables) -> String {
     let plain = |name: &str| substitute(&localized(locale, template, name), variables, false, false, false);
     let security = |name: &str| {
-        variables
-            .get("phrase")
-            .filter(|phrase| !phrase.is_empty())
-            .map_or_else(String::new, |_| plain(name))
+        variables.get("phrase").filter(|phrase| !phrase.is_empty()).map_or_else(String::new, |_| plain(name))
     };
     let thanks = format!("{}\n{}", plain("thanks"), plain("signature"));
     let redirect = variables.get("redirect").unwrap_or_default();

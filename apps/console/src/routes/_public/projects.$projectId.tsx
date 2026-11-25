@@ -781,6 +781,7 @@ function ProjectLayout() {
     isDatabaseVisualizerView ||
     activeSection === 'usage' ||
     activeSection === 'activity' ||
+    activeSection === 'live-tail' ||
     activeSection === 'storage' ||
     activeSection === 'playground' ||
     activeSection === 'agents' ||

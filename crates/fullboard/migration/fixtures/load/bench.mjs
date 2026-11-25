@@ -1097,7 +1097,7 @@ async function main() {
     hostAtStart: {
       loadAverage: loadAtStart,
       node: process.version,
-      cpus: process.availableParallelism?.() ?? null,
+      cpus: os.availableParallelism(),
       cpuModel: os.cpus()[0]?.model ?? null,
       memoryTotalBytes: os.totalmem(),
     },
@@ -1128,7 +1128,7 @@ async function main() {
       node: process.version,
       platform: process.platform,
       arch: process.arch,
-      cpus: process.availableParallelism?.() ?? null,
+      cpus: os.availableParallelism(),
       loadAverage: readFileSync("/proc/loadavg", "utf8").trim(),
       memoryTotalBytes: Number(/^MemTotal:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1] ?? 0) * 1024,
       statePrepareMs: state.prepareMs,

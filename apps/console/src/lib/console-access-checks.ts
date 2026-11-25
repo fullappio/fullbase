@@ -353,6 +353,9 @@ export function canSeeProjectNavItem(
     case 'activity':
       // Activity API requires `events.read` (not just `projects.read`).
       return access.canSeeEvents
+    case 'live-tail':
+      // The tail streams every project event, so it needs `events.read` too.
+      return access.canSeeEvents
     case 'firewall':
       return access.canSeeProjects
     default:

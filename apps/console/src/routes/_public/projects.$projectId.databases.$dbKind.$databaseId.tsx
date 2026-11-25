@@ -5,7 +5,7 @@ import {
   isProductDatabaseRouteKindEnabled,
   type DatabaseRouteKind,
 } from '@/lib/database-routes'
-import { getActiveProfileFeatures } from '@/lib/console-profiles'
+import { getActiveProfileFeatures, isCloudProfile } from '@/lib/console-profiles'
 import { throwRedirectPostgresDbKind, throwRedirectMysqlDbKind } from '@/lib/database-route-redirects'
 import { throwRedirectIfDedicatedDatabaseProvisioning } from '@/lib/databases/dedicated-database-provisioning-access'
 import { DatabaseOperationsLockProvider } from '@/components/pages/projects/$projectId/databases/_components/DatabaseOperationsLockContext'
@@ -43,9 +43,24 @@ export const Route = createFileRoute(
 )({
   head: () => ({ meta: [{ title: pageTitle('Databases') }] }),
   beforeLoad: async ({ params, context, location }) => {
-    if (typeof window === 'undefined') return
     const { projectId, dbKind, databaseId } = params
-        throwRedirectPostgresDbKind(dbKind, { projectId, databaseId })
+
+    // DocumentsDB and VectorsDB are Cloud-only product database kinds. Block
+    // the URL tree before any query or child loader runs on self-hosted.
+    if (
+      !isCloudProfile() &&
+      (dbKind === 'documentsdb' || dbKind === 'vectorsdb')
+    ) {
+      throw redirect({
+        to: '/projects/$projectId/databases',
+        params: { projectId },
+        replace: true,
+      })
+    }
+
+    if (typeof window === 'undefined') return
+
+    throwRedirectPostgresDbKind(dbKind, { projectId, databaseId })
     throwRedirectMysqlDbKind(dbKind, { projectId, databaseId })
     if (!isDatabaseRouteKind(dbKind)) {
       throw redirect({

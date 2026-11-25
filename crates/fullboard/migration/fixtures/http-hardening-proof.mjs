@@ -89,8 +89,6 @@ const runtime = new Miniflare(
 
 rmSync(dataDirectory, { recursive: true, force: true });
 
-rmSync(dataDirectory, { recursive: true, force: true });
-
 async function request(method, path, options = {}) {
   const { headers = {}, body, status } = options;
   const merged = { "x-appwrite-project": project, "x-appwrite-key": key, ...headers };
@@ -287,8 +285,8 @@ try {
   // 6. The default REST budget is 16,384 bytes: exactly at the cap reaches the
   //    action, one byte over is refused while streaming.
   const prefix = '{"email":"hardening@example.test","password":"Synthetic-pass-1234","padding":"';
-  const suffix = '"}';
-  const exact = prefix + "a".repeat(16_384 - prefix.length - suffix.length) + suffix;
+  const closing = '"}';
+  const exact = prefix + "a".repeat(16_384 - prefix.length - closing.length) + closing;
   assert.equal(Buffer.byteLength(exact), 16_384);
   result = await request("POST", "/v1/account/sessions/email", {
     status: 401,
@@ -585,6 +583,7 @@ try {
     "`Content-Length` mismatch and conflicting `Content-Length` + `Transfer-Encoding` are refused by the client transport (undici) before the Worker runs; the Worker repeats the check in `http::request::frame` for a runtime that forwards them.",
     "The storage multipart upload reads the first duplicate scalar field (`FormData::get`); PHP `$_POST` keeps the last. JSON duplicate keys keep the last value in both.",
     "A suffix `Range` (`bytes=-N`) is served by `storage/files/delivery.rs`; the reference `Request::parseRange` rejects it with 416. Multi-range and non-byte ranges are rejected by both.",
+    "The upload `Content-Range` parser requires a 5 MiB-aligned start, a full non-final chunk and at most 10,000 chunks. The reference accepts a misaligned start at parse time and only refuses it later when encryption needs full chunks.",
     "Compression stays at the Cloudflare edge: the Worker never sets `Content-Encoding` and never adds the reference's `X-Utopia-Compression` or `X-Debug-Speed`. `http::request::compress` implements the reference decision for a runtime that does not compress, but no handler calls it.",
     "The 20,000,000-byte single-upload precheck (`storage/files/upload.rs`) answers 501 `This upload requires the multipart implementation`, not 413; it is checked against Content-Length before the form is parsed.",
     "`http::request` and the `multipart` scanner are the shared contract for new handlers; the existing account, GraphQL and storage paths keep their local copies until they are rewired.",

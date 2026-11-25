@@ -10,11 +10,12 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useTestLDAP } from '@/lib/react-query/hooks'
+import { isWorkerUnsupportedError } from '@/lib/utils/error-formatting'
 import { useT } from '@/lib/i18n/translate'
 
-type DialogPhase = 'form' | 'testing' | 'success' | 'error'
+type DialogPhase = 'form' | 'testing' | 'success' | 'error' | 'unsupported'
 
 interface TestLDAPConnectionProps {
   open: boolean
@@ -67,7 +68,7 @@ export function TestLDAPConnection({
           ? error.message
           : t('Failed to test the LDAP connection'),
       )
-      setPhase('error')
+      setPhase(isWorkerUnsupportedError(error) ? 'unsupported' : 'error')
     }
   }
 
@@ -170,6 +171,27 @@ export function TestLDAPConnection({
               </AlertDescription>
             </Alert>
           ) : null}
+
+          {phase === 'unsupported' ? (
+            <Alert className="border-amber-500/30 bg-amber-500/5">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              <AlertTitle className="text-[13px] font-medium">
+                {t('LDAP test is not available on this server')}
+              </AlertTitle>
+              <AlertDescription className="space-y-2 text-[13px]">
+                <p>
+                  {t(
+                    'The server answered 501 Not Implemented for POST /v1/project/ldap/tests. This Worker runtime has no LDAP transport, so the connection cannot be tested.',
+                  )}
+                </p>
+                {errorMessage ? (
+                  <p className="font-mono text-[12px] break-words">
+                    {errorMessage}
+                  </p>
+                ) : null}
+              </AlertDescription>
+            </Alert>
+          ) : null}
         </div>
 
         {phase !== 'testing' ? (
@@ -227,6 +249,31 @@ export function TestLDAPConnection({
                   onClick={() => setPhase('form')}
                 >
                   {t('Try again')}
+                </Button>
+              </>
+            ) : null}
+
+            {phase === 'unsupported' ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 text-[13px]"
+                  disabled
+                  title={t(
+                    'Retry is disabled because this server will answer 501 again.',
+                  )}
+                >
+                  {t('Run test')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 text-[13px]"
+                  onClick={() => handleOpenChange(false)}
+                >
+                  {t('Close')}
                 </Button>
               </>
             ) : null}

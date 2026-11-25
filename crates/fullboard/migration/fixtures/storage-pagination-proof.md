@@ -21,6 +21,11 @@ du filtre de permission de la liste des buckets, et de la compensation d’un
   clé API bypasse les ACL (comportement de la clé applicative) ; la preuve
   exécute aussi la branche non-bypass avec le rôle `users` et vérifie qu’un
   bucket sans `read("users")` est absent de la page et du count.
+- **Pages** : `limit`, `offset`, `total=false`, `orderDesc` et `search` sont
+  rejoués sur les buckets et les fichiers ; le total reste celui de la source
+  filtrée, pas celui de la page. `select` n’a pas de validateur dans la
+  référence : les deux listes répondent `400 general_query_invalid` au lieu
+  du `501` générique du plan de requête D1.
 - **Objet orphelin** : `abandon` supprime la réservation, inscrit explicitement
   l’objet dans `platform_storage_gc` avec un délai de grâce, puis supprime
   l’objet R2. Un échec D1 injecté entre le `put` et le passage en `ready` doit
@@ -53,7 +58,9 @@ Sortie attendue :
 | Scénario | Attendu |
 |---|---|
 | `bucket_imported_sequence_order_filter_and_cursor` | ordre `seq-b, seq-c, seq-a`, filtre `$sequence=20` sur `seq-c`, curseur après `seq-b` vers `seq-c, seq-a` |
+| `bucket_page_limit_offset_total_order_search_and_select` | `limit=2&offset=1` sur `seq-c, seq-a` ; `total=false` renvoie 0 ; `orderDesc` renvoie `hidden-bucket, seq-a, seq-c, seq-b` ; `search=seq-a` ne renvoie que `seq-a` ; `select` répond `400 general_query_invalid` |
 | `file_imported_sequence_order_filter_and_cursor` | mêmes contrôles sur les fichiers du bucket |
+| `file_page_limit_offset_total_order_filter_and_select` | `limit=2&offset=1` sur `file-c, file-a` ; `total=false` renvoie 0 ; filtre `mimeType` et `orderDesc(name)` ; `select` répond `400 general_query_invalid` |
 | `token_imported_sequence_order_filter` | mêmes contrôles sur les tokens ; `accessedAt=""` et pas de `resourceInternalId` dans la réponse |
 | `hidden_bucket_permission_filter_and_total` | la clé voit le bucket caché (bypass), le rôle `users` ne le voit ni dans la page ni dans le count |
 | `post_put_d1_failure_leaves_no_orphan` | échec `ready` injecté : aucune ligne fichier, ligne GC avec échéance future, objet R2 absent |

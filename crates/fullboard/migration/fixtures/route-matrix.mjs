@@ -1615,6 +1615,37 @@ function classify(route) {
 }
 
 // ---------------------------------------------------------------------------
+// Protocol surfaces (WebSocket, MQTT, S3)
+// ---------------------------------------------------------------------------
+
+const PROTOCOLS = [
+  ["Realtime", "GET /v1/realtime", "realtime.rs", 'pub fn matches', "dispatched", "WebSocket upgrade; project Durable Object."],
+  ["Realtime", "event", "realtime.rs", '"event"', "dispatched", "Outbox fan-out to matching subscriptions."],
+  ["Realtime", "authentication", "realtime.rs", '"authentication" =>', "dispatched", "Session/JWT authentication frame."],
+  ["Realtime", "ping", "realtime.rs", '"ping" =>', "dispatched", "Pong frame."],
+  ["Realtime", "subscribe", "realtime.rs", '"subscribe" =>', "dispatched", "Channel subscriptions with query filters."],
+  ["Realtime", "unsubscribe", "realtime.rs", '"unsubscribe" =>', "dispatched", "Channel removal."],
+  ["Realtime", "presence", "realtime.rs", '"presence" =>', "partial", "Presence fan-out works; limits tracked separately (registry partial)."],
+  ["Realtime", "console.tail.<projectId>", "realtime/tail.rs", "pub const PREFIX", "dispatched", "Console live tail; admin-mode console session only."],
+  ["MQTT", "mqtts://<host>:8883", "mqtt/tcp.rs", "accept", "partial", "TCP listener in the Worker; quotas and control responses partial."],
+  ["MQTT", "wss://<host>:8084", "mqtt.rs", "pub(crate) fn matches", "partial", "MQTT over WebSocket; QoS replay and session auth partial."],
+  ["MQTT", "MQTT delivery and QoS 1 replay", "mqtt/subscriptions.rs", "pub", "partial", "Delivery and QoS 1 replay are tracked by the MQTT proof."],
+  ["MQTT", "MQTT session authentication", "mqtt/auth.rs", "pub", "partial", "Session authentication and per-topic authorization."],
+  ["MQTT", "MQTT connection properties/quotas", "mqtt.rs", "maximum_packet", "partial", "Connection properties, quotas and control responses."],
+  ["MQTT", "Native push delivery result", "messaging/dispatch/mqtt.rs", "pub", "partial", "Worker dispatch present; network delivery absent (B16)."],
+  ["S3", "PUT/POST /v1/s3, /v1/s3/*", "s3.rs", '"PUT"', "dispatched", "Object create/copy; folder markers and >32 MiB parts are 501."],
+  ["S3", "GET/HEAD /v1/s3, /v1/s3/*", "s3.rs", '"GET"', "dispatched", "Object read, listing and metadata."],
+  ["S3", "DELETE /v1/s3, /v1/s3/*", "s3.rs", '"DELETE"', "dispatched", "Object delete."],
+];
+
+function anchorIn(file, anchor) {
+  const text = readFileSync(join(ROOT, WORKER, file), "utf8");
+  const index = text.indexOf(anchor);
+  if (index < 0) throw new Error(`stale protocol anchor: ${anchor} absent from ${file}`);
+  return `${WORKER}/${file}:${text.slice(0, index).split("\n").length}`;
+}
+
+// ---------------------------------------------------------------------------
 // Registry reconciliation
 // ---------------------------------------------------------------------------
 
@@ -1691,14 +1722,33 @@ function main() {
     { total: 0, dispatched: 0, partial: 0, missing: 0 },
   );
 
+  const proofStats = {
+    scenario: routes.filter((r) => r.proof.startsWith("scenarios/")).length,
+    fixture: routes.filter((r) => !r.proof.startsWith("scenarios/") && r.proof !== "—").length,
+    none: routes.filter((r) => r.proof === "—").length,
+  };
+  const protocols = PROTOCOLS.map(([surface, contract, file, anchor, status, note]) => ({
+    surface,
+    contract,
+    status,
+    handler: anchorIn(file, anchor),
+    note,
+  }));
+  const protocolTotals = protocols.reduce(
+    (acc, row) => {
+      acc.total += 1;
+      acc[row.status] += 1;
+      return acc;
+    },
+    { total: 0, dispatched: 0, partial: 0, missing: 0 },
+  );
+
   const registry = registryCounts();
   const reconciliation = summary
     .map((row) => {
       const entry = registry.get(registryModuleFor(row.service));
       if (!entry) return null;
-      const routeDelta = row.total - entry.total;
-      const candidateDelta = row.dispatched + row.partial - (entry.implemented + entry.partial);
-      return { ...row, registry: entry, routeDelta, candidateDelta };
+      return { ...row, registry: entry, routeDelta: row.total - entry.total };
     })
     .filter(Boolean);
 
@@ -1706,7 +1756,7 @@ function main() {
   const partial = routes.filter((r) => r.result.status === "partial");
 
   if (CHECK) {
-    console.log(JSON.stringify({ totals, services: summary, missing, partial }, null, 2));
+    console.log(JSON.stringify({ totals, services: summary, missing, partial, protocols, protocolTotals, proofStats }, null, 2));
     return;
   }
 

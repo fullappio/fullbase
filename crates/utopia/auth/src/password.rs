@@ -17,7 +17,7 @@
 //! ASCII whitespace PCRE matches unless `PCRE2_UCP` is set. [`is_letter`] is
 //! PCRE2's `\p{L}`: the standard library's `char::is_alphabetic` is the wider
 //! `Alphabetic` property, whose `Other_Alphabetic` characters are listed in
-//! [`other_alphabetic`].
+//! `other_alphabetic.rs`.
 
 mod other_alphabetic;
 
@@ -289,7 +289,9 @@ pub fn matches_history<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_LENGTH, PersonalData, Strength, blocked_by_dictionary, matches_history, valid};
+    use super::{
+        MIN_LENGTH, PersonalData, Strength, blocked_by_dictionary, generate, is_symbol, matches_history, valid,
+    };
 
     #[test]
     fn length_is_measured_in_bytes() {
@@ -324,6 +326,89 @@ mod tests {
         assert!(!Strength::new(8, false, false, false, true).is_valid("password ", false));
         // PCRE's \s is ASCII unless (*UCP) is set; /u alone does not change it.
         assert!(Strength::new(8, false, false, false, true).is_valid("password\u{a0}", false));
+    }
+
+    /// `\p{L}` is General_Category `Letter`, not the wider `Alphabetic`
+    /// property: combining marks and letter-like symbols are symbols to PCRE.
+    #[test]
+    fn symbols_use_pcre_letter_categories() {
+        let symbols = Strength::new(8, false, false, false, true);
+        // Letters and numbers of every script are not symbols.
+        for letter in ['é', 'α', '中', 'א', 'ا', 'अ', 'Ⅷ', '½', '١', '𝟙'] {
+            assert!(!is_symbol(letter), "{letter:?} is a letter or a number");
+        }
+        // Other_Alphabetic: combining marks (Arabic, Hebrew, Devanagari) and
+        // circled letters. `char::is_alphabetic()` accepts all of these.
+        for mark in ['\u{0345}', '\u{05B0}', '\u{064B}', '\u{093E}', '\u{0E31}', '\u{24B6}', '\u{1F130}'] {
+            assert!(mark.is_alphabetic(), "{mark:?} is Alphabetic");
+            assert!(is_symbol(mark), "{mark:?} is not a Letter");
+        }
+        assert!(symbols.is_valid("password\u{0345}", false));
+        assert!(symbols.is_valid("password\u{24B6}", false));
+        // ASCII whitespace and punctuation are symbols; nothing else is.
+        assert!(is_symbol(' '));
+        assert!(is_symbol('\t'));
+        assert!(is_symbol('\u{b}'));
+        assert!(is_symbol('!'));
+        assert!(is_symbol('€'));
+    }
+
+    /// The embedded table is sorted, non-overlapping, and only lists
+    /// characters the standard library calls alphabetic.
+    #[test]
+    fn the_letter_table_is_exactly_alphabetic_minus_letter() {
+        use super::other_alphabetic::{NON_LETTERS, contains};
+
+        let mut previous = 0;
+        let mut total = 0;
+        for (index, &(start, end)) in NON_LETTERS.iter().enumerate() {
+            assert!(start <= end, "range {index} is inverted");
+            assert!(start > previous, "range {index} overlaps or is unsorted");
+            previous = end;
+            for codepoint in start..=end {
+                let character = char::from_u32(codepoint).expect("a scalar value");
+                assert!(character.is_alphabetic(), "U+{codepoint:04X} is not Alphabetic");
+                assert!(contains(codepoint), "U+{codepoint:04X} is missing");
+                total += 1;
+            }
+        }
+        assert_eq!(NON_LETTERS.len(), 241);
+        assert_eq!(total, 1458);
+    }
+
+    #[test]
+    fn descriptions_are_the_reference_sentences() {
+        assert_eq!(super::DESCRIPTION, "Password must be between 8 and 256 characters long.");
+        assert_eq!(
+            super::DICTIONARY_DESCRIPTION,
+            "Password must be between 8 and 256 characters long, and must not be a common or custom blocked password."
+        );
+        assert_eq!(
+            super::PERSONAL_DATA_DESCRIPTION,
+            "Password must not include any personal data like your name, email, phone number, or custom blocked terms."
+        );
+        assert_eq!(super::HISTORY_DESCRIPTION, "Password shouldn't be in the history.");
+    }
+
+    /// `Proofs\Password::generate()`: the configured length, every character
+    /// from the charset, and the reference's two rejection rules.
+    #[test]
+    fn generated_passwords_use_the_reference_charset_and_length() {
+        let generated = generate(24, super::GENERATED_CHARSET).expect("generated");
+        assert_eq!(generated.len(), 24);
+        assert!(generated.bytes().all(|byte| super::GENERATED_CHARSET.as_bytes().contains(&byte)));
+        assert_ne!(generate(24, super::GENERATED_CHARSET), Some(generated));
+        assert_eq!(super::GENERATED_LENGTH, 16);
+        assert_eq!(super::GENERATED_CHARSET.len(), 87);
+
+        // Every byte of a charset that divides 256 is reachable.
+        let binary = generate(200, "0123456789abcdef").expect("generated");
+        assert_eq!(binary.len(), 200);
+        assert!(binary.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+        assert_eq!(generate(7, super::GENERATED_CHARSET), None);
+        assert_eq!(generate(16, "short"), None);
+        assert_eq!(generate(16, ""), None);
     }
 
     #[test]

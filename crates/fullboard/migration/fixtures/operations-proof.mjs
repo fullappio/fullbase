@@ -304,6 +304,26 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.equal(queueCount(success, "messaging"), 1);
   passed("queue_count_success");
 
+  // A dry run reports the eligible rows without writing, and --type narrows all.
+  const retryDry = succeed("queue-retry", ["webhooks", "--limit", "1", "--dry-run"]);
+  assert.equal(retryDry.dryRun, true);
+  assert.equal(retryDry.retried, 0);
+  assert.equal(retryDry.eligible, 1);
+  assert.equal(retryDry.queues[0].eligible, 1);
+  assert.equal(retryDry.queues[0].remaining, 2);
+  assert.equal(queueCount(succeed("queue-count-failed"), "webhooks"), 2);
+  passed("queue_retry_dry_run_does_not_mutate");
+
+  const retryType = succeed("queue-retry", ["all", "--type", "vcs", "--limit", "10", "--dry-run"]);
+  assert.deepEqual(retryType.types, ["vcs"]);
+  assert.equal(retryType.eligible, 1);
+  assert.equal(retryType.retried, 0);
+  assert.equal(queueCount(succeed("queue-count-failed"), "webhooks"), 2);
+  const conflict = run(binary, ["queue-retry", wrangler, config, state, "webhooks", "--type", "vcs"]);
+  assert.notEqual(conflict.status, 0);
+  assert.match(conflict.stderr, /cannot be retried as --type vcs/);
+  passed("queue_retry_type_filter");
+
   // Retry is bounded by --limit and idempotent once the ledger is drained.
   const retryFirst = succeed("queue-retry", ["webhooks", "--limit", "1"]);
   assert.equal(retryFirst.retried, 1);
@@ -373,6 +393,26 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.equal(statsAgain.gaugesWritten, 0);
   passed("stats_resources_gauges_and_idempotency");
 
+  // A project range narrows the rebuild and keeps the changed-value guard.
+  const range = succeed("stats-resources", ["--from", "ops-proof", "--to", "ops-proof", "--limit", "10"]);
+  assert.deepEqual(range.range, { from: "ops-proof", to: "ops-proof" });
+  assert.equal(range.projects, 1);
+  assert.equal(range.resources.length, 1);
+  assert.equal(range.resources[0].project, "ops-proof");
+  assert.equal(range.gaugesWritten, 0);
+  assert.equal(range.next, "");
+  const page = succeed("stats-resources", ["--from", "console", "--to", "ops-proof", "--limit", "1"]);
+  assert.equal(page.projects, 1);
+  assert.equal(page.next, "console");
+  const restPage = succeed("stats-resources", ["--after", "console", "--from", "console", "--to", "ops-proof"]);
+  assert.equal(restPage.projects, 1);
+  assert.equal(restPage.resources[0].project, "ops-proof");
+  assert.equal(restPage.next, "");
+  const badRange = run(binary, ["stats-resources", wrangler, config, state, "--from", "z", "--to", "a"]);
+  assert.notEqual(badRange.status, 0);
+  assert.match(badRange.stderr, /--from must not sort after --to/);
+  passed("stats_resources_project_range");
+
   const usage = succeed("usage-setup");
   assert.equal(usage.ready, true);
   const requests = usage.events.find((metric) => metric.metric === "network.requests");
@@ -380,6 +420,51 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.equal(requests.total, 30);
   assert.ok(usage.gauges.some((metric) => metric.metric === "users"));
   passed("usage_setup_summary");
+
+  // Verification reads the same tables, asserts row sanity and fails on findings.
+  const usageVerify = succeed("usage-verify");
+  assert.equal(usageVerify.ready, true);
+  assert.equal(usageVerify.status, "pass");
+  assert.equal(usageVerify.events.rows, 2);
+  assert.equal(usageVerify.events.metrics, 1);
+  assert.equal(usageVerify.events.orphanProjects, 0);
+  assert.equal(usageVerify.gauges.projects, 1);
+  assert.ok(usageVerify.checks.every((check) => check.status !== "fail"));
+  passed("usage_verify_clean");
+
+  wranglerSql(`
+INSERT INTO platform_usage_events(project_id,metric,time_ms,value)
+VALUES('ops-missing-project','network.requests',0,5);
+`);
+  const usageFindings = operation("usage-verify");
+  assert.notEqual(usageFindings.status, 0);
+  assert.equal(usageFindings.payload.status, "fail");
+  assert.equal(usageFindings.payload.events.orphanProjects, 1);
+  assert.equal(usageFindings.payload.events.invalid, 1);
+  assert.ok(usageFindings.payload.checks.some((check) => check.name === "references" && check.status === "warn"));
+  assert.ok(usageFindings.payload.checks.some((check) => check.name === "values" && check.status === "fail"));
+  passed("usage_verify_reports_findings");
+
+  // The R2 report is read-only and only claims what the deletion ledgers know.
+  const r2 = succeed("r2-orphans", ["--limit", "1"]);
+  assert.equal(r2.limit, 1);
+  const storage = r2.families.find((family) => family.name === "storage");
+  assert.equal(storage.present, true);
+  assert.equal(storage.rows, 2);
+  assert.equal(storage.due, 2);
+  assert.equal(storage.collectable, 1);
+  assert.equal(storage.blocked, 1);
+  assert.deepEqual(storage.sample, ["ops-proof/gc-due"]);
+  const uploads = r2.families.find((family) => family.name === "uploads");
+  assert.equal(uploads.present, true);
+  assert.equal(uploads.rows, 1);
+  const builds = r2.families.find((family) => family.name === "builds");
+  assert.equal(builds.present, false);
+  assert.ok(r2.missingTables.includes("platform_compute_build_objects"));
+  assert.deepEqual(r2.undetectable, ["avatars", "videos", "function-inputs"]);
+  assert.equal(r2.totals.collectable, 2);
+  assert.equal(r2.totals.blocked, 1);
+  passed("r2_orphans_report");
 
   // Variable and health reports never print values.
   const vars = succeed("vars");
@@ -399,6 +484,14 @@ VALUES('ops-proof','files',${now - 60_000},5);
   assert.ok(doctor.checks.every((check) => check.status !== "fail"));
   assert.ok(!JSON.stringify(doctor).includes(canary), "doctor must not print the encryption key value");
   passed("doctor_passes_without_secrets");
+
+  const doctorJson = succeed("doctor", ["--json"]);
+  assert.equal(doctorJson.format, "json");
+  assert.equal(doctorJson.schema, "doctor/v1");
+  assert.equal(doctorJson.summary.fail, 0);
+  assert.equal(doctorJson.summary.checks, doctorJson.checks.length);
+  assert.equal(doctorJson.summary.pass + doctorJson.summary.warn, doctorJson.summary.checks);
+  passed("doctor_json_shape");
 
   const insecure = operation("doctor", [], { _APP_OPENSSL_KEY_V1: placeholder });
   assert.notEqual(insecure.status, 0, "doctor must fail on the shipped placeholder key");
@@ -460,6 +553,74 @@ SELECT
   const third = succeed("maintenance", ["--batch", "2"]);
   assert.ok(Object.values(third.deleted).every((value) => value === 0));
   passed("maintenance_idempotent");
+
+  // Retention shares the maintenance steps but reports per-table counts and can
+  // run as a dry run. Seed fresh rows so maintenance's earlier drains do not
+  // decide the result.
+  wranglerSql(`
+INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors)
+VALUES
+  ('ops-proof','ops-user','retention-expired-1','${"e".repeat(64)}',${now - 100_000},${now - 3_000},1),
+  ('ops-proof','ops-user','retention-expired-2','${"f".repeat(64)}',${now - 100_000},${now - 2_000},1),
+  ('ops-proof','ops-user','retention-expired-3','${"0".repeat(64)}',${now - 100_000},${now - 1_000},1);
+
+INSERT INTO platform_webhook_deliveries(id,project_id,webhook_id,outbox_id,event,payload,status,attempts,next_attempt_at_ms,created_at_ms)
+VALUES(6,'ops-proof','ops-webhook',9004,'users.ops-user.update','{}','delivered',1,${now},${old});
+
+INSERT INTO platform_outbox(id,project_id,actor_id,event,audit_event,audit_resource,payload,created_at,dispatched_at)
+VALUES
+  (9101,'ops-proof','','users.ops-user.update','user.update','user/ops-user','{}','${oldIso}','${oldIso}'),
+  (9102,'ops-proof','','users.ops-user.update','user.update','user/ops-user','{}','${oldIso}','${oldIso}');
+INSERT INTO platform_event_log(outbox_id,received_at) VALUES(9101,'${oldIso}'),(9102,'${oldIso}');
+`);
+
+  const retentionFamily = succeed("retention", ["--dry-run", "--family", "sessions", "--batch", "1"]);
+  assert.equal(retentionFamily.mode, "dry-run");
+  assert.equal(retentionFamily.tables.length, 1);
+  assert.equal(retentionFamily.tables[0].name, "sessions");
+  assert.equal(retentionFamily.tables[0].eligible, 1);
+  assert.equal(retentionFamily.tables[0].deleted, 0);
+  const unknownFamily = run(binary, ["retention", wrangler, config, state, "--family", "nope"]);
+  assert.notEqual(unknownFamily.status, 0);
+  assert.match(unknownFamily.stderr, /unknown retention family/);
+  passed("retention_family_and_batch");
+
+  const retentionDry = succeed("retention", ["--dry-run", "--batch", "2"]);
+  assert.equal(retentionDry.mode, "dry-run");
+  assert.equal(retentionDry.totals.deleted, 0);
+  assert.equal(retentionDry.tables.find((table) => table.name === "sessions").eligible, 2);
+  assert.equal(retentionDry.tables.find((table) => table.name === "event_log").eligible, 2);
+  assert.equal(retentionDry.tables.find((table) => table.name === "outbox").eligible, 2);
+  assert.equal(retentionDry.tables.find((table) => table.name === "webhook_deliveries").eligible, 1);
+  const unchanged = wranglerSql(`
+SELECT
+  (SELECT COUNT(*) FROM platform_sessions) AS sessions,
+  (SELECT COUNT(*) FROM platform_outbox WHERE id IN (9101,9102)) AS outbox,
+  (SELECT COUNT(*) FROM platform_webhook_deliveries WHERE id=6) AS webhook
+`);
+  assert.deepEqual(unchanged[0], { sessions: 4, outbox: 2, webhook: 1 });
+  passed("retention_dry_run_does_not_mutate");
+
+  const retentionApply = succeed("retention", ["--batch", "2"]);
+  assert.equal(retentionApply.mode, "apply");
+  assert.equal(retentionApply.tables.find((table) => table.name === "sessions").deleted, 2);
+  assert.equal(retentionApply.tables.find((table) => table.name === "event_log").deleted, 2);
+  assert.equal(retentionApply.tables.find((table) => table.name === "outbox").deleted, 2);
+  assert.equal(retentionApply.tables.find((table) => table.name === "webhook_deliveries").deleted, 1);
+  const retentionSecond = succeed("retention", ["--batch", "2"]);
+  assert.equal(retentionSecond.tables.find((table) => table.name === "sessions").deleted, 1);
+  assert.equal(retentionSecond.totals.deleted, 1);
+  const retentionThird = succeed("retention", ["--batch", "2"]);
+  assert.equal(retentionThird.totals.deleted, 0);
+  assert.ok(retentionThird.tables.every((table) => table.deleted === 0));
+  rows = wranglerSql(`
+SELECT
+  (SELECT COUNT(*) FROM platform_sessions) AS sessions,
+  (SELECT COUNT(*) FROM platform_sessions WHERE id='live-session') AS live,
+  (SELECT COUNT(*) FROM platform_outbox WHERE id IN (9101,9102)) AS retained_outbox
+`);
+  assert.deepEqual(rows[0], { sessions: 1, live: 1, retained_outbox: 0 });
+  passed("retention_apply_bounded_and_idempotent");
 
   // An unmigrated database reports zeros, not crashes, and usage-setup refuses
   // to claim a schema that migrations have not created.

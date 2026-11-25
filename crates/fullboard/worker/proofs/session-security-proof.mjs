@@ -701,6 +701,13 @@ try {
   const sdkFallback = sdkSession.headers.get("x-fallback-cookies");
   assert.ok(sdkFallback, "a non-browser client still receives the SDK fallback credential");
   assert.ok(JSON.parse(sdkFallback)[primaryName], "the fallback map uses the project cookie name");
+  const sdkCredential = cookieValue(sdkSession.cookies, primaryName);
+  await call("GET", "/account", { session: cookie(project, sdkCredential, true), status: 200 });
+  await call("GET", "/account", {
+    headers: { "x-fallback-cookies": sdkFallback },
+    status: 200,
+  });
+  await call("GET", "/account", { headers: { "x-appwrite-session": sdkCredential }, status: 200 });
 
   const browserSession = await call("POST", "/account/sessions/anonymous", {
     status: 201,

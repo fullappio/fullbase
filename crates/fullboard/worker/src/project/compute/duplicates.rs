@@ -246,7 +246,11 @@ pub(super) async fn respond(
         if let remote::SourcePayload::External(reason) = &resolved.payload {
             options["external"] = reason.as_str().into();
         }
-        remote::detect_site_adapter(kind, &resource, &mut options, &resolved.payload);
+        let bytes = match &resolved.payload {
+            remote::SourcePayload::Bytes(bytes) => Some(bytes.as_slice()),
+            remote::SourcePayload::External(_) => None,
+        };
+        remote::detect_site_adapter(kind, &resource, &mut options, bytes);
     }
     model["$id"] = deployment.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();

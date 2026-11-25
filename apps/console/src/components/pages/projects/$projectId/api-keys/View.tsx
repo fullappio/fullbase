@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
-import { Key } from 'lucide-react'
+import { Key, KeyRound } from 'lucide-react'
 import { useParams } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { ServiceHeader } from '../shared/ServiceHeader'
 import { ApiKeysList } from '../shared/ApiKeysList'
 import { ApiKeyDrawer } from './ApiKeyDrawer'
 import { ApiKeysEmptyState } from './_components/ApiKeysEmptyState'
+import { CreateEphemeralKey } from './_components/CreateEphemeralKey'
 import {
   useApiKeys,
   useCreateApiKey,
@@ -57,6 +58,7 @@ export function View({ initialData }: ViewProps = {}) {
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null)
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [createdKeySecret, setCreatedKeySecret] = useState<string | null>(null)
+  const [ephemeralDialogOpen, setEphemeralDialogOpen] = useState(false)
 
   // Fetch API keys; pass loader prefetch as initialData to avoid duplicate fetch
   const { apiKeys: apiKeysFromHook, isLoading } = useApiKeys(projectId, {
@@ -285,6 +287,39 @@ export function View({ initialData }: ViewProps = {}) {
             projectId={projectId}
           />
         )}
+
+        <div className="mt-6 overflow-hidden rounded-xl border border-border bg-card/50">
+          <div className="flex flex-col gap-4 px-6 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted">
+                <KeyRound className="h-4 w-4 text-muted-foreground" />
+              </div>
+              <div>
+                <h3 className="text-[15px] font-semibold text-foreground">
+                  {t('Ephemeral API keys')}
+                </h3>
+                <p className="mt-1 max-w-xl text-[13px] text-muted-foreground">
+                  {t(
+                    'Create a key that expires automatically, for scripts and API Explorer requests. Ephemeral keys expire after at most one hour and are never listed here.',
+                  )}
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              className="h-9 shrink-0 text-[13px]"
+              disabled={noCreatePermission}
+              title={
+                noCreatePermission
+                  ? t("You don't have permission to create API keys.")
+                  : undefined
+              }
+              onClick={() => setEphemeralDialogOpen(true)}
+            >
+              {t('Create ephemeral key')}
+            </Button>
+          </div>
+        </div>
       </div>
 
       {/* Create Drawer */}
@@ -317,6 +352,15 @@ export function View({ initialData }: ViewProps = {}) {
         onCopy={handleCopy}
         copiedField={copiedField}
       />
+
+      {/* Ephemeral key dialog */}
+      {projectId ? (
+        <CreateEphemeralKey
+          open={ephemeralDialogOpen}
+          onOpenChange={setEphemeralDialogOpen}
+          projectId={projectId}
+        />
+      ) : null}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

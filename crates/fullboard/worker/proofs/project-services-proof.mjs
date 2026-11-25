@@ -368,6 +368,7 @@ try {
   await request("PUT", "/project/labels", { key: keyAWrite, json: { labels: ["bad-label"] }, status: 400 }).then(
     (body) => assert.equal(body.type, "general_argument_invalid"),
   );
+  await request("PUT", "/project/labels", { key: keyAWrite, json: { labels: null }, status: 400 });
   await request("PUT", "/project/labels", { key: keyARead, json: { labels: ["read-only"] }, status: 401 });
   await request("GET", "/projects/proj-b", { key: keyBRead }).then((body) =>
     assert.deepEqual(body.labels, []),
@@ -397,6 +398,10 @@ try {
     status: 400,
   }).then((body) => assert.equal(body.type, "general_argument_invalid"));
   await request("PUT", "/project/prefs", { key: keyAWrite, json: { prefs: "bad-string" }, status: 400 });
+  await request("PUT", "/project/prefs", { key: keyAWrite, json: { prefs: null }, status: 400 });
+  await request("PUT", "/project/prefs", { key: keyAWrite, json: {}, status: 400 }).then((body) =>
+    assert.equal(body.type, "general_argument_invalid"),
+  );
   const prefsAudit = await row(
     "SELECT audit_event,audit_resource FROM platform_outbox WHERE project_id='proj-a' AND audit_event='project.prefs.update'",
   );

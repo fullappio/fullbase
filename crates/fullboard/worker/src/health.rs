@@ -203,10 +203,10 @@ async fn probe_bucket(env: &Env, name: &str, prefix: &str) -> Result<()> {
     Ok(())
 }
 
-/// The reference compares the local clock with a third-party NTP server over
-/// UDP. Workers have no UDP socket and this deployment has no second time
-/// source, so the platform clock is reported as both readings: the gap is
-/// zero by construction and the RFC keeps the two-source contract open.
+/// Unix seconds from the runtime clock: `worker::Date::now()`, the isolate's
+/// wall clock rather than a monotonic timer. This route has a single time
+/// source, so `remoteTime` and `localTime` carry the same reading and `diff`
+/// is zero by construction; the value is not a clock-drift measurement.
 fn time() -> Result<Response> {
     let local = (Date::now().as_millis() / 1_000) as i64;
     json_response(&json!({

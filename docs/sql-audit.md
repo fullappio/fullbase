@@ -7,7 +7,7 @@ only: no column, table, trigger, foreign key or row is dropped or rewritten.
 | | |
 |---|---|
 | Scope | List routes under `crates/fullboard/worker/src/**` and the Cron sweeps registered in `events.rs` / `workers/**` |
-| Migration snapshot | 130 files after `0142`; migrations `0141` and `0142` landed while this audit ran |
+| Migration snapshot | 131 files at the verified snapshot; `0141` and `0143`–`0145` landed by concurrent changes while this audit ran; this audit’s file is `0142` |
 | Verification | Every migration replayed into SQLite 3.53.4 through `node:sqlite` with `PRAGMA foreign_keys=ON`; `EXPLAIN QUERY PLAN` on each statement; executable proof in `crates/fullboard/migration/fixtures/sql-index-proof.mjs` |
 | Result | 16 list statements (17 endpoints) and 28 sweep/claim statements use an index with no table scan; 14 indexes added; remaining scans are listed in §5 |
 | Not executed | Any remote D1/Miniflare deployment or write. Plans are the local SQLite planner’s, not a production `EXPLAIN` on D1 |
@@ -27,9 +27,10 @@ view is evaluated per authenticated request without a tenant predicate, and the
 health census reads whole tables by design. Both are listed in §5 with the code
 change each needs; neither is in the migration’s scope.
 
-Numbering: three concurrent changes took `0141` (`jobs_events`,
-`project_metadata_secrets`, `retention`) while this audit was being written.
-This audit’s migration is `0142` and replays after all of them.
+Numbering: concurrent changes added `0141_jobs_events`, `0143_account_keys`,
+`0144_project_metadata_secrets` and `0145_retention` around this audit’s
+`0142_sql_hot_path_indexes.sql`. The proof replays the whole directory in
+filename order, so the index is verified against the final set, not a snapshot.
 
 ## 1. Method
 
@@ -152,7 +153,8 @@ outside that queue.
 | `platform_record_operator_runs_project` | `platform_record_operator_runs` | `project_id` | project-delete cascade |
 
 No new index has the same column signature and partial flag as an index already
-defined by `0001`–`0141`; the proof asserts that against the pre-`0142` schema.
+defined by any other migration in the directory; the proof asserts that against
+the schema without `0142`.
 
 ## 5. Remaining scans
 

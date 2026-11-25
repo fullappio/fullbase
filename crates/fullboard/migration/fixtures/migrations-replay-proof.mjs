@@ -31,10 +31,10 @@
 //   * the migrations that are safe to re-apply (0093, 0094, 0095, 0098, 0135)
 //     run a second time on the populated database without a duplicate object
 //     error and keep the rows. 0130 and 0131 are drop-and-rebuild migrations
-//     and are one-shot: a second run drops the indexes 0137/0141 add to the
+//     and are one-shot: a second run drops the indexes 0137/0145 add to the
 //     outbox and the triggers 0134 adds to the relation table, and 0130 resets
 //     a webhook delivery's claim token;
-//   * an upgrade database stopped before 0130 and then finished with 0130-0143
+//   * an upgrade database stopped before 0130 and then finished with 0130-0145
 //     produces the same schema as a fresh apply, keeps outbox ids and ledgers,
 //     and shows the two documented data losses (0130 clears `claim_token`,
 //     0131 drops an orphan edge);
@@ -44,12 +44,11 @@
 //   * every direct project foreign key cascades, and a fully seeded project
 //     leaves no tenant row behind after `DELETE FROM platform_projects`.
 //
-// Counts re-measured on 2026-11-25 after 0141-0143: 131 migrations, 155
-// logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 183 triggers
-// and 225 explicit indexes. The tree currently ships three files numbered 0141
-// (`0141_jobs_events.sql`, `0141_project_metadata_secrets.sql`,
-// `0141_retention.sql`); all apply in filename order, and the
-// filename-numbering scenario reports the collision.
+// Counts re-measured on 2026-11-25 after 0141-0145 (jobs events, hot-path
+// indexes, account keys, project metadata secrets and retention): 131
+// migrations, 155 logical tables, 13 FTS5 tables with 64 shadow tables, 22
+// views, 183 triggers and 225 explicit indexes. The filename scenarios assert
+// one file per number and one file per name.
 //
 // The proof needs no Worker bundle, Wrangler or Cloudflare account.
 
@@ -83,10 +82,10 @@ const EXPECTED = {
 // `IF NOT EXISTS` guards for 0093/0094/0095/0098/0135. 0130 and 0131 are
 // deliberately not in this list: they drop and rebuild their table, so a second
 // run drops the objects later migrations added to it (0137's
-// `platform_outbox_delivered` and 0141's `platform_outbox_audit` index, 0134's
-// relation validation triggers) and 0130 restores a webhook delivery without
-// its `claim_token`. The other migrations are one-shot schema changes that
-// Wrangler records and never replays.
+// `platform_outbox_delivered` and 0145_retention's `platform_outbox_audit`
+// index, 0134's relation validation triggers) and 0130 restores a webhook
+// delivery without its `claim_token`. The other migrations are one-shot schema
+// changes that Wrangler records and never replays.
 const replayable = [
   "0093_record_relations.sql",
   "0094_transaction_relations.sql",
@@ -565,7 +564,7 @@ check("d1_migrations applies each filename once and records only committed files
 // ---------------------------------------------------------------------------
 // Upgrade path. A database that stopped before 0130 (the local `.wrangler`
 // ledger is at 0099) applies every file before 0130, holds tenant data, and
-// then receives 0130-0143. The tail must land on the same schema as a fresh
+// then receives 0130-0145. The tail must land on the same schema as a fresh
 // apply and keep the outbox high-water mark; the two known data losses are
 // asserted.
 // ---------------------------------------------------------------------------
@@ -683,7 +682,7 @@ check("upgrade from the pre-0130 schema matches a fresh apply and keeps outbox i
 // splitter or a manual re-apply does. These scenarios assert the documented
 // damage instead of accepting a bare "the statements ran".
 // ---------------------------------------------------------------------------
-check("re-applying 0130 keeps outbox rows but drops the 0137/0141 indexes and the webhook claim", () => {
+check("re-applying 0130 keeps outbox rows but drops the 0137/0145 indexes and the webhook claim", () => {
   const redo = applyAll();
   insertProject(redo, "reapply-0130");
   seedOutboxLedger(redo, "reapply-0130", { claimToken: "worker-claim" });
@@ -698,7 +697,7 @@ check("re-applying 0130 keeps outbox rows but drops the 0137/0141 indexes and th
       removed: ["index platform_outbox_audit", "index platform_outbox_delivered"],
       added: [],
     },
-    "0130 drops the indexes 0137/0141 added to the rebuilt outbox",
+    "0130 drops the indexes 0137/0145 added to the rebuilt outbox",
   );
   assert.deepEqual(
     redo
@@ -900,7 +899,7 @@ assert.deepEqual(
     "platform_outbox_realtime_cursor",
     "platform_outbox_transaction",
   ],
-  "0130 restores its three outbox indexes, 0137 adds the delivered sweep and 0141 the audit sweep",
+  "0130 restores its three outbox indexes, 0137 adds the delivered sweep and 0145 the audit sweep",
 );
 assert.equal(
   db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_outbox'").get().n,

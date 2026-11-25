@@ -8,7 +8,6 @@ import {
 } from '@/lib/react-query/hooks'
 import { throwRedirectIfDedicatedDatabaseProvisioning } from '@/lib/databases/dedicated-database-provisioning-access'
 import { postgresNav } from '@/lib/postgres-database-routes'
-import { DatabaseTypeUnavailable } from '@/components/pages/projects/$projectId/databases/_components/DatabaseTypeUnavailable'
 import { PostgresSidebarProvider } from '@/components/pages/projects/$projectId/databases/postgres/_components/PostgresSidebarContext'
 import { PostgresShell } from '@/components/pages/projects/$projectId/databases/postgres/PostgresShell'
 
@@ -64,11 +63,7 @@ export const Route = createFileRoute(
 })
 
 function PostgresDatabaseLayout() {
-  const { projectId, databaseId } = Route.useParams()
-
-  if (!isCloudProfile()) {
-    return <DatabaseTypeUnavailable projectId={projectId} />
-  }
+  const { databaseId } = Route.useParams()
 
   return (
     <PostgresSidebarProvider key={databaseId} databaseId={databaseId}>

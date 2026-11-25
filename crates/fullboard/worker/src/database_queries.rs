@@ -596,7 +596,12 @@ impl<'a> QueryPlan<'a> {
     }
 
     pub fn mutation(filters: &[String], catalog: Catalog<'a>, fixed_parameters: usize) -> Result<Self, QueryError> {
-        let plan = Self::parse_pairs(filters.iter().map(|filter| ("queries", filter.as_str())), catalog, fixed_parameters, -1)?;
+        let plan = Self::parse_pairs(
+            filters.iter().map(|filter| ("queries", filter.as_str())),
+            catalog,
+            fixed_parameters,
+            -1,
+        )?;
         // A bulk mutation compiles its filters straight to SQL; a pattern has no
         // SQL form in D1, so it cannot decide which rows the write touches.
         if !plan.regex.is_empty() {
@@ -768,9 +773,7 @@ impl<'a> QueryPlan<'a> {
                             for value in &wire.values {
                                 let name = value.as_str().ok_or(QueryError::Invalid)?;
                                 let field = Field::parse(name, catalog)?;
-                                if field.kind.array()
-                                    || field.kind.spatial().is_some()
-                                    || field.kind.vector().is_some()
+                                if field.kind.array() || field.kind.spatial().is_some() || field.kind.vector().is_some()
                                 {
                                     return Err(QueryError::Invalid);
                                 }
@@ -874,7 +877,9 @@ impl<'a> QueryPlan<'a> {
                                         }
                                     }
                                     if let Some((root, _)) = name.split_once('.') {
-                                        if columns.iter().any(|column| column.key == root && column.kind == "relationship")
+                                        if columns
+                                            .iter()
+                                            .any(|column| column.key == root && column.kind == "relationship")
                                         {
                                             // The reference validates the nested path and
                                             // selects it inside the related documents; this
@@ -984,7 +989,11 @@ impl<'a> QueryPlan<'a> {
             let sequence_descending =
                 query.order.iter().find(|order| order.field.sql() == "sequence").is_some_and(|order| order.descending);
             if !query.order.iter().any(|order| order.field.sql() == "cursor_key") {
-                query.order.push(Order { field: Field::TIE_BREAKER, descending: sequence_descending, name: String::new() });
+                query.order.push(Order {
+                    field: Field::TIE_BREAKER,
+                    descending: sequence_descending,
+                    name: String::new(),
+                });
             }
         }
         let joins = std::mem::take(&mut query.joins);
@@ -1052,9 +1061,6 @@ impl<'a> QueryPlan<'a> {
                     return Err(QueryError::Invalid);
                 }
             }
-        }
-        if self.joins.is_empty() && self.order.iter().any(|order| order.name.contains('.')) {
-            return Err(QueryError::Unsupported);
         }
         for having in &self.having {
             let aggregate = self.aggregates.iter().any(|aggregate| aggregate.alias == having.attribute);
@@ -1890,12 +1896,7 @@ fn parse_join(wire: &Wire) -> Result<Join, QueryError> {
         (left, right) if valid_id(left) && valid_id(right) => (left.to_owned(), right.to_owned()),
         _ => return Err(QueryError::Unsupported),
     };
-    Ok(Join {
-        collection: wire.attribute.clone(),
-        alias: alias.clone(),
-        main_attribute,
-        joined_attribute,
-    })
+    Ok(Join { collection: wire.attribute.clone(), alias: alias.clone(), main_attribute, joined_attribute })
 }
 
 fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {

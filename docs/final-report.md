@@ -1,6 +1,6 @@
 # Final report — Rust/Cloudflare migration
 
-**Status: consolidated, read-only, measured 2026-11-25T00:45Z.** This document
+**Status: consolidated, read-only, measured 2026-11-25T00:52Z.** This document
 adds no code, configuration, scenario, RFC text or proof result; every figure is
 cited to a source file, a command run during this pass, or a recorded run.
 
@@ -229,7 +229,7 @@ Local work cannot close these.
 | [`sql-safety.md`](sql-safety.md) | 1,349 statements, 0 injection; 3 confirmed + H1–H4 + unprefixed R2 keys | Import now writes `grant.project`; upload abandon enqueues `platform_storage_gc`; health usage/stats use a console-admin check. H1–H4 and R2 key prefixes remain. **No runtime proof** of post-audit fixes. |
 | [`concurrency.md`](concurrency.md) | 89 write paths, 189 batches, 665 DML lines; 0 High, 9 Medium, 11 Low | **Runtime pending.** Non-unique identity-email view, OAuth refresh before CAS, fixed 120 s build lease, S3 split transactions. Correct under D1 single-writer; portability risk. |
 | [`pagination.md`](pagination.md) | 21 findings on 103 list routes: 4 High, 10 Medium, 6 Low, 1 parity-check | **Not re-audited after the tree moved.** Cursor 404-instead-of-400 sites remain in source. No A/B proof. |
-| [`migration-lint.md`](migration-lint.md) | 116-file snapshot / 867 statements; 2 Critical (0134 syntax, plaintext transfer secret), several High | 0134 uses a literal `RAISE(ABORT, …)`; the transfer secret is sealed (`0111`, `transfers.rs`). The audit has not been replayed on 126 or 129 files. `0130`'s rebuild still drops the `0137` index (harness-validation). |
+| [`migration-lint.md`](migration-lint.md) | 116-file snapshot / 867 statements; 2 Critical (0134 syntax, plaintext transfer secret), several High | 0134 uses a literal `RAISE(ABORT, …)`; the transfer secret is sealed (`0111`, `transfers.rs`). The audit has not been replayed on 126, 129 or 131 files. `0130`'s rebuild still drops the `0137` index (harness-validation). |
 | [`api-compatibility.md`](api-compatibility.md) | 20 risks R1–R20 | `compat` implements response V16–V30, request V16–V27, negotiation/warning; 50-case proof. **Per-route wiring remains**; generator still pins `1.8.0`; 2 aliases missing. |
 | [`upload-security.md`](upload-security.md) | 18 entry points, 20 findings: 3 High, 7 Medium | Open: S3 body before auth, S3 MIME/SVG bypass, multipart plaintext-before-encryption; `Content-Length` trust; no upload rate limit. S3 multipart is now implemented, which makes the multipart findings more relevant, not less. |
 | [`http-security.md`](http-security.md) | 46 response paths: 8 Medium, 2 Low/Medium, 5 Low | Open: custom domains/upgrades bypass the header hook; `SameSite=None`; universal preflight; MQTT origin unchecked; no default `no-store`. |
@@ -251,7 +251,7 @@ Local work cannot close these.
   S3 SigV4) are fixed in source; placeholder rejection has a recorded proof.
 - Local backup/restore round-trip passed on its pinned schema; migration replay
   passed on 126 files with the fixture constants corrected. The committed
-  fixture still pins 123, and the 129-file tree is blocked by duplicate `0141`.
+  fixture still pins 123, and the 131-file tree is blocked by duplicate `0141`.
 
 ## 7. Implemented but proof pending
 
@@ -385,7 +385,7 @@ crates/fullboard/migration/run-local-campaign.sh \
 Exit 0 means every executed proof passed; manual proofs and state seeds do not
 fail the run. This is **not** A/B parity and does not execute the 149 registered
 manifests. `migrations-replay-proof.mjs` fails until its constants are moved to
-126 migrations / 152 tables / 198 indexes; the current 129-file tree needs its
+126 migrations / 152 tables / 198 indexes; the current 131-file tree needs its
 own replay and counts, which are not yet established.
 
 **10.5 Candidate freeze.** Prepare a directory outside the repository containing
@@ -458,7 +458,7 @@ These were **not** executed here; Bun and `node_modules` are absent.
 |---|---:|---:|
 | Contracts implemented / partial / discovered | 504 / 336 / 91 | **551 / 343 / 37** |
 | Registry regeneration | 23:15Z (`a53272a8f3`) | **00:08Z (`f898f6fc8b`), refreshed 00:44Z** |
-| Migrations | 126 | **129**, replay blocked by duplicate `0141`; last replay 126 |
+| Migrations | 126 | **131**, replay blocked by duplicate `0141`; last replay 126 |
 | E2E manifests / scenarios | 149 / 3,025 (140 registered) | **163 / 3,197** (149 registered) |
 | Candidate manifests / scenarios | 9 / 55 | **14 / 134** |
 | Proof artifacts | 110 | runner **152** proofs, **79 indexed**, 974 checks; 176 proof-named artifacts per E2E |
@@ -473,10 +473,11 @@ These were **not** executed here; Bun and `node_modules` are absent.
 The documents below were also being edited while this report was written; each
 item is as read at 00:46Z and may be fixed by a concurrent refresh.
 
-- **`rfc/migration-rust-cloudflare.md`** now has 129 migrations, the duplicate
-  `0141`, 163 manifests and the blocked replay, but its summary table and
-  registry paragraph still show **504 / 336 / 570 / 91**. The 00:44Z
-  `registry-final.md` shows 551 / 343 / 570 / 37 (37 discovered).
+- **`rfc/migration-rust-cloudflare.md`** records 129 migrations, the duplicate
+  `0141` and the blocked replay (the tree is now 131 with three `0141` files),
+  and 163 manifests, but its summary table and registry paragraph still show
+  **504 / 336 / 570 / 91**. The 00:44Z `registry-final.md` shows
+  551 / 343 / 570 / 37 (37 discovered).
 - **`docs/final-gaps.md` (23:04Z)** still reports A3 schedules as inert (closed
   by `workers/schedules.rs`), B10 as a blanket "aggregates/geo 501" (they are
   implemented; only regex/random/outer joins/groupByTimeBucket remain), B12 S3
@@ -493,10 +494,10 @@ item is as read at 00:46Z and may be fixed by a concurrent refresh.
   `docs/migration-status.md` and `docs/release-notes.md` still print
   **16 / 2 / 2**. `release-notes.md` is explicitly flagged as stale by the
   verification document.
-- **`docs/deployment.md` (00:28Z)** now counts 129 migrations and 296 sources,
-  but reports a local D1 at 99/129 applied; `.wrangler/state` is absent from the
-  tree at this read, and `migration-status` says only an out-of-repo stale state
-  survives. Re-check before quoting "99 applied".
+- **`docs/deployment.md` (00:28Z)** counts 129 migrations (the tree is 131) and
+  296 sources, but reports a local D1 at 99/129 applied; `.wrangler/state` is
+  absent from the tree at this read, and `migration-status` says only an
+  out-of-repo stale state survives. Re-check before quoting "99 applied".
 - **`docs/test-run.md`** records 399/4 at 22:32Z. The failing `roles.rs` and
   `conformance.rs` were edited at 23:42/23:46; no rerun is recorded either way.
 - **`docs/local-campaign.md`** inventory (110 artifacts, 39 automated, 140
@@ -504,16 +505,16 @@ item is as read at 00:46Z and may be fixed by a concurrent refresh.
   automated, 149 unique registered; 150 printed because `storage-acl.json` is
   included twice).
 - **`docs/sbom.md`** describes 123 migrations and a 20:49Z bundle; the tree has
-  129 files, a blocked replay and a stale bundle.
-- **`docs/migration-lint.md`** is a 116-file snapshot; neither 126 nor 129 files
-  have been linted, and the `0130` rebuild finding is confirmed by
+  131 files, a blocked replay and a stale bundle.
+- **`docs/migration-lint.md`** is a 116-file snapshot; 126, 129 and 131 files
+  have not been linted, and the `0130` rebuild finding is confirmed by
   `harness-validation`.
 
 ### 11.3 Limits
 
 - The branch was being written throughout this consolidation. HEAD moved from
   `1cfa019f8f` to `2bef6fc8cd` during the audit window and again while this
-  report was written; migration files moved from 126 to 129 and E2E manifests
+  report was written; migration files moved from 126 to 131 and E2E manifests
   from 158 to 163.
 - Counts come from different snapshots: registry 00:44Z, migration-status
   00:00Z, SDK/Console 23:34Z, E2E 00:44Z, security 00:44Z, deployment 00:28Z,

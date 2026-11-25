@@ -255,9 +255,7 @@ fn match_range(range: &str) -> Option<String> {
 pub(crate) fn translate(locale: &str, key: &str) -> Option<&'static str> {
     let canonical = catalog_code(locale);
     let dictionary = canonical.and_then(|code| TRANSLATIONS.get(code)).or_else(|| {
-        canonical
-            .and_then(|code| code.split_once('-'))
-            .and_then(|(language, _)| TRANSLATIONS.get(language))
+        canonical.and_then(|code| code.split_once('-')).and_then(|(language, _)| TRANSLATIONS.get(language))
     });
     dictionary
         .and_then(|values| values.get(key))
@@ -438,7 +436,10 @@ mod tests {
         assert_eq!(translate("fr-ca", "emails.verification.subject"), Some("Vérification du compte"));
         // `he` leaves many keys out; those resolve to English rather than a placeholder.
         assert_eq!(translate("he", "emails.otpSession.subject"), Some(english));
-        assert_eq!(translate("ar-ma", "emails.magicSession.optionButton"), Some(translate("en", "emails.magicSession.optionButton").unwrap()));
+        assert_eq!(
+            translate("ar-ma", "emails.magicSession.optionButton"),
+            Some(translate("en", "emails.magicSession.optionButton").unwrap())
+        );
         assert_eq!(translate("unknown", "emails.verification.subject"), Some(english));
     }
 
@@ -457,12 +458,11 @@ mod tests {
         ];
         const FIELDS: [&str; 9] =
             ["subject", "preview", "hello", "body", "footer", "thanks", "buttonText", "signature", "securityPhrase"];
-        let english: BTreeMap<String, String> =
-            serde_json::from_str(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../app/config/locale/translations/en.json"
-            )))
-            .unwrap();
+        let english: BTreeMap<String, String> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../app/config/locale/translations/en.json"
+        )))
+        .unwrap();
         for code in super::CATALOG.codes.iter().map(|code| code.code.as_str()) {
             for template in TEMPLATES {
                 for field in FIELDS {
