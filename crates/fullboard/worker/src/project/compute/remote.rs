@@ -81,7 +81,7 @@ impl Provider {
             Self::Gitea => {
                 endpoint(env, "_APP_VCS_GITEA_BROWSER_ENDPOINT", &endpoint(env, "_APP_VCS_GITEA_ENDPOINT", ""))
             }
-            Self::Bitbucket => "https://bitbucket.org".to_owned(),
+            Self::Bitbucket => fixture_origin(env).unwrap_or_else(|| "https://bitbucket.org".to_owned()),
             Self::Entire | Self::Origin => String::new(),
         }
     }
