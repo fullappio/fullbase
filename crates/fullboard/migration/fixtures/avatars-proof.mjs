@@ -952,7 +952,7 @@ try {
     assert.equal(uploaded.body.name, "Photo Team");
 
     const alias = await request("GET", "/teams/photo-team/photo?width=0&height=0", { session });
-    const canonical = await request("GET", "/v1/avatars/teams/photo-team/photo?width=0&height=0", { session });
+    const canonical = await request("GET", "/avatars/teams/photo-team/photo?width=0&height=0", { session });
     assert.equal(alias.status, 200);
     assert.equal(alias.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(pngSize(alias.bytes), { width: 64, height: 64 });
@@ -980,7 +980,7 @@ try {
 
     const removed = await request("DELETE", "/teams/photo-team/photo", { session });
     assert.equal(removed.status, 204);
-    const placeholder = await request("GET", "/v1/avatars/teams/photo-team/photo?width=0&height=0", { session });
+    const placeholder = await request("GET", "/avatars/teams/photo-team/photo?width=0&height=0", { session });
     assert.deepEqual(pngSize(placeholder.bytes), { width: 1024, height: 1024 });
     passed("team_photo_alias_delete");
   }

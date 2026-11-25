@@ -124,7 +124,6 @@ async fn authorize(
     env: &Env,
     db: &D1Database,
     names: &'static [&'static str],
-    write: bool,
 ) -> Result<std::result::Result<Grant, Response>> {
     let project = access::request_project(request)?;
     if access::admin_mode(request, &project)? {
@@ -142,9 +141,8 @@ async fn authorize(
             }
             Ok(Grant { project, session: None, actor: String::new(), admin: false })
         }
-        Access::Granted { session: None, key_digest: None, .. } if !write => {
-            Ok(Grant { project, session: None, actor: String::new(), admin: false })
-        }
+        // A keyless guest has no team or account scope; the reference refuses
+        // both photo routes instead of serving them publicly.
         Access::Granted { .. } => Err(Denial::Scope { names, role: "guests" }.response()?),
     })
 }
@@ -207,7 +205,7 @@ async fn admin_grant(
 async fn user(request: &mut Request, env: &Env, action: Action) -> Fallible {
     let db = env.d1("PLATFORM")?;
     let names = if matches!(action, Action::Get) { AVATARS_READ } else { AVATARS_WRITE };
-    let grant = match authorize(request, env, &db, names, !matches!(action, Action::Get)).await? {
+    let grant = match authorize(request, env, &db, names).await? {
         Ok(grant) => grant,
         Err(response) => return Ok(response),
     };
@@ -245,7 +243,7 @@ async fn user(request: &mut Request, env: &Env, action: Action) -> Fallible {
 async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fallible {
     let db = env.d1("PLATFORM")?;
     let names = if matches!(action, Action::Get) { TEAMS_READ } else { TEAMS_WRITE };
-    let grant = match authorize(request, env, &db, names, !matches!(action, Action::Get)).await? {
+    let grant = match authorize(request, env, &db, names).await? {
         Ok(grant) => grant,
         Err(response) => return Ok(response),
     };
