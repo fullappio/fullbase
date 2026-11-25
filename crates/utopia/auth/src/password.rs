@@ -345,10 +345,12 @@ mod tests {
         }
         assert!(symbols.is_valid("password\u{0345}", false));
         assert!(symbols.is_valid("password\u{24B6}", false));
-        // ASCII whitespace and punctuation are symbols; nothing else is.
-        assert!(is_symbol(' '));
-        assert!(is_symbol('\t'));
-        assert!(is_symbol('\u{b}'));
+        // `src/Appwrite/Auth/Validator/PasswordStrength.php:83` matches a symbol
+        // with `/[^\p{L}\p{N}\s]/u`: punctuation and currency signs are symbols,
+        // ASCII whitespace is not.
+        assert!(!is_symbol(' '));
+        assert!(!is_symbol('\t'));
+        assert!(!is_symbol('\u{b}'));
         assert!(is_symbol('!'));
         assert!(is_symbol('€'));
     }
@@ -399,7 +401,8 @@ mod tests {
         assert!(generated.bytes().all(|byte| super::GENERATED_CHARSET.as_bytes().contains(&byte)));
         assert_ne!(generate(24, super::GENERATED_CHARSET), Some(generated));
         assert_eq!(super::GENERATED_LENGTH, 16);
-        assert_eq!(super::GENERATED_CHARSET.len(), 87);
+        // `packages/auth/src/Proofs/Password.php:38` — `strlen()` is 88 bytes.
+        assert_eq!(super::GENERATED_CHARSET.len(), 88);
 
         // Every byte of a charset that divides 256 is reachable.
         let binary = generate(200, "0123456789abcdef").expect("generated");

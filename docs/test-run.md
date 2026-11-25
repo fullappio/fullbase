@@ -261,3 +261,29 @@ The following were **not** executed in this run and must not be reported as pass
 - Isolated build artifacts were written to `/tmp/opencode/fb-foundation-target/` (about
   3.2 GB) and removed after the run; re-running any command above recreates them.
 - Repository `target/` was not used by any command in this report.
+## Re-run 2026-11-25 — all nine crates pass
+
+Command (CI's offline slice):
+
+```sh
+cargo +1.99.1 test --locked --offline -p utopia-auth -p utopia-validators \
+  -p utopia-image -p utopia-locale -p utopia-emails -p utopia-domains \
+  -p utopia-dsn -p utopia-user-agent -p php-std
+```
+
+Exit 0. **30 test targets: 465 passed, 0 failed, 0 ignored** (counts include doctests;
+`fullboard-migration` is compile-only).
+
+The four failures in the 24 November pass are gone: `utopia-validators` passes 46/46 and
+`utopia-image` passes its unit tests and doctests.
+
+The re-run also exposed two deterministic failures in `utopia-auth` that the 24 November
+list did not contain (the tests were added afterwards). Both were **test** errors, not
+implementation errors:
+
+| Test | Assertion | Reference |
+|---|---|---|
+| `generated_passwords_use_the_reference_charset_and_length` | expected `GENERATED_CHARSET.len() == 87` | `packages/auth/src/Proofs/Password.php:38` is the same string, 88 bytes; the test now asserts 88 |
+| `symbols_use_pcre_letter_categories` | asserted ASCII whitespace is a symbol | `src/Appwrite/Auth/Validator/PasswordStrength.php:83` matches `/[^\p{L}\p{N}\s]/u`, so space, tab and vertical tab are **not** symbols; the assertions are inverted and the comment is corrected |
+
+Both fixes cite the reference in the test body.
