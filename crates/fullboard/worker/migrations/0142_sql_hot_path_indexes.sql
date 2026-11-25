@@ -90,3 +90,22 @@ CREATE INDEX IF NOT EXISTS platform_proxy_hostnames_delete
 -- project-scoped when two projects ever share a monitor ID.
 CREATE INDEX IF NOT EXISTS platform_monitors_lookup
     ON platform_monitors (id, project_id);
+
+-- The messaging dispatcher announces every `ready` plan whose message is still
+-- `processing`, in `touched_at_ms` order. `platform_messaging_delivery_plans_
+-- resume` is partial on the non-terminal phases and `_retention` is partial on
+-- the terminal ones, so neither could serve this query; it scanned the plan
+-- table every run. The phase-leading index seeks `ready` and returns the page
+-- already ordered.
+CREATE INDEX IF NOT EXISTS platform_messaging_delivery_plans_ready
+    ON platform_messaging_delivery_plans (phase, touched_at_ms, project_id, message_id);
+
+-- Two project children had no index on their cascade key, so deleting a
+-- project scanned their whole table once per attempt (M-14, the same class as
+-- `platform_schema_jobs`). Both rows belong to one project and are small, but
+-- the scan is unbounded on a shared database.
+CREATE INDEX IF NOT EXISTS platform_function_event_payloads_project
+    ON platform_function_event_payloads (project_id);
+
+CREATE INDEX IF NOT EXISTS platform_record_operator_runs_project
+    ON platform_record_operator_runs (project_id);

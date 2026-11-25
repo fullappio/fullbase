@@ -568,9 +568,7 @@ build_compose_arrays() {
       COMPOSE_PROFILE_ARGS=()
       ;;
     separate)
-      if [ -f "$COMPOSE_OVERLAY_ABS" ]; then
-        COMPOSE_FILES+=(-f "$COMPOSE_OVERLAY_ABS")
-      fi
+      COMPOSE_FILES+=(-f "$COMPOSE_OVERLAY_ABS")
       COMPOSE_PROFILE_ARGS=(--profile separate)
       ;;
     *)
@@ -1554,7 +1552,11 @@ print_plan() {
   printf '# reference: %s\n' "$reference_display"
   printf '# candidate: %s\n' "$candidate_display"
   printf '# output: %s\n' "$out_display"
-  printf '# seed plan: %s\n' "$plan_display"
+  if [ "$COMPARE_ONLY" -eq 1 ]; then
+    printf '# seed plan: <not used: compare-only compares pre-seeded systems>\n'
+  else
+    printf '# seed plan: %s\n' "$plan_display"
+  fi
   printf '# registered HTTP manifests: %d\n' "${#MANIFESTS[@]}"
   printf '\n# --- 1. preflight (the real run refuses to continue on any missing item) ---\n'
   printf '%s --check' "$0"
@@ -1562,7 +1564,9 @@ print_plan() {
   printf '\n'
   printf '\n# --- 2. output directory and shared seed plan ---\n'
   printf 'mkdir -p %s/manifests %s/seed\n' "$out_display" "$out_display"
-  if [ -n "$SEED_PLAN" ]; then
+  if [ "$COMPARE_ONLY" -eq 1 ]; then
+    printf '# compare-only: no seed plan is written or applied\n'
+  elif [ -n "$SEED_PLAN" ]; then
     printf 'cp %s %s/seed-plan.txt\n' "$SEED_PLAN" "$out_display"
   else
     printf '%s --out %s   # generates the default project plan into seed-plan.txt\n' "$0" "$out_display"
@@ -1860,7 +1864,9 @@ fi
 
 REFERENCE_COMMIT="$(parse_reference_commit)"
 CANDIDATE_DATABASE="$(parse_candidate_database)"
-set_reference_urls
+if [ "$COMPARE_ONLY" -eq 0 ]; then
+  set_reference_urls
+fi
 if ! inventory_manifests; then
   die "cannot read the HTTP manifest registry from $PARITY_HTTP_SOURCE"
 fi
@@ -1876,8 +1882,8 @@ case "$MODE" in
     exit 0
     ;;
   dry-run)
-    set_reference_urls
     if [ "$COMPARE_ONLY" -eq 0 ]; then
+      set_reference_urls
       if [ -z "$REFERENCE_DIR_ABS" ]; then
         case "$REFERENCE_DIR" in
           /*) REFERENCE_DIR_ABS="$REFERENCE_DIR" ;;

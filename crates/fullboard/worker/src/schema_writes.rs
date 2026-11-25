@@ -139,7 +139,17 @@ impl<'a> Route<'a> {
         let Some(collection) = decode_id(self.collection) else {
             return invalid_id(if self.tables { "tableId" } else { "collectionId" });
         };
-        let mut body = if self.operation == Operation::Delete {
+        // A relationship update has no required parameter, so an empty PATCH is
+        // a valid no-op (the reference router fills every optional param). The
+        // typed attribute updates still reject it through their `required`
+        // check, exactly like a body that omits the field.
+        let bodyless = || -> Result<bool> {
+            Ok(request.inner().body().is_none()
+                || request.headers().get("content-length")?.as_deref() == Some("0"))
+        };
+        let mut body = if self.operation == Operation::Delete
+            || (self.operation == Operation::Update && bodyless()?)
+        {
             Map::new()
         } else {
             match request.json::<Map<String, Value>>().await {
@@ -148,7 +158,7 @@ impl<'a> Route<'a> {
             }
         };
         if self.operation == Operation::Create && self.attribute_type == Some("relationship") {
-            return self.create_relationship(body, env, &project, &digest, &database, &collection).await;
+            return self.create_relationship(body, env, scope, &project, &digest, &database, &collection).await;
         }
         let key = match self.key {
             Some(value) => decode_id(value),
@@ -178,16 +188,13 @@ impl<'a> Route<'a> {
         };
         match self.operation {
             Operation::Create => {
-                if snapshot.definition.is_some() {
-                    return self.duplicate(&key);
-                }
                 if snapshot.count >= 100 {
                     return self.error(400, "limit_exceeded", "The maximum number of schema entries has been reached.");
                 }
+                // The reference validates the new definition before it inserts,
+                // so an invalid body wins over a key that already exists. The
+                // duplicate check therefore runs after the definition is built.
                 let definition = if let Some(kind) = self.attribute_type {
-                    if kind == "relationship" {
-                        return Input::unsupported("Creation of relationships has not been ported.").response();
-                    }
                     if !body.get("required").is_some_and(Value::is_boolean) {
                         return http::error(
                             400,
@@ -218,10 +225,14 @@ impl<'a> Route<'a> {
                         if self.tables { crate::databases::Family::Tables } else { crate::databases::Family::Legacy },
                     )
                 };
-                match definition {
-                    Ok(definition) => context.create(definition, env).await,
-                    Err(error) => error.response(),
+                let definition = match definition {
+                    Ok(definition) => definition,
+                    Err(error) => return error.response(),
+                };
+                if snapshot.definition.is_some() {
+                    return self.duplicate(&key);
                 }
+                context.create(definition, env).await
             }
             Operation::Update | Operation::Delete => {
                 let Some(definition) = snapshot.definition else {
@@ -260,7 +271,7 @@ impl<'a> Route<'a> {
                     return self.error(400, "not_available", "The requested attribute or column is not yet available.");
                 }
                 let previous = snapshot.validation.as_deref().map(serde_json::from_str).transpose()?.unwrap_or(current);
-                context.update(body, previous, snapshot.indexed != 0).await
+                context.update(body, previous).await
             }
         }
     }
@@ -269,6 +280,7 @@ impl<'a> Route<'a> {
         &self,
         body: Map<String, Value>,
         env: &Env,
+        scope: Scope,
         project: &str,
         digest: &str,
         database: &str,
@@ -335,30 +347,70 @@ impl<'a> Route<'a> {
         if child_snapshot.revision.is_none() {
             return collection_missing(self.tables, related);
         }
-        if child_snapshot.definition.is_some() {
+        if two_way && child_snapshot.definition.is_some() {
             return self.duplicate(&two_way_key);
         }
-        let conflict = db
+        // The reference scans the parent's relationship attributes before it
+        // inserts: a key that matches case-insensitively is a duplicate, and a
+        // second `manyToMany` to the same related collection is refused
+        // outright. The `twoWayKey`/related pair check below is the reference's
+        // third conflict rule.
+        #[derive(Deserialize)]
+        struct Conflicts {
+            same_key: u8,
+            many_to_many: u8,
+            conflict: u8,
+        }
+        let conflicts = db
             .prepare(
-                "SELECT EXISTS(
-                   SELECT 1 FROM platform_collection_schema
-                   WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
-                     AND json_extract(definition,'$.type')='relationship'
-                     AND lower(json_extract(definition,'$.twoWayKey'))=lower(?4)
-                     AND json_extract(definition,'$.relatedCollection')=?5
-                 ) AS conflict",
+                "SELECT
+                   EXISTS(
+                     SELECT 1 FROM platform_collection_schema
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
+                       AND json_extract(definition,'$.type')='relationship'
+                       AND lower(json_extract(definition,'$.key'))=lower(?4)
+                   ) AS same_key,
+                   EXISTS(
+                     SELECT 1 FROM platform_collection_schema
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
+                       AND json_extract(definition,'$.type')='relationship'
+                       AND json_extract(definition,'$.relationType')='manyToMany'
+                       AND json_extract(definition,'$.relatedCollection')=?5
+                   ) AS many_to_many,
+                   EXISTS(
+                     SELECT 1 FROM platform_collection_schema
+                     WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'
+                       AND json_extract(definition,'$.type')='relationship'
+                       AND lower(json_extract(definition,'$.twoWayKey'))=lower(?6)
+                       AND json_extract(definition,'$.relatedCollection')=?5
+                   ) AS conflict",
             )
-            .bind_refs([project, database, collection, &two_way_key, related].map(D1Type::Text).iter())?
-            .first::<u8>(Some("conflict"))
-            .await?
-            .unwrap_or(0);
-        if conflict != 0 {
+            .bind_refs([project, database, collection, &key, related, &two_way_key].map(D1Type::Text).iter())?
+            .first::<Conflicts>(None)
+            .await?;
+        let Some(conflicts) = conflicts else {
+            return database_missing(database);
+        };
+        if conflicts.same_key != 0 {
+            return self.duplicate(&key);
+        }
+        if relation_type == "manyToMany" && conflicts.many_to_many != 0 {
+            return self.error(
+                409,
+                "already_exists",
+                "Creating more than one \"manyToMany\" relationship on the same collection is currently not permitted.",
+            );
+        }
+        if conflicts.conflict != 0 {
             return self.duplicate(&two_way_key);
+        }
+        if two_way && child_snapshot.count >= 100 {
+            return self.error(400, "limit_exceeded", "The maximum number of schema entries has been reached.");
         }
         let clock = Date::now();
         let milliseconds = clock.as_millis().to_string();
         let now = String::from(JsDate::from(clock).to_iso_string());
-        let scopes = serde_json::to_string(Scope::CollectionsWrite.names())?;
+        let scopes = serde_json::to_string(scope.names())?;
         let parent_args = [
             project,
             database,
@@ -407,12 +459,19 @@ impl<'a> Route<'a> {
                    coalesce((SELECT max(position) FROM platform_collection_schema
                      WHERE project_id=?1 AND database_id=?2 AND collection_id=?3 AND kind='attribute'), -1) + 1,
                    ?5, ?6, ?7
-                 WHERE EXISTS(SELECT 1 FROM platform_collection_catalog
-                   WHERE project_id=?1 AND database_id=?2 AND id=?3)
+                 WHERE EXISTS(SELECT 1 FROM platform_collection_schema p
+                   WHERE p.project_id=?1 AND p.database_id=?2 AND p.collection_id=?9
+                     AND p.kind='attribute' AND p.key=?8 AND p.mutation_token=?7)
                  ON CONFLICT (project_id, database_id, collection_id, kind, key) DO NOTHING",
             )
             .bind_refs([project, database, related, &two_way_key, &child_payload].map(D1Type::Text).iter().chain(
-                [child_validation.as_deref().map_or(D1Type::Null, D1Type::Text), D1Type::Text(&token)].iter(),
+                [
+                    child_validation.as_deref().map_or(D1Type::Null, D1Type::Text),
+                    D1Type::Text(&token),
+                    D1Type::Text(&key),
+                    D1Type::Text(collection),
+                ]
+                .iter(),
             ))?;
         let event = parent.event("create", &key, &token)?;
         let results = db.batch(vec![parent_insert, child_insert, event]).await?;
@@ -924,12 +983,7 @@ impl Mutation<'_> {
         }
     }
 
-    async fn update(
-        &self,
-        body: Map<String, Value>,
-        mut previous: Map<String, Value>,
-        indexed: bool,
-    ) -> Result<Response> {
+    async fn update(&self, body: Map<String, Value>, mut previous: Map<String, Value>) -> Result<Response> {
         let key = self.args[4];
         let Some(kind) = self.route.attribute_type else {
             return Err(missing_result());
@@ -956,9 +1010,6 @@ impl Mutation<'_> {
                 None => return invalid_id("newKey"),
             },
         };
-        if indexed && next != key {
-            return self.route.dependency(key);
-        }
         if !body.get("required").is_some_and(Value::is_boolean) {
             return http::error(400, "general_argument_invalid", "Invalid `required` param: Expected a boolean");
         }
@@ -1018,6 +1069,54 @@ impl Mutation<'_> {
                     ))
                     .bind_refs(
                         [self.args[0], self.args[1], self.args[2], self.args[3], next, &token, &old_path, &new_path]
+                            .map(D1Type::Text)
+                            .iter(),
+                    )?,
+            );
+            // Index definitions keep pointing at the renamed attribute. The
+            // reference rewrites the attribute list of every index of the
+            // collection positionally; lengths and orders stay in place.
+            statements.push(
+                self.db
+                    .prepare(
+                        r#"UPDATE platform_collection_schema
+                           SET definition = CASE
+                                 WHEN json_type(definition, '$.attributes') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(definition, '$.attributes') e WHERE e.value = ?5)
+                                   THEN json_set(definition, '$.attributes',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(definition, '$.attributes') e),
+                                     '$."$updatedAt"', ?7)
+                                 WHEN json_type(definition, '$.columns') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(definition, '$.columns') e WHERE e.value = ?5)
+                                   THEN json_set(definition, '$.columns',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(definition, '$.columns') e),
+                                     '$."$updatedAt"', ?7)
+                                 ELSE definition END,
+                               detail = CASE
+                                 WHEN detail IS NOT NULL AND json_type(detail, '$.attributes') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(detail, '$.attributes') e WHERE e.value = ?5)
+                                   THEN json_set(detail, '$.attributes',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(detail, '$.attributes') e),
+                                     '$."$updatedAt"', ?7)
+                                 WHEN detail IS NOT NULL AND json_type(detail, '$.columns') = 'array'
+                                   AND EXISTS (SELECT 1 FROM json_each(detail, '$.columns') e WHERE e.value = ?5)
+                                   THEN json_set(detail, '$.columns',
+                                     (SELECT json_group_array(CASE WHEN e.value = ?5 THEN ?6 ELSE e.value END)
+                                      FROM json_each(detail, '$.columns') e),
+                                     '$."$updatedAt"', ?7)
+                                 ELSE detail END
+                           WHERE project_id = ?1 AND database_id = ?2 AND collection_id = ?3 AND kind = 'index'
+                             AND (EXISTS (SELECT 1 FROM json_each(definition, '$.attributes') e WHERE e.value = ?5)
+                                  OR EXISTS (SELECT 1 FROM json_each(definition, '$.columns') e WHERE e.value = ?5))
+                             AND EXISTS (SELECT 1 FROM platform_collection_schema s
+                                         WHERE s.project_id = ?1 AND s.database_id = ?2 AND s.collection_id = ?3
+                                           AND s.kind = ?4 AND s.key = ?6 AND s.mutation_token = ?8)"#,
+                    )
+                    .bind_refs(
+                        [self.args[0], self.args[1], self.args[2], self.args[3], self.args[4], next, self.now, &token]
                             .map(D1Type::Text)
                             .iter(),
                     )?,

@@ -190,6 +190,16 @@ function assertLists(record) {
   assert.equal(record.vary, "Origin", where);
 }
 
+function assertCorsOnly(record) {
+  assertLists(record);
+  assert.equal(record.headers.get("x-content-type-options"), "nosniff", `${record.path}: nosniff`);
+  assert.equal(
+    record.headers.get("strict-transport-security"),
+    record.secure ? "max-age=10886400" : null,
+    `${record.path}: HSTS follows the request scheme`,
+  );
+}
+
 function assertOrigin(record, expected, label = "") {
   assert.equal(record.acao, expected, `${label}${label ? ": " : ""}Access-Control-Allow-Origin`);
   assert.notEqual(record.acao, "*", "the literal wildcard is never echoed");
@@ -205,13 +215,7 @@ function assertPreflight(record) {
 
 function assertSimpleStatus(record, status) {
   assert.equal(record.status, status, `${record.method} ${record.path}: ${record.text}`);
-  assertLists(record);
-  assert.equal(record.headers.get("x-content-type-options"), "nosniff", `${record.path}: nosniff`);
-  assert.equal(
-    record.headers.get("strict-transport-security"),
-    record.secure ? "max-age=10886400" : null,
-    `${record.path}: HSTS follows the request scheme`,
-  );
+  assertCorsOnly(record);
 }
 
 try {
@@ -363,13 +367,13 @@ try {
   passed("admin_mode_ignores_project_platforms");
 
   response = await request("GET", "/v1/health/version", { origin: consoleUrl, mode: "admin" });
-  assertSimpleStatus(response, response.status);
+  assertCorsOnly(response);
   assert.notEqual(response.body?.type, "general_unknown_origin", `admin console host refused CORS: ${response.text}`);
   assertOrigin(response, consoleUrl, "admin console URL");
   passed("admin_mode_allows_console_url_host");
 
   response = await request("GET", "/v1/health/version", { origin: "http://localhost:3000", mode: "admin" });
-  assertSimpleStatus(response, response.status);
+  assertCorsOnly(response);
   assert.notEqual(response.body?.type, "general_unknown_origin", `admin console domain refused CORS: ${response.text}`);
   assertOrigin(response, "http://localhost:3000", "admin console domain");
   passed("admin_mode_allows_console_domain_host");

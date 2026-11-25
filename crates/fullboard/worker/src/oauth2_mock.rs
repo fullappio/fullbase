@@ -1,3 +1,18 @@
+//! Development-only OAuth2 mock provider.
+//!
+//! The legacy routes here mirror the PHP fixtures one-for-one:
+//!
+//! * `GET /v1/mock/tests/general/oauth2` authorizes and redirects with
+//!   `code=abcdef` and the caller's `state`;
+//! * `GET .../token` exchanges that fixed code or `tuvwxyz` for the fixed
+//!   access tokens used by the account e2e suite;
+//! * `GET .../user`, `/user-unverified`, `/user-no-email` return the synthetic
+//!   profiles, and `/photo`, `/photo-refreshed` the two PNG fixtures.
+//!
+//! [`protocol`] adds the standards-shaped authorization server (PKCE,
+//! refresh, expiry, errors, discovery) driven by `oauth2-mock-proof.mjs`.
+//! Every route requires a loopback request and `_APP_ENV=development`.
+
 pub(crate) mod protocol;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

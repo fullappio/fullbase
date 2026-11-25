@@ -9,11 +9,11 @@
 //!
 //! | `bin/` entry point | Local status |
 //! | --- | --- |
-//! | `doctor` | `doctor`: config, binding, D1 and secret-presence checks |
+//! | `doctor` | `doctor [--json]`: config, binding, D1 and secret-presence checks |
 //! | `encryption` | Cloudflare secret provisioning (`wrangler secret put`); no local database step |
 //! | `install` | Cloudflare provisioning, `wrangler d1 migrations apply`; not a database command |
 //! | `interval` | Cron trigger configuration; the scheduler owns intervals |
-//! | `maintenance` | `maintenance`: bounded expiry and retention cleanup |
+//! | `maintenance` | `maintenance`: bounded expiry and retention cleanup; `retention` adds a dry run and per-table counts |
 //! | `migrate` | `wrangler d1 migrations apply` plus the `*-sql` import modes |
 //! | `monorepo` | Repository tooling; unchanged |
 //! | `mqtt` | `MqttBroker` Durable Object; worker runtime |
@@ -31,8 +31,9 @@
 //! | `task-time-travel` | Repository historical tooling; unchanged |
 //! | `test` | Repository test tooling; unchanged |
 //! | `upgrade` | Cloudflare provisioning and D1 migrations; not a local database command |
-//! | `usage-setup` | `usage-setup`: verifies the local usage tables and summarizes them |
+//! | `usage-setup` | `usage-setup`: verifies the local usage tables and summarizes them; `usage-verify` adds row-level checks |
 //! | `vars` | `vars`: variable and binding names with set/unset state, never values |
+//! | — | `r2-orphans`: read-only report of the deletion ledgers and the keys their GC may still collect |
 //! | `worker` and `worker-*` | Cloudflare Worker queues, Cron and the `events.rs` task matrix |
 //! | `worker-screenshots`, `worker-videos` | Compute/browser provisioning; no local D1 command |
 //! | `worker-stats-resources` | `stats-resources` |
@@ -58,6 +59,18 @@
 //! gauges for one bounded project page per run. `usage-setup` verifies the
 //! local usage tables; the D1 migrations own their schema and this command never
 //! creates or alters tables.
+//!
+//! `retention` and `maintenance` share one bounded step list. `retention`
+//! defaults to apply and adds `--dry-run`, `--family` and per-table
+//! eligible/deleted counts; a dry run executes only counting statements.
+//! `queue-retry` narrows `all` with `--type webhooks|vcs` and `--dry-run`.
+//! `stats-resources --from/--to` rebuilds gauges for one project range and still
+//! writes only a value that changed. `usage-verify` fails on missing tables and
+//! invalid rows, and warns on usage rows whose project is gone. `r2-orphans`
+//! reports the deletion ledgers without listing a bucket: avatar photos, video
+//! artifacts and function inputs never enter a ledger, so they cannot appear.
+//! `doctor --json` is the explicit machine-readable form; `doctor` already
+//! prints the same single JSON object for compatibility.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -81,6 +94,8 @@ const DEFAULT_PROJECTS: i64 = 20;
 const MAX_PROJECTS: i64 = 500;
 const DEFAULT_RETRY: i64 = 100;
 const MAX_RETRY: i64 = 1_000;
+const DEFAULT_SAMPLE: i64 = 20;
+const MAX_SAMPLE: i64 = 100;
 const GAUGE_STATEMENTS: usize = 100;
 const DAY_MS: i64 = 86_400_000;
 
@@ -138,8 +153,11 @@ pub fn handles(mode: &str) -> bool {
             | "queue-count-success"
             | "queue-retry"
             | "maintenance"
+            | "retention"
             | "stats-resources"
             | "usage-setup"
+            | "usage-verify"
+            | "r2-orphans"
             | "vars"
             | "doctor"
     )
@@ -156,8 +174,11 @@ pub fn run(args: &[String]) -> Result<()> {
         "queue-count-success" => queue_count(rest, "success"),
         "queue-retry" => queue_retry(rest),
         "maintenance" => maintenance(rest),
+        "retention" => retention(rest),
         "stats-resources" => stats_resources(rest),
         "usage-setup" => usage_setup(rest),
+        "usage-verify" => usage_verify(rest),
+        "r2-orphans" => r2_orphans(rest),
         "vars" => vars(rest),
         "doctor" => doctor(rest),
         other => Err(format!("unknown operational command: {other}").into()),
@@ -287,7 +308,7 @@ fn location<'a>(args: &'a [String], command: &str) -> Result<(&'a str, &'a str, 
     Ok((binary, config, state, rest))
 }
 
-fn flags(rest: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>> {
+fn flags(rest: &[String], allowed: &[&str], switches: &[&str]) -> Result<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     let mut index = 0;
     while index < rest.len() {
@@ -299,6 +320,16 @@ fn flags(rest: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>> 
             Some((name, value)) => (name, Some(value.to_owned())),
             None => (name, None),
         };
+        if switches.contains(&name) {
+            if inline.is_some() {
+                return Err(format!("--{name} does not take a value").into());
+            }
+            if values.insert(name.to_owned(), "true".to_owned()).is_some() {
+                return Err(format!("--{name} is repeated").into());
+            }
+            index += 1;
+            continue;
+        }
         if !allowed.contains(&name) {
             return Err(format!("unknown option: --{name}").into());
         }
@@ -315,6 +346,10 @@ fn flags(rest: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>> 
         index += 1;
     }
     Ok(values)
+}
+
+fn enabled(values: &BTreeMap<String, String>, name: &str) -> bool {
+    values.contains_key(name)
 }
 
 fn number(values: &BTreeMap<String, String>, name: &str, default: i64, min: i64, max: i64) -> Result<i64> {
@@ -446,71 +481,101 @@ fn queue_count(args: &[String], status: &str) -> Result<()> {
 struct RetryTarget {
     name: &'static str,
     table: &'static str,
-    sql: String,
+    selection: String,
+    update: String,
     remaining: &'static str,
 }
 
-fn retry_targets(name: &str, now: i64, limit: i64) -> Result<Vec<RetryTarget>> {
-    let mut targets = Vec::new();
-    if matches!(name, "webhooks" | "v1-webhooks") {
-        targets.push(RetryTarget {
-            name: "webhooks",
-            table: "platform_webhook_deliveries",
-            sql: format!(
-                "UPDATE platform_webhook_deliveries
-                 SET status='pending',attempts=0,response_status=NULL,error='',next_attempt_at_ms={now}
-                 WHERE id IN (
-                     SELECT id FROM platform_webhook_deliveries
-                     WHERE status='failed' ORDER BY id LIMIT {limit})
-                 RETURNING id"
-            ),
-            remaining: "SELECT COUNT(*) AS count FROM platform_webhook_deliveries WHERE status='failed'",
-        });
-    } else if matches!(name, "vcs" | "v1-vcs") {
-        let stamp = iso_ms(now)?;
-        let stamp = literal(&stamp);
-        targets.push(RetryTarget {
-            name: "vcs",
-            table: "platform_vcs_jobs",
-            sql: format!(
-                "UPDATE platform_vcs_jobs
-                 SET status='pending',attempts=0,available_at_ms={now},updated_at={stamp}
-                 WHERE rowid IN (
-                     SELECT rowid FROM platform_vcs_jobs
-                     WHERE status='failed' ORDER BY created_at,id LIMIT {limit})
-                 RETURNING 1"
-            ),
-            remaining: "SELECT COUNT(*) AS count FROM platform_vcs_jobs WHERE status='failed'",
-        });
-    } else if name != "all" {
-        return Err(format!(
-            "queue {name} is not retryable: use webhooks, vcs or all. Event rows retry from the outbox scheduler, \
-             and messaging retries would send duplicate mail."
-        )
-        .into());
+impl RetryTarget {
+    fn count_sql(&self) -> String {
+        format!("SELECT COUNT(*) AS count FROM ({})", self.selection)
     }
-    if targets.is_empty() {
-        targets = retry_targets("webhooks", now, limit)?;
-        targets.extend(retry_targets("vcs", now, limit)?);
+}
+
+fn retry_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "webhooks" | "v1-webhooks" => Some("webhooks"),
+        "vcs" | "v1-vcs" => Some("vcs"),
+        _ => None,
     }
-    Ok(targets)
+}
+
+fn retry_target(name: &'static str, now: i64, limit: i64) -> Result<RetryTarget> {
+    let (table, selection, set, remaining) = match name {
+        "webhooks" => (
+            "platform_webhook_deliveries",
+            format!("SELECT rowid FROM platform_webhook_deliveries WHERE status='failed' ORDER BY id LIMIT {limit}"),
+            format!("SET status='pending',attempts=0,response_status=NULL,error='',next_attempt_at_ms={now}"),
+            "SELECT COUNT(*) AS count FROM platform_webhook_deliveries WHERE status='failed'",
+        ),
+        "vcs" => {
+            let stamp = literal(&iso_ms(now)?);
+            (
+                "platform_vcs_jobs",
+                format!(
+                    "SELECT rowid FROM platform_vcs_jobs WHERE status='failed' ORDER BY created_at,id LIMIT {limit}"
+                ),
+                format!("SET status='pending',attempts=0,available_at_ms={now},updated_at={stamp}"),
+                "SELECT COUNT(*) AS count FROM platform_vcs_jobs WHERE status='failed'",
+            )
+        }
+        other => return Err(format!("queue {other} is not retryable").into()),
+    };
+    Ok(RetryTarget {
+        name,
+        table,
+        update: format!("UPDATE {table} {set} WHERE rowid IN ({selection}) RETURNING 1"),
+        selection,
+        remaining,
+    })
+}
+
+fn retry_targets(queue: &str, requested: Option<&str>, now: i64, limit: i64) -> Result<Vec<RetryTarget>> {
+    let requested = match requested {
+        Some(name) => Some(retry_kind(name).ok_or_else(|| format!("--type {name} is not retryable: use webhooks or vcs"))?),
+        None => None,
+    };
+    let queue_kind = if queue == "all" {
+        None
+    } else {
+        Some(retry_kind(queue).ok_or_else(|| {
+            format!(
+                "queue {queue} is not retryable: use webhooks, vcs or all. Event rows retry from the outbox scheduler, \
+                 and messaging retries would send duplicate mail."
+            )
+        })?)
+    };
+    if let (Some(queue_kind), Some(requested)) = (queue_kind, requested)
+        && queue_kind != requested
+    {
+        return Err(format!("queue {queue} cannot be retried as --type {requested}").into());
+    }
+    let kinds = match (queue_kind, requested) {
+        (Some(kind), _) | (None, Some(kind)) => vec![kind],
+        (None, None) => vec!["webhooks", "vcs"],
+    };
+    kinds.into_iter().map(|kind| retry_target(kind, now, limit)).collect()
 }
 
 fn queue_retry(args: &[String]) -> Result<()> {
     let (binary, config, state, rest) = location(args, "queue-retry")?;
     let Some((queue, options)) = rest.split_first() else {
         return Err(
-            "usage: fullboard-migration queue-retry <wrangler-binary> <wrangler-config> <local-state-dir> <queue|all> [--limit N]"
+            "usage: fullboard-migration queue-retry <wrangler-binary> <wrangler-config> <local-state-dir> \
+             <queue|all> [--limit N] [--type webhooks|vcs] [--dry-run]"
                 .into(),
         );
     };
-    let values = flags(options, &["limit"])?;
+    let values = flags(options, &["limit", "type"], &["dry-run"])?;
     let limit = number(&values, "limit", DEFAULT_RETRY, 1, MAX_RETRY)?;
+    let dry_run = enabled(&values, "dry-run");
     let engine = Engine::new(binary, config, state)?;
     let tables = engine.tables()?;
     let now = now_ms()?;
-    let targets = retry_targets(queue.as_str(), now, limit)?;
-    let mut total = 0;
+    let targets = retry_targets(queue, values.get("type").map(String::as_str), now, limit)?;
+    let mut eligible_total = 0;
+    let mut retried_total = 0;
+    let mut types = Vec::new();
     let mut reports = Vec::new();
     let mut missing = Vec::new();
     for target in targets {
@@ -521,18 +586,29 @@ fn queue_retry(args: &[String]) -> Result<()> {
             }
             return Err(format!("queue {} is unavailable: table {} is missing", target.name, target.table).into());
         }
-        let retried = engine.run(&target.sql)?.len() as i64;
+        types.push(target.name);
+        let eligible = engine.run(&target.count_sql())?.first().map_or(0, |row| count(row, "count"));
+        let retried = if dry_run || eligible == 0 { 0 } else { engine.run(&target.update)?.len() as i64 };
         let remaining = engine.run(target.remaining)?.first().map_or(0, |row| count(row, "count"));
-        total += retried;
-        reports.push(json!({"queue": target.name, "retried": retried, "remaining": remaining}));
+        eligible_total += eligible;
+        retried_total += retried;
+        reports.push(json!({
+            "queue": target.name,
+            "eligible": eligible,
+            "retried": retried,
+            "remaining": remaining,
+        }));
     }
     write_record(
         &mut io::stdout().lock(),
         &json!({
             "command": "queue-retry",
             "queue": queue,
+            "types": types,
+            "dryRun": dry_run,
             "limit": limit,
-            "retried": total,
+            "eligible": eligible_total,
+            "retried": retried_total,
             "queues": reports,
             "missingTables": missing,
         }),
@@ -543,127 +619,124 @@ struct Step {
     name: &'static str,
     table: &'static str,
     requires: &'static [&'static str],
-    sql: String,
+    selection: String,
 }
 
-fn bounded_delete(table: &str, predicate: &str, order: &str, batch: i64) -> String {
-    format!(
-        "DELETE FROM {table} WHERE rowid IN (
-             SELECT rowid FROM {table} WHERE {predicate} ORDER BY {order} LIMIT {batch})
-         RETURNING 1"
-    )
+impl Step {
+    fn count_sql(&self) -> String {
+        format!("SELECT COUNT(*) AS count FROM ({})", self.selection)
+    }
+
+    fn delete_sql(&self) -> String {
+        format!("DELETE FROM {} WHERE rowid IN ({}) RETURNING 1", self.table, self.selection)
+    }
 }
 
-fn maintenance(args: &[String]) -> Result<()> {
-    let (binary, config, state, rest) = location(args, "maintenance")?;
-    let values = flags(rest, &["batch", "retention-days"])?;
-    let batch = number(&values, "batch", DEFAULT_BATCH, 1, MAX_BATCH)?;
-    let retention = number(&values, "retention-days", DEFAULT_RETENTION_DAYS, 1, MAX_RETENTION_DAYS)?;
-    let engine = Engine::new(binary, config, state)?;
-    let tables = engine.tables()?;
-    let now = now_ms()?;
-    let cutoff_ms = now.saturating_sub(retention.saturating_mul(DAY_MS));
-    let cutoff = literal(&iso_ms(cutoff_ms)?);
+fn bounded_selection(table: &str, predicate: &str, order: &str, batch: i64) -> String {
+    format!("SELECT rowid FROM {table} WHERE {predicate} ORDER BY {order} LIMIT {batch}")
+}
 
+fn step(name: &'static str, table: &'static str, requires: &'static [&'static str], selection: String) -> Step {
+    Step { name, table, requires, selection }
+}
+
+fn retention_steps(now: i64, cutoff_ms: i64, cutoff: &str, batch: i64, payloads: bool) -> Vec<Step> {
     let mut steps = vec![
-        Step {
-            name: "sessions",
-            table: "platform_sessions",
-            requires: &["platform_sessions"],
-            sql: bounded_delete("platform_sessions", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "refresh_nonces",
-            table: "platform_session_refresh",
-            requires: &["platform_session_refresh"],
-            sql: bounded_delete("platform_session_refresh", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "file_tokens",
-            table: "platform_file_tokens",
-            requires: &["platform_file_tokens"],
-            sql: bounded_delete(
+        step(
+            "sessions",
+            "platform_sessions",
+            &["platform_sessions"],
+            bounded_selection("platform_sessions", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "refresh_nonces",
+            "platform_session_refresh",
+            &["platform_session_refresh"],
+            bounded_selection("platform_session_refresh", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "file_tokens",
+            "platform_file_tokens",
+            &["platform_file_tokens"],
+            bounded_selection(
                 "platform_file_tokens",
                 &format!("expires_at_ms IS NOT NULL AND expires_at_ms<{now}"),
                 "expires_at_ms",
                 batch,
             ),
-        },
-        Step {
-            name: "email_tokens",
-            table: "platform_email_tokens",
-            requires: &["platform_email_tokens"],
-            sql: bounded_delete("platform_email_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "account_tokens",
-            table: "platform_account_tokens",
-            requires: &["platform_account_tokens"],
-            sql: bounded_delete("platform_account_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "mfa_challenges",
-            table: "platform_mfa_challenges",
-            requires: &["platform_mfa_challenges"],
-            sql: bounded_delete("platform_mfa_challenges", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "passkey_challenges",
-            table: "platform_passkey_challenges",
-            requires: &["platform_passkey_challenges"],
-            sql: bounded_delete("platform_passkey_challenges", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "passkey_tokens",
-            table: "platform_passkey_tokens",
-            requires: &["platform_passkey_tokens"],
-            sql: bounded_delete("platform_passkey_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "oauth2_flows",
-            table: "platform_oauth2_flows",
-            requires: &["platform_oauth2_flows"],
-            sql: bounded_delete("platform_oauth2_flows", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
-        },
-        Step {
-            name: "storage_uploads",
-            table: "platform_storage_files",
-            requires: &["platform_storage_files"],
-            sql: bounded_delete(
+        ),
+        step(
+            "email_tokens",
+            "platform_email_tokens",
+            &["platform_email_tokens"],
+            bounded_selection("platform_email_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "account_tokens",
+            "platform_account_tokens",
+            &["platform_account_tokens"],
+            bounded_selection("platform_account_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "mfa_challenges",
+            "platform_mfa_challenges",
+            &["platform_mfa_challenges"],
+            bounded_selection("platform_mfa_challenges", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "passkey_challenges",
+            "platform_passkey_challenges",
+            &["platform_passkey_challenges"],
+            bounded_selection("platform_passkey_challenges", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "passkey_tokens",
+            "platform_passkey_tokens",
+            &["platform_passkey_tokens"],
+            bounded_selection("platform_passkey_tokens", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "oauth2_flows",
+            "platform_oauth2_flows",
+            &["platform_oauth2_flows"],
+            bounded_selection("platform_oauth2_flows", &format!("expires_at_ms<{now}"), "expires_at_ms", batch),
+        ),
+        step(
+            "storage_uploads",
+            "platform_storage_files",
+            &["platform_storage_files"],
+            bounded_selection(
                 "platform_storage_files",
                 &format!("state='uploading' AND reserved_until_ms<{now}"),
                 "reserved_until_ms",
                 batch,
             ),
-        },
-        Step {
-            name: "compute_uploads",
-            table: "platform_compute_uploads",
-            requires: &["platform_compute_uploads", "platform_compute_deployments"],
-            sql: format!(
-                "DELETE FROM platform_compute_uploads WHERE rowid IN (
-                     SELECT u.rowid FROM platform_compute_uploads u
-                     JOIN platform_compute_deployments d
-                       ON (d.project_id,d.id)=(u.project_id,u.deployment_id)
-                     WHERE d.status IN ('failed','canceled','ready') AND u.received<u.parts
-                     ORDER BY u.created_at_ms LIMIT {batch})
-                 RETURNING 1"
+        ),
+        step(
+            "compute_uploads",
+            "platform_compute_uploads",
+            &["platform_compute_uploads", "platform_compute_deployments"],
+            format!(
+                "SELECT u.rowid FROM platform_compute_uploads u
+                 JOIN platform_compute_deployments d
+                   ON (d.project_id,d.id)=(u.project_id,u.deployment_id)
+                 WHERE d.status IN ('failed','canceled','ready') AND u.received<u.parts
+                 ORDER BY u.created_at_ms LIMIT {batch}"
             ),
-        },
-        Step {
-            name: "webhook_deliveries",
-            table: "platform_webhook_deliveries",
-            requires: &["platform_webhook_deliveries"],
-            sql: bounded_delete(
+        ),
+        step(
+            "webhook_deliveries",
+            "platform_webhook_deliveries",
+            &["platform_webhook_deliveries"],
+            bounded_selection(
                 "platform_webhook_deliveries",
-                &format!("status IN ('delivered','failed','skipped') AND created_at_ms<CAST({} AS INTEGER)", cutoff_ms),
+                &format!("status IN ('delivered','failed','skipped') AND created_at_ms<CAST({cutoff_ms} AS INTEGER)"),
                 "created_at_ms",
                 batch,
             ),
-        },
+        ),
     ];
 
-    let payloads = tables.contains("platform_function_event_payloads");
     let deletable = format!(
         "SELECT o.id FROM platform_outbox o
          WHERE o.dispatched_at IS NOT NULL AND o.dispatched_at<{cutoff}{}
@@ -674,30 +747,22 @@ fn maintenance(args: &[String]) -> Result<()> {
             ""
         }
     );
-    steps.push(Step {
-        name: "event_log",
-        table: "platform_event_log",
-        requires: &["platform_event_log", "platform_outbox"],
-        sql: format!("DELETE FROM platform_event_log WHERE outbox_id IN ({deletable}) RETURNING 1"),
-    });
-    steps.push(Step {
-        name: "outbox",
-        table: "platform_outbox",
-        requires: &["platform_outbox"],
-        sql: format!("DELETE FROM platform_outbox WHERE id IN ({deletable}) RETURNING 1"),
-    });
+    steps.push(step(
+        "event_log",
+        "platform_event_log",
+        &["platform_event_log", "platform_outbox"],
+        format!("SELECT l.rowid FROM platform_event_log l WHERE l.outbox_id IN ({deletable})"),
+    ));
+    steps.push(step(
+        "outbox",
+        "platform_outbox",
+        &["platform_outbox"],
+        format!("SELECT o.rowid FROM platform_outbox o WHERE o.id IN ({deletable})"),
+    ));
+    steps
+}
 
-    let mut deleted = BTreeMap::new();
-    let mut skipped = BTreeSet::new();
-    for step in steps {
-        if !step.requires.iter().all(|table| tables.contains(*table)) {
-            skipped.insert(step.table.to_owned());
-            continue;
-        }
-        let changes = engine.run(&step.sql)?.len() as i64;
-        deleted.insert(step.name, changes);
-    }
-
+fn r2_pending(engine: &Engine, tables: &BTreeSet<String>, now: i64) -> Result<Value> {
     let mut pending = serde_json::Map::new();
     if tables.contains("platform_storage_gc") {
         let mut conditions = vec![format!("g.remove_after_ms<={now}")];
@@ -714,6 +779,31 @@ fn maintenance(args: &[String]) -> Result<()> {
         let rows = engine.run("SELECT COUNT(*) AS count FROM platform_storage_upload_gc")?;
         pending.insert("uploadR2".to_owned(), json!(rows.first().map_or(0, |row| count(row, "count"))));
     }
+    Ok(Value::Object(pending))
+}
+
+fn maintenance(args: &[String]) -> Result<()> {
+    let (binary, config, state, rest) = location(args, "maintenance")?;
+    let values = flags(rest, &["batch", "retention-days"], &[])?;
+    let batch = number(&values, "batch", DEFAULT_BATCH, 1, MAX_BATCH)?;
+    let retention = number(&values, "retention-days", DEFAULT_RETENTION_DAYS, 1, MAX_RETENTION_DAYS)?;
+    let engine = Engine::new(binary, config, state)?;
+    let tables = engine.tables()?;
+    let now = now_ms()?;
+    let cutoff_ms = now.saturating_sub(retention.saturating_mul(DAY_MS));
+    let cutoff = literal(&iso_ms(cutoff_ms)?);
+    let steps = retention_steps(now, cutoff_ms, &cutoff, batch, tables.contains("platform_function_event_payloads"));
+
+    let mut deleted = BTreeMap::new();
+    let mut skipped = BTreeSet::new();
+    for step in steps {
+        if !step.requires.iter().all(|table| tables.contains(*table)) {
+            skipped.insert(step.table.to_owned());
+            continue;
+        }
+        let changes = engine.run(&step.delete_sql())?.len() as i64;
+        deleted.insert(step.name, changes);
+    }
 
     write_record(
         &mut io::stdout().lock(),
@@ -723,7 +813,100 @@ fn maintenance(args: &[String]) -> Result<()> {
             "retentionDays": retention,
             "deleted": deleted,
             "skippedTables": skipped.into_iter().collect::<Vec<_>>(),
-            "r2GcPending": pending,
+            "r2GcPending": r2_pending(&engine, &tables, now)?,
+        }),
+    )
+}
+
+fn eligible_counts(engine: &Engine, steps: &[&Step]) -> Result<BTreeMap<String, i64>> {
+    if steps.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let query = steps
+        .iter()
+        .map(|step| format!("SELECT {} AS name, COUNT(*) AS count FROM ({})", literal(step.name), step.selection))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ");
+    let mut counts = BTreeMap::new();
+    for row in engine.run(&query)? {
+        if let Some(name) = row.get("name").and_then(Value::as_str) {
+            counts.insert(name.to_owned(), count(&row, "count"));
+        }
+    }
+    Ok(counts)
+}
+
+fn retention(args: &[String]) -> Result<()> {
+    let (binary, config, state, rest) = location(args, "retention")?;
+    let values = flags(rest, &["batch", "retention-days", "family"], &["dry-run"])?;
+    let batch = number(&values, "batch", DEFAULT_BATCH, 1, MAX_BATCH)?;
+    let retention_days = number(&values, "retention-days", DEFAULT_RETENTION_DAYS, 1, MAX_RETENTION_DAYS)?;
+    let dry_run = enabled(&values, "dry-run");
+    let engine = Engine::new(binary, config, state)?;
+    let tables = engine.tables()?;
+    let now = now_ms()?;
+    let cutoff_ms = now.saturating_sub(retention_days.saturating_mul(DAY_MS));
+    let cutoff = literal(&iso_ms(cutoff_ms)?);
+    let mut steps = retention_steps(now, cutoff_ms, &cutoff, batch, tables.contains("platform_function_event_payloads"));
+
+    if let Some(family) = values.get("family") {
+        let known = steps.iter().map(|step| step.name).collect::<Vec<_>>();
+        if !known.contains(&family.as_str()) {
+            return Err(format!("unknown retention family: {family}; use one of: {}", known.join(", ")).into());
+        }
+        steps.retain(|step| step.name == family);
+    }
+
+    let present = steps
+        .iter()
+        .filter(|step| step.requires.iter().all(|table| tables.contains(*table)))
+        .collect::<Vec<_>>();
+    let counts = eligible_counts(&engine, &present)?;
+
+    let mut reports = Vec::new();
+    let mut skipped = BTreeSet::new();
+    let mut total_eligible = 0;
+    let mut total_deleted = 0;
+    for step in &steps {
+        if !step.requires.iter().all(|table| tables.contains(*table)) {
+            skipped.insert(step.table.to_owned());
+            reports.push(json!({
+                "name": step.name,
+                "table": step.table,
+                "skipped": true,
+                "eligible": 0,
+                "deleted": 0,
+            }));
+            continue;
+        }
+        let eligible = counts.get(step.name).copied().unwrap_or(0);
+        let deleted =
+            if dry_run || eligible == 0 { 0 } else { engine.run(&step.delete_sql())?.len() as i64 };
+        total_eligible += eligible;
+        total_deleted += deleted;
+        reports.push(json!({
+            "name": step.name,
+            "table": step.table,
+            "skipped": false,
+            "eligible": eligible,
+            "deleted": deleted,
+        }));
+    }
+
+    write_record(
+        &mut io::stdout().lock(),
+        &json!({
+            "command": "retention",
+            "mode": if dry_run { "dry-run" } else { "apply" },
+            "batch": batch,
+            "retentionDays": retention_days,
+            "totals": {
+                "eligible": total_eligible,
+                "deleted": total_deleted,
+            },
+            "tables": reports,
+            "skippedTables": skipped.into_iter().collect::<Vec<_>>(),
+            "r2GcPending": r2_pending(&engine, &tables, now)?,
         }),
     )
 }
@@ -820,9 +1003,14 @@ fn resource_metrics(now: i64) -> Vec<Metric> {
 
 fn stats_resources(args: &[String]) -> Result<()> {
     let (binary, config, state, rest) = location(args, "stats-resources")?;
-    let values = flags(rest, &["limit", "after"])?;
+    let values = flags(rest, &["limit", "after", "from", "to"], &[])?;
     let limit = number(&values, "limit", DEFAULT_PROJECTS, 1, MAX_PROJECTS)?;
     let after = values.get("after").cloned().unwrap_or_default();
+    let from = values.get("from").cloned().unwrap_or_default();
+    let to = values.get("to").cloned().unwrap_or_default();
+    if !from.is_empty() && !to.is_empty() && from > to {
+        return Err("--from must not sort after --to".into());
+    }
     let engine = Engine::new(binary, config, state)?;
     let tables = engine.tables()?;
     let now = now_ms()?;
@@ -835,17 +1023,31 @@ fn stats_resources(args: &[String]) -> Result<()> {
 
     let mut projects = Vec::new();
     if tables.contains("platform_projects") {
-        let rows = engine
-            .run(&format!("SELECT id FROM platform_projects WHERE id>{} ORDER BY id LIMIT {limit}", literal(&after)))?;
+        let mut conditions = Vec::new();
+        if !after.is_empty() {
+            conditions.push(format!("id>{}", literal(&after)));
+        }
+        if !from.is_empty() {
+            conditions.push(format!("id>={}", literal(&from)));
+        }
+        if !to.is_empty() {
+            conditions.push(format!("id<={}", literal(&to)));
+        }
+        let filter =
+            if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
+        let rows =
+            engine.run(&format!("SELECT id FROM platform_projects{filter} ORDER BY id LIMIT {limit}"))?;
         projects = rows.iter().filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned)).collect();
     }
     let next =
         if projects.len() < limit as usize { String::new() } else { projects.last().cloned().unwrap_or_default() };
+    let range = json!({"from": from, "to": to});
     if projects.is_empty() {
         write_record(
             &mut io::stdout().lock(),
             &json!({
                 "command": "stats-resources",
+                "range": &range,
                 "projects": 0,
                 "gaugesWritten": 0,
                 "resources": [],
@@ -913,6 +1115,7 @@ fn stats_resources(args: &[String]) -> Result<()> {
         &mut io::stdout().lock(),
         &json!({
             "command": "stats-resources",
+            "range": &range,
             "projects": rows.len(),
             "gaugesWritten": gauge_written,
             "resources": resources,
@@ -966,6 +1169,329 @@ fn usage_setup(args: &[String]) -> Result<()> {
         return Err("local usage tables are missing; apply the D1 migrations before using the usage routes".into());
     }
     Ok(())
+}
+
+fn usage_verify(args: &[String]) -> Result<()> {
+    let (binary, config, state, rest) = location(args, "usage-verify")?;
+    flags(rest, &[], &[])?;
+    let engine = Engine::new(binary, config, state)?;
+    let tables = engine.tables()?;
+    let missing: Vec<_> = ["platform_usage_events", "platform_usage_gauges"]
+        .into_iter()
+        .filter(|table| !tables.contains(*table))
+        .collect();
+    let mut checks = Vec::new();
+    checks.push(json!({
+        "name": "tables",
+        "status": if missing.is_empty() { "pass" } else { "fail" },
+        "detail": if missing.is_empty() {
+            "usage events and gauges are present".to_owned()
+        } else {
+            format!("missing: {}; apply the D1 migrations", missing.join(", "))
+        },
+    }));
+
+    let mut events = if tables.contains("platform_usage_events") {
+        match engine.run(
+            "SELECT COUNT(*) AS rows,COUNT(DISTINCT metric) AS metrics,MAX(time_ms) AS last_ms,
+                    COALESCE(SUM(CASE WHEN time_ms<=0 THEN 1 ELSE 0 END),0) AS invalid
+             FROM platform_usage_events",
+        ) {
+            Ok(rows) => {
+                let row = rows.first().cloned().unwrap_or_else(|| json!({}));
+                checks.push(json!({
+                    "name": "events",
+                    "status": "pass",
+                    "detail": format!("{} rows over {} metrics", count(&row, "rows"), count(&row, "metrics")),
+                }));
+                json!({
+                    "present": true,
+                    "rows": count(&row, "rows"),
+                    "metrics": count(&row, "metrics"),
+                    "lastMs": count(&row, "last_ms"),
+                    "invalid": count(&row, "invalid"),
+                    "orphanProjects": 0,
+                })
+            }
+            Err(error) => {
+                checks.push(json!({"name": "events", "status": "fail", "detail": error.to_string()}));
+                json!({"present": true, "rows": 0, "metrics": 0, "lastMs": 0, "invalid": 0, "orphanProjects": 0})
+            }
+        }
+    } else {
+        checks.push(json!({"name": "events", "status": "fail", "detail": "platform_usage_events is missing"}));
+        json!({"present": false, "rows": 0, "metrics": 0, "lastMs": 0, "invalid": 0, "orphanProjects": 0})
+    };
+
+    let mut gauges = if tables.contains("platform_usage_gauges") {
+        match engine.run(
+            "SELECT COUNT(*) AS rows,COUNT(DISTINCT project_id) AS projects,COUNT(DISTINCT metric) AS metrics,
+                    MAX(time_ms) AS last_ms,COALESCE(SUM(CASE WHEN time_ms<=0 THEN 1 ELSE 0 END),0) AS invalid
+             FROM platform_usage_gauges",
+        ) {
+            Ok(rows) => {
+                let row = rows.first().cloned().unwrap_or_else(|| json!({}));
+                checks.push(json!({
+                    "name": "gauges",
+                    "status": "pass",
+                    "detail": format!(
+                        "{} rows over {} metrics for {} projects",
+                        count(&row, "rows"),
+                        count(&row, "metrics"),
+                        count(&row, "projects")
+                    ),
+                }));
+                json!({
+                    "present": true,
+                    "rows": count(&row, "rows"),
+                    "projects": count(&row, "projects"),
+                    "metrics": count(&row, "metrics"),
+                    "lastMs": count(&row, "last_ms"),
+                    "invalid": count(&row, "invalid"),
+                    "orphanProjects": 0,
+                })
+            }
+            Err(error) => {
+                checks.push(json!({"name": "gauges", "status": "fail", "detail": error.to_string()}));
+                json!({
+                    "present": true,
+                    "rows": 0,
+                    "projects": 0,
+                    "metrics": 0,
+                    "lastMs": 0,
+                    "invalid": 0,
+                    "orphanProjects": 0,
+                })
+            }
+        }
+    } else {
+        checks.push(json!({"name": "gauges", "status": "fail", "detail": "platform_usage_gauges is missing"}));
+        json!({
+            "present": false,
+            "rows": 0,
+            "projects": 0,
+            "metrics": 0,
+            "lastMs": 0,
+            "invalid": 0,
+            "orphanProjects": 0,
+        })
+    };
+
+    if tables.contains("platform_projects") {
+        for (key, table) in [("events", "platform_usage_events"), ("gauges", "platform_usage_gauges")] {
+            if !tables.contains(table) {
+                continue;
+            }
+            let rows = engine.run(&format!(
+                "SELECT COUNT(*) AS count FROM {table} u
+                 WHERE NOT EXISTS (SELECT 1 FROM platform_projects p WHERE p.id=u.project_id)"
+            ))?;
+            let orphans = rows.first().map_or(0, |row| count(row, "count"));
+            if key == "events" {
+                events["orphanProjects"] = json!(orphans);
+            } else {
+                gauges["orphanProjects"] = json!(orphans);
+            }
+        }
+        let orphans = count(&events, "orphanProjects") + count(&gauges, "orphanProjects");
+        checks.push(json!({
+            "name": "references",
+            "status": if orphans == 0 { "pass" } else { "warn" },
+            "detail": if orphans == 0 {
+                "every usage row names a live project".to_owned()
+            } else {
+                format!("{orphans} usage rows name a project that no longer exists")
+            },
+        }));
+    }
+
+    let invalid = count(&events, "invalid") + count(&gauges, "invalid");
+    checks.push(json!({
+        "name": "values",
+        "status": if invalid == 0 { "pass" } else { "fail" },
+        "detail": if invalid == 0 {
+            "every usage row has a positive timestamp".to_owned()
+        } else {
+            format!("{invalid} usage rows have a non-positive timestamp")
+        },
+    }));
+
+    let failures = checks.iter().filter(|check| check["status"].as_str() == Some("fail")).count();
+    let status = if failures == 0 { "pass" } else { "fail" };
+    write_record(
+        &mut io::stdout().lock(),
+        &json!({
+            "command": "usage-verify",
+            "ready": missing.is_empty(),
+            "status": status,
+            "checks": checks,
+            "events": events,
+            "gauges": gauges,
+            "missingTables": missing,
+        }),
+    )?;
+    if failures > 0 {
+        return Err(format!("usage verification found {failures} failing check(s)").into());
+    }
+    Ok(())
+}
+
+fn storage_free(tables: &BTreeSet<String>) -> String {
+    let mut conditions = Vec::new();
+    for table in ["platform_storage_files", "platform_compute_upload_parts", "platform_compute_archive_parts"] {
+        if tables.contains(table) {
+            conditions.push(format!("NOT EXISTS (SELECT 1 FROM {table} r WHERE r.object_key=g.object_key)"));
+        }
+    }
+    if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") }
+}
+
+fn compute_live(tables: &BTreeSet<String>) -> String {
+    if tables.contains("platform_compute_deployments") {
+        "NOT EXISTS (
+             SELECT 1 FROM platform_compute_deployments d
+             WHERE (d.project_id,d.id,d.source_sequence)=(o.project_id,o.deployment_id,o.deployment_sequence)
+               AND (d.status IN ('building','waiting') OR (o.published=1 AND d.status='ready')))"
+            .to_owned()
+    } else {
+        "1".to_owned()
+    }
+}
+
+fn object_keys(rows: &[Value]) -> Vec<String> {
+    rows.iter().filter_map(|row| row.get("object_key").and_then(Value::as_str).map(str::to_owned)).collect()
+}
+
+fn absent_family(name: &str, table: &str) -> Value {
+    json!({
+        "name": name,
+        "table": table,
+        "present": false,
+        "rows": 0,
+        "due": 0,
+        "collectable": 0,
+        "blocked": 0,
+        "sample": [],
+    })
+}
+
+fn r2_orphans(args: &[String]) -> Result<()> {
+    let (binary, config, state, rest) = location(args, "r2-orphans")?;
+    let values = flags(rest, &["limit"], &[])?;
+    let limit = number(&values, "limit", DEFAULT_SAMPLE, 1, MAX_SAMPLE)?;
+    let engine = Engine::new(binary, config, state)?;
+    let tables = engine.tables()?;
+    let now = now_ms()?;
+    let mut missing = BTreeSet::new();
+    let mut families = Vec::new();
+
+    if tables.contains("platform_storage_gc") {
+        let free = storage_free(&tables);
+        let counts = engine.run(&format!(
+            "SELECT COUNT(*) AS rows,
+                    COALESCE(SUM(CASE WHEN g.remove_after_ms<={now} THEN 1 ELSE 0 END),0) AS due,
+                    COALESCE(SUM(CASE WHEN g.remove_after_ms<={now} AND {free} THEN 1 ELSE 0 END),0) AS collectable
+             FROM platform_storage_gc g"
+        ))?;
+        let row = counts.first().cloned().unwrap_or_else(|| json!({}));
+        let sample = engine.run(&format!(
+            "SELECT g.object_key FROM platform_storage_gc g
+             WHERE g.remove_after_ms<={now} AND {free}
+             ORDER BY g.remove_after_ms,g.object_key LIMIT {limit}"
+        ))?;
+        let due = count(&row, "due");
+        let collectable = count(&row, "collectable");
+        families.push(json!({
+            "name": "storage",
+            "table": "platform_storage_gc",
+            "present": true,
+            "rows": count(&row, "rows"),
+            "due": due,
+            "collectable": collectable,
+            "blocked": due.saturating_sub(collectable),
+            "sample": object_keys(&sample),
+        }));
+    } else {
+        missing.insert("platform_storage_gc".to_owned());
+        families.push(absent_family("storage", "platform_storage_gc"));
+    }
+
+    if tables.contains("platform_storage_upload_gc") {
+        let counts = engine.run("SELECT COUNT(*) AS rows FROM platform_storage_upload_gc")?;
+        let row = counts.first().cloned().unwrap_or_else(|| json!({}));
+        let sample = engine.run(&format!(
+            "SELECT object_key FROM platform_storage_upload_gc ORDER BY object_key,upload_id LIMIT {limit}"
+        ))?;
+        let rows = count(&row, "rows");
+        families.push(json!({
+            "name": "uploads",
+            "table": "platform_storage_upload_gc",
+            "present": true,
+            "rows": rows,
+            "due": rows,
+            "collectable": rows,
+            "blocked": 0,
+            "sample": object_keys(&sample),
+        }));
+    } else {
+        missing.insert("platform_storage_upload_gc".to_owned());
+        families.push(absent_family("uploads", "platform_storage_upload_gc"));
+    }
+
+    for (name, bucket) in [("builds", "BUILDS"), ("sites", "SITES")] {
+        if tables.contains("platform_compute_build_objects") {
+            let live = compute_live(&tables);
+            let counts = engine.run(&format!(
+                "SELECT COUNT(*) AS rows,
+                        COALESCE(SUM(CASE WHEN o.cleanup_from_ms<={now} THEN 1 ELSE 0 END),0) AS due,
+                        COALESCE(SUM(CASE WHEN o.cleanup_from_ms<={now} AND {live} THEN 1 ELSE 0 END),0) AS collectable
+                 FROM platform_compute_build_objects o
+                 WHERE o.bucket={}",
+                literal(bucket)
+            ))?;
+            let row = counts.first().cloned().unwrap_or_else(|| json!({}));
+            let sample = engine.run(&format!(
+                "SELECT o.object_key FROM platform_compute_build_objects o
+                 WHERE o.bucket={} AND o.cleanup_from_ms<={now} AND {live}
+                 ORDER BY o.cleanup_from_ms,o.object_key LIMIT {limit}",
+                literal(bucket)
+            ))?;
+            let due = count(&row, "due");
+            let collectable = count(&row, "collectable");
+            families.push(json!({
+                "name": name,
+                "table": "platform_compute_build_objects",
+                "present": true,
+                "rows": count(&row, "rows"),
+                "due": due,
+                "collectable": collectable,
+                "blocked": due.saturating_sub(collectable),
+                "sample": object_keys(&sample),
+            }));
+        } else {
+            missing.insert("platform_compute_build_objects".to_owned());
+            families.push(absent_family(name, "platform_compute_build_objects"));
+        }
+    }
+
+    let field = |name: &str| families.iter().map(|family| family[name].as_i64().unwrap_or(0)).sum::<i64>();
+    let totals = json!({
+        "rows": field("rows"),
+        "due": field("due"),
+        "collectable": field("collectable"),
+        "blocked": field("blocked"),
+    });
+    write_record(
+        &mut io::stdout().lock(),
+        &json!({
+            "command": "r2-orphans",
+            "limit": limit,
+            "totals": totals,
+            "families": families,
+            "missingTables": missing.into_iter().collect::<Vec<_>>(),
+            "undetectable": ["avatars", "videos", "function-inputs"],
+        }),
+    )
 }
 
 #[derive(Default)]
@@ -1114,9 +1640,8 @@ fn vars(args: &[String]) -> Result<()> {
 
 fn doctor(args: &[String]) -> Result<()> {
     let (binary, config, state, rest) = location(args, "doctor")?;
-    if !rest.is_empty() {
-        return Err("usage: fullboard-migration doctor <wrangler-binary> <wrangler-config> <local-state-dir>".into());
-    }
+    let values = flags(rest, &[], &["json"])?;
+    let explicit_json = enabled(&values, "json");
     let engine = Engine::new(binary, config, state)?;
     let mut checks = Vec::new();
     match engine.version() {
@@ -1257,15 +1782,25 @@ fn doctor(args: &[String]) -> Result<()> {
         },
     }));
 
+    let passed = checks.iter().filter(|check| check["status"].as_str() == Some("pass")).count();
+    let warnings = checks.iter().filter(|check| check["status"].as_str() == Some("warn")).count();
     let failures = checks.iter().filter(|check| check["status"].as_str() == Some("fail")).count();
-    write_record(
-        &mut io::stdout().lock(),
-        &json!({
-            "command": "doctor",
-            "status": if failures == 0 { "pass" } else { "fail" },
-            "checks": checks,
-        }),
-    )?;
+    let mut record = json!({
+        "command": "doctor",
+        "schema": "doctor/v1",
+        "status": if failures == 0 { "pass" } else { "fail" },
+        "summary": {
+            "checks": checks.len(),
+            "pass": passed,
+            "warn": warnings,
+            "fail": failures,
+        },
+        "checks": checks,
+    });
+    if explicit_json {
+        record["format"] = json!("json");
+    }
+    write_record(&mut io::stdout().lock(), &record)?;
     if failures > 0 {
         return Err(format!("doctor found {failures} failing check(s)").into());
     }

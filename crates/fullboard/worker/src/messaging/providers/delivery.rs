@@ -117,11 +117,7 @@ pub(crate) fn idempotency(message: &str, recipient: &str) -> String {
     format!("{:x}", Sha256::digest(format!("{message}:{recipient}").as_bytes()))
 }
 
-async fn mock(
-    env: &Env,
-    provider: &Selection,
-    message: &Message<'_>,
-) -> std::result::Result<Option<String>, Failure> {
+async fn mock(env: &Env, provider: &Selection, message: &Message<'_>) -> std::result::Result<Option<String>, Failure> {
     let url = mock_endpoint(env, provider)?;
     let body = if provider.channel == "sms" {
         json!({
@@ -415,10 +411,7 @@ fn classify(provider: &str, answer: &Answer) -> Failure {
     // agnostic adapter exposes no structured retry hint. A 4xx that names throttling, a
     // rate limit, a quota, an unavailable service or a timeout is therefore retryable even
     // when the provider used a 4xx status for it.
-    if (400..500).contains(&answer.status)
-        && !matches!(answer.status, 408 | 429)
-        && !retryable(&message)
-    {
+    if (400..500).contains(&answer.status) && !matches!(answer.status, 408 | 429) && !retryable(&message) {
         Failure::Permanent(message)
     } else {
         Failure::Transient(message)

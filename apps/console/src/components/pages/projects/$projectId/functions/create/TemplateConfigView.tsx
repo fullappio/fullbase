@@ -28,11 +28,7 @@ import { AlertTriangle, Loader2, Key, Tag, GitBranch } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import {
-  ID,
-  TemplateReferenceType,
-  type Runtime,
-} from '@appwrite.io/console'
+import { ID, TemplateReferenceType, type Runtime } from '@appwrite.io/console'
 import { sdk } from '@/lib/appwrite/sdk'
 import {
   useFunctionTemplate,
@@ -535,7 +531,9 @@ export function TemplateConfigView({
       >
         <div className="py-12 text-center">
           <p className="text-[14px] font-medium text-foreground">
-            {templateError ? t('Failed to load template') : t('Template not found')}
+            {templateError
+              ? t('Failed to load template')
+              : t('Template not found')}
           </p>
           {templateError ? (
             <p className="mx-auto mt-2 max-w-md text-[13px] text-muted-foreground">
@@ -553,7 +551,12 @@ export function TemplateConfigView({
                 {t('Try again')}
               </Button>
             ) : null}
-            <Button variant="outline" size="sm" className="h-8 text-[13px]" asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-[13px]"
+              asChild
+            >
               <Link
                 to="/projects/$projectId/functions/create"
                 params={{ projectId: projectId! }}
@@ -909,8 +912,7 @@ export function TemplateConfigView({
                     setVariables(newVars)
                   }}
                   placeholder={
-                    templateVar?.placeholder ||
-                    `${t('Enter')} ${variable.key}`
+                    templateVar?.placeholder || `${t('Enter')} ${variable.key}`
                   }
                   type={variable.secret ? 'password' : 'text'}
                   className="h-9 text-[13px] font-mono"

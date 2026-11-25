@@ -2,8 +2,8 @@
 //!
 //! The reference notifications worker turns project events into console
 //! notifications. The local worker already records those events in
-//! `platform_outbox` (deployment builds, team invitations, transfers, and any
-//! backup or usage-threshold event a producer writes) and in
+//! `platform_outbox` (deployment builds, team invitations, transfers, console
+//! sign-ins, and any backup or usage-threshold event a producer writes) and in
 //! `platform_monitor_alerts` (monitor firing and resolution). This module
 //! materialises the matching `platform_notifications` rows for the project's
 //! confirmed console members.
@@ -57,6 +57,7 @@ pub(super) async fn drain(db: &D1Database) -> Result<usize> {
 struct OutboxRow {
     id: i64,
     project_id: String,
+    actor_id: String,
     event: String,
     audit_event: String,
     created_at: String,
@@ -110,13 +111,18 @@ enum Event {
         at: String,
         claimed: bool,
     },
+    Security {
+        user: String,
+        session: String,
+        at: String,
+    },
 }
 
 async fn drain_outbox(db: &D1Database) -> Result<usize> {
     let previous = cursor(db, OUTBOX_CURSOR).await?;
     let rows = db
         .prepare(
-            "SELECT id,project_id,event,audit_event,created_at,
+            "SELECT id,project_id,actor_id,event,audit_event,created_at,
                     json_extract(payload,'$.\"$id\"') AS payload_id,
                     json_extract(payload,'$.status') AS status,
                     json_extract(payload,'$.resourceId') AS resource_id,
@@ -132,7 +138,8 @@ async fn drain_outbox(db: &D1Database) -> Result<usize> {
                     CAST(json_extract(payload,'$.value') AS REAL) AS value
              FROM platform_outbox
              WHERE id>CAST(?1 AS INTEGER) AND realtime_only=0 AND project_id<>''
-               AND (audit_event IN ('deployment.update','membership.create','transfer.create','transfer.update')
+               AND (audit_event IN ('deployment.update','membership.create','transfer.create','transfer.update',
+                                    'session.create')
                     OR substr(audit_event,1,7)='backup.' OR substr(audit_event,1,6)='usage.')
              ORDER BY id LIMIT ?2",
         )
@@ -190,6 +197,13 @@ fn classify(row: OutboxRow) -> Option<Event> {
             let project = row.transfer_project?;
             let team = row.team_id.filter(|team| !team.is_empty())?;
             Some(Event::Transfer { project, team, at, claimed: row.audit_event == "transfer.update" })
+        }
+        "session.create" => {
+            if row.project_id != TENANT {
+                return None;
+            }
+            let session = row.payload_id.or_else(|| row.event.rsplit('.').nth(1).map(str::to_owned))?;
+            Some(Event::Security { user: row.actor_id, session, at })
         }
         audit if audit.starts_with("backup.") => {
             let status = row.status?;
@@ -276,7 +290,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
                 body.push_str(&format!(" for {period}"));
             }
             body.push('.');
-            let dedupe = format!("usage:{}:{metric}:{period}:{}", project.id, threshold.unwrap_or_default());
+            let dedupe = format!("usage:{}:{metric}:{period}:{}:{at}", project.id, threshold.unwrap_or_default());
             let recipients = members(db, &project).await?;
             insert(db, &project, &recipients, &dedupe, "warning", "Usage threshold reached", &body, &at).await
         }
@@ -305,6 +319,22 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
                 if claimed { "success" } else { "info" },
                 if claimed { "Project transferred" } else { "Project transfer" },
                 &body,
+                &at,
+            )
+            .await
+        }
+        Event::Security { user, session, at } => {
+            let Some(project) = load_project(db, TENANT).await? else { return Ok(0) };
+            let Some(recipient) = member(db, &user).await? else { return Ok(0) };
+            let dedupe = format!("security:session:{session}");
+            insert(
+                db,
+                &project,
+                &[recipient],
+                &dedupe,
+                "info",
+                "New sign-in",
+                "A new sign-in was recorded for your account.",
                 &at,
             )
             .await

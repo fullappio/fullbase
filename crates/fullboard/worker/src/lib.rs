@@ -23,6 +23,7 @@ mod graphql;
 mod health;
 mod http;
 mod identifiers;
+mod jobs;
 mod jwt;
 mod locale;
 mod messaging;
@@ -109,7 +110,7 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
     if realtime::matches(&request) && request.method() == Method::Get && realtime::upgrade(&request)? {
         return realtime::forward(&request, &env).await.or_else(|_| internal_error());
     }
-    let (mut response, cors) = match cors::Cors::inspect(&request, &env).await {
+    let (mut response, cors, format) = match cors::Cors::inspect(&request, &env).await {
         Ok(cors) => {
             let format = compat::Plan::negotiate(
                 request.headers().get("x-appwrite-response-format")?.as_deref(),

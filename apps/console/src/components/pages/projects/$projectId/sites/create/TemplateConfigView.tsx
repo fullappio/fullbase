@@ -639,7 +639,12 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
                 {t('Try again')}
               </Button>
             ) : null}
-            <Button variant="outline" size="sm" className="h-8 text-[13px]" asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-[13px]"
+              asChild
+            >
               <Link
                 to="/projects/$projectId/sites/create"
                 params={{ projectId: projectId! }}

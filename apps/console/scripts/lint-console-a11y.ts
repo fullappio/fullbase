@@ -527,8 +527,41 @@ function parseAttributes(
 function parseJsxDocument(source: string): JsxTag[] {
   const roots: JsxTag[] = []
 
+  function parseTagsInRange(start: number, end: number, parent: JsxTag | null) {
+    let i = start
+    while (i < end) {
+      const char = source[i]
+      if (char === '/' && (source[i + 1] === '/' || source[i + 1] === '*')) {
+        i = skipComment(source, i)
+        continue
+      }
+      if (char === "'" || char === '"') {
+        i = skipString(source, i)
+        continue
+      }
+      if (char === '`') {
+        i = skipTemplate(source, i)
+        continue
+      }
+      if (char === '<' && looksLikeJsxStart(source, i)) {
+        const parsed = parseElement(i, parent)
+        if (parsed?.tag) {
+          if (parent) parent.children.push(parsed.tag)
+          else roots.push(parsed.tag)
+          i = parsed.end
+          continue
+        }
+      }
+      i += 1
+    }
+  }
+
   function parseElement(index: number, parent: JsxTag | null): { tag: JsxTag | null; end: number } | null {
-    if (!looksLikeJsxStart(source, index)) return null
+    // Callers in code mode already applied `looksLikeJsxStart`; a child `<`
+    // always starts an element when it is followed by a name or `>`.
+    if (!(source[index + 1] === '>' || /[A-Za-z_$]/.test(source[index + 1] ?? ''))) {
+      return null
+    }
     let i = index + 1
     let isFragment = false
     let name = ''
@@ -613,6 +646,9 @@ function parseJsxDocument(source: string): JsxTag[] {
           raw: source.slice(cursor + 1, expressionEnd - 1),
           start: cursor,
         })
+        // JSX often lives inside a child expression (`{items.map(…)}`). Parse
+        // those elements too, but keep them as descendants of this tag.
+        parseTagsInRange(cursor + 1, expressionEnd - 1, tag)
         cursor = expressionEnd
         textStart = cursor
         continue
@@ -976,6 +1012,35 @@ function isHiddenFromAccessibility(tag: JsxTag): boolean {
   return tag.parent ? isHiddenFromAccessibility(tag.parent) : false
 }
 
+function hasAncestor(tag: JsxTag, names: Set<string>): boolean {
+  let current = tag.parent
+  while (current) {
+    if (names.has(current.name)) return true
+    current = current.parent
+  }
+  return false
+}
+
+/**
+ * Code samples, identifiers and terminal output keep their original direction
+ * and language. `font-mono` or a code/pre ancestor marks them as non-copy.
+ */
+function isCodeLike(tag: JsxTag): boolean {
+  let current: JsxTag | null = tag
+  while (current) {
+    if (SKIP_TEXT_TAGS.has(current.name)) return true
+    if (/\bfont-mono\b/.test(classText(current))) return true
+    current = current.parent
+  }
+  return false
+}
+
+function offsetInsideTag(tag: JsxTag, offset: number): boolean {
+  const end = tag.closeEnd ?? tag.openEnd
+  if (offset >= tag.start && offset <= end) return true
+  return tag.children.some((child) => offsetInsideTag(child, offset))
+}
+
 // ---------------------------------------------------------------------------
 // Rules
 // ---------------------------------------------------------------------------
@@ -1008,7 +1073,7 @@ function checkMissingTranslation(
 
   for (const tag of walkTags(document.tags)) {
     if (SKIP_TEXT_TAGS.has(tag.name)) continue
-    if (isHiddenFromAccessibility(tag)) continue
+    if (isHiddenFromAccessibility(tag) || isCodeLike(tag)) continue
 
     for (const text of tag.text) {
       const value = text.raw.replace(/&[a-z]+;/gi, ' ').trim()
@@ -1029,12 +1094,15 @@ function checkMissingTranslation(
         const value = literal.value.trim()
         if (!hasLetters(value) || isTechnicalCopy(value)) continue
         if (isWrappedInTranslate(expression.raw, literal.start)) continue
+        const absolute = expression.start + 1 + literal.start
+        // Class names and other literals inside nested JSX are not copy.
+        if (tag.children.some((child) => offsetInsideTag(child, absolute))) continue
         addIssue(
           issues,
           document,
           file,
           'i18n-missing-t',
-          expression.start + 1 + literal.start,
+          absolute,
           `user-visible string is not wrapped in t(): ${JSON.stringify(value.slice(0, 80))}`,
         )
       }
@@ -1269,8 +1337,19 @@ function checkAriaAndRoles(document: JsxDocument, file: string, issues: Issue[])
     if (id) ids.add(id)
   }
 
+  const RADIX_STATE_OWNERS = new Set([
+    'PopoverTrigger',
+    'SelectTrigger',
+    'DropdownMenuTrigger',
+    'TabsTrigger',
+    'ToggleGroupItem',
+    'RadioGroupItem',
+    'AccordionTrigger',
+  ])
+
   for (const tag of tags) {
     const role = attributeValue(tag, 'role')
+    const inheritsState = hasAncestor(tag, RADIX_STATE_OWNERS)
     if (role && !role.startsWith('{')) {
       if (!VALID_ROLES.has(role)) {
         addIssue(issues, document, file, 'a11y-role', tag.start, `unknown role ${JSON.stringify(role)}`)
@@ -1285,16 +1364,16 @@ function checkAriaAndRoles(document: JsxDocument, file: string, issues: Issue[])
           `raw <${tag.name} role="${role}"> has no focus trap; use Dialog / AlertDialog / Sheet`,
         )
       }
-      if (role === 'tab' && !hasAttribute(tag, 'aria-selected')) {
+      if (!inheritsState && role === 'tab' && !hasAttribute(tag, 'aria-selected')) {
         addIssue(issues, document, file, 'a11y-role', tag.start, 'role="tab" needs aria-selected')
       }
-      if ((role === 'switch' || role === 'checkbox') && !hasAttribute(tag, 'aria-checked')) {
+      if (!inheritsState && (role === 'switch' || role === 'checkbox') && !hasAttribute(tag, 'aria-checked')) {
         addIssue(issues, document, file, 'a11y-role', tag.start, `role="${role}" needs aria-checked`)
       }
-      if (role === 'combobox' && !hasAttribute(tag, 'aria-expanded')) {
+      if (!inheritsState && role === 'combobox' && !hasAttribute(tag, 'aria-expanded')) {
         addIssue(issues, document, file, 'a11y-role', tag.start, 'role="combobox" needs aria-expanded')
       }
-      if (ROLE_INTERACTIVE.has(role) && !NATIVE_INTERACTIVE.has(tag.name)) {
+      if (ROLE_INTERACTIVE.has(role) && !NATIVE_INTERACTIVE.has(tag.name) && /^[a-z]/.test(tag.name)) {
         if (!hasAttribute(tag, 'tabIndex')) {
           addIssue(issues, document, file, 'a11y-role', tag.start, `role="${role}" needs tabIndex`)
         }
@@ -1395,10 +1474,13 @@ function checkFocusVisible(document: JsxDocument, file: string, issues: Issue[])
   for (const tag of walkTags(document.tags)) {
     const role = attributeValue(tag, 'role')
     const classes = classText(tag)
+    // Capitalized components (Button, DropdownMenuItem, …) own their focus
+    // styles. Only native controls and raw HTML elements are checked here.
+    const rawElement = /^[a-z]/.test(tag.name)
     const interactive =
       NATIVE_INTERACTIVE.has(tag.name) ||
       (role !== null && ROLE_INTERACTIVE.has(role)) ||
-      hasAttribute(tag, 'onClick')
+      (rawElement && hasAttribute(tag, 'onClick'))
 
     if (!interactive) continue
     if (isHiddenFromAccessibility(tag)) continue
@@ -1654,6 +1736,8 @@ function checkRtl(document: JsxDocument, file: string, issues: Issue[]) {
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
+
+export { createDocument, walkTags }
 
 function runFileRules(file: string, issues: Issue[]) {
   const source = readFileSync(file, 'utf8')

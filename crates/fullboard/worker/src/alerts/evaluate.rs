@@ -53,7 +53,10 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{ALERT_COLUMNS, AlertRow, CounterTotal, GAUGE_MAX_AGE_MS, LatestReading, MONITOR_COLUMNS, MonitorRow, USAGE_LAG_MS, alert_payload_sql, fetch_alert, probe};
+use super::{
+    ALERT_COLUMNS, AlertRow, CounterTotal, GAUGE_MAX_AGE_MS, LatestReading, MONITOR_COLUMNS, MonitorRow, USAGE_LAG_MS,
+    alert_payload_sql, fetch_alert, probe,
+};
 use crate::account::iso;
 
 /// Monitors one scheduled run evaluates.
@@ -198,18 +201,7 @@ async fn evaluate_monitor(db: &D1Database, monitor: &MonitorRow, now: i64, claim
     };
 
     if matches {
-        return open_or_continue(
-            db,
-            monitor,
-            claim,
-            &evaluated_at,
-            value,
-            result,
-            latency,
-            code,
-            certificate,
-        )
-        .await;
+        return open_or_continue(db, monitor, claim, &evaluated_at, value, result, latency, code, certificate).await;
     }
     if monitor.status == "firing" || !monitor.alert_id.is_empty() {
         return resolve_alert(
@@ -498,11 +490,7 @@ async fn claim_live(db: &D1Database, monitor: &MonitorRow, claim: &str) -> Resul
             "SELECT 1 AS present FROM platform_monitors
              WHERE project_id=?1 AND id=?2 AND enabled=1 AND evaluated_at=?3",
         )
-        .bind_refs([
-            &D1Type::Text(&monitor.project_id),
-            &D1Type::Text(&monitor.id),
-            &D1Type::Text(claim),
-        ])?
+        .bind_refs([&D1Type::Text(&monitor.project_id), &D1Type::Text(&monitor.id), &D1Type::Text(claim)])?
         .first::<u8>(Some("present"))
         .await?
         .is_some())

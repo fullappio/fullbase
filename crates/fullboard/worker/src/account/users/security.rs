@@ -407,12 +407,14 @@ impl<'a> Mutation<'a> {
         mut effects: Vec<D1PreparedStatement>,
         field: &str,
     ) -> Result<Response> {
-        let event = db.prepare(
-            "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+        let event = db
+            .prepare(format!(
+                "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
              SELECT ?1, '', 'users.' || ?2 || '.update.' || ?4, 'user.update', 'user/' || ?2,
                     {EVENT_PAYLOAD}, ?5
              FROM platform_users WHERE project_id = ?1 AND id = ?2 AND security_mutation_id = ?3",
-        ).bind_refs(self.claim().iter().chain([&D1Type::Text(field), &D1Type::Text(&self.stamp)]))?;
+            ))
+            .bind_refs(self.claim().iter().chain([&D1Type::Text(field), &D1Type::Text(&self.stamp)]))?;
         let mut writes = vec![change, event];
         writes.append(&mut effects);
         let results = db.batch(writes).await?;

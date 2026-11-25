@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 use worker::{Date, Env, Error, Request, Response, Result, d1::D1Type, js_sys::Date as JsDate, url::Url};
 
 use super::{
-    ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, create_target, invalid_data, object_data,
-    record_event_namespace, records, same_schema, same_unique_values, schema, unsupported,
+    ColumnResponse, Schema, Target, UNIQUE_INDEXES, bulk, cascade, create_target, deletes, invalid_data,
+    object_data, record_event_namespace, records, same_schema, same_unique_values, schema, unsupported,
 };
 use crate::{
     access::Denial,
@@ -166,7 +166,9 @@ impl Target<'_> {
         let mut plan = match QueryPlan::mutation(&filters, Catalog::Records(&fields, self.family), fixed_parameters) {
             Ok(plan) => plan,
             Err(QueryError::Invalid) => return http::error(400, "general_query_invalid", "Invalid query"),
-            Err(QueryError::Unsupported) => return unsupported("This catalog query method has not been ported to D1."),
+            Err(QueryError::Unsupported) => return unsupported(
+                "REGEXP filters are evaluated in the Worker for reads and have no D1 form for a bulk mutation.",
+            ),
         };
         if plan.cursor.is_some() {
             return http::error(
@@ -341,6 +343,53 @@ impl Target<'_> {
         } else {
             None
         };
+        // A query delete has no single row schema to read, so it derives the relation outcome
+        // from the one-way attributes other collections declare against this one and stores the
+        // cascade closure in the same plan the immediate delete uses. One plan row per captured
+        // row makes a bulk delete cascade, detach and refuse exactly like a single delete.
+        let filtered_delete =
+            if updating { None } else { Some(deletes::filtered_delete(self.db, project, database, collection).await?) };
+        let mut restrict_index = None;
+        if let Some(delete) = &filtered_delete
+            && delete.active
+        {
+            statements.push(self.db.prepare(deletes::batch_roots()).bind_refs(scope.iter())?);
+            for depth in 0..cascade::CLOSURE_STEPS {
+                statements.push(
+                    self.db
+                        .prepare(cascade::expand(&format!("src.project_id=?1 AND src.scope_id=?2 AND src.depth={depth}")))
+                        .bind_refs([D1Type::Text(project), D1Type::Text(&token)].iter())?,
+                );
+            }
+            restrict_index = Some(statements.len());
+            statements.push(
+                self.db
+                    .prepare(format!(
+                        "UPDATE platform_record_batch SET rejection='restricted'
+                         WHERE token=?3 AND position=0 AND rejection IS NULL AND {} RETURNING rejection",
+                        deletes::batch_guard()
+                    ))
+                    .bind_refs([D1Type::Text(&delete.guards), D1Type::Text(project), D1Type::Text(&token)].iter())?,
+            );
+            // Peers are detached (and publish their realtime update) before the roots disappear,
+            // like the immediate delete's peer statements.
+            for (related, key) in &delete.detaches {
+                statements.extend(deletes::batch_detach(
+                    self.db,
+                    deletes::BatchDetach {
+                        project,
+                        database,
+                        collection,
+                        token: &token,
+                        related,
+                        key,
+                        actor: self.actor.unwrap_or(""),
+                        now,
+                        family: self.family,
+                    },
+                )?);
+            }
+        }
 
         let group = if self.tables() { "rows" } else { "documents" };
         let (parents, parent) = if self.tables() { ("tables", "table") } else { ("collections", "collection") };
@@ -391,6 +440,21 @@ impl Target<'_> {
                     ))
                     .bind_refs(scope.iter())?,
             );
+            if let Some(delete) = &filtered_delete
+                && delete.active
+            {
+                statements.push(
+                    self.db
+                        .prepare(cascade::delete_descendants("", "p.scope_id=?4", deletes::batch_ready()))
+                        .bind_refs(scope.iter())?,
+                );
+                statements.push(
+                    self.db
+                        .prepare(cascade::delete_junctions("", "p.scope_id=?4", deletes::batch_ready()))
+                        .bind_refs(scope.iter())?,
+                );
+                statements.push(self.db.prepare(deletes::batch_cleanup()).bind_refs(scope.iter())?);
+            }
         }
         let result_index = statements.len();
         statements.push(
@@ -436,8 +500,18 @@ impl Target<'_> {
         if state.schema_current == 0 {
             return self.update_conflict().map(Some);
         }
-        if state.has_relationships != 0 {
+        if state.has_relationships != 0 && filtered_delete.as_ref().is_none_or(|delete| !delete.active) {
+            // A peer attribute that is not `available` is skipped by the schema scan, so the
+            // closure cannot be derived; keep the historical refusal instead of dropping links.
             return unsupported("Deletion with relationships has not been ported.").map(Some);
+        }
+        if filtered_delete.as_ref().is_some_and(|delete| delete.unsupported) {
+            return unsupported("Deletion with relationships has not been ported.").map(Some);
+        }
+        if let Some(index) = restrict_index
+            && !results[index].results::<Value>()?.is_empty()
+        {
+            return self.delete_restricted().map(Some);
         }
         if let Some(index) = verification_index
             && results[index].results::<Value>()?.is_empty()

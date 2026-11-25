@@ -42,7 +42,6 @@ use ffi::UNSET;
 pub use compiled::Captures;
 pub(crate) use engine::is_letter_or_number;
 
-
 use super::*;
 
 /// A compiled PHP regular expression (delimiters and modifiers included):
@@ -471,7 +470,6 @@ pub(crate) fn engine_match(func: &str, regex: &[u8], subject: &[u8]) -> (Option<
     }
 }
 
-
 impl PregError {
     /// `pcre_handle_exec_error()`.
     fn from_pcre(code: i32) -> Self {
@@ -484,7 +482,6 @@ impl PregError {
             _ => PregError::Internal,
         }
     }
-
 }
 /// `preg_match($pattern, $subject, $matches, $flags, $offset)`.
 pub fn preg_match(pattern: &[u8], subject: &[u8], flags: i64, offset: i64) -> Result<Preg<MatchResult>, ArgumentError> {
@@ -972,7 +969,6 @@ pub fn preg_split(pattern: &[u8], subject: &[u8], limit: i64, flags: i64) -> Pre
     }
     Preg { value: Value::Array(out), error, warning }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -74,12 +74,12 @@ const cloudOnlyGuards = [
   [
     'stores layout',
     'src/routes/_public/projects.$projectId.stores.tsx',
-    ["isCloudProfile()", "to: '/projects/$projectId/overview'"],
+    ['isCloudProfile()', "to: '/projects/$projectId/overview'"],
   ],
   [
     'domain purchase continuation',
     'src/routes/domains.continue.tsx',
-    ["isCloudProfile()", "to: '/account'"],
+    ['isCloudProfile()', "to: '/account'"],
   ],
   [
     'organization domain continuation redirect',

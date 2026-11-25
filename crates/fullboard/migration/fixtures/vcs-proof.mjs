@@ -84,6 +84,7 @@ let gitlabVerifier = "";
 let gitlabPkceValid = false;
 let gitlabRefreshes = 0;
 let gitlabArchiveAuthorization = "";
+let githubArchiveAuthorization = "";
 let giteaArchiveAuthorization = "";
 let bitbucketArchiveAuthorization = "";
 
@@ -136,11 +137,19 @@ function outbound(request) {
   }
   if (url.host === "gitlab.example") {
     if (method === "POST" && path === "/oauth/token") {
+      if (url.searchParams.get("grant_type") === "refresh_token") {
+        gitlabRefreshes += 1;
+        return json({ access_token: "gloas_refreshed", refresh_token: "glrefresh_proof_2", expires_in: 3600 });
+      }
       gitlabVerifier = url.searchParams.get("code_verifier") || "";
       gitlabPkceValid =
         gitlabChallenge !== "" &&
         createHash("sha256").update(gitlabVerifier).digest("base64url") === gitlabChallenge;
       return json({ access_token: "gloas_proof", refresh_token: "glrefresh_proof", expires_in: 3600 });
+    }
+    if (path.includes("/repository/archive.tar.gz")) {
+      gitlabArchiveAuthorization = request.headers.get("authorization") || "";
+      return archiveResponse();
     }
     if (path === "/oauth/userinfo" || path === "/api/v4/oauth/userinfo" || path === "/api/v4/user") {
       return json({ sub: "gl-user-1", preferred_username: "acme", name: "GitLab Proof" });
@@ -178,6 +187,39 @@ function outbound(request) {
       return json({ Ruby: 100 });
     }
   }
+  if (url.host === "gitea.example") {
+    if (method === "POST" && path === "/login/oauth/access_token") {
+      return json({ access_token: "gtoas_proof", refresh_token: "gtrefresh_proof", expires_in: 3600 });
+    }
+    if (path === "/api/v1/user") {
+      return json({ id: 7, login: "acme" });
+    }
+    if (path.startsWith("/api/v1/repos/acme/widgets/archive/")) {
+      giteaArchiveAuthorization = request.headers.get("authorization") || "";
+      return archiveResponse();
+    }
+  }
+  if (url.host === "bitbucket.org") {
+    if (method === "POST" && path === "/site/oauth2/access_token") {
+      return json({ access_token: "bboas_proof", refresh_token: "bbrefresh_proof", expires_in: 3600 });
+    }
+    if (path.startsWith("/acme/repo-bb/get/")) {
+      bitbucketArchiveAuthorization = request.headers.get("authorization") || "";
+      return archiveResponse();
+    }
+  }
+  if (url.host === "api.bitbucket.org") {
+    if (path === "/2.0/user") {
+      return json({
+        uuid: "{proof-bitbucket-user}",
+        display_name: "Bitbucket Proof",
+        links: { avatar: { href: "https://bitbucket.org/account/proof/avatar/32/" } },
+      });
+    }
+    if (path === "/2.0/user/workspaces") {
+      return json({ values: [{ slug: "acme", workspace: { slug: "acme" } }] });
+    }
+  }
   if (url.host === "api.github.com") {
     if (redirectProviderCalls && method === "POST" && path === "/app/installations/42/access_tokens") {
       return new Response(null, { status: 302, headers: { location: "https://evil.example/token" } });
@@ -199,6 +241,10 @@ function outbound(request) {
     }
     if (path === "/repos/acme/widgets") {
       return json(repository);
+    }
+    if (method === "GET" && path.startsWith("/repos/acme/widgets/tarball/")) {
+      githubArchiveAuthorization = request.headers.get("authorization") || "";
+      return archiveResponse();
     }
     if (path === "/repos/acme/widgets/branches") {
       return json([{ name: "main" }, { name: "release/1.0" }]);
@@ -264,7 +310,6 @@ const options = () =>
     d1Databases: { PLATFORM: "00000000-0000-0000-0000-000000000001" },
     resourcePersistencePath: resolve(dataDirectory),
     queueProducers: { EVENTS: "vcs-proof-events" },
-    queueConsumers: { "vcs-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
     bindings: {
@@ -406,6 +451,77 @@ async function seed(db) {
   await link.bind(projectA, "link-gitea", "install-gitea", "1002", "site", "site-gt", stamp, stamp).run();
   await link.bind(projectA, "link-bb", "install-bitbucket", "acme/repo-bb", "function", "fn-bb", stamp, stamp).run();
   await link.bind(projectB, "link-b", "install-b", "777", "function", "fn-b", stamp, stamp).run();
+  await db
+    .prepare(
+      "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,document) VALUES(?,?,?,'1',?)",
+    )
+    .bind(
+      projectA,
+      "function",
+      "fn-a",
+      computeDocument({
+        name: "fn-a",
+        runtime: "node-22",
+        entrypoint: "src/index.js",
+        installationId: "install-a",
+        providerRepositoryId: "555",
+        providerRepositoryName: "widgets",
+        providerRepositoryOwner: "acme",
+        providerBranch: "main",
+      }),
+    )
+    .run();
+}
+
+function computeDocument(fields) {
+  return JSON.stringify({
+    name: "",
+    runtime: "",
+    buildRuntime: "",
+    entrypoint: "",
+    commands: "",
+    installCommand: "",
+    buildCommand: "",
+    outputDirectory: "",
+    startCommand: "",
+    adapter: "",
+    fallbackFile: "",
+    installationId: "",
+    providerRepositoryId: "",
+    providerRepositoryName: "",
+    providerRepositoryOwner: "",
+    providerRepositoryUrl: "",
+    providerBranch: "",
+    providerBranchUrl: "",
+    providerRootDirectory: "",
+    latestDeploymentId: "",
+    latestDeploymentCreatedAt: "",
+    latestDeploymentStatus: "",
+    vars: [],
+    execute: [],
+    events: [],
+    ...fields,
+  });
+}
+
+async function insertResource(project, kind, id, fields) {
+  await db
+    .prepare(
+      "INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence,document) VALUES(?,?,?,'1',?)",
+    )
+    .bind(project, kind, id, computeDocument(fields))
+    .run();
+}
+
+async function insertLink(project, id, installation, repository, kind, resource) {
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_repositories(project_id,id,installation_id,provider_repository_id," +
+        "resource_type,resource_id,provider_pull_request_ids,strength,created_at,updated_at) " +
+        "VALUES(?,?,?,?,?,?, '[]', 'normal', ?, ?)",
+    )
+    .bind(project, id, installation, repository, kind, resource, stamp, stamp)
+    .run();
 }
 
 const runtime = new Miniflare(options());
@@ -500,6 +616,8 @@ try {
   const foreignCaller = { project: projectA, key: null, session: foreignSession, admin: true };
   const foreignRoutes = [
     ["GET", "/vcs/installations"],
+    ["GET", "/vcs/jobs"],
+    ["GET", "/vcs/jobs/missing"],
     ["GET", "/vcs/installations/install-a"],
     ["DELETE", "/vcs/installations/install-a"],
     ["GET", "/vcs/installations/install-a/namespaces"],
@@ -978,21 +1096,58 @@ try {
   assert.ok(gitlabLocation.origin === "https://gitlab.example");
   assert.equal(gitlabLocation.searchParams.get("code_challenge_method"), "S256");
   assert.ok((gitlabLocation.searchParams.get("code_challenge") || "").length >= 43);
+  assert.equal(gitlabLocation.searchParams.get("scope"), "read_user api", "GitLab requests the documented scopes");
   const gitlabState = gitlabLocation.searchParams.get("state");
   gitlabChallenge = gitlabLocation.searchParams.get("code_challenge");
+  const foreignCallback = await request(
+    "/vcs/gitlab/callback?code=gl-code&state=" + encodeURIComponent(gitlabState),
+    { key: null, session: foreignSession, admin: true, parse: false },
+  );
+  assert.equal(foreignCallback.status, 301, "a callback from another console account is refused");
+  assert.match(foreignCallback.headers.get("location") || "", /error=/, "the refusal is a failure redirect");
+  assert.equal(
+    (
+      await db
+        .prepare(
+          "SELECT count(*) AS total FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitlab' AND provider_installation_id='gl-user-1'",
+        )
+        .bind(projectA)
+        .first()
+    ).total,
+    0,
+    "a foreign callback writes no installation",
+  );
   const gitlabCallback = await request(
     "/vcs/gitlab/callback?code=gl-code&state=" + encodeURIComponent(gitlabState),
     { ...consoleCaller, parse: false },
   );
   assert.equal(gitlabCallback.status, 301);
   assert.equal(gitlabPkceValid, true, "the token exchange redeems the stored PKCE verifier");
+  const gitlabReplay = await request(
+    "/vcs/gitlab/callback?code=gl-code&state=" + encodeURIComponent(gitlabState),
+    { ...consoleCaller, parse: false },
+  );
+  assert.equal(gitlabReplay.status, 301, "a replayed state is refused");
+  assert.match(gitlabReplay.headers.get("location") || "", /error=/, "the replay is a failure redirect");
   const gitlabInstallation = await db
     .prepare(
-      "SELECT id,access_token FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitlab' AND provider_installation_id='gl-user-1'",
+      "SELECT id,access_token,refresh_token,access_token_expiry_ms FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitlab' AND provider_installation_id='gl-user-1'",
     )
     .bind(projectA)
     .first();
   assert.ok(gitlabInstallation, "the GitLab callback stores a personal installation");
+  assert.equal(
+    (
+      await db
+        .prepare(
+          "SELECT count(*) AS total FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitlab' AND provider_installation_id='gl-user-1'",
+        )
+        .bind(projectA)
+        .first()
+    ).total,
+    1,
+    "the state is worth exactly one installation",
+  );
   assert.notEqual(gitlabInstallation.access_token, "gloas_proof", "the provider token is sealed at rest");
   assert.ok(JSON.parse(gitlabInstallation.access_token).version, "the sealed token records its key version");
   const gitlabRepositories = await request(
@@ -1023,6 +1178,404 @@ try {
   assert.equal(callback.status, 400);
   assert.equal(callback.body.type, "general_argument_invalid");
   passed("authorize_state_pkce_and_redirect_hardening");
+
+  // --- Bitbucket PKCE status and provider scopes -------------------------
+  // Bitbucket Cloud OAuth 2.0 has no PKCE parameter, so the authorize URL must
+  // not advertise one; the signed state and one-time lock bind the callback.
+  const bitbucketAuthorize = await request("/vcs/bitbucket/authorize", { ...consoleCaller, parse: false });
+  assert.equal(bitbucketAuthorize.status, 301);
+  const bitbucketLocation = new URL(bitbucketAuthorize.headers.get("location"));
+  assert.equal(bitbucketLocation.origin, "https://bitbucket.org");
+  assert.equal(bitbucketLocation.pathname, "/site/oauth2/authorize");
+  assert.equal(
+    bitbucketLocation.searchParams.get("scope"),
+    "account repository:write pullrequest:write webhook",
+    "Bitbucket requests the documented scopes",
+  );
+  assert.equal(bitbucketLocation.searchParams.get("code_challenge"), null, "Bitbucket has no PKCE challenge");
+  assert.equal(
+    bitbucketLocation.searchParams.get("code_challenge_method"),
+    null,
+    "Bitbucket has no PKCE method",
+  );
+  const bitbucketState = bitbucketLocation.searchParams.get("state");
+  const bitbucketCallback = await request(
+    "/vcs/bitbucket/callback?code=bb-code&state=" + encodeURIComponent(bitbucketState),
+    { ...consoleCaller, parse: false },
+  );
+  assert.equal(bitbucketCallback.status, 301);
+  const bitbucketInstallation = await db
+    .prepare(
+      "SELECT id,access_token,provider_installation_id FROM platform_vcs_installations WHERE project_id=?1 AND provider='bitbucket' AND provider_installation_id='{proof-bitbucket-user}'",
+    )
+    .bind(projectA)
+    .first();
+  assert.ok(bitbucketInstallation, "the Bitbucket callback stores a personal installation");
+  assert.notEqual(bitbucketInstallation.access_token, "bboas_proof", "the Bitbucket token is sealed at rest");
+  const bitbucketReplay = await request(
+    "/vcs/bitbucket/callback?code=bb-code&state=" + encodeURIComponent(bitbucketState),
+    { ...consoleCaller, parse: false },
+  );
+  assert.equal(bitbucketReplay.status, 301, "the Bitbucket state is single-use");
+  assert.match(bitbucketReplay.headers.get("location") || "", /error=/);
+  passed("bitbucket_pkce_exclusion_and_scoped_authorize");
+
+  const giteaAuthorize = await request("/vcs/gitea/authorize", { ...consoleCaller, parse: false });
+  assert.equal(giteaAuthorize.status, 301);
+  const giteaLocation = new URL(giteaAuthorize.headers.get("location"));
+  assert.equal(giteaLocation.origin, "https://gitea.example");
+  assert.equal(
+    giteaLocation.searchParams.get("scope"),
+    "read:repository write:repository read:organization read:issue write:issue",
+    "Gitea requests the documented scopes",
+  );
+  assert.equal(giteaLocation.searchParams.get("code_challenge_method"), "S256");
+  const giteaState = giteaLocation.searchParams.get("state");
+  const giteaCallback = await request(
+    "/vcs/gitea/callback?code=gt-code&state=" + encodeURIComponent(giteaState),
+    { ...consoleCaller, parse: false },
+  );
+  assert.equal(giteaCallback.status, 301);
+  const giteaInstallation = await db
+    .prepare(
+      "SELECT id,access_token FROM platform_vcs_installations WHERE project_id=?1 AND provider='gitea' AND provider_installation_id='7'",
+    )
+    .bind(projectA)
+    .first();
+  assert.ok(giteaInstallation, "the Gitea callback stores a personal installation");
+  assert.notEqual(giteaInstallation.access_token, "gtoas_proof", "the Gitea token is sealed at rest");
+
+  // --- VCS jobs create deployments and apply their outcome ---------------
+  const jobFor = async (delivery, resource) =>
+    db
+      .prepare(
+        "SELECT id,status,attempts,last_error FROM platform_vcs_jobs" +
+          " WHERE project_id=?1 AND kind='build' AND delivery_id LIKE ?2 AND resource_id=?3",
+      )
+      .bind(projectA, delivery + "%", resource)
+      .first();
+  const deploymentFor = async (resource, branch = "") =>
+    db
+      .prepare(
+        "SELECT id,status,document FROM platform_compute_deployments" +
+          " WHERE project_id=?1 AND resource_id=?2 AND (?3='' OR provider_branch=?3)" +
+          " ORDER BY created_at_ms DESC, id DESC LIMIT 1",
+      )
+      .bind(projectA, resource, branch)
+      .first();
+  const readyJob = async (job) => {
+    await db.prepare("UPDATE platform_vcs_jobs SET available_at_ms=0 WHERE project_id=?1 AND id=?2").bind(projectA, job.id).run();
+    return job.id;
+  };
+  const signedPush = (body, delivery) =>
+    webhook("github", "push", body, {
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", githubSecret).update(body).digest("hex"),
+      "x-github-delivery": delivery,
+    });
+  const noopDelivery = async () => {
+    const body = JSON.stringify({ action: "created", installation: { id: 42 } });
+    return webhook("github", "installation", body, {
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", githubSecret).update(body).digest("hex"),
+      "x-github-delivery": "noop-" + Math.random().toString(16).slice(2),
+    });
+  };
+
+  const githubBuildBody = push(555, 42);
+  const githubBuildPush = await signedPush(githubBuildBody, "gh-build-1");
+  assert.equal(githubBuildPush.status, 200);
+  const githubBuildJob = await jobFor("gh-build-1", "fn-a");
+  assert.ok(githubBuildJob, "the push created a build job");
+  assert.equal(githubBuildJob.status, "pending", "the consumer requeues while the build is pending");
+  assert.equal(githubBuildJob.attempts, 1);
+  assert.match(githubBuildJob.last_error, /Deployment .* was created/);
+  const githubDeployment = await deploymentFor("fn-a", "main");
+  assert.ok(githubDeployment, "the consumer created a deployment");
+  const githubDeploymentDocument = JSON.parse(githubDeployment.document);
+  assert.equal(githubDeployment.status, "waiting");
+  assert.equal(githubDeploymentDocument.type, "vcs");
+  assert.equal(githubDeploymentDocument.providerCommitHash, "abcdef123456");
+  assert.equal(githubDeploymentDocument.providerBranch, "main");
+  assert.equal(githubDeploymentDocument.providerRepositoryOwner, "acme");
+  assert.equal(githubArchiveAuthorization, "Bearer ghs_synthetic", "the minted GitHub App token authenticates the archive");
+  const githubUpload = await db
+    .prepare("SELECT source_size,parts,received FROM platform_compute_uploads WHERE project_id=?1 AND deployment_id=?2")
+    .bind(projectA, githubDeployment.id)
+    .first();
+  assert.ok(githubUpload, "the deployment has source parts");
+  assert.equal(githubUpload.received, githubUpload.parts, "every source part is recorded");
+  assert.ok(
+    await db
+      .prepare("SELECT 1 AS present FROM platform_compute_build_intents WHERE project_id=?1 AND deployment_id=?2")
+      .bind(projectA, githubDeployment.id)
+      .first(),
+    "the build intent is queued",
+  );
+  const bucket = await runtime.getR2Bucket("FILES");
+  const part = await db
+    .prepare("SELECT object_key FROM platform_compute_upload_parts WHERE project_id=?1 AND deployment_id=?2 LIMIT 1")
+    .bind(projectA, githubDeployment.id)
+    .first();
+  assert.ok(await bucket.get(part.object_key), "the source object is in FILES");
+  const outbox = await db
+    .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id=?1 AND event LIKE ?2")
+    .bind(projectA, `functions.fn-a.deployments.${githubDeployment.id}.create`)
+    .first();
+  assert.equal(outbox.total, 1, "the deployment creation is audited once");
+  await db
+    .prepare("UPDATE platform_compute_deployments SET status='ready' WHERE project_id=?1 AND id=?2")
+    .bind(projectA, githubDeployment.id)
+    .run();
+  await readyJob(githubBuildJob);
+  const githubStatus = await request(`/vcs/jobs/${githubBuildJob.id}?refresh=1`);
+  assert.equal(githubStatus.status, 200);
+  assert.equal(githubStatus.body.status, "done", "the consumer applies the ready build outcome");
+  assert.equal(githubStatus.body.deploymentStatus, "ready");
+  assert.equal(githubStatus.body.payload, undefined, "job status does not expose the stored provider payload");
+  const replayBuild = await signedPush(githubBuildBody, "gh-build-1");
+  assert.equal(replayBuild.status, 200);
+  assert.equal(
+    (await db.prepare("SELECT count(*) AS total FROM platform_vcs_jobs WHERE project_id=?1 AND delivery_id LIKE 'gh-build-1%'").bind(projectA).first()).total,
+    2,
+    "a replayed delivery adds no second webhook/build pair",
+  );
+  passed("vcs_job_creates_deployment_and_applies_outcome");
+
+  await insertResource(projectA, "function", "fn-gl-consumer", {
+    name: "fn-gl-consumer",
+    runtime: "node-22",
+    entrypoint: "src/index.js",
+    installationId: gitlabInstallation.id,
+    providerRepositoryId: "1001",
+    providerRepositoryName: "gitlab-project",
+    providerRepositoryOwner: "acme",
+    providerBranch: "main",
+  });
+  await insertLink(projectA, "link-gl-consumer", gitlabInstallation.id, "1001", "function", "fn-gl-consumer");
+  const gitlabBuildBody = JSON.stringify({
+    ref: "refs/heads/main",
+    before: "0".repeat(40),
+    after: "abcdef123456",
+    checkout_sha: "abcdef123456",
+    project: { id: 1001, name: "gitlab-project", namespace: "acme", web_url: "https://gitlab.example/acme/project" },
+    commits: [
+      {
+        id: "abcdef123456",
+        added: ["src/a.js"],
+        modified: [],
+        removed: [],
+        author: { name: "Proof", email: "proof@example.test" },
+        message: "Proof",
+      },
+    ],
+  });
+  const gitlabBuild = await webhook("gitlab", "Push Hook", gitlabBuildBody, {
+    "x-gitlab-event": "Push Hook",
+    "x-gitlab-token": gitlabSecret,
+    "x-gitlab-event-uuid": "gitlab-build-1",
+  });
+  assert.equal(gitlabBuild.status, 200);
+  const gitlabDeployment = await deploymentFor("fn-gl-consumer");
+  assert.ok(gitlabDeployment, "a GitLab push creates a deployment");
+  assert.equal(gitlabArchiveAuthorization, "Bearer gloas_proof", "the sealed GitLab token authenticates the archive");
+  const gitlabBuildJob = await jobFor("gitlab-build-1", "fn-gl-consumer");
+  assert.equal(gitlabBuildJob.status, "pending");
+  // Simulate the token expiring between deliveries: the helper must refresh it
+  // before fetching the archive, and persist the new sealed token.
+  const sealedBefore = (
+    await db
+      .prepare("SELECT access_token FROM platform_vcs_installations WHERE project_id=?1 AND id=?2")
+      .bind(projectA, gitlabInstallation.id)
+      .first()
+  ).access_token;
+  await db
+    .prepare("UPDATE platform_vcs_installations SET access_token_expiry_ms=?3 WHERE project_id=?1 AND id=?2")
+    .bind(projectA, gitlabInstallation.id, Date.now() - 60_000)
+    .run();
+  const gitlabExpired = await webhook("gitlab", "Push Hook", gitlabBuildBody, {
+    "x-gitlab-event": "Push Hook",
+    "x-gitlab-token": gitlabSecret,
+    "x-gitlab-event-uuid": "gitlab-build-2",
+  });
+  assert.equal(gitlabExpired.status, 200);
+  assert.equal(gitlabRefreshes, 1, "the expired token is refreshed exactly once");
+  assert.equal(
+    gitlabArchiveAuthorization,
+    "Bearer gloas_refreshed",
+    "the refreshed token authenticates the archive",
+  );
+  const refreshed = await db
+    .prepare("SELECT access_token,access_token_expiry_ms FROM platform_vcs_installations WHERE project_id=?1 AND id=?2")
+    .bind(projectA, gitlabInstallation.id)
+    .first();
+  assert.notEqual(refreshed.access_token, sealedBefore, "the refreshed token is re-sealed");
+  assert.ok(refreshed.access_token_expiry_ms > Date.now(), "the refreshed expiry is persisted");
+  await db
+    .prepare("UPDATE platform_compute_deployments SET status='failed' WHERE project_id=?1 AND id=?2")
+    .bind(projectA, gitlabDeployment.id)
+    .run();
+  await readyJob(gitlabBuildJob);
+  const gitlabStatus = await request(`/vcs/jobs/${gitlabBuildJob.id}?refresh=1`);
+  assert.equal(gitlabStatus.body.status, "failed", "a failed deployment fails its VCS job");
+  assert.match(gitlabStatus.body.lastError, /build failed/);
+  passed("vcs_job_refreshes_expired_token_and_applies_failure");
+
+  await insertResource(projectA, "site", "site-gt-consumer", {
+    name: "site-gt-consumer",
+    buildRuntime: "node-22",
+    installCommand: "",
+    buildCommand: "",
+    outputDirectory: "",
+    installationId: giteaInstallation.id,
+    providerRepositoryId: "1002",
+    providerRepositoryName: "widgets",
+    providerRepositoryOwner: "acme",
+    providerBranch: "main",
+  });
+  await insertLink(projectA, "link-gt-consumer", giteaInstallation.id, "1002", "site", "site-gt-consumer");
+  const giteaBuild = await webhook("gitea", "push", push(1002, 0, "main", "acme"), {
+    "x-gitea-event": "push",
+    "x-gitea-signature": createHmac("sha256", giteaSecret).update(push(1002, 0, "main", "acme")).digest("hex"),
+    "x-gitea-delivery": "gitea-build-1",
+  });
+  assert.equal(giteaBuild.status, 200);
+  const giteaDeployment = await deploymentFor("site-gt-consumer");
+  assert.ok(giteaDeployment, "a Gitea push creates a site deployment");
+  assert.equal(giteaArchiveAuthorization, "token gtoas_proof", "the sealed Gitea token authenticates the archive");
+  passed("vcs_job_gitea_archive_and_token");
+
+  await insertResource(projectA, "function", "fn-bb-consumer", {
+    name: "fn-bb-consumer",
+    runtime: "node-22",
+    entrypoint: "src/index.js",
+    installationId: bitbucketInstallation.id,
+    providerRepositoryId: "acme/repo-bb",
+    providerRepositoryName: "repo-bb",
+    providerRepositoryOwner: "acme",
+    providerBranch: "main",
+  });
+  await insertLink(projectA, "link-bb-consumer", bitbucketInstallation.id, "acme/repo-bb", "function", "fn-bb-consumer");
+  const bitbucketBuildBody = JSON.stringify({
+    repository: {
+      full_name: "acme/repo-bb",
+      name: "repo-bb",
+      links: { html: { href: "https://bitbucket.org/acme/repo-bb" } },
+    },
+    push: {
+      changes: [
+        {
+          created: false,
+          closed: false,
+          new: {
+            type: "branch",
+            name: "main",
+            target: {
+              hash: "abc123",
+              message: "Proof",
+              links: { html: { href: "https://bitbucket.org/acme/repo-bb/commits/abc123" } },
+            },
+          },
+        },
+      ],
+    },
+  });
+  const bitbucketBuild = await webhook("bitbucket", "repo:push", bitbucketBuildBody, {
+    "x-event-key": "repo:push",
+    "x-hub-signature": "sha256=" + createHmac("sha256", bitbucketSecret).update(bitbucketBuildBody).digest("hex"),
+    "x-request-uuid": "bitbucket-build-1",
+  });
+  assert.equal(bitbucketBuild.status, 200);
+  const bitbucketDeployment = await deploymentFor("fn-bb-consumer");
+  assert.ok(bitbucketDeployment, "a Bitbucket push creates a deployment");
+  assert.equal(
+    bitbucketArchiveAuthorization,
+    "Bearer bboas_proof",
+    "the sealed Bitbucket token authenticates the archive",
+  );
+  passed("vcs_job_bitbucket_archive_and_token");
+
+  // A branch that is not the configured deployment branch is recorded but
+  // creates no deployment.
+  const branchBody = push(555, 42, "feature/other");
+  const branchPush = await signedPush(branchBody, "gh-other-branch");
+  assert.equal(branchPush.status, 200);
+  const branchJob = await jobFor("gh-other-branch", "fn-a");
+  assert.equal(branchJob.status, "done");
+  assert.match(branchJob.last_error, /not for the configured deployment branch/);
+  const branchStatus = await request(`/vcs/jobs/${branchJob.id}`);
+  assert.equal(branchStatus.body.deploymentStatus, null, "a non-deployment branch creates no deployment");
+  passed("vcs_job_ignores_other_branches");
+
+  // Missing and foreign installations never reach a provider.
+  await insertResource(projectA, "function", "fn-missing-install", {
+    name: "fn-missing-install",
+    runtime: "node-22",
+    entrypoint: "src/index.js",
+    installationId: "removed-installation",
+    providerRepositoryId: "555",
+    providerBranch: "main",
+  });
+  await insertLink(projectA, "link-missing-install", "install-a", "555", "function", "fn-missing-install");
+  await insertResource(projectA, "function", "fn-foreign-install", {
+    name: "fn-foreign-install",
+    runtime: "node-22",
+    entrypoint: "src/index.js",
+    installationId: "install-b",
+    providerRepositoryId: "555",
+    providerBranch: "main",
+  });
+  await insertLink(projectA, "link-foreign-install", "install-a", "555", "function", "fn-foreign-install");
+  const isolationPush = await signedPush(push(555, 42, "main"), "gh-installation-isolation");
+  assert.equal(isolationPush.status, 200);
+  for (const resource of ["fn-missing-install", "fn-foreign-install"]) {
+    const job = await jobFor("gh-installation-isolation", resource);
+    assert.equal(job.status, "done", `${resource} has no token to use`);
+    assert.match(job.last_error, /installation/);
+    assert.equal(await deploymentFor(resource), null, `${resource} creates no deployment`);
+  }
+  assert.equal(gitlabRefreshes, 1, "no foreign installation triggers a refresh");
+  passed("vcs_job_missing_and_foreign_installation_denied");
+
+  // --- Job status surface and retention ----------------------------------
+  const jobsList = await request("/vcs/jobs");
+  assert.equal(jobsList.status, 200);
+  assert.ok(jobsList.body.total > 0);
+  assert.ok(jobsList.body.jobs.every((job) => job.projectId === projectA));
+  assert.ok(jobsList.body.jobs.every((job) => job.payload === undefined));
+  const readJob = await request(`/vcs/jobs/${githubBuildJob.id}`, { key: keyReadOnly });
+  assert.equal(readJob.status, 200, "a read-only key can read job status");
+  assert.equal(readJob.body.$id, githubBuildJob.id);
+  const crossJob = await request(`/vcs/jobs/${githubBuildJob.id}`, { project: projectB, key: keyB });
+  assert.equal(crossJob.status, 404);
+  assert.equal(crossJob.body.type, "job_not_found");
+  const unauthenticatedJob = await request(`/vcs/jobs/${githubBuildJob.id}`, { key: null });
+  assert.equal(unauthenticatedJob.status, 401);
+  const oldPending = Date.now() - 8 * 86_400_000;
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_jobs(project_id,id,provider,kind,event,payload,status,attempts,available_at_ms," +
+        "lease,lease_until_ms,last_error,created_at_ms,finished_at_ms,created_at,updated_at) " +
+        "VALUES(?1,'old-pending-job','github','build','push',?2,'processing',1,0,'stale-lease',?3,'',?,NULL,?,?)",
+    )
+    .bind(projectA, JSON.stringify({ branch: "main" }), Date.now() + 3_600_000, oldPending, stamp, stamp)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO platform_vcs_jobs(project_id,id,provider,kind,event,payload,status,attempts,available_at_ms," +
+        "lease,lease_until_ms,last_error,created_at_ms,finished_at_ms,created_at,updated_at) " +
+        "VALUES(?1,'recent-terminal-job','github','webhook','push',?2,'done',1,0,'',0,'',?,?,?,?)",
+    )
+    .bind(projectA, JSON.stringify({ branch: "main" }), Date.now(), Date.now() - 60_000, stamp, stamp)
+    .run();
+  await noopDelivery();
+  for (const [id, expected] of [
+    ["old-pending-job", 0],
+    ["recent-terminal-job", 1],
+    ["old-vcs-job", 0],
+  ]) {
+    const row = await db.prepare("SELECT count(*) AS total FROM platform_vcs_jobs WHERE project_id=?1 AND id=?2").bind(projectA, id).first();
+    assert.equal(row.total, expected, `${id} retention`);
+  }
+  passed("vcs_job_status_and_retention");
 
   // --- Entire delivery token expiry --------------------------------------
   const entirePayload = JSON.stringify({
@@ -1107,11 +1660,16 @@ try {
     .bind(projectA)
     .first();
   assert.ok(entireInstallation, "the installation is attached on retry");
-  const entireLocks = await db
-    .prepare("SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1")
+  const stateLocks = await db
+    .prepare("SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'state-%'")
     .bind(projectA)
     .first();
-  assert.equal(entireLocks.total, 2, "state and receipt are claimed exactly once");
+  const receiptLocks = await db
+    .prepare("SELECT count(*) AS total FROM platform_vcs_state_locks WHERE project_id=?1 AND lock_key LIKE 'receipt-%'")
+    .bind(projectA)
+    .first();
+  assert.equal(stateLocks.total, 4, "each provider callback claims its state exactly once");
+  assert.equal(receiptLocks.total, 1, "the Entire receipt is claimed exactly once");
   const entireOutbox = await db
     .prepare("SELECT count(*) AS total FROM platform_outbox WHERE project_id=?1 AND event=?2")
     .bind(projectA, `vcs.installations.${entireInstallation.id}.create`)

@@ -606,16 +606,17 @@ pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::r
                 return Err(OAuthError::invalid_client("A public client must use PKCE"));
             }
             grant.iat = now();
-            grant.exp = grant.iat + access_ttl(params, &grant);
+            let ttl = access_ttl(params, &grant);
+            grant.exp = grant.iat + ttl;
             grant.picture = oauth2_mock::REFRESHED_PHOTO.to_owned();
             grant.jti =
                 identifiers::mutation_token().map_err(|_| OAuthError::server_error("Could not issue a token"))?;
-            grant
+            (grant, true)
         }
         _ => return Err(OAuthError::unsupported_grant_type()),
     };
     let expires_in = access_ttl(params, &grant);
-    let refresh_ttl = refresh_ttl(params, &grant);
+    let refresh_expiry = refresh_ttl(params, &grant);
     let issued = now();
     let access = issue(
         env,
@@ -633,7 +634,7 @@ pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::r
         &Grant {
             typ: "refresh".to_owned(),
             iat: issued,
-            exp: issued + refresh_ttl,
+            exp: issued + refresh_expiry,
             jti: identifiers::mutation_token().map_err(|_| OAuthError::server_error("Could not issue a token"))?,
             ..grant.clone()
         },
@@ -752,7 +753,6 @@ pub(crate) fn discovery(request: &Request, env: &Env, oidc: bool) -> Result<Resp
         "scopes_supported":["openid","profile","email","offline_access"],
         "subject_types_supported":["public"],
         "claims_supported":["iss","sub","aud","exp","iat","nonce","name","email","email_verified","picture"],
-        "authorization_response_iss_parameter_supported":true,
     });
     if env.secret("_APP_MOCK_OIDC_PRIVATE_JWK").is_ok() {
         payload["jwks_uri"] = json!(format!("{origin}{BASE}/jwks"));

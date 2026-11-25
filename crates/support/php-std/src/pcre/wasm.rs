@@ -17,14 +17,14 @@
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use regex::bytes::{Captures as InnerCaptures, Regex as Inner};
 use regex::Regex as CharClass;
+use regex::bytes::{Captures as InnerCaptures, Regex as Inner};
 
 use super::{
-    ArgumentError, Array, CompileFailure, Key, MatchResult, Preg, PregError, ReplaceResult, StrOrArray,
-    UNSET, Value, add_named, add_offset_pair, expand_replacement, is_c_space, match_value, preg_last_error,
-    set_last_error, warn, PREG_OFFSET_CAPTURE, PREG_PATTERN_ORDER, PREG_SET_ORDER, PREG_SPLIT_DELIM_CAPTURE,
-    PREG_SPLIT_NO_EMPTY, PREG_SPLIT_OFFSET_CAPTURE, PREG_UNMATCHED_AS_NULL,
+    ArgumentError, Array, CompileFailure, Key, MatchResult, PREG_OFFSET_CAPTURE, PREG_PATTERN_ORDER, PREG_SET_ORDER,
+    PREG_SPLIT_DELIM_CAPTURE, PREG_SPLIT_NO_EMPTY, PREG_SPLIT_OFFSET_CAPTURE, PREG_UNMATCHED_AS_NULL, Preg, PregError,
+    ReplaceResult, StrOrArray, UNSET, Value, add_named, add_offset_pair, expand_replacement, is_c_space, match_value,
+    preg_last_error, set_last_error, warn,
 };
 
 /// The modifiers of a PHP pattern that this backend honours.
@@ -180,9 +180,8 @@ impl Regex {
             source.push_str("(?-u)");
         }
         source.push_str(pattern);
-        let inner = Inner::new(&source).map_err(|e| CompileFailure {
-            message: format!("Compilation failed: {e}").into_bytes(),
-        })?;
+        let inner = Inner::new(&source)
+            .map_err(|e| CompileFailure { message: format!("Compilation failed: {e}").into_bytes() })?;
         let names = inner
             .capture_names()
             .enumerate()
@@ -232,7 +231,6 @@ impl Regex {
     pub fn is_match(&self, subject: &[u8]) -> bool {
         self.captures_at(subject, 0).is_some()
     }
-
 }
 
 /// The groups of one match, as `preg_match()` puts them in `$matches`.

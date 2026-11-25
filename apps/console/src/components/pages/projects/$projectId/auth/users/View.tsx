@@ -248,9 +248,13 @@ export function View() {
     if (userIdIndex >= 0 && pathParts[userIdIndex + 1]) {
       const tabFromPath = pathParts[userIdIndex + 1]
       if (
-        ['memberships', 'identities', 'targets', 'sessions', 'security'].includes(
-          tabFromPath,
-        )
+        [
+          'memberships',
+          'identities',
+          'targets',
+          'sessions',
+          'security',
+        ].includes(tabFromPath)
       ) {
         return tabFromPath
       }

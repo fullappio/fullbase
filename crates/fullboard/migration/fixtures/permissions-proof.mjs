@@ -254,6 +254,23 @@ try {
     null,
     "collection_created",
   );
+  expect(
+    await request("POST", "/v1/databases/perm-db/collections/perm-collection/attributes/string", {
+      key,
+      body: { key: "name", size: 64, required: false },
+    }),
+    202,
+    null,
+    "name_attribute_created",
+  );
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const attribute = await request("GET", "/v1/databases/perm-db/collections/perm-collection/attributes/name", { key });
+    if (attribute.status === 200 && attribute.json?.status === "available") break;
+    if (attribute.json?.status === "failed") {
+      throw new Error(`name attribute failed: ${attribute.text}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 
   // ---- valid roles --------------------------------------------------------
 
@@ -275,7 +292,7 @@ try {
   ];
   const valid = await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
     key,
-    body: { documentId: "valid-roles", data: {}, permissions: validRoles },
+    body: { documentId: "valid-roles", data: { name: "valid-roles" }, permissions: validRoles },
   });
   expect(valid, 201, null, "valid_role_forms_accepted");
   assert.deepEqual(valid.json.$permissions, validRoles, "the valid role spellings are stored in input order");
@@ -304,7 +321,7 @@ try {
     expect(
       await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
         key,
-        body: { documentId: `invalid-${label}`, data: {}, permissions: [permission] },
+        body: { documentId: `invalid-${label}`, data: { name: label }, permissions: [permission] },
       }),
       400,
       "general_argument_invalid",
@@ -332,7 +349,7 @@ try {
     expect(
       await request("POST", "/v1/databases/perm-db/collections/perm-collection/documents", {
         key,
-        body: { documentId: id, data: {}, permissions },
+        body: { documentId: id, data: { name: id }, permissions },
       }),
       201,
       null,
@@ -379,7 +396,7 @@ try {
     key,
     body: {
       documentId: "doc-dedupe",
-      data: {},
+      data: { name: "doc-dedupe" },
       permissions: ['read("users")', 'write("users")', 'read("users")', 'update("users")'],
     },
   });
@@ -407,7 +424,7 @@ try {
     key,
     body: {
       documentId: "doc-hundred",
-      data: {},
+      data: { name: "doc-hundred" },
       permissions: Array.from({ length: 100 }, () => 'read("any")'),
     },
   });
@@ -419,7 +436,7 @@ try {
       key,
       body: {
         documentId: "doc-hundred-one",
-        data: {},
+        data: { name: "doc-hundred-one" },
         permissions: Array.from({ length: 101 }, () => 'read("any")'),
       },
     }),

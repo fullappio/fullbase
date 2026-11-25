@@ -29,8 +29,8 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use futures_util::future::{Either, select};
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::io::AsyncReadExt;
@@ -246,19 +246,15 @@ async fn smtp(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
     }
     // `starttls` still greets in plaintext; only `implicit` wraps the greeting.
     let remaining = timeout.saturating_sub(elapsed(started) as u64).max(1);
-    let banner = match select(
-        Box::pin(banner(&mut socket)),
-        Box::pin(Delay::from(Duration::from_millis(remaining))),
-    )
-    .await
-    {
-        Either::Left((Ok(banner), _)) => Ok(banner),
-        Either::Left((Err(_), _)) => Err("unreachable"),
-        Either::Right((_, pending)) => {
-            drop(pending);
-            Err("timeout")
-        }
-    };
+    let banner =
+        match select(Box::pin(banner(&mut socket)), Box::pin(Delay::from(Duration::from_millis(remaining)))).await {
+            Either::Left((Ok(banner), _)) => Ok(banner),
+            Either::Left((Err(_), _)) => Err("unreachable"),
+            Either::Right((_, pending)) => {
+                drop(pending);
+                Err("timeout")
+            }
+        };
     let latency = elapsed(started);
     let _ = socket.close().await;
     match banner {

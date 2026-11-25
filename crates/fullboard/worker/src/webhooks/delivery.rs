@@ -27,7 +27,7 @@ use worker::{
 use super::{catalogue, url};
 use crate::{auth_secrets, http::API_VERSION};
 
-const TIMEOUT_MS: u32 = 15_000;
+const DEFAULT_TIMEOUT_MS: u32 = 15_000;
 const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 const LOG_LIMIT: usize = 10_000;
 /// Cloudflare refuses an oversized request header; a webhook may subscribe to
@@ -96,9 +96,23 @@ fn backoff_base_ms(env: &Env) -> i64 {
         .unwrap_or(1_000)
 }
 
-fn backoff_ms(env: &Env, attempts: i64) -> i64 {
+fn backoff_from(base: i64, attempts: i64) -> i64 {
     let exponent = attempts.clamp(1, 10) as u32;
-    (backoff_base_ms(env) * (1_i64 << exponent)).min(60 * 60 * 1_000)
+    (base * (1_i64 << exponent)).min(60 * 60 * 1_000)
+}
+
+fn backoff_ms(env: &Env, attempts: i64) -> i64 {
+    backoff_from(backoff_base_ms(env), attempts)
+}
+
+/// The reference uses a fixed 15 s connect/read timeout. Operators can shorten
+/// it for a local campaign; production keeps the reference value.
+fn timeout_ms(env: &Env) -> u32 {
+    env.var("_APP_WEBHOOK_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.to_string().trim().parse::<u32>().ok())
+        .filter(|value| (50..=60_000).contains(value))
+        .unwrap_or(DEFAULT_TIMEOUT_MS)
 }
 
 fn open_secret(env: &Env, project: &str, id: &str, purpose: &str, sealed: &str) -> Result<Option<String>> {
@@ -440,7 +454,7 @@ async fn step(
         }
         init.with_method(Method::Post).with_headers(headers).with_redirect(RequestRedirect::Manual);
         init.with_body(Some(worker::wasm_bindgen::JsValue::from_str(&delivery.payload)));
-        let signal: AbortSignal = web_sys::AbortSignal::timeout_with_u32(TIMEOUT_MS).into();
+        let signal: AbortSignal = web_sys::AbortSignal::timeout_with_u32(timeout_ms(env)).into();
         let mut response =
             Fetch::Request(Request::new_with_init(&webhook.url, &init)?).send_with_signal(&signal).await?;
         let status = response.status_code();
@@ -650,7 +664,7 @@ async fn failure(
 }
 #[cfg(test)]
 mod tests {
-    use super::{failure_log, signature, transport_failure};
+    use super::{backoff_from, events_header, failure_log, printable_url, signature, transport_failure};
 
     #[test]
     fn transport_errors_are_categorized_without_internal_detail() {
@@ -665,5 +679,34 @@ mod tests {
             signature("delivery-secret-key", "http://request-catcher-webhook:5000/hook", "{\"a\":1}"),
             "yFLLJPgkGKLkTkVlqQoBP43Jkqc="
         );
+    }
+
+    #[test]
+    fn retry_delay_doubles_and_is_capped() {
+        assert_eq!(backoff_from(1_000, 1), 2_000);
+        assert_eq!(backoff_from(1_000, 2), 4_000);
+        assert_eq!(backoff_from(1_000, 10), 60 * 60 * 1_000);
+        assert_eq!(backoff_from(50, 3), 400);
+    }
+
+    #[test]
+    fn event_header_stays_inside_the_limit() {
+        let names: Vec<String> = (0..100).map(|index| format!("users.user-{index}.create")).collect();
+        let header = events_header(&names);
+        assert!(header.len() <= 8 * 1024);
+        assert!(header.starts_with("users.user-0.create"));
+        let many: Vec<String> = (0..200).map(|index| format!("users.{}", "a".repeat(64))).collect::<Vec<_>>();
+        assert!(events_header(&many).len() <= 8 * 1024);
+        assert_eq!(events_header(&[]), "");
+    }
+
+    #[test]
+    fn printable_url_hides_credentials_and_query() {
+        assert_eq!(
+            printable_url("https://user:pass@example.com/hook?token=secret#fragment"),
+            "https://example.com/hook"
+        );
+        assert_eq!(printable_url("not a url?token=secret"), "not a url");
+        assert_eq!(printable_url("https://user:pass@example.com/hook"), "https://example.com/hook");
     }
 }

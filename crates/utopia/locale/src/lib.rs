@@ -638,6 +638,10 @@ mod tests {
 
     #[test]
     fn errors_like_php() {
+        assert_eq!(Error::Exception(String::new()).php_class(), "Exception");
+        assert_eq!(Error::Type(String::new()).php_class(), "TypeError");
+        assert_eq!(Error::Unsupported(String::new()).php_class(), "Exception");
+
         let l = languages();
         assert_eq!(Locale::new(&l, "xx").unwrap_err(), Error::Exception("Locale not found".into()));
         let locale = Locale::new(&l, "he-IL").unwrap();
@@ -821,6 +825,10 @@ mod tests {
             locale.text("missing", Missing::Text("A custom text"), &[]).unwrap_err(),
             Error::Exception("Key named \"missing\" not found".into())
         );
+        assert_eq!(
+            locale.text("missing", Missing::Text(""), &[]).unwrap_err(),
+            Error::Exception("Key named \"missing\" not found".into())
+        );
         locale.set_fallback("en-US").unwrap();
         assert_eq!(locale.text("world", Missing::Key, &[]).unwrap().as_deref(), Some("World"));
         assert_eq!(locale.default(), "he-IL");
@@ -878,6 +886,12 @@ mod tests {
         assert_eq!(locale.text("7", Missing::Key, &[]).unwrap().as_deref(), Some("seven"));
         assert_eq!(locale.text("", Missing::Key, &[]).unwrap().as_deref(), Some("blank"));
 
+        // Duplicate keys keep the first position and the last value, as PHP's arrays do.
+        l.insert_json("duplicate", br#"{"a": "first", "b": "B", "a": "second"}"#).unwrap();
+        let locale = Locale::new(&l, "duplicate").unwrap();
+        assert_eq!(locale.translations().unwrap().keys().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(locale.text("a", Missing::Key, &[]).unwrap().as_deref(), Some("second"));
+
         l.insert_json("list", br#"["x", "y"]"#).unwrap();
         let locale = Locale::new(&l, "list").unwrap();
         assert_eq!(locale.translations().unwrap().keys().collect::<Vec<_>>(), ["0", "1"]);
@@ -930,6 +944,20 @@ mod tests {
             )
             .unwrap();
         assert_eq!(text.as_deref(), Some("end then end"));
+    }
+
+    /// A placeholder whose value is the placeholder itself is inserted once: the
+    /// replacement is not scanned again, as `str_replace` does not rescan it.
+    #[test]
+    fn placeholder_values_are_not_rescanned() {
+        let mut l = Languages::new();
+        l.insert("en", translations([("self", "{{x}}"), ("pair", "{{a}} {{b}}")]));
+        let locale = Locale::new(&l, "en").unwrap();
+        assert_eq!(locale.text("self", Missing::Key, &[("x", "{{x}}")]).unwrap().as_deref(), Some("{{x}}"));
+        assert_eq!(
+            locale.text("pair", Missing::Key, &[("a", "{{b}}"), ("b", "{{a}}")]).unwrap().as_deref(),
+            Some("{{a}} {{a}}")
+        );
     }
 
     /// Names registered from the same file share its text and decode it once, on

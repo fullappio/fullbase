@@ -429,6 +429,29 @@ Pass criteria: no pending migration, `d1_migrations` count equals the file count
 of the release, `platform_worker_jobs` has no unexpected `last_error`, and
 `/v1/health/db` is 200.
 
+### 3.8 Local backup/restore drill (executed)
+
+[`docs/backup-drill.md`](backup-drill.md) runs
+`crates/fullboard/migration/backup-local.sh` against a seeded Miniflare state and
+records a full round trip. The parts that transfer to an incident:
+
+- The harness backs up the D1 SQLite file with the SQLite online-backup API, so a
+  writer does not have to be stopped; it also snapshots the Miniflare R2 tree,
+  including `_mf_objects` custom metadata, and writes SHA-256 checksums for every
+  payload file.
+- Commands: `backup <state-dir> <output-dir>` (flags `--no-wrangler`,
+  `--no-verify`), `verify <backup-dir>`, `restore <backup-dir> <state-dir>`
+  (flag `--force`), `tables <state-dir>`.
+- Restore into a non-empty state is **refused without `--force`**; a corrupted
+  manifest fails `verify`. Both negatives are exercised in the drill.
+- The drill's recorded run pinned **124** migrations (last file
+  `0139_compute_deployment_lookup.sql`) at its own snapshot and passed. That is
+  the harness being validated, not a production backup: it reads and writes local
+  paths only, never calls Cloudflare, and does not cover D1 Time Travel, remote
+  R2 copies or object locks ([`docs/backup-drill.md`](backup-drill.md) §4).
+- Do not present this drill as evidence that a **remote** backup/restore works.
+  The remote procedure is §3.2–§3.5 above and has never been executed.
+
 ## 4. R2: versioning position, lifecycle and restore
 
 ### 4.1 What R2 holds and what D1 holds
@@ -598,6 +621,16 @@ orphans awaiting `platform_storage_gc`, and missing objects are a restore gap.
 - `SELECT count(*) FROM platform_storage_gc WHERE remove_after_ms <=
   unixepoch('subsec')*1000;` trends to 0 after a cron tick.
 
+### 4.7 What the local drill proves about metadata
+
+[`docs/backup-drill.md`](backup-drill.md) §2.4 compares the restored Miniflare R2
+tree object by object, including custom metadata, against the source state; its
+fixture writes an object whose only payload is `k=v` metadata to prove the
+metadata survives a copy. That validates the **harness** and the metadata format
+the Worker reads (`open-ssl-cipher` / `open-ssl-key` / `open-ssl-version`), not
+the remote procedure in §4.4: `rclone`/`aws s3api copy-object` against R2 and the
+`--metadata` behaviour of a real bucket remain unexecuted here.
+
 ## 5. Queues: retry, DLQ and replay
 
 ### 5.1 Declared topology
@@ -607,37 +640,50 @@ orphans awaiting `platform_storage_gc`, and missing objects are a restore gap.
 `dead_letter_queue = "fullboard-events-dlq-local"`
 (`wrangler.toml:69-80`). The message body is
 `Delivery { id, schema, function_project, function_schedule, build, message_plan }`
-(`src/events.rs:19-32`).
+(`src/events.rs`).
 
-Producer call sites: outbox flush, schema jobs, function executions, delayed
-function schedules, messaging plans and project outbox (`src/events.rs:195-274`).
+Producer call sites, all in `src/events.rs`: `publish_pending` (outbox flush),
+`publish_schema_pending`, `send_function_execution`/`send_function_executions`,
+`defer_function_schedule`, `send_message_plans`, `publish_project` and
+`send_builds`.
+
+Webhook deliverables are **not** queued: the Cron tick calls
+`webhooks::drain(&env, None)` before the gated matrix, so a due webhook retries
+on the next tick even if the project never calls `/v1/webhooks`.
 
 ### 5.2 Retry semantics
 
 - Every consumer branch calls `message.retry()` on a handler error and
-  `message.ack()` on success (`src/events.rs:282-390`).
+  `message.ack()` on success (`src/events.rs` `consume`).
 - The consumer declares `max_retries = 5` and a dead-letter queue
   (`wrangler.toml:79-80`). After five failed attempts Cloudflare moves the body
   to `fullboard-events-dlq-local`; the DLQ has no consumer and no alarm, so a
   message there stays until an operator inspects or purges it.
 - A malformed message logs `Invalid platform event delivery` and is not
-  explicitly acked or retried (`src/events.rs:286-289`). Treat it as dropped
+  explicitly acked or retried (`src/events.rs` `consume`). Treat it as dropped
   when the batch returns.
+- The outbox path acks only after both writes succeed: the consumer inserts
+  `platform_event_log(outbox_id, received_at)` with `ON CONFLICT (outbox_id) DO
+  NOTHING`, then copies that timestamp into `platform_outbox.dispatched_at` in
+  the same D1 batch. A failure before the batch leaves the row pending.
 - A wake that exhausts its retries (or a malformed one) is recovered by the next
   cron tick, not by the queue:
 
 | Wake | Recovery path |
 |---|---|
-| Outbox event | `publish_pending` selects up to 100 `dispatched_at IS NULL` rows each minute (`src/events.rs:251-258`) |
+| Outbox event | `publish_pending` selects up to 100 `dispatched_at IS NULL` rows each minute (`src/events.rs`) |
 | Schema job | `publish_schema_pending` republishes `platform_schema_jobs` |
 | Messaging plan | `dispatch::announce` each cron |
 | Build | `compute_builds::scheduled` each cron |
 | Function schedule | `recurring::scheduled` each cron |
 | Function execution | `function_executions::jobs::scheduled` each cron |
+| Webhook delivery | `webhooks::drain(&env, None)` each cron |
 
 The recovery table remains authoritative even with the DLQ: the DLQ is a parking
 lot for exhausted messages, not a replay log. The queue has no archive, and an
-acked message is gone.
+acked message is gone. Cloudflare Queues retention (4 days per
+[`docs/observability.md`](observability.md) §5.2 — platform documentation, not
+measured here) also bounds how long a parked message survives.
 
 ### 5.3 DLQ status
 
@@ -645,14 +691,16 @@ acked message is gone.
 `fullboard-events-dlq-local` as `dead_letter_queue`, but the queue does not
 exist and nothing consumes it or alerts on it. Create
 `fullboard-events-dlq` before deploying a production consumer
-([`docs/observability.md`](observability.md) §2). Wrangler's deploy preflight
+([`docs/observability.md`](observability.md) §5). Wrangler's deploy preflight
 does not check the `dead_letter_queue` value, so a missing queue fails while the
 consumer is created, not at config validation.
 
 Do not treat the DLQ as the recovery path: the D1 outbox and the cron recovery
-in §5.2 remain authoritative. If the DLQ is promoted to an operational replay
-path, it needs its own consumer and alarm; this runbook does not cover that
-target state.
+in §5.2 remain authoritative. [`docs/observability.md`](observability.md) §5.3
+explains why no consumer is bound to it: the single `#[event(queue)]` handler
+never inspects the queue name, so a DLQ consumer would re-execute the original
+body. If the DLQ is promoted to an operational replay path, it needs that guard
+plus its own alarm; this runbook does not cover that target state.
 
 ### 5.4 Replay procedures
 
@@ -662,8 +710,8 @@ queue or D1 failure.
 
 **Operator replay of a genuinely lost outbox event.** Only for a row with **no**
 `platform_event_log` record. Replaying a row that already has an event-log entry
-can re-run function dispatch and realtime pulses before the log conflict is
-ignored (`src/events.rs:347-382`).
+re-runs function dispatch and the realtime pulse before the log conflict is
+ignored (`src/events.rs` `consume`).
 
 ```sh
 # [remote] inspect first
@@ -684,7 +732,8 @@ local-only and intentionally excludes events and messaging:
 
 ```sh
 # [repo] from the repository root; local D1 only.
-# Engine always passes --local (crates/fullboard/migration/src/ops.rs:189-205)
+# The engine always passes `d1 execute fullboard-platform-local --local`
+# (crates/fullboard/migration/src/ops.rs, Engine::run).
 cargo +1.99.1 run --locked --offline -p fullboard-migration -- \
   queue-retry ./crates/fullboard/worker/node_modules/.bin/wrangler \
   crates/fullboard/worker/wrangler.toml \
@@ -692,15 +741,23 @@ cargo +1.99.1 run --locked --offline -p fullboard-migration -- \
   all --limit 100
 ```
 
-`queue-retry` resets `platform_webhook_deliveries` and `platform_vcs_jobs` to
-`pending`; it refuses events and messaging (`crates/fullboard/migration/src/ops.rs:487-540`). There is no
-remote mode. For remote webhook/VCS retry, run the equivalent UPDATE through
-`wrangler d1 execute`, with the same reset columns shown in `crates/fullboard/migration/src/ops.rs`.
+`queue-retry` accepts `webhooks`, `vcs` or `all` and a `--limit` of 1–1000
+(default 100). It resets, per table:
+
+| Target | Reset |
+|---|---|
+| `platform_webhook_deliveries` | `status='pending'`, `attempts=0`, `response_status=NULL`, `error=''`, `next_attempt_at_ms=now` |
+| `platform_vcs_jobs` | `status='pending'`, `attempts=0`, `available_at_ms=now`, `updated_at=<iso>` |
+
+It refuses events and messaging with an explicit error, and does not re-enable a
+webhook disabled by its own failure threshold. There is no remote mode. For a
+remote retry, run the equivalent `UPDATE` through `wrangler d1 execute` with the
+same columns.
 
 **Messaging.** Do not replay a `message_plan` by resetting rows blindly. The
 source comment is explicit: messaging retries would send duplicate mail
-(`crates/fullboard/migration/src/ops.rs:520-530`). Re-drive via the normal API or wait for
-`dispatch::announce`.
+(`crates/fullboard/migration/src/ops.rs` `retry_targets`). Re-drive via the normal
+API or wait for `dispatch::announce`.
 
 ### 5.5 Backlog containment
 
@@ -713,10 +770,18 @@ npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT count(*) AS pending, min(id) AS oldest FROM platform_outbox WHERE dispatched_at IS NULL;" --yes
 ```
 
-- `pending` should return to 0; the cron drains at most 100/min.
+- `wrangler queues info` (4.166.0) prints queue ids and producer/consumer names
+  but **no backlog depth**; read depth and oldest-message age from the Dashboard
+  or account analytics ([`docs/observability.md`](observability.md) §5.2).
+- The D1 outbox is the depth signal you can query: `pending` should return to 0;
+  the cron publishes at most 100 rows per minute.
 - After five failed attempts a message moves to `fullboard-events-dlq-local`.
   Inspect the DLQ before purging it; the DLQ is not replayed automatically and
   has no consumer or alarm.
+- Webhook and VCS failures are visible in their own tables even when the queue is
+  healthy: `platform_webhook_deliveries.status='failed'` and
+  `platform_vcs_jobs.status='failed'`. The local `queue-count-failed` command
+  reports both ([Appendix A](#appendix-a--command-reference)).
 - If a poison message causes repeated retries, pause delivery, capture the
   message/error, then resume:
   ```sh
@@ -731,8 +796,8 @@ npx wrangler d1 execute PLATFORM --remote --command \
 
 ### 5.6 Acceptance checks
 
-- `wrangler queues info` shows an empty/near-empty backlog and an active
-  consumer.
+- `wrangler queues info` shows an active consumer and the expected producer
+  (backlog depth comes from the Dashboard, not from this command).
 - `SELECT count(*) FROM platform_outbox WHERE dispatched_at IS NULL` is 0 (or
   < 100 during a burst) and is decreasing.
 - `platform_event_log` receives new rows; `dispatched_at` is set.
@@ -797,17 +862,18 @@ expire normally, and no DO exception loop in the tail.
 
 ### 7.1 The scheduler is one minute, not one job
 
-`[triggers] crons = ["* * * * *"]` (`wrangler.toml:45-46`) runs
-`#[event(scheduled)]` in `src/events.rs:34-184`. One tick performs the un-gated
-sweeps first, then the interval-gated `platform_worker_jobs` matrix.
+`[triggers] crons = ["* * * * *"]` (`wrangler.toml:63-64`) runs
+`#[event(scheduled)]` in `src/events.rs` `schedule()`. One tick performs the 32
+un-gated sweeps first, then the 14-task interval-gated `platform_worker_jobs`
+matrix.
 
 ### 7.2 Every task error is swallowed
 
 `workers::run` catches the task error, logs
 `Scheduled task <name> failed: ...`, records `failures`/`last_error` and lets the
-next task run (`src/workers/mod.rs:62-82`). The un-gated tasks in `events.rs` use
-the same `if let Err(error) = ... { console_error! }` pattern. The scheduled
-handler therefore returns success even when every task failed. Consequences:
+next task run (`src/workers/mod.rs`). The un-gated tasks in `events.rs` use the
+same `if let Err(error) = ... { console_error! }` pattern. The scheduled handler
+therefore returns success even when every task failed. Consequences:
 
 - Cloudflare will not retry the cron invocation and cannot alert on its failure.
 - The only durable evidence is `platform_worker_jobs` (gated tasks) and
@@ -815,23 +881,29 @@ handler therefore returns success even when every task failed. Consequences:
 - The Worker declares Workers Logs with `persist = true`, but that retention
   needs Workers Paid; `wrangler tail` is still the only live capture during an
   incident (§10.1).
+- `failures` is a decaying counter: it increments on error and decrements by one
+  on each success, so a task that recovered but still shows `failures=2` is not
+  necessarily broken. Check `last_error` and `last_success_ms` together.
+- Only one invocation owns the matrix (`cron.matrix` lease, 10-minute claim
+  renewed before each task). A second overlapping tick skips instead of racing.
 
 ### 7.3 A failed gated task waits for its interval
 
-`run` writes `last_started_ms` when the task finishes, including on error
-(`src/workers/ledger.rs:48-70`). A failed 1-hour task will not retry for an hour.
-A crash that prevents `finish` leaves the old `last_started_ms`, so the task is
-due again on the next tick. To force a retry without waiting:
+`run` writes `last_started_ms` before the task and `last_finished_ms` after it,
+including on error (`src/workers/ledger.rs`). A failed 1-hour task will not retry
+for an hour. A crash that prevents `finish` leaves the old `last_started_ms`, so
+the task is due again on the next tick. To force a retry without waiting:
 
 ```sh
-# [remote] force the next tick to consider the task due
+# [remote] force the next tick to consider a one-hour task due
 npx wrangler d1 execute PLATFORM --remote --command \
-  "UPDATE platform_worker_jobs SET last_started_ms=0 WHERE name='maintenance.outbox';" --yes
+  "UPDATE platform_worker_jobs SET last_started_ms=0 WHERE name='certificates.hostnames';" --yes
 ```
 
-Only do this after the underlying cause is fixed; the task is idempotent, so a
-repeat run is safe, but a still-broken task will simply fail again and consume
-the interval.
+Do not bother forcing the two minute-interval tasks (`schedules.run`,
+`maintenance.outbox`); they are due on the next tick anyway. Only force a task
+after the underlying cause is fixed; the tasks are idempotent, so a repeat run is
+safe, but a still-broken task will simply fail again and consume the interval.
 
 ### 7.4 Triage queries
 
@@ -848,17 +920,26 @@ npx wrangler d1 execute PLATFORM --remote --command \
    WHERE last_success_ms IS NOT NULL
      AND CAST(unixepoch('subsec')*1000 AS INTEGER)-last_success_ms >
        CASE
+         WHEN name IN ('schedules.run','maintenance.outbox') THEN 2*60*1000
          WHEN name IN ('deletes.sessions','deletes.file_tokens','database.transactions',
-                       'maintenance.outbox','maintenance.refresh_nonces','stats.resources')
+                       'maintenance.refresh_nonces','stats.resources')
            THEN 20*60*1000
          WHEN name = 'mail.backlog' THEN 48*60*60*1000
          ELSE 2*60*60*1000
        END;" --yes
 
+# the lease holder, if a tick seems to run nothing
+npx wrangler d1 execute PLATFORM --remote --command \
+  "SELECT name,lease_token,lease_until_ms,revision,last_started_ms,last_error
+   FROM platform_worker_jobs WHERE name='cron.matrix';" --yes
+
 # outbox backlog (the queue's real depth signal)
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT count(*) AS pending, min(id) AS oldest FROM platform_outbox WHERE dispatched_at IS NULL;" --yes
 ```
+
+The `WHEN name IN (...)` list must be kept in step with §2.3; it is a query, not
+a stored schema, so a new task falls into the `ELSE` two-hour bucket until edited.
 
 ### 7.5 Local reproduction
 
@@ -876,15 +957,45 @@ timer.
 
 ### 7.6 HTTP and queue worker failures
 
-- `fetch` maps a dispatch error to a generic 500
-  `general_server_error` without logging it (`src/lib.rs:78-100`). A 500 with no
-  tail line is expected; use Worker analytics and the health routes, not
-  `wrangler tail --status error`, as the primary 5xx signal.
+- `fetch` maps a dispatch error to a generic 500 `general_server_error`
+  (`src/lib.rs` `handle_request`) **and** emits the structured `http_error` line
+  with the route, method, status, request id, duration and category (§7.7). The
+  response body is deliberately opaque; the log line is the evidence.
 - `context.wait_until` enqueue failures log
-  `Failed to enqueue ...; Cron will retry` (`src/lib.rs:105-116`).
+  `Failed to enqueue ...; Cron will retry` (`src/lib.rs` `handle_request`).
 - Queue handler failures log the branch-specific message and retry (§5.2).
-- There is no request id or trace correlation. Capture the timestamp, route,
-  project id and response body; do not paste tokens or payloads.
+- Health probes are still the primary availability signal: some 5xx responses are
+  produced before the log call (for example a CORS denial path or a panic), so
+  absence of a tail line does not prove the request succeeded.
+
+### 7.7 Structured 5xx line and correlation
+
+Every fetch response carries `x-request-id` (`src/http.rs`
+`with_request_id`). A 5xx emits **one** line via `http::log_server_error`:
+
+```json
+{"event":"http_error","route":"/v1/health","method":"GET","status":503,"request_id":"req_0123","duration_ms":42,"error_category":"upstream"}
+```
+
+- The field set is closed and asserted by unit tests in `src/observability.rs`;
+  the line never carries a message, a header value, a query value or a body.
+- `route` is the path with query string and fragment removed, truncated and
+  sanitized (`observability::redact_route`); unsafe characters are dropped, not
+  escaped.
+- `request_id` is the caller's `x-request-id` when it is 1–128 bytes of
+  `[A-Za-z0-9._:-]`, otherwise a `cf-ray` value when it matches the Cloudflare
+  shape, otherwise a generated `req_<32 hex>`; a CSPRNG failure degrades to
+  `req_unknown` rather than failing the request.
+- `error_category` is one of `internal`, `database`, `storage`, `queue`,
+  `upstream`, `timeout`. The current fetch wiring always passes `internal`; the
+  finer categories are for call sites that opt in.
+
+Query it live:
+
+```sh
+# [external] only the structured error lines
+npx wrangler tail fullboard --format=json --search '"event":"http_error"'
+```
 
 ## 8. Secrets and key rotation
 
@@ -1051,11 +1162,17 @@ ln -s "$PWD/entry.mjs" "$PWD/build" "$PWD/migrations" "$PWD/node_modules" "$W/"
 
 Also confirm:
 
+- `crates/fullboard/migration/provision-cloudflare.sh --check` exits 0 (it
+  currently exits 2 on this tree: no credentials, placeholder D1 id, no ingress,
+  8/8 `-local` names). `--dry-run` prints the exact ordered commands.
 - Production resource names and the real `database_id` are in the reviewed
   config; the tracked config still has `-local` names and a zero UUID
-  (`wrangler.toml:16-40`).
+  (`wrangler.toml:5-38`).
 - `_APP_OPENSSL_KEY_CURRENT` points at a secret that exists.
 - No fixture origin or mock variable is set.
+- No two migration files share a number
+  (`ls migrations/*.sql | cut -d_ -f1 | sort | uniq -d` is empty). The tree had
+  two `0141` files at 00:28 UTC.
 - The release's new migrations are additive-first; destructive cleanup is a
   later release ([`docs/deployment.md`](deployment.md) §15.5).
 
@@ -1132,15 +1249,18 @@ curl -s "$BASE/v1/health/storage"
 curl -s "$BASE/v1/health/cache"
 curl -s "$BASE/v1/health/pubsub"
 curl -s "$BASE/v1/locale"
+curl -si "$BASE/v1/health" | grep -i '^x-request-id:'
 npx wrangler d1 execute PLATFORM --remote --command \
   "SELECT name,last_success_ms,last_error FROM platform_worker_jobs ORDER BY name;" --yes
 ```
 
 Pass: the health routes are 200, `/v1/locale` returns the configured locale,
-`platform_worker_jobs` shows a successful tick within two minutes, and the
-first post-deploy cron did not log a schema error. If `platform_worker_jobs`
-does not exist, migration `0119_worker_jobs.sql` was not applied; every cron
-tick will log a failure until it is.
+every response carries `x-request-id`, `platform_worker_jobs` shows a successful
+tick within two minutes and contains all 14 task names plus `cron.matrix`, and
+the first post-deploy cron did not log a schema error. If
+`platform_worker_jobs` does not exist, migration `0119_worker_jobs.sql` was not
+applied; if the lease columns do not exist, `0137_worker_cron.sql` was not
+applied; every cron tick will log a failure until they are.
 
 ## 10. Observability
 
@@ -1153,18 +1273,28 @@ tick will log a failure until it is.
   post-hoc log history. No Logpush destination or external sink is configured.
 - Live logs: `npx wrangler tail fullboard --format=json` (`[external]`). Start
   it before making changes; it is the only live capture and works on every plan.
+- **Structured 5xx line (wired).** `http::log_server_error` emits one JSON object
+  per 5xx: `event=http_error`, `route`, `method`, `status`, `request_id`,
+  `duration_ms`, `error_category` ([§7.7](#77-structured-5xx-line-and-correlation)).
+  This supersedes the previous revision's statement that there were no request
+  ids or structured fields. [`docs/observability-code.md`](observability-code.md)
+  still says the wiring is not applied; the code in `src/lib.rs` and `src/http.rs`
+  is authoritative.
 - Filter examples:
   ```sh
   npx wrangler tail fullboard --status error
+  npx wrangler tail fullboard --format=json --search '"event":"http_error"'
   npx wrangler tail fullboard --search "Scheduled task"
   npx wrangler tail fullboard --search "Failed to"
   npx wrangler tail fullboard --format=json > /tmp/fullboard-tail.ndjson
   ```
-- Many HTTP 500s are returned without a `console_error` (`src/lib.rs:78-100`).
-  Do not conclude “no logs” means “no errors”; use Worker analytics and the
-  health routes.
-- There are no request ids, trace ids or structured JSON log fields. Record
-  timestamp, route, project header and response body manually.
+- Not every 5xx reaches the log call: a CORS denial is returned before dispatch,
+  and a panic aborts the handler. Absence of a line does not prove the request
+  succeeded; keep the health probes as the primary signal.
+- Free-text `console_error!` lines (scheduler tasks, queue consumer, `wait_until`
+  enqueue) are unstructured and carry no request id. For an incident note the
+  timestamp, route, project header, response body and, when present, the
+  `x-request-id` value.
 
 ### 10.2 Traces
 
@@ -1173,7 +1303,8 @@ trace events with a 10% head sample and `persist = true`
 (`crates/fullboard/worker/wrangler.toml:29-32`), but the Rust Worker has no
 OpenTelemetry, no spans and no trace ids of its own. Traces show the invocation,
 not the internal steps; there is nothing to query for a sub-request root cause.
-The D1 ledgers (`platform_worker_jobs`, `platform_outbox`,
+The structured `http_error` line is the only per-request evidence this Worker
+produces. The D1 ledgers (`platform_worker_jobs`, `platform_outbox`,
 `platform_event_log`, `platform_webhook_deliveries`, `platform_migrations`) are
 the closest durable execution history.
 
@@ -1196,22 +1327,25 @@ the closest durable execution history.
 
 1. Logs persist only on Workers Paid; without it, a post-hoc incident has no
    Worker log history. No external log destination or pager integration exists.
-2. No trace correlation.
+2. No application trace correlation beyond the `x-request-id` header and the
+   single `http_error` line; child operations inside a request are not linked.
 3. No alert configuration in the repository.
 4. `/v1/health` is dependency-free and always passes.
 5. `/v1/health/version` is a static API version, not a build id.
 6. Health/storage does not probe `AVATARS`.
 7. Monitor/alert records under `/v1/monitors` have no evaluator in this
    deployment: the API stores and acknowledges alerts, but nothing schedules an
-   evaluation (`src/alerts.rs:1-22`; `events.rs` and `workers/` never call an
+   evaluation (`src/alerts.rs`; `events.rs` and `workers/` never call an
    evaluator). Do not rely on them for paging.
-8. Webhook delivery only drains on an authenticated `/v1/webhooks` request for
-   that project; the cron does not call `webhooks::delivery::drain`
-   (`src/webhooks.rs:222-227`). A project that never calls `/v1/webhooks` can
-   accumulate due deliveries, and repeated failures auto-disable its webhook
-   (`src/webhooks/delivery.rs:434-470`).
+8. Webhooks now drain on the Cron tick **and** on an authenticated `/v1/webhooks`
+   request (`src/events.rs` `schedule()` → `crate::webhooks::drain`). The
+   remaining gap is that repeated failures still auto-disable the webhook
+   (`src/webhooks/delivery.rs`); re-enabling is manual.
 9. The cron handler never fails the invocation, so Cloudflare cannot alert on a
    failed tick (§7.2).
+10. The outbox retention sweep deletes delivered rows after 7 days (floor 1 h).
+    A realtime client resuming with a cursor older than the retained window
+    restarts from the oldest surviving row; there is no longer-history replay.
 
 ## 11. Tenant isolation checks
 
@@ -1389,7 +1523,7 @@ staging smoke, not as a remote command.
 | Mail routes 503 | `AUTH_EMAIL_FROM` or Email Sending | Set/verify the sender var; check the zone sender verification; inspect `delivery_state` |
 | Queue backlog grows | Consumer or D1 | `queues info`; tail the consumer error; check outbox; pause only for a poison loop |
 | Cron ledger stale | Scheduled task | Read `last_error`; fix cause; force `last_started_ms=0`; check un-gated tasks in tail |
-| Webhooks stop | No drain request, or auto-disabled | Call an authenticated `/v1/webhooks` for the project; check `platform_webhook_deliveries.status`; re-enable the webhook after the cause is fixed |
+| Webhooks stop | Auto-disabled after repeated failures, or the project has no due work | Check `platform_webhook_deliveries.status`; the Cron tick drains due deliveries, so no request is needed to trigger a retry; re-enable the webhook after the cause is fixed |
 | Disk/DB growth | D1/R2 retention | Check `wrangler d1 info`, R2 size, `platform_outbox`, `platform_usage_events`, `platform_storage_gc`; do not delete ledger rows ad hoc |
 | Cross-tenant data | Isolation bug or compromised key | SEV1: disable affected projects (`rest_enabled=0`), preserve evidence, rotate keys/sessions, run §11.2 |
 
@@ -1475,22 +1609,32 @@ been exported for evidence.
    paths.
 3. No down migrations; Time Travel is whole-database and 30 days.
 4. No re-seal/re-encrypt job for old key versions.
-5. Webhook delivery is request-driven, not cron-driven, and failures
-   auto-disable the webhook.
+5. Webhooks now drain on the Cron tick as well as on request, but repeated
+   failures auto-disable the webhook and re-enabling is manual.
 6. `/v1/monitors` has no evaluator; monitor records do not page.
 7. `/v1/health` is dependency-free; `/v1/health/version` is a static API
    version, not a build SHA.
 8. `AVATARS` is declared but not probed by `/v1/health/storage`.
-9. The `fullboard-migration` operator commands (`doctor`, `queue-count-*`,
-   `queue-retry`, `maintenance`, `stats-resources`, `usage-setup`, `vars`)
-   always pass `--local` (`crates/fullboard/migration/src/ops.rs:189-205`); there is no remote mode.
+9. The `fullboard-migration` operator commands (`doctor`, `queue-count-failed`,
+   `queue-count-processing`, `queue-count-success`, `queue-retry`,
+   `maintenance`, `stats-resources`, `usage-setup`, `vars`) always pass
+   `d1 execute fullboard-platform-local --local --persist-to <state>` and
+   hardcode the local database name (`crates/fullboard/migration/src/ops.rs`,
+   `Engine::run`); there is no remote mode and no `--remote` flag.
 10. There is no CI deploy workflow; deployment and rollback are manual.
 11. The migration inventory in [`docs/deployment.md`](deployment.md) now matches
-    the tree: **126** files through `0140` at 23:29 UTC, `AVATARS` declared, gaps
-    at `0102`, `0115`-`0117` and `0120`-`0129`. Re-count before using the
-    appendix.
+    the tree at 00:28 UTC: **129** files through `0142`, `AVATARS` declared,
+    14 gaps at `0102`, `0115`-`0117` and `0120`-`0129`, and **two files numbered
+    `0141`**. Re-count before using the appendix; the duplicate must be resolved
+    before a remote apply.
 12. `request_project` defaults to `console` when no project is named; the query
-    parameter wins over the header (`src/access.rs:291-301`).
+    parameter wins over the header (`src/access.rs`).
+13. `docs/observability-code.md` still describes the request-id/5xx log wiring as
+    "not applied"; the wiring is in the tree (§10.1). Treat the code as
+    authoritative and the document as stale.
+14. Only the local backup drill has been executed
+    ([`docs/backup-drill.md`](backup-drill.md)); no remote D1 export, R2 copy or
+    Time Travel restore has ever run.
 
 ### 13.3 Non-gaps (do not “fix” in an incident)
 
@@ -1542,14 +1686,32 @@ are required.
 | Secrets list | `npx wrangler secret list` |
 | Secret put | `npx wrangler secret put <NAME>` |
 | Local doctor | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- doctor ./crates/fullboard/worker/node_modules/.bin/wrangler crates/fullboard/worker/wrangler.toml crates/fullboard/worker/.wrangler/state` |
-| Local queue counts | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- queue-count-failed ./crates/fullboard/worker/node_modules/.bin/wrangler crates/fullboard/worker/wrangler.toml crates/fullboard/worker/.wrangler/state` |
-| Local queue retry | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- queue-retry ./crates/fullboard/worker/node_modules/.bin/wrangler crates/fullboard/worker/wrangler.toml crates/fullboard/worker/.wrangler/state all --limit 100` |
-| Local maintenance | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- maintenance ./crates/fullboard/worker/node_modules/.bin/wrangler crates/fullboard/worker/wrangler.toml crates/fullboard/worker/.wrangler/state --batch 500 --retention-days 7` |
-| Local vars audit | `cargo +1.99.1 run --locked --offline -p fullboard-migration -- vars ./crates/fullboard/worker/node_modules/.bin/wrangler crates/fullboard/worker/wrangler.toml crates/fullboard/worker/.wrangler/state` |
+| Local queue counts (failed) | `… queue-count-failed <wrangler> <config> <state>` |
+| Local queue counts (in flight) | `… queue-count-processing <wrangler> <config> <state>` |
+| Local queue counts (settled) | `… queue-count-success <wrangler> <config> <state>` |
+| Local queue retry | `… queue-retry <wrangler> <config> <state> all --limit 100` (targets `webhooks`, `vcs`, `all`; limit 1–1000, default 100) |
+| Local maintenance | `… maintenance <wrangler> <config> <state> --batch 500 --retention-days 7` (batch 1–5000, retention 1–3650 days) |
+| Local resource stats | `… stats-resources <wrangler> <config> <state> --limit 20 [--after <project-id>]` (limit 1–500) |
+| Local usage tables | `… usage-setup <wrangler> <config> <state>` |
+| Local vars audit | `… vars <wrangler> <config> <state>` (names and set/unset only, never values) |
+| Local backup | `crates/fullboard/migration/backup-local.sh backup <state-dir> <output-dir>` (`--no-wrangler`, `--no-verify`) |
+| Local backup verify | `crates/fullboard/migration/backup-local.sh verify <backup-dir>` |
+| Local restore | `crates/fullboard/migration/backup-local.sh restore <backup-dir> <state-dir>` (`--force` to overwrite a non-empty state) |
+
+In the `…` rows, the full prefix is
+`cargo +1.99.1 run --locked --offline -p fullboard-migration --` and the three
+positional arguments are the Wrangler binary, the Wrangler config and the local
+state directory, in that order. Every command writes one JSON record to stdout
+and exits non-zero on a failed statement.
 
 The `fullboard-migration` commands are local-only by construction; do not
 present them as production remediation. For production, use the equivalent
 `npx wrangler d1 execute PLATFORM --remote --command "...";`.
+
+`maintenance` deletes D1 rows only and reports `r2GcPending.storageR2` /
+`r2GcPending.uploadR2`; the Worker's R2 collector still removes the objects.
+`queue-count-*` reports durable ledger rows, not transient broker depth, and the
+outbox appears only in the success counts because it has no failure/claim marker.
 
 ## Appendix B — source index
 
@@ -1559,14 +1721,17 @@ present them as production remediation. For production, use the equivalent
 | Deployment audit and production ordering | `docs/deployment.md` §1-16 |
 | Binding matrix and blockers | `docs/deployment.md` §2, §13 |
 | D1 migrations and rollback statement | `docs/deployment.md` §4, §15.5, §15.8 |
-| Queue retry/outbox | `crates/fullboard/worker/src/events.rs:251-390` |
-| Cron ledger | `crates/fullboard/worker/src/workers/mod.rs`, `ledger.rs`, `migrations/0119_worker_jobs.sql` |
+| Queue retry/outbox | `crates/fullboard/worker/src/events.rs` (`consume`, `publish_pending`) |
+| Cron ledger and matrix lease | `crates/fullboard/worker/src/workers/mod.rs`, `workers/ledger.rs`, `migrations/0119_worker_jobs.sql`, `migrations/0137_worker_cron.sql` |
+| Cron retention sweeps | `crates/fullboard/worker/src/workers/maintenance.rs` |
 | Health routes and thresholds | `crates/fullboard/worker/src/health.rs` |
+| Request id and structured 5xx log | `crates/fullboard/worker/src/observability.rs`, `src/http.rs` (`log_server_error`, `with_request_id`), `src/lib.rs` (`fetch`) |
 | Secrets and rotation | `crates/fullboard/worker/src/auth_secrets.rs`, `jwt.rs`, `storage/files/encryption.rs`, `docs/deployment.md` §12 |
 | Storage GC | `crates/fullboard/worker/src/storage/gc.rs`, `migrations/0013_storage.sql` |
-| Webhook drain and retry | `crates/fullboard/worker/src/webhooks.rs:222-227`, `webhooks/delivery.rs:165-190,434-470` |
+| Webhook drain and retry | `crates/fullboard/worker/src/events.rs` (`schedule`), `webhooks.rs`, `webhooks/delivery.rs` |
 | Project export/import | `crates/fullboard/worker/src/migrations.rs`, `src/migrations/transfer.rs`, `src/migrations/jobs.rs` |
 | Operator CLI | `crates/fullboard/migration/src/ops.rs` |
+| Local backup harness and drill | `crates/fullboard/migration/backup-local.sh`, `docs/backup-drill.md` |
 | Tenant isolation contracts | `crates/fullboard/migration/scenarios/` |
 | Local reproduction | `docs/deployment.md` §14 |
 | External blockers | `docs/migration-status.md` “Blocages externes” |

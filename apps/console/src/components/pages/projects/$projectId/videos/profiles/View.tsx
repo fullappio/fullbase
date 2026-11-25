@@ -381,33 +381,33 @@ export function View() {
   } else if (profiles.length === 0) {
     body = (
       <EmptyState
-          icon={Layers}
-          title={
-            filterMap.size > 0
-              ? t('No profiles match your filters')
-              : t('No profiles match your search')
-          }
-          description={
-            filterMap.size > 0
-              ? t('Try adjusting or clearing filters.')
-              : t('Try a different search term or clear the search.')
-          }
-          isEmpty={false}
-          hasFilters
-          variant="card"
-          iconSize="md"
-          action={
-            filterMap.size > 0 ? (
-              <Button variant="outline" size="sm" onClick={clearAllFilters}>
-                {t('Clear filters')}
-              </Button>
-            ) : (
-              <Button variant="outline" size="sm" onClick={clearSearch}>
-                {t('Clear search')}
-              </Button>
-            )
-          }
-        />
+        icon={Layers}
+        title={
+          filterMap.size > 0
+            ? t('No profiles match your filters')
+            : t('No profiles match your search')
+        }
+        description={
+          filterMap.size > 0
+            ? t('Try adjusting or clearing filters.')
+            : t('Try a different search term or clear the search.')
+        }
+        isEmpty={false}
+        hasFilters
+        variant="card"
+        iconSize="md"
+        action={
+          filterMap.size > 0 ? (
+            <Button variant="outline" size="sm" onClick={clearAllFilters}>
+              {t('Clear filters')}
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={clearSearch}>
+              {t('Clear search')}
+            </Button>
+          )
+        }
+      />
     )
   } else {
     body = (

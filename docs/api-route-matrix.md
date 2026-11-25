@@ -41,22 +41,22 @@ candidate route tables. Regenerate after changing a route table or a reference a
 | Notifications | 3 | 3 | 0 | 0 |
 | Organization | 16 | 16 | 0 | 0 |
 | Presences | 5 | 5 | 0 | 0 |
-| Project | 187 | 66 | 68 | 53 |
-| Projects | 13 | 12 | 0 | 1 |
+| Project | 187 | 183 | 4 | 0 |
+| Projects | 13 | 13 | 0 | 0 |
 | Proxy | 12 | 11 | 1 | 0 |
 | Reviews | 23 | 22 | 1 | 0 |
-| Sites | 27 | 20 | 4 | 3 |
+| Sites | 27 | 23 | 4 | 0 |
 | Storage | 14 | 12 | 2 | 0 |
 | Teams | 13 | 13 | 0 | 0 |
 | Tokens | 5 | 5 | 0 | 0 |
 | Usage | 2 | 2 | 0 | 0 |
-| Users | 47 | 46 | 0 | 1 |
+| Users | 47 | 47 | 0 | 0 |
 | VCS | 24 | 24 | 0 | 0 |
 | Videos | 25 | 24 | 1 | 0 |
-| Webhooks | 12 | 6 | 0 | 6 |
-| **Total** | **912** | **754** | **90** | **68** |
+| Webhooks | 12 | 12 | 0 | 0 |
+| **Total** | **912** | **882** | **26** | **4** |
 
-754 of 912 reference HTTP declarations are dispatched (82.7 %), 90 are partial and 68 are missing.
+882 of 912 reference HTTP declarations are dispatched (96.7 %), 26 are partial and 4 are missing.
 
 ## Routes
 
@@ -77,8 +77,8 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `PATCH /v1/account/email` | dispatched | `crates/fullboard/worker/src/account.rs:166` | `account` | `scenarios/account-contact.json` |
 | `GET /v1/account/identities` | dispatched | `crates/fullboard/worker/src/account/identities.rs:58` | `account` | `scenarios/identities.json, scenarios/native-oidc.json` |
 | `DELETE /v1/account/identities/:identityId` | dispatched | `crates/fullboard/worker/src/account/identities.rs:58` | `account` | `scenarios/identities.json, scenarios/realtime-identities.json` |
-| `POST /v1/account/jwt` | dispatched | `crates/fullboard/worker/src/account/jwts.rs:29` | `account` | `scenarios/session-jwt.json` |
-| `POST /v1/account/jwts` | dispatched | `crates/fullboard/worker/src/account/jwts.rs:29` | `account` | `scenarios/account-devices.json, scenarios/account-lifecycle.json, scenarios/account-session-invalidation.json, scenarios/project-policies.json, scenarios/session-jwt.json, scenarios/site-preview.json` |
+| `POST /v1/account/jwt` | dispatched | `crates/fullboard/worker/src/account/jwts.rs:42` | `account` | `scenarios/session-jwt.json` |
+| `POST /v1/account/jwts` | dispatched | `crates/fullboard/worker/src/account/jwts.rs:42` | `account` | `scenarios/account-devices.json, scenarios/account-lifecycle.json, scenarios/account-session-invalidation.json, scenarios/project-policies.json, scenarios/session-jwt.json, scenarios/site-preview.json` |
 | `GET /v1/account/memberships` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:66` | `account` | `scenarios/teams.json` |
 | `PATCH /v1/account/mfa` | dispatched | `crates/fullboard/worker/src/account/mfa.rs:55` | `account` | `scenarios/account-mfa.json` |
 | `DELETE /v1/account/mfa/authenticators/:type` | dispatched | `crates/fullboard/worker/src/account/mfa.rs:61` | `account` | `scenarios/account-mfa.json` |
@@ -196,12 +196,12 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/console/oauth2-providers` | dispatched | `crates/fullboard/worker/src/console.rs:51` | `public` | `scenarios/console-bootstrap.json` |
-| `GET /v1/console/resources` | dispatched | `crates/fullboard/worker/src/console.rs:48` | `projects.read` | `scenarios/console-bootstrap.json` |
-| `GET /v1/console/scopes/organization` | dispatched | `crates/fullboard/worker/src/console.rs:50` | `public` | `scenarios/console-bootstrap.json` |
-| `GET /v1/console/scopes/project` | dispatched | `crates/fullboard/worker/src/console.rs:49` | `public` | `scenarios/console-bootstrap.json` |
-| `GET /v1/console/templates/email/:templateId` | dispatched | `crates/fullboard/worker/src/console/templates.rs:62` | `public` | `fixtures/console-admin-proof.mjs` |
-| `GET /v1/console/variables` | dispatched | `crates/fullboard/worker/src/console.rs:47` | `projects.read` | `scenarios/console-bootstrap.json` |
+| `GET /v1/console/oauth2-providers` | dispatched | `crates/fullboard/worker/src/console.rs:52` | `public` | `scenarios/console-bootstrap.json` |
+| `GET /v1/console/resources` | dispatched | `crates/fullboard/worker/src/console.rs:49` | `projects.read` | `scenarios/console-bootstrap.json` |
+| `GET /v1/console/scopes/organization` | dispatched | `crates/fullboard/worker/src/console.rs:51` | `public` | `scenarios/console-bootstrap.json` |
+| `GET /v1/console/scopes/project` | dispatched | `crates/fullboard/worker/src/console.rs:50` | `public` | `scenarios/console-bootstrap.json` |
+| `GET /v1/console/templates/email/:templateId` | dispatched | `crates/fullboard/worker/src/console/templates.rs:63` | `public` | `fixtures/console-admin-proof.mjs` |
+| `GET /v1/console/variables` | dispatched | `crates/fullboard/worker/src/console.rs:48` | `projects.read` | `scenarios/console-bootstrap.json` |
 | `GET /` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:17` | — | `scenarios/console-bootstrap.json` |
 | `GET /auth/*` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:22` | — | `scenarios/console-bootstrap.json` |
 | `GET /invite` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:21` | — | `scenarios/console-bootstrap.json` |
@@ -209,7 +209,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /mfa` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:17` | — | `scenarios/console-bootstrap.json` |
 | `GET /recover` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:20` | — | `scenarios/console-bootstrap.json` |
 | `GET /register/*` | dispatched | `crates/fullboard/worker/src/console/redirects.rs:19` | — | `scenarios/console-bootstrap.json` |
-| `GET /versions` | dispatched | `crates/fullboard/worker/src/console.rs:52` | `public` | `scenarios/console-bootstrap.json` |
+| `GET /versions` | dispatched | `crates/fullboard/worker/src/console.rs:53` | `public` | `scenarios/console-bootstrap.json` |
 
 ### Databases
 
@@ -319,7 +319,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /v1/documentsdb/transactions/:transactionId` | dispatched | `crates/fullboard/worker/src/transactions.rs:99` | `documentsdb.documents.read` | `scenarios/database-transaction-bulk-creates.json, scenarios/database-transaction-bulk-upserts.json, scenarios/database-transaction-mutations.json, scenarios/database-transaction-operations.json, scenarios/database-transaction-queries.json, scenarios/database-transactions.json` |
 | `PATCH /v1/documentsdb/transactions/:transactionId` | dispatched | `crates/fullboard/worker/src/transactions.rs:99` | `documentsdb.documents.write` | `scenarios/database-transaction-bulk-creates.json, scenarios/database-transaction-bulk-upserts.json, scenarios/database-transaction-dependent-numeric.json, scenarios/database-transaction-dependent-upserts.json, scenarios/database-transaction-mutations.json, scenarios/database-transaction-operations.json, scenarios/database-transaction-queries.json, scenarios/database-transaction-upserts.json, scenarios/database-transactions.json, scenarios/record-nested-operators.json, scenarios/record-numeric-changes.json` |
 | `POST /v1/documentsdb/transactions/:transactionId/operations` | dispatched | `crates/fullboard/worker/src/transactions.rs:109` | `documentsdb.documents.write` | `scenarios/database-transaction-operations.json, scenarios/record-nested-operators.json` |
-| `POST /v1/embeddings/text` | dispatched | `crates/fullboard/worker/src/embeddings.rs:67` | `embeddings.write` | `fixtures/database-families-proof.sql` |
+| `POST /v1/embeddings/text` | dispatched | `crates/fullboard/worker/src/embeddings.rs:89` | `embeddings.write` | `fixtures/database-families-proof.sql` |
 | `GET /v1/tablesdb` | dispatched | `crates/fullboard/worker/src/databases.rs:152` | `databases.read` | `scenarios/database-families.json` |
 | `POST /v1/tablesdb` | dispatched | `crates/fullboard/worker/src/catalog_writes.rs:83` | `databases.write` | `fixtures/database-families-proof.sql` |
 | `DELETE /v1/tablesdb/:databaseId` | dispatched | `crates/fullboard/worker/src/catalog_writes.rs:85` | `databases.write` | `fixtures/database-families-proof.sql` |
@@ -444,7 +444,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `POST /v1/functions/:functionId/deployments/:deploymentId/builds/:buildId` | dispatched | `crates/fullboard/worker/src/project/compute.rs:95` | `functions.write` | `scenarios/deployment-duplicates.json` |
 | `GET /v1/functions/:functionId/deployments/:deploymentId/download` | dispatched | `crates/fullboard/worker/src/project/compute.rs:101` | `public, functions.read` | `scenarios/deployment-downloads.json, scenarios/deployment-duplicates.json, scenarios/legacy-deployment-downloads.json` |
 | `PATCH /v1/functions/:functionId/deployments/:deploymentId/status` | partial | `crates/fullboard/worker/src/project/compute.rs:108` | `functions.write` | `scenarios/deployment-mutations.json` |
-| `POST /v1/functions/:functionId/deployments/duplicate` | partial | `crates/fullboard/worker/src/project/compute/duplicates.rs:75` | `functions.write` | `scenarios/deployment-duplicates.json` |
+| `POST /v1/functions/:functionId/deployments/duplicate` | partial | `crates/fullboard/worker/src/project/compute/duplicates.rs:111` | `functions.write` | `scenarios/deployment-duplicates.json` |
 | `POST /v1/functions/:functionId/deployments/template` | partial | `crates/fullboard/worker/src/project/compute.rs:77` | `functions.write` | `fixtures/compute-execution-proof.mjs` |
 | `POST /v1/functions/:functionId/deployments/vcs` | partial | `crates/fullboard/worker/src/project/compute.rs:78` | `functions.write` | `fixtures/compute-execution-proof.mjs` |
 | `GET /v1/functions/:functionId/executions` | dispatched | `crates/fullboard/worker/src/project/function_executions.rs:36` | `executions.read, execution.read` | `scenarios/function-events.json, scenarios/function-executions.json, scenarios/function-recurring.json` |
@@ -467,7 +467,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
 | `GET /v1/ping` | missing | — | `global` | — |
-| `GET /_appwrite/authorize` | dispatched | `crates/fullboard/worker/src/static_sites.rs:155` | `global` | `scenarios/site-preview.json` |
+| `GET /_appwrite/authorize` | dispatched | `crates/fullboard/worker/src/static_sites.rs:156` | `global` | `scenarios/site-preview.json` |
 | `GET /.well-known/acme-challenge/*` | dispatched | `crates/fullboard/worker/src/project/proxy.rs:475` | `public` | — |
 | `GET /humans.txt` | missing | — | `public` | — |
 | `GET /robots.txt` | missing | — | `public` | — |
@@ -603,18 +603,18 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /v1/mock/tests/avatars/favicon-page` | dispatched | `crates/fullboard/worker/src/mock.rs:69` | `public` | `fixtures/mock-routes-proof.mjs` |
 | `GET /v1/mock/tests/avatars/favicon-page-truncated` | dispatched | `crates/fullboard/worker/src/mock.rs:70` | `public` | `fixtures/mock-routes-proof.mjs` |
 | `GET /v1/mock/tests/avatars/truncated-icon.png` | dispatched | `crates/fullboard/worker/src/mock.rs:68` | `public` | `fixtures/mock-routes-proof.mjs` |
-| `GET /v1/mock/tests/general/oauth2` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-login.json` |
-| `GET /v1/mock/tests/general/oauth2/failure` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-login.json` |
+| `GET /v1/mock/tests/general/oauth2/failure` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
 | `GET /v1/mock/tests/general/oauth2/id-token` | dispatched | `crates/fullboard/worker/src/oidc_mock.rs:54` | `public` | `scenarios/native-oidc.json, scenarios/oidc-mock.json` |
 | `GET /v1/mock/tests/general/oauth2/jwks` | dispatched | `crates/fullboard/worker/src/oidc_mock.rs:55` | `public` | `scenarios/oidc-mock.json` |
 | `PATCH /v1/mock/tests/general/oauth2/native` | dispatched | `crates/fullboard/worker/src/oidc_mock.rs:56` | `public` | `scenarios/oidc-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/photo` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/photo-refreshed` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/success` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/token` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/user` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/user-no-email` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
-| `GET /v1/mock/tests/general/oauth2/user-unverified` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:56` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/photo` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/photo-refreshed` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/success` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/token` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/user` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/user-no-email` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
+| `GET /v1/mock/tests/general/oauth2/user-unverified` | dispatched | `crates/fullboard/worker/src/oauth2_mock.rs:71` | `public` | `scenarios/oauth2-mock.json` |
 | `GET /v1/mock/tests/locale` | dispatched | `crates/fullboard/worker/src/mock.rs:66` | `public` | `fixtures/mock-routes-proof.mjs` |
 
 ### Notifications
@@ -663,10 +663,10 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `DELETE /v1/project` | dispatched | `crates/fullboard/worker/src/project.rs:163` | `project.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project` | dispatched | `crates/fullboard/worker/src/project.rs:163` | `project.read` | `scenarios/project-controls.json, scenarios/project-keys.json, scenarios/project-policies.json` |
 | `PATCH /v1/project/auth-methods/:methodId` | dispatched | `crates/fullboard/worker/src/project.rs:236` | `project.write` | `scenarios/project-controls.json` |
-| `PATCH /v1/project/auth/canonical-emails` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/auth/corporate-emails` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/auth/disposable-emails` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/auth/free-emails` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/auth/canonical-emails` | dispatched | `crates/fullboard/worker/src/project.rs:223` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/auth/corporate-emails` | dispatched | `crates/fullboard/worker/src/project.rs:223` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/auth/disposable-emails` | dispatched | `crates/fullboard/worker/src/project.rs:223` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/auth/free-emails` | dispatched | `crates/fullboard/worker/src/project.rs:223` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/keys` | dispatched | `crates/fullboard/worker/src/project.rs:240` | `keys.read` | `scenarios/project-keys.json` |
 | `POST /v1/project/keys` | dispatched | `crates/fullboard/worker/src/project.rs:240` | `keys.write` | `scenarios/embeddings.json, scenarios/project-keys.json, scenarios/webhooks.json` |
 | `DELETE /v1/project/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project.rs:240` | `keys.write` | `scenarios/project-keys.json` |
@@ -675,7 +675,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `POST /v1/project/keys/ephemeral` | dispatched | `crates/fullboard/worker/src/project.rs:240` | `keys.write` | `scenarios/http-origins.json, scenarios/project-keys.json` |
 | `PUT /v1/project/labels` | dispatched | `crates/fullboard/worker/src/project.rs:173` | `project.write` | `scenarios/project-controls.json` |
 | `PATCH /v1/project/ldap` | dispatched | `crates/fullboard/worker/src/project.rs:188` | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/project/ldap/tests` | partial | `crates/fullboard/worker/src/project.rs:188` | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/project/ldap/tests` | partial | `crates/fullboard/worker/src/project/ldap.rs:357` | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/mock-phones` | dispatched | `crates/fullboard/worker/src/project.rs:179` | `mocks.read` | `fixtures/project-oauth2-proof.sql` |
 | `POST /v1/project/mock-phones` | dispatched | `crates/fullboard/worker/src/project.rs:179` | `mocks.write` | `fixtures/project-oauth2-proof.sql` |
 | `DELETE /v1/project/mock-phones/:number` | dispatched | `crates/fullboard/worker/src/project.rs:179` | `mocks.write` | `fixtures/project-oauth2-proof.sql` |
@@ -683,86 +683,86 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `PUT /v1/project/mock-phones/:number` | dispatched | `crates/fullboard/worker/src/project.rs:179` | `mocks.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/oauth2` | dispatched | `crates/fullboard/worker/src/project.rs:169` | `project.oauth2.read` | `scenarios/project-oauth2.json` |
 | `GET /v1/project/oauth2/:provider` | dispatched | `crates/fullboard/worker/src/project.rs:195` | `project.oauth2.read` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/amazon` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/apple` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/appwrite` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/atlassian` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/auth0` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/authentik` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/autodesk` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/bird` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/bitbucket` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/bitly` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/box` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/cloudflare` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/dailymotion` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/discord` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/disqus` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/dropbox` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/etsy` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/facebook` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/figma` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/fusionauth` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/github` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/gitlab` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/google` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/huggingface` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/instagram` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/kakao` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/keycloak` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/kick` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/line` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/linear` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/linkedin` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/microsoft` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/naver` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/netlify` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/notion` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/oidc` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/okta` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
-| `PATCH /v1/project/oauth2/patreon` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/paypal` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/paypalSandbox` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/podio` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/railway` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/reddit` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/resend` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/roblox` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/salesforce` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/slack` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/spotify` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/strava` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/stripe` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/tiktok` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/tradeshift` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/tradeshiftBox` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/twitch` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/vercel` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/vipps` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/vippsSandbox` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/vk` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/webflow` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/wordpress` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/workos` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/x` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/yahoo` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/yandex` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/zoho` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/project/oauth2/zoom` | partial | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/amazon` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/apple` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/appwrite` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/atlassian` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/auth0` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/authentik` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/autodesk` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/bird` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/bitbucket` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/bitly` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/box` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/cloudflare` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/dailymotion` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/discord` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/disqus` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/dropbox` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/etsy` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/facebook` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/figma` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/fusionauth` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/github` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/gitlab` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/google` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/huggingface` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/instagram` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/kakao` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/keycloak` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/kick` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/line` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/linear` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/linkedin` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/microsoft` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/naver` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/netlify` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/notion` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/oidc` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/okta` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/project/oauth2/patreon` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/paypal` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/paypalSandbox` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/podio` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/railway` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/reddit` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/resend` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/roblox` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/salesforce` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/slack` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/spotify` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/strava` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/stripe` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/tiktok` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/tradeshift` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/tradeshiftBox` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/twitch` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/vercel` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/vipps` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/vippsSandbox` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/vk` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/webflow` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/wordpress` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/workos` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/x` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/yahoo` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/yandex` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/zoho` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/project/oauth2/zoom` | dispatched | `crates/fullboard/worker/src/project.rs:196` | `project.oauth2.write` | `fixtures/project-oauth2-proof.sql` |
 | `DELETE /v1/project/passwords` | dispatched | `crates/fullboard/worker/src/project.rs:175` | `users.write` | `scenarios/project-policies.json` |
 | `GET /v1/project/platforms` | dispatched | `crates/fullboard/worker/src/project.rs:245` | `platforms.read` | `scenarios/project-platforms.json` |
 | `DELETE /v1/project/platforms/:platformId` | dispatched | `crates/fullboard/worker/src/project.rs:245` | `platforms.write` | `scenarios/http-origins.json, scenarios/project-platforms.json` |
 | `GET /v1/project/platforms/:platformId` | dispatched | `crates/fullboard/worker/src/project.rs:245` | `platforms.read` | `scenarios/project-platforms.json` |
-| `POST /v1/project/platforms/android` | missing | `crates/fullboard/worker/src/project.rs` | `platforms.write` | `scenarios/project-platforms.json` |
-| `PUT /v1/project/platforms/android/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `POST /v1/project/platforms/apple` | missing | `crates/fullboard/worker/src/project.rs` | `platforms.write` | `scenarios/project-platforms.json` |
-| `PUT /v1/project/platforms/apple/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `POST /v1/project/platforms/linux` | missing | `crates/fullboard/worker/src/project.rs` | `platforms.write` | `scenarios/project-platforms.json` |
-| `PUT /v1/project/platforms/linux/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `POST /v1/project/platforms/web` | missing | `crates/fullboard/worker/src/project.rs` | `platforms.write` | `scenarios/http-origins.json, scenarios/project-platforms.json` |
-| `PUT /v1/project/platforms/web/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `POST /v1/project/platforms/windows` | missing | `crates/fullboard/worker/src/project.rs` | `platforms.write` | `scenarios/project-platforms.json` |
-| `PUT /v1/project/platforms/windows/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
+| `POST /v1/project/platforms/android` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:102` | `platforms.write` | `scenarios/project-platforms.json` |
+| `PUT /v1/project/platforms/android/:platformId` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:103` | `platforms.write` | `scenarios/project-platforms.json` |
+| `POST /v1/project/platforms/apple` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:102` | `platforms.write` | `scenarios/project-platforms.json` |
+| `PUT /v1/project/platforms/apple/:platformId` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:103` | `platforms.write` | `scenarios/project-platforms.json` |
+| `POST /v1/project/platforms/linux` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:102` | `platforms.write` | `scenarios/project-platforms.json` |
+| `PUT /v1/project/platforms/linux/:platformId` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:103` | `platforms.write` | `scenarios/project-platforms.json` |
+| `POST /v1/project/platforms/web` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:102` | `platforms.write` | `scenarios/http-origins.json, scenarios/project-platforms.json` |
+| `PUT /v1/project/platforms/web/:platformId` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:103` | `platforms.write` | `scenarios/project-platforms.json` |
+| `POST /v1/project/platforms/windows` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:102` | `platforms.write` | `scenarios/project-platforms.json` |
+| `PUT /v1/project/platforms/windows/:platformId` | dispatched | `crates/fullboard/worker/src/project/platforms.rs:103` | `platforms.write` | `scenarios/project-platforms.json` |
 | `GET /v1/project/policies` | dispatched | `crates/fullboard/worker/src/project.rs:167` | `policies.read, project.policies.read` | `scenarios/project-policies.json` |
 | `GET /v1/project/policies/:policyId` | dispatched | `crates/fullboard/worker/src/project.rs:221` | `policies.read, project.policies.read` | `scenarios/project-platforms.json, scenarios/project-policies.json` |
 | `PATCH /v1/project/policies/account-devices` | dispatched | `crates/fullboard/worker/src/project.rs:224` | `policies.write, project.policies.write` | `scenarios/project-policies.json` |
@@ -794,7 +794,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `PATCH /v1/project/services/:serviceId/status` | dispatched | `crates/fullboard/worker/src/project.rs:236` | `project.write` | `scenarios/project-controls.json` |
 | `DELETE /v1/project/sessions` | dispatched | `crates/fullboard/worker/src/project.rs:174` | `users.write` | `scenarios/project-policies.json` |
 | `PATCH /v1/project/smtp` | dispatched | `crates/fullboard/worker/src/project.rs:185` | `project.write` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/project/smtp/tests` | partial | `crates/fullboard/worker/src/project.rs:185` | `project.write` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/project/smtp/tests` | partial | `crates/fullboard/worker/src/project/smtp.rs:376` | `project.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/templates/email` | dispatched | `crates/fullboard/worker/src/project.rs:182` | `templates.read` | `fixtures/project-oauth2-proof.sql` |
 | `PATCH /v1/project/templates/email` | dispatched | `crates/fullboard/worker/src/project.rs:182` | `templates.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/templates/email/:templateId` | dispatched | `crates/fullboard/worker/src/project.rs:182` | `templates.read` | `fixtures/project-oauth2-proof.sql` |
@@ -808,45 +808,45 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `DELETE /v1/project/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:191` | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
 | `GET /v1/project/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:191` | `project.videos.profiles.read` | `fixtures/project-oauth2-proof.sql` |
 | `PATCH /v1/project/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:191` | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
-| `DELETE /v1/projects/:projectId` | missing | — | `project.write` | `fixtures/project-oauth2-proof.sql` |
-| `GET /v1/projects/:projectId` | missing | — | `project.read` | `scenarios/http-origins.json, scenarios/project-policies.json` |
-| `PATCH /v1/projects/:projectId/api` | missing | — | `project.write` | `scenarios/project-controls.json` |
-| `PATCH /v1/projects/:projectId/auth/:methodId` | missing | — | `project.write` | `scenarios/project-controls.json` |
-| `PATCH /v1/projects/:projectId/auth/account-devices` | missing | — | `policies.write, project.policies.write` | `scenarios/project-policies.json` |
-| `PATCH /v1/projects/:projectId/auth/duration` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/limit` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/max-sessions` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/memberships-privacy` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/password-dictionary` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/password-history` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/personal-data` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/session-alerts` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/auth/session-invalidation` | missing | — | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/projects/:projectId/jwts` | missing | — | `keys.write` | `scenarios/project-keys.json` |
-| `GET /v1/projects/:projectId/keys` | missing | — | `keys.read` | `scenarios/project-keys.json` |
-| `POST /v1/projects/:projectId/keys` | missing | — | `keys.write` | `scenarios/project-keys.json` |
-| `DELETE /v1/projects/:projectId/keys/:keyId` | missing | — | `keys.write` | `scenarios/project-keys.json` |
-| `GET /v1/projects/:projectId/keys/:keyId` | missing | — | `keys.read` | `scenarios/project-keys.json` |
-| `PUT /v1/projects/:projectId/keys/:keyId` | missing | — | `keys.write` | `scenarios/project-keys.json` |
-| `PUT /v1/projects/:projectId/labels` | missing | — | `project.write` | `scenarios/project-controls.json` |
-| `PATCH /v1/projects/:projectId/ldap` | missing | — | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/projects/:projectId/ldap/tests` | missing | — | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
-| `GET /v1/projects/:projectId/platforms` | missing | — | `platforms.read` | `scenarios/project-platforms.json` |
-| `POST /v1/projects/:projectId/platforms` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `DELETE /v1/projects/:projectId/platforms/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `GET /v1/projects/:projectId/platforms/:platformId` | missing | — | `platforms.read` | `scenarios/project-platforms.json` |
-| `PUT /v1/projects/:projectId/platforms/:platformId` | missing | — | `platforms.write` | `scenarios/project-platforms.json` |
-| `PATCH /v1/projects/:projectId/service` | missing | — | `project.write` | `scenarios/project-controls.json` |
-| `PATCH /v1/projects/:projectId/smtp` | missing | — | `project.write` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/projects/:projectId/smtp/tests` | missing | — | `project.write` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/templates/email` | missing | — | `templates.write` | `fixtures/project-oauth2-proof.sql` |
-| `GET /v1/projects/:projectId/templates/email/:templateId/:locale` | missing | — | `templates.read` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/templates/email/:templateId/:locale` | missing | — | `templates.write` | `fixtures/project-oauth2-proof.sql` |
-| `GET /v1/projects/:projectId/videos/profiles` | missing | — | `project.videos.profiles.read` | `fixtures/project-oauth2-proof.sql` |
-| `POST /v1/projects/:projectId/videos/profiles` | missing | — | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
-| `DELETE /v1/projects/:projectId/videos/profiles/:profileId` | missing | — | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
-| `GET /v1/projects/:projectId/videos/profiles/:profileId` | missing | — | `project.videos.profiles.read` | `fixtures/project-oauth2-proof.sql` |
-| `PATCH /v1/projects/:projectId/videos/profiles/:profileId` | missing | — | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
+| `DELETE /v1/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project.rs:250` | `project.write` | `fixtures/project-oauth2-proof.sql` |
+| `GET /v1/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project.rs:249` | `project.read` | `scenarios/http-origins.json, scenarios/project-policies.json` |
+| `PATCH /v1/projects/:projectId/api` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `project.write` | `scenarios/project-controls.json` |
+| `PATCH /v1/projects/:projectId/auth/:methodId` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `project.write` | `scenarios/project-controls.json` |
+| `PATCH /v1/projects/:projectId/auth/account-devices` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `scenarios/project-policies.json` |
+| `PATCH /v1/projects/:projectId/auth/duration` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/limit` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/max-sessions` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/memberships-privacy` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/password-dictionary` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/password-history` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/personal-data` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/session-alerts` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/auth/session-invalidation` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `policies.write, project.policies.write` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/projects/:projectId/jwts` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.write` | `scenarios/project-keys.json` |
+| `GET /v1/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.read` | `scenarios/project-keys.json` |
+| `POST /v1/projects/:projectId/keys` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.write` | `scenarios/project-keys.json` |
+| `DELETE /v1/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.write` | `scenarios/project-keys.json` |
+| `GET /v1/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.read` | `scenarios/project-keys.json` |
+| `PUT /v1/projects/:projectId/keys/:keyId` | dispatched | `crates/fullboard/worker/src/project.rs:279` | `keys.write` | `scenarios/project-keys.json` |
+| `PUT /v1/projects/:projectId/labels` | dispatched | `crates/fullboard/worker/src/project.rs:247` | `project.write` | `scenarios/project-controls.json` |
+| `PATCH /v1/projects/:projectId/ldap` | dispatched | `crates/fullboard/worker/src/project.rs:274` | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/projects/:projectId/ldap/tests` | partial | `crates/fullboard/worker/src/project/ldap.rs:357` | `project.ldap.write` | `fixtures/project-oauth2-proof.sql` |
+| `GET /v1/projects/:projectId/platforms` | dispatched | `crates/fullboard/worker/src/project.rs:280` | `platforms.read` | `scenarios/project-platforms.json` |
+| `POST /v1/projects/:projectId/platforms` | dispatched | `crates/fullboard/worker/src/project.rs:280` | `platforms.write` | `scenarios/project-platforms.json` |
+| `DELETE /v1/projects/:projectId/platforms/:platformId` | dispatched | `crates/fullboard/worker/src/project.rs:280` | `platforms.write` | `scenarios/project-platforms.json` |
+| `GET /v1/projects/:projectId/platforms/:platformId` | dispatched | `crates/fullboard/worker/src/project.rs:280` | `platforms.read` | `scenarios/project-platforms.json` |
+| `PUT /v1/projects/:projectId/platforms/:platformId` | dispatched | `crates/fullboard/worker/src/project.rs:280` | `platforms.write` | `scenarios/project-platforms.json` |
+| `PATCH /v1/projects/:projectId/service` | dispatched | `crates/fullboard/worker/src/project.rs:263` | `project.write` | `scenarios/project-controls.json` |
+| `PATCH /v1/projects/:projectId/smtp` | dispatched | `crates/fullboard/worker/src/project.rs:271` | `project.write` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/projects/:projectId/smtp/tests` | partial | `crates/fullboard/worker/src/project/smtp.rs:376` | `project.write` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/templates/email` | dispatched | `crates/fullboard/worker/src/project.rs:268` | `templates.write` | `fixtures/project-oauth2-proof.sql` |
+| `GET /v1/projects/:projectId/templates/email/:templateId/:locale` | dispatched | `crates/fullboard/worker/src/project.rs:268` | `templates.read` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/templates/email/:templateId/:locale` | dispatched | `crates/fullboard/worker/src/project.rs:268` | `templates.write` | `fixtures/project-oauth2-proof.sql` |
+| `GET /v1/projects/:projectId/videos/profiles` | dispatched | `crates/fullboard/worker/src/project.rs:277` | `project.videos.profiles.read` | `fixtures/project-oauth2-proof.sql` |
+| `POST /v1/projects/:projectId/videos/profiles` | dispatched | `crates/fullboard/worker/src/project.rs:277` | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
+| `DELETE /v1/projects/:projectId/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:277` | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
+| `GET /v1/projects/:projectId/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:277` | `project.videos.profiles.read` | `fixtures/project-oauth2-proof.sql` |
+| `PATCH /v1/projects/:projectId/videos/profiles/:profileId` | dispatched | `crates/fullboard/worker/src/project.rs:277` | `project.videos.profiles.write` | `fixtures/project-oauth2-proof.sql` |
 
 ### Projects
 
@@ -855,8 +855,8 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:85` | `projects.read` | `scenarios/catalog-projects.json` |
 | `POST /v1/projects` | dispatched | `crates/fullboard/worker/src/project/directory.rs:85` | `projects.write` | `scenarios/catalog-projects.json` |
 | `PATCH /v1/projects/:projectId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:104` | `projects.write` | `scenarios/catalog-projects.json` |
-| `PATCH /v1/projects/:projectId/auth/mock-numbers` | dispatched | `crates/fullboard/worker/src/project.rs:260` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
-| `PATCH /v1/projects/:projectId/oauth2` | missing | — | `projects.write` | `scenarios/project-oauth2.json` |
+| `PATCH /v1/projects/:projectId/auth/mock-numbers` | dispatched | `crates/fullboard/worker/src/project/directory.rs:109` | `projects.write` | `fixtures/catalog-projects-proof.sql` |
+| `PATCH /v1/projects/:projectId/oauth2` | dispatched | `crates/fullboard/worker/src/project.rs:254` | `projects.write` | `scenarios/project-oauth2.json` |
 | `GET /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:115` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
 | `POST /v1/projects/:projectId/schedules` | dispatched | `crates/fullboard/worker/src/project/directory.rs:115` | `schedules.write` | `fixtures/catalog-projects-proof.sql` |
 | `GET /v1/projects/:projectId/schedules/:scheduleId` | dispatched | `crates/fullboard/worker/src/project/directory.rs:122` | `schedules.read` | `fixtures/catalog-projects-proof.sql` |
@@ -927,12 +927,12 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /v1/sites/:siteId/deployments/:deploymentId` | dispatched | `crates/fullboard/worker/src/project/compute.rs:141` | `sites.read` | `scenarios/compute-catalog.json, scenarios/native-build-cleanup.json, scenarios/native-build-results.json` |
 | `GET /v1/sites/:siteId/deployments/:deploymentId/download` | dispatched | `crates/fullboard/worker/src/project/compute.rs:101` | `public, sites.read` | `scenarios/deployment-downloads.json, scenarios/deployment-duplicates.json, scenarios/legacy-deployment-downloads.json` |
 | `PATCH /v1/sites/:siteId/deployments/:deploymentId/status` | partial | `crates/fullboard/worker/src/project/compute.rs:108` | `sites.write` | `scenarios/deployment-mutations.json` |
-| `POST /v1/sites/:siteId/deployments/duplicate` | partial | `crates/fullboard/worker/src/project/compute/duplicates.rs:75` | `sites.write` | `scenarios/deployment-duplicates.json` |
+| `POST /v1/sites/:siteId/deployments/duplicate` | partial | `crates/fullboard/worker/src/project/compute/duplicates.rs:111` | `sites.write` | `scenarios/deployment-duplicates.json` |
 | `POST /v1/sites/:siteId/deployments/template` | partial | `crates/fullboard/worker/src/project/compute.rs:77` | `sites.write` | `fixtures/static-sites-proof.mjs` |
 | `POST /v1/sites/:siteId/deployments/vcs` | partial | `crates/fullboard/worker/src/project/compute.rs:78` | `sites.write` | `fixtures/static-sites-proof.mjs` |
-| `GET /v1/sites/:siteId/logs` | missing | — | `log.read` | `scenarios/site-logs.json` |
-| `DELETE /v1/sites/:siteId/logs/:logId` | missing | — | `log.write` | `scenarios/site-logs.json` |
-| `GET /v1/sites/:siteId/logs/:logId` | missing | — | `log.read` | `scenarios/site-logs.json` |
+| `GET /v1/sites/:siteId/logs` | dispatched | `crates/fullboard/worker/src/project/site_logs.rs:30` | `log.read` | `scenarios/site-logs.json` |
+| `DELETE /v1/sites/:siteId/logs/:logId` | dispatched | `crates/fullboard/worker/src/project/site_logs.rs:36` | `log.write` | `scenarios/site-logs.json` |
+| `GET /v1/sites/:siteId/logs/:logId` | dispatched | `crates/fullboard/worker/src/project/site_logs.rs:35` | `log.read` | `scenarios/site-logs.json` |
 | `GET /v1/sites/:siteId/variables` | dispatched | `crates/fullboard/worker/src/project/compute.rs:83` | `sites.read` | `scenarios/compute-variables.json` |
 | `POST /v1/sites/:siteId/variables` | dispatched | `crates/fullboard/worker/src/project/compute.rs:83` | `sites.write` | `scenarios/compute-variables.json` |
 | `DELETE /v1/sites/:siteId/variables/:variableId` | dispatched | `crates/fullboard/worker/src/project/compute.rs:83` | `sites.write` | `scenarios/compute-variables.json` |
@@ -966,19 +966,19 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/teams` | dispatched | `crates/fullboard/worker/src/teams.rs:118` | `teams.read` | `fixtures/teams-lifecycle-proof.mjs` |
-| `POST /v1/teams` | dispatched | `crates/fullboard/worker/src/teams.rs:118` | `teams.write` | `scenarios/teams.json` |
-| `DELETE /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:135` | `teams.write` | `scenarios/teams.json` |
-| `GET /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:134` | `teams.read` | `scenarios/account-lifecycle.json, scenarios/teams.json` |
-| `PUT /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:136` | `teams.write` | `scenarios/teams.json` |
+| `GET /v1/teams` | dispatched | `crates/fullboard/worker/src/teams.rs:206` | `teams.read` | `fixtures/teams-lifecycle-proof.mjs` |
+| `POST /v1/teams` | dispatched | `crates/fullboard/worker/src/teams.rs:206` | `teams.write` | `scenarios/teams.json` |
+| `DELETE /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:223` | `teams.write` | `scenarios/teams.json` |
+| `GET /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:222` | `teams.read` | `scenarios/account-lifecycle.json, scenarios/teams.json` |
+| `PUT /v1/teams/:teamId` | dispatched | `crates/fullboard/worker/src/teams.rs:224` | `teams.write` | `scenarios/teams.json` |
 | `GET /v1/teams/:teamId/memberships` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:80` | `teams.read` | `fixtures/teams-lifecycle-proof.mjs` |
 | `POST /v1/teams/:teamId/memberships` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:80` | `teams.write` | `scenarios/teams.json` |
 | `DELETE /v1/teams/:teamId/memberships/:membershipId` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:101` | `teams.write` | `scenarios/teams.json` |
 | `GET /v1/teams/:teamId/memberships/:membershipId` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:99` | `teams.read` | `scenarios/account-lifecycle.json` |
 | `PATCH /v1/teams/:teamId/memberships/:membershipId` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:100` | `teams.write` | `scenarios/teams.json` |
 | `PATCH /v1/teams/:teamId/memberships/:membershipId/status` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:89` | `public` | `scenarios/account-contact.json, scenarios/teams.json` |
-| `GET /v1/teams/:teamId/prefs` | dispatched | `crates/fullboard/worker/src/teams.rs:137` | `teams.read` | `scenarios/teams.json` |
-| `PUT /v1/teams/:teamId/prefs` | dispatched | `crates/fullboard/worker/src/teams.rs:138` | `teams.write` | `scenarios/teams.json` |
+| `GET /v1/teams/:teamId/prefs` | dispatched | `crates/fullboard/worker/src/teams.rs:225` | `teams.read` | `scenarios/teams.json` |
+| `PUT /v1/teams/:teamId/prefs` | dispatched | `crates/fullboard/worker/src/teams.rs:226` | `teams.write` | `scenarios/teams.json` |
 
 ### Tokens
 
@@ -1007,7 +1007,7 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 | `GET /v1/users/:userId` | dispatched | `crates/fullboard/worker/src/account/users.rs:119` | `users.read` | `scenarios/users.json` |
 | `PATCH /v1/users/:userId/email` | dispatched | `crates/fullboard/worker/src/account/users/security.rs:51` | `users.write` | `scenarios/account-tokens.json` |
 | `PATCH /v1/users/:userId/impersonator` | dispatched | `crates/fullboard/worker/src/account/users/update.rs:33` | `users.write` | `scenarios/users-impersonation.json` |
-| `POST /v1/users/:userId/jwts` | missing | — | `users.write` | `scenarios/session-jwt.json` |
+| `POST /v1/users/:userId/jwts` | dispatched | `crates/fullboard/worker/src/account/jwts.rs:49` | `users.write` | `scenarios/session-jwt.json` |
 | `PUT /v1/users/:userId/labels` | dispatched | `crates/fullboard/worker/src/account/users/update.rs:29` | `users.write` | `scenarios/users.json` |
 | `GET /v1/users/:userId/memberships` | dispatched | `crates/fullboard/worker/src/teams/memberships.rs:69` | `users.read` | `fixtures/users-admin-proof.mjs` |
 | `PATCH /v1/users/:userId/mfa` | dispatched | `crates/fullboard/worker/src/account/users/mfa.rs:26` | `users.write` | `fixtures/users-admin-proof.mjs` |
@@ -1112,18 +1112,18 @@ One row per reference contract. `Handler` is `crates/fullboard/worker/src`-relat
 
 | Reference | Status | Handler | Scope | Proof |
 |---|---|---|---|---|
-| `GET /v1/projects/:projectId/webhooks` | missing | — | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
-| `POST /v1/projects/:projectId/webhooks` | missing | — | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `DELETE /v1/projects/:projectId/webhooks/:webhookId` | missing | — | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `GET /v1/projects/:projectId/webhooks/:webhookId` | missing | — | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
-| `PUT /v1/projects/:projectId/webhooks/:webhookId` | missing | — | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `PATCH /v1/projects/:projectId/webhooks/:webhookId/signature` | missing | — | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `GET /v1/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:115` | `webhooks.read` | `scenarios/webhooks.json` |
-| `POST /v1/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:115` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `DELETE /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:167` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `GET /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:165` | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
-| `PUT /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:166` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
-| `PATCH /v1/webhooks/:webhookId/secret` | dispatched | `crates/fullboard/worker/src/webhooks.rs:142` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `GET /v1/projects/:projectId/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:106` | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
+| `POST /v1/projects/:projectId/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:106` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `DELETE /v1/projects/:projectId/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:109` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `GET /v1/projects/:projectId/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:109` | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
+| `PUT /v1/projects/:projectId/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:109` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `PATCH /v1/projects/:projectId/webhooks/:webhookId/signature` | dispatched | `crates/fullboard/worker/src/webhooks.rs:149` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `GET /v1/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:117` | `webhooks.read` | `scenarios/webhooks.json` |
+| `POST /v1/webhooks` | dispatched | `crates/fullboard/worker/src/webhooks.rs:117` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `DELETE /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:169` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `GET /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:167` | `webhooks.read` | `fixtures/webhooks-proof.mjs` |
+| `PUT /v1/webhooks/:webhookId` | dispatched | `crates/fullboard/worker/src/webhooks.rs:168` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
+| `PATCH /v1/webhooks/:webhookId/secret` | dispatched | `crates/fullboard/worker/src/webhooks.rs:144` | `webhooks.write` | `fixtures/webhooks-proof.mjs` |
 
 ## Handlers that answer 501 or 503
 
@@ -1224,19 +1224,19 @@ blocked), so a non-zero delta is expected where contracts are not HTTP routes.
 | Notifications | 3 | 3 | 0 | 3 | 3 | 0 | 0 |
 | Organization | 16 | 16 | 0 | 16 | 16 | 0 | 0 |
 | Presences | 5 | 5 | 0 | 5 | 5 | 0 | 0 |
-| Project | 187 | 188 | -1 | 134 | 187 | -53 | 53 |
-| Projects | 13 | 13 | 0 | 12 | 13 | -1 | 1 |
+| Project | 187 | 188 | -1 | 187 | 187 | 0 | 0 |
+| Projects | 13 | 13 | 0 | 13 | 13 | 0 | 0 |
 | Proxy | 12 | 12 | 0 | 12 | 12 | 0 | 0 |
 | Reviews | 23 | 23 | 0 | 23 | 23 | 0 | 0 |
-| Sites | 27 | 27 | 0 | 24 | 25 | -1 | 3 |
+| Sites | 27 | 27 | 0 | 27 | 25 | +2 | 0 |
 | Storage | 14 | 14 | 0 | 14 | 14 | 0 | 0 |
 | Teams | 13 | 13 | 0 | 13 | 13 | 0 | 0 |
 | Tokens | 5 | 5 | 0 | 5 | 5 | 0 | 0 |
 | Usage | 2 | 2 | 0 | 2 | 2 | 0 | 0 |
-| Users | 47 | 47 | 0 | 46 | 47 | -1 | 1 |
+| Users | 47 | 47 | 0 | 47 | 47 | 0 | 0 |
 | VCS | 24 | 26 | -2 | 24 | 24 | 0 | 0 |
 | Videos | 25 | 25 | 0 | 25 | 25 | 0 | 0 |
-| Webhooks | 12 | 12 | 0 | 6 | 12 | -6 | 6 |
+| Webhooks | 12 | 12 | 0 | 12 | 12 | 0 | 0 |
 
 Mismatches and stale claims found while reconciling:
 
@@ -1262,8 +1262,8 @@ Mismatches and stale claims found while reconciling:
 
 - The matrix has **912** reference HTTP contracts; the registry has **1,510** contracts of all
   kinds (HTTP, aliases, transport, MQTT, WebSocket, console sources, commands, config).
-- The registry's `implemented_unverified` state is route- and handler-level. This matrix marks **90** routes partial, mostly because a documented 501/503 path remains.
-- Missing routes: `GET /v1/ping`, `GET /humans.txt`, `GET /robots.txt`, `OPTIONS preflight`, `PATCH /v1/project/auth/canonical-emails`, `PATCH /v1/project/auth/corporate-emails`, `PATCH /v1/project/auth/disposable-emails`, `PATCH /v1/project/auth/free-emails`, `POST /v1/project/platforms/android`, `PUT /v1/project/platforms/android/:platformId`, `POST /v1/project/platforms/apple`, `PUT /v1/project/platforms/apple/:platformId`, `POST /v1/project/platforms/linux`, `PUT /v1/project/platforms/linux/:platformId`, `POST /v1/project/platforms/web`, `PUT /v1/project/platforms/web/:platformId`, `POST /v1/project/platforms/windows`, `PUT /v1/project/platforms/windows/:platformId`, `DELETE /v1/projects/:projectId`, `GET /v1/projects/:projectId`, `PATCH /v1/projects/:projectId/api`, `PATCH /v1/projects/:projectId/auth/:methodId`, `PATCH /v1/projects/:projectId/auth/account-devices`, `PATCH /v1/projects/:projectId/auth/duration`, `PATCH /v1/projects/:projectId/auth/limit`, `PATCH /v1/projects/:projectId/auth/max-sessions`, `PATCH /v1/projects/:projectId/auth/memberships-privacy`, `PATCH /v1/projects/:projectId/auth/password-dictionary`, `PATCH /v1/projects/:projectId/auth/password-history`, `PATCH /v1/projects/:projectId/auth/personal-data`, `PATCH /v1/projects/:projectId/auth/session-alerts`, `PATCH /v1/projects/:projectId/auth/session-invalidation`, `POST /v1/projects/:projectId/jwts`, `GET /v1/projects/:projectId/keys`, `POST /v1/projects/:projectId/keys`, `DELETE /v1/projects/:projectId/keys/:keyId`, `GET /v1/projects/:projectId/keys/:keyId`, `PUT /v1/projects/:projectId/keys/:keyId`, `PUT /v1/projects/:projectId/labels`, `PATCH /v1/projects/:projectId/ldap`, `POST /v1/projects/:projectId/ldap/tests`, `GET /v1/projects/:projectId/platforms`, `POST /v1/projects/:projectId/platforms`, `DELETE /v1/projects/:projectId/platforms/:platformId`, `GET /v1/projects/:projectId/platforms/:platformId`, `PUT /v1/projects/:projectId/platforms/:platformId`, `PATCH /v1/projects/:projectId/service`, `PATCH /v1/projects/:projectId/smtp`, `POST /v1/projects/:projectId/smtp/tests`, `PATCH /v1/projects/:projectId/templates/email`, `GET /v1/projects/:projectId/templates/email/:templateId/:locale`, `PATCH /v1/projects/:projectId/templates/email/:templateId/:locale`, `GET /v1/projects/:projectId/videos/profiles`, `POST /v1/projects/:projectId/videos/profiles`, `DELETE /v1/projects/:projectId/videos/profiles/:profileId`, `GET /v1/projects/:projectId/videos/profiles/:profileId`, `PATCH /v1/projects/:projectId/videos/profiles/:profileId`, `PATCH /v1/projects/:projectId/oauth2`, `GET /v1/sites/:siteId/logs`, `DELETE /v1/sites/:siteId/logs/:logId`, `GET /v1/sites/:siteId/logs/:logId`, `POST /v1/users/:userId/jwts`, `GET /v1/projects/:projectId/webhooks`, `POST /v1/projects/:projectId/webhooks`, `DELETE /v1/projects/:projectId/webhooks/:webhookId`, `GET /v1/projects/:projectId/webhooks/:webhookId`, `PUT /v1/projects/:projectId/webhooks/:webhookId`, `PATCH /v1/projects/:projectId/webhooks/:webhookId/signature`.
+- The registry's `implemented_unverified` state is route- and handler-level. This matrix marks **26** routes partial, mostly because a documented 501/503 path remains.
+- Missing routes: `GET /v1/ping`, `GET /humans.txt`, `GET /robots.txt`, `OPTIONS preflight`.
 
 ## Protocol surfaces
 

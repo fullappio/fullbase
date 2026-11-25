@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use worker::{Request, Response};
 
 use crate::{
@@ -820,7 +820,8 @@ impl<'a> QueryPlan<'a> {
                                 return Err(QueryError::Invalid);
                             };
                             let compiled = Pattern::compile(pattern).map_err(|()| QueryError::Invalid)?;
-                            query.predicates.push(query.regex_prefilter(&field, &wire.attribute, pattern)?);
+                            let predicate = query.regex_prefilter(&field, &wire.attribute, pattern)?;
+                            query.predicates.push(predicate);
                             query.regex.push(RegexFilter { attribute: wire.attribute.clone(), pattern: compiled });
                         }
                         "select" => match catalog {
@@ -1379,7 +1380,6 @@ impl<'a> QueryPlan<'a> {
                 | "naturalJoin"
                 | "distinct"
                 | "groupBy"
-                | "groupByTimeBucket"
                 | "having"
                 | "count"
                 | "countDistinct"
@@ -1390,7 +1390,6 @@ impl<'a> QueryPlan<'a> {
                 | "vectorDot"
                 | "vectorCosine"
                 | "vectorEuclidean"
-                | "orderVectorDistance"
         ) {
             if matches!(self.catalog, Catalog::Identities) {
                 return Err(QueryError::Invalid);
@@ -1892,7 +1891,13 @@ fn parse_join(wire: &Wire) -> Result<Join, QueryError> {
         (left, right) if valid_id(left) && valid_id(right) => (left.to_owned(), right.to_owned()),
         _ => return Err(QueryError::Unsupported),
     };
-    Ok(Join { collection: wire.attribute.clone(), alias: alias.clone(), main_attribute, joined_attribute })
+    Ok(Join {
+        collection: wire.attribute.clone(),
+        alias: alias.clone(),
+        main_attribute,
+        joined_attribute,
+        outer: false,
+    })
 }
 
 fn integer(wire: &Wire, minimum: i64) -> Result<i32, QueryError> {

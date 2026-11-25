@@ -87,10 +87,12 @@ db.exec(`
   VALUES ('${project}','${user}',1,0,1,'{}','{}','retention@example.test'),
          ('${project}','${user2}',1,0,1,'{}','{}','retention-2@example.test');
   INSERT INTO platform_teams(project_id,id,name,created_at,updated_at)
-  VALUES ('${project}','${team}','Retention', '${iso(NOW - days(2))}','${iso(NOW - days(2))}');
+  VALUES ('${project}','${team}','Retention', '${iso(NOW - days(2))}','${iso(NOW - days(2))}'),
+         ('${project}','team-pending','Pending', '${iso(NOW - days(2))}','${iso(NOW - days(2))}');
   INSERT INTO platform_memberships(project_id,id,team_id,user_id,roles,confirmed,created_at,updated_at,invited_at)
   VALUES ('${project}','member-confirmed','${team}','${user}','[]',1,'${iso(NOW - days(2))}','${iso(NOW - days(2))}','${iso(NOW - days(2))}'),
-         ('${project}','member-invited','${team}','${user2}','[]',0,'${iso(NOW - days(2))}','${iso(NOW - days(2))}','${iso(NOW - days(2))}');
+         ('${project}','member-invited','${team}','${user2}','[]',0,'${iso(NOW - days(2))}','${iso(NOW - days(2))}','${iso(NOW - days(2))}'),
+         ('${project}','member-pending','team-pending','${user2}','[]',0,'${iso(NOW - days(2))}','${iso(NOW - days(2))}','${iso(NOW - days(2))}');
   INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence)
   VALUES ('${project}','function','${functionResource}','function-seq'),
          ('${project}','site','${siteResource}','site-seq');
@@ -271,7 +273,7 @@ const AUTH_SWEEPS = [
   { label: "session", sql: `DELETE FROM platform_sessions WHERE rowid IN (SELECT rowid FROM platform_sessions WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_sessions", column: "id", oldId: "session-old", newId: "session-new" },
   { label: "refresh", sql: `DELETE FROM platform_session_refresh WHERE rowid IN (SELECT rowid FROM platform_session_refresh WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_session_refresh", column: "session_id", oldId: "session-refresh-old", newId: "session-refresh-new" },
   { label: "file token", sql: `DELETE FROM platform_file_tokens WHERE rowid IN (SELECT rowid FROM platform_file_tokens WHERE expires_at_ms IS NOT NULL AND expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_file_tokens", column: "id", oldId: "token-old", newId: "token-new" },
-  { label: "account token", sql: `DELETE FROM platform_account_tokens WHERE rowid IN (SELECT rowid FROM platform_account_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_account_tokens", column: "id", oldId: "recovery-old", newId: "recovery-new" },
+  { label: "account token", sql: `DELETE FROM platform_account_tokens WHERE rowid IN (SELECT rowid FROM platform_account_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_account_tokens", column: "id", oldId: "recovery-old", newId: "recovery-new", expected: 2 },
   { label: "MFA challenge", sql: `DELETE FROM platform_mfa_challenges WHERE rowid IN (SELECT rowid FROM platform_mfa_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_mfa_challenges", column: "id", oldId: "mfa-old", newId: "mfa-new" },
   { label: "passkey challenge", sql: `DELETE FROM platform_passkey_challenges WHERE rowid IN (SELECT rowid FROM platform_passkey_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_passkey_challenges", column: "id", oldId: "passkey-challenge-old", newId: "passkey-challenge-new" },
   { label: "passkey token", sql: `DELETE FROM platform_passkey_tokens WHERE rowid IN (SELECT rowid FROM platform_passkey_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_passkey_tokens", column: "id", oldId: "passkey-token-old", newId: "passkey-token-new" },
@@ -283,7 +285,7 @@ const AUTH_SWEEPS = [
 for (const entry of AUTH_SWEEPS) {
   documented(entry.sql);
   assert.match(entry.sql, /LIMIT \?2\)$/, `${entry.label} is not bounded`);
-  assert.equal(run(entry.sql, NOW, 500), 1, `${entry.label} did not delete exactly the expired row`);
+  assert.equal(run(entry.sql, NOW, 500), entry.expected ?? 1, `${entry.label} did not delete exactly the expired rows`);
   assert.equal(present(entry.table, `${entry.column}=?`, entry.oldId), false, `${entry.label} kept the expired row`);
   assert.equal(present(entry.table, `${entry.column}=?`, entry.newId), true, `${entry.label} deleted the live row`);
 }
@@ -353,7 +355,7 @@ const MESSAGE_SWEEP = `DELETE FROM platform_messaging_messages WHERE rowid IN (
 documented(PLAN_SWEEP);
 documented(MESSAGE_SWEEP);
 assert.equal(run(PLAN_SWEEP, NOW - days(7), 500), 1);
-assert.equal(present("platform_messaging_delivery_plans", "message_id='message-old'"), true, "a terminal plan inside the window stays");
+assert.equal(present("platform_messaging_delivery_plans", "message_id='message-new'"), true, "a terminal plan inside the window stays");
 assert.equal(run(MESSAGE_SWEEP, iso(NOW - days(30)), 500), 1);
 assert.equal(present("platform_messaging_messages", "id='message-old'"), false);
 assert.equal(present("platform_messaging_messages", "id='message-new'"), true);
@@ -362,11 +364,12 @@ assert.equal(present("platform_messaging_messages", "id='message-processing'"), 
 assert.equal(present("platform_messaging_messages", "id='message-live-plan'"), true, "a non-terminal delivery plan keeps its message");
 assert.equal(present("platform_messaging_messages", "id='message-scheduled'"), true, "a schedule keeps its message");
 
+let nextWebhookOutbox = 9500;
 const webhook = (status, created) =>
   db.prepare(
     `INSERT INTO platform_webhook_deliveries(project_id,webhook_id,outbox_id,event,payload,status,next_attempt_at_ms,created_at_ms)
      VALUES(?1,'webhook-retention',?2,'', '{}',?3,0,?4)`,
-  ).run(project, Number(created), status, created);
+  ).run(project, nextWebhookOutbox++, status, created);
 const webhookRows = [
   ["webhook-old", "delivered", NOW - days(8)],
   ["webhook-new", "delivered", NOW - days(1)],
@@ -461,7 +464,7 @@ notification("notification-old", project, NOW - days(100));
 notification("notification-new", project, NOW - days(10));
 notification("notification-dangling-old", "deleted-project", NOW - days(2));
 notification("notification-dangling-new", "deleted-project", NOW - HOUR);
-notification("notification-target-live", project, NOW - days(100));
+notification("notification-target-live", project, NOW - days(10));
 const NOTIFICATION_SWEEP = `DELETE FROM platform_notifications WHERE sequence IN (
   SELECT n.sequence FROM platform_notifications n
   WHERE n.created_at<?1
@@ -480,8 +483,7 @@ db.exec(`
   INSERT INTO platform_team_invite_mail(project_id,membership_id,revision,destination,digest,content,state,attempt_at_ms)
   VALUES ('${project}','member-confirmed','rev','invitee@example.test','${digest}','{}','sent',${NOW - days(2)}),
          ('${project}','member-invited','rev','invitee@example.test','${digest}','{}','sent',${NOW - days(2)}),
-         ('${project}','member-invited','rev2','invitee@example.test','${digest}','{}','pending',${NOW - days(2)})
-  ON CONFLICT(project_id,membership_id) DO UPDATE SET state=excluded.state;
+         ('${project}','member-pending','rev','invitee@example.test','${digest}','{}','pending',${NOW - days(2)});
 `);
 const INVITE_SANITIZE = `UPDATE platform_team_invite_mail SET destination='',content='{}'
 WHERE rowid IN (
@@ -499,7 +501,7 @@ documented(INVITE_DELETE);
 assert.equal(run(INVITE_SANITIZE, NOW - DAY, 500), 2);
 assert.equal(present("platform_team_invite_mail", "membership_id='member-confirmed'"), true);
 assert.equal(one("SELECT destination AS d FROM platform_team_invite_mail WHERE membership_id='member-invited'").d, "");
-assert.equal(present("platform_team_invite_mail", `membership_id='member-invited' AND state='pending'`), false);
+assert.equal(present("platform_team_invite_mail", "membership_id='member-pending' AND state='pending'"), true);
 assert.equal(run(INVITE_DELETE, NOW - DAY, 500), 1);
 assert.equal(present("platform_team_invite_mail", "membership_id='member-confirmed'"), false);
 assert.equal(present("platform_team_invite_mail", "membership_id='member-invited'"), true);
@@ -521,7 +523,7 @@ assert.equal(run(USAGE_SWEEP, NOW - days(180), 2), 2);
 assert.equal(run(USAGE_SWEEP, NOW - days(180), 2), 2);
 assert.equal(run(USAGE_SWEEP, NOW - days(180), 2), 1);
 assert.equal(run(USAGE_SWEEP, NOW - days(180), 2), 0);
-assert.equal(count("platform_usage_events", "time_ms>?", NOW - days(180)), 1);
+assert.equal(count("platform_usage_events", "metric='requests' AND time_ms>?", NOW - days(180)), 1);
 
 const siteLog = (id, created) =>
   db.prepare(
@@ -565,7 +567,7 @@ assert.equal(present("platform_function_executions", "id='execution-live'"), tru
 const computeDeployment = (id, resource, status, created) =>
   db.prepare(
     `INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status)
-     VALUES(?1,?2,'function',?3,'function-seq',?4,?5,?6)`,
+     VALUES(?1,?2,'function',?3,?4,?4,?5,?6)`,
   ).run(project, id, resource, `${resource}-seq`, created, status);
 const upload = (deployment, parts, received) =>
   db.prepare(
@@ -589,13 +591,15 @@ for (const [id, active, latest] of [
 }
 upload("deployment-failed", 2, 1);
 upload("deployment-building", 2, 1);
-db.prepare(
-  `INSERT INTO platform_compute_uploads(project_id,deployment_id,source_size,parts,received,options,created_at_ms)
-   VALUES(?1,'deployment-ready-file',100,2,2,'{}',?2)`,
-).run(project, NOW - days(40));
+db.prepare("INSERT INTO platform_compute_resources(project_id,kind,id,source_sequence) VALUES(?1,'function','deployment-ready-file-resource','deployment-ready-file-resource-seq')")
+  .run(project);
 db.prepare(
   `INSERT INTO platform_compute_deployments(project_id,id,resource_kind,resource_id,resource_sequence,source_sequence,created_at_ms,status)
    VALUES(?1,'deployment-ready-file','function','deployment-ready-file-resource','deployment-ready-file-resource-seq','deployment-ready-file-resource-seq',?2,'failed')`,
+).run(project, NOW - days(40));
+db.prepare(
+  `INSERT INTO platform_compute_uploads(project_id,deployment_id,source_size,parts,received,options,created_at_ms)
+   VALUES(?1,'deployment-ready-file',100,2,2,'{}',?2)`,
 ).run(project, NOW - days(40));
 upload("deployment-leased", 2, 1);
 db.prepare(

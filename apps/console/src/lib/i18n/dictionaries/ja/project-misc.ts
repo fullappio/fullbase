@@ -802,9 +802,11 @@ export const jaProjectMiscDictionary: Record<string, string> = {
   'Unique users active in the last': '直近でアクティブだったユニークユーザー:',
   'Could not load live users': 'ライブユーザーを読み込めませんでした',
   'Active screens': 'アクティブな画面',
-  'No one is using the app right now.': '現在アプリを使用しているユーザーはいません。',
+  'No one is using the app right now.':
+    '現在アプリを使用しているユーザーはいません。',
   'Users by country': '国別ユーザー',
-  'Visitors and app users, pages and screens, sources, locations, and bots, plus any custom events you track.': '訪問者とアプリユーザー、ページと画面、参照元、地域、ボット、そしてトラッキングしているカスタムイベント。',
+  'Visitors and app users, pages and screens, sources, locations, and bots, plus any custom events you track.':
+    '訪問者とアプリユーザー、ページと画面、参照元、地域、ボット、そしてトラッキングしているカスタムイベント。',
   'What visitors are browsing with': '訪問者の利用環境',
   'What your users are on': 'ユーザーの利用環境',
   'Active users': 'アクティブユーザー',
@@ -4000,16 +4002,20 @@ export const jaProjectMiscDictionary: Record<string, string> = {
     'パスワードを送信する前に、ディレクトリの証明書を検証します。',
   'The CA or self-signed certificate to trust. Leave empty to use the system trust store.':
     '信頼する CA 証明書または自己署名証明書。空にするとシステムの信頼ストアを使用します。',
-  'How long to wait for each answer, from 1 to 30.': '各応答を待つ時間。1 から 30 まで。',
+  'How long to wait for each answer, from 1 to 30.':
+    '各応答を待つ時間。1 から 30 まで。',
   'Service account for the search, or empty for anonymous.':
     '検索に使うサービスアカウント。空にすると匿名で検索します。',
   'Never shown again. Re-enter it when the connection changes.':
     '再表示されません。接続を変更する際は再入力してください。',
-  'Enter the bind password again to save.': '保存するにはバインドパスワードを再入力してください。',
+  'Enter the bind password again to save.':
+    '保存するにはバインドパスワードを再入力してください。',
   'Only its members can sign in. Leave empty to allow everyone.':
     'このグループのメンバーだけがサインインできます。空にするとすべてのユーザーを許可します。',
-  'An ID that never changes, such as entryUUID.': '変更されない ID。entryUUID など。',
-  'Attribute holding the display name, usually cn.': '表示名を保持する属性。通常は cn。',
+  'An ID that never changes, such as entryUUID.':
+    '変更されない ID。entryUUID など。',
+  'Attribute holding the display name, usually cn.':
+    '表示名を保持する属性。通常は cn。',
   'Attribute holding an E.164 phone number. Optional.':
     'E.164 形式の電話番号を保持する属性。任意。',
   'Using Active Directory?': 'Active Directory を使用していますか?',
@@ -4172,6 +4178,31 @@ export const jaProjectMiscDictionary: Record<string, string> = {
   'Notes mark releases, campaigns or incidents on the chart for everyone in the project.':
     'メモはリリース、キャンペーン、障害などをグラフ上に記録し、プロジェクトの全員に表示されます。',
   'Launched the new pricing page': '新しい料金ページを公開',
-  'The note is removed from the chart for everyone.': 'このメモは全員のグラフから削除されます。',
+  'The note is removed from the chart for everyone.':
+    'このメモは全員のグラフから削除されます。',
   'Former member': '元メンバー',
+
+  // Monitors
+  'Failed to load monitors': 'モニターを読み込めませんでした',
+  'Could not refresh monitors': 'モニターを更新できませんでした',
+  'Showing the last loaded monitors.':
+    '最後に読み込んだモニターを表示しています。',
+
+  // Template and VCS deployments
+  'Failed to load template': 'テンプレートを読み込めませんでした',
+  'Not available in this deployment': 'このデプロイでは利用できません',
+  'Deploy the template first, then connect a repository in the settings.':
+    '先にテンプレートをデプロイし、その後で設定からリポジトリを接続してください。',
+  'Template deployments from a connected repository are not available in this deployment. Deploy the template first, then connect a repository in the settings.':
+    '接続されたリポジトリからのテンプレートデプロイは、このデプロイでは利用できません。先にテンプレートをデプロイし、その後で設定からリポジトリを接続してください。',
+  'Could not load the repository': 'リポジトリを読み込めませんでした',
+  'The linked repository or its branches could not be loaded. Try again before creating a deployment.':
+    'リンクされたリポジトリまたはそのブランチを読み込めませんでした。デプロイを作成する前にもう一度お試しください。',
+  'Deployment not created': 'デプロイは作成されませんでした',
+  'This server does not support deployments from this source.':
+    'このサーバーはこのソースからのデプロイに対応していません。',
+  'Appwrite could not read this repository, so a deployment created now would fail to build.':
+    'Appwrite はこのリポジトリを読み取れなかったため、現在作成したデプロイはビルドに失敗します。',
+  'The Git installation could not be reached, so this deployment cannot be created.':
+    'Git インストールに接続できなかったため、このデプロイは作成できません。',
 }

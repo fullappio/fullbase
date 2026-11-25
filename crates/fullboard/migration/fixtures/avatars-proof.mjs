@@ -6,7 +6,9 @@
 // project-scoped authorization paths (session, API key, console admin mode and
 // cross-project denial), and the security controls of the public fetch routes
 // (private destinations, redirects re-validated on every hop, rate limit and
-// the SVG CSP). Apply every D1 migration before running it.
+// the SVG CSP). HEIC/AVIF inputs and `output=heic` return the documented 501,
+// and an absent or malformed `_APP_BROWSER_HOST` is refused before any outbound
+// request. Apply every D1 migration before running it.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -605,7 +607,7 @@ try {
     );
     assert.equal(gif.status, 200);
     assert.equal(gif.headers.get("content-type"), "image/gif");
-    assert.equal(gif.bytes.subarray(0, 6).toString("latin1"), "GIF89a");
+    assert.match(gif.bytes.subarray(0, 6).toString("latin1"), /^GIF8[79]a$/);
     const avif = await request(
       "GET",
       "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page") + "&width=32&height=32&output=avif",

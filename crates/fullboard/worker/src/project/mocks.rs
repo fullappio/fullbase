@@ -1,4 +1,5 @@
-use serde_json::{Value, json};
+use percent_encoding::percent_decode_str;
+use serde_json::{Map, Value, json};
 use worker::{
     Date, Env, Method, Request, Response, Result,
     d1::{D1Database, D1Type},
@@ -88,8 +89,10 @@ enum Change<'a> {
     Delete(&'a str),
 }
 
+/// The reference slices with a `null` limit, so a list without a `limit`
+/// query returns every stored number up to `APP_LIMIT_COUNT`.
 async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
-    let (offset, limit, include_total) = match pagination(request, 25) {
+    let (offset, limit, include_total) = match pagination(request, LIMIT) {
         Ok(page) => page,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
     };
@@ -119,13 +122,15 @@ async fn get(db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> 
 }
 
 async fn write(request: &mut Request, db: &D1Database, grant: &Grant<'_>, change: Change<'_>) -> Result<Response> {
-    let fields = match change {
-        Change::Create => &["number", "otp"][..],
-        Change::Update(_) | Change::Delete(_) => &["otp"][..],
-    };
-    let input = match input_named_fields(request, fields, 16_384).await? {
-        Ok(input) => input,
-        Err(response) => return Ok(response),
+    let input = if matches!(change, Change::Delete(_)) {
+        // The reference never reads a payload on delete.
+        Map::new()
+    } else {
+        let fields: &[&str] = if matches!(change, Change::Create) { &["number", "otp"] } else { &["otp"] };
+        match input_named_fields(request, fields, 16_384).await? {
+            Ok(input) => input,
+            Err(response) => return Ok(response),
+        }
     };
     let number = match change {
         Change::Create => match input.get("number").and_then(Value::as_str).map(normalize) {
@@ -255,8 +260,15 @@ fn model(entry: &Value) -> Value {
     })
 }
 
+/// Path segments keep their percent escapes in the Worker request path, while
+/// the reference server decodes route parameters before the `Phone` validator
+/// runs. Decode first, then drop the visual separators the validator normalizes.
 pub(super) fn normalize(value: &str) -> String {
-    value.trim().chars().filter(|character| !matches!(character, ' ' | '-' | '(' | ')' | '.')).collect()
+    percent_decode_str(value)
+        .decode_utf8_lossy()
+        .chars()
+        .filter(|character| !matches!(character, ' ' | '-' | '(' | ')' | '.'))
+        .collect()
 }
 
 pub(super) fn valid_phone(value: &str) -> bool {

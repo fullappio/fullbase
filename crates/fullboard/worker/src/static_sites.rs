@@ -1,5 +1,6 @@
 mod delivery;
 mod preview;
+mod screenshots;
 
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
@@ -159,14 +160,14 @@ pub(crate) async fn respond(request: &Request, env: &Env, db: &D1Database, url: 
         if preview::authorized(request, env, db, &site.project_id).await? {
             let branded = !key.as_ref().is_some_and(|key| key.banner_disabled);
             let ignore_status = key.as_ref().is_some_and(|key| key.deployment_status_ignored);
-            serve(request, env, db, url, &site, &config, branded, ignore_status).await?
+            serve(request, env, db, url, &site, &config, host, branded, ignore_status).await?
         } else {
             preview::redirect_to_console(env, url, &site.project_id)?
         }
     } else {
         let branded = private && !key.as_ref().is_some_and(|key| key.banner_disabled);
         let ignore_status = key.as_ref().is_some_and(|key| key.deployment_status_ignored);
-        serve(request, env, db, url, &site, &config, branded, ignore_status).await?
+        serve(request, env, db, url, &site, &config, host, branded, ignore_status).await?
     };
     site_headers(request, env, host, &config, &mut response)?;
     if private {
@@ -182,6 +183,7 @@ async fn serve(
     url: &Url,
     site: &DomainDeployment,
     config: &SiteConfig,
+    host: &str,
     branded: bool,
     ignore_status: bool,
 ) -> Result<Response> {
@@ -222,7 +224,9 @@ async fn serve(
         );
     }
     let began_at = Date::now().as_millis();
-    let mut response = if site.adapter == "static" {
+    let mut response = if screenshots::matches(url.path()) {
+        screenshots::respond(request, env, db, url, site, host).await?
+    } else if site.adapter == "static" {
         let Some(asset_set) = site.asset_set.as_deref() else {
             return error_page(
                 request,

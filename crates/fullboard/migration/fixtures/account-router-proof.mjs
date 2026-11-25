@@ -638,6 +638,23 @@ try {
   assert.equal(targetSession.id, "target-session", "the target's session is untouched");
   passed("impersonation_single_session_delete_uses_actor");
 
+  const actorJwtToken = jwt({
+    projectId: projectA,
+    userId: "impersonator",
+    sessionId: "actor-main",
+    iat: nowSeconds,
+    exp: nowSeconds + 600,
+  });
+  response = await request("GET", "/v1/account", { token: actorJwtToken, headers: byId });
+  assert.equal(response.body.$id, "target", "a JWT actor can impersonate for reads");
+  passed("impersonation_jwt_read");
+  expect(
+    await request("POST", "/v1/account/jwts", { token: actorJwtToken, headers: byId, body: {} }),
+    401,
+    "user_unauthorized",
+    "impersonation_jwt_cannot_recover_actor_credential",
+  );
+
   response = await request("PATCH", "/v1/account/name", {
     session: cookie(projectA, "plain-actor", "plain-secret"),
     headers: byId,

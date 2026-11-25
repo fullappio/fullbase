@@ -1125,7 +1125,8 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'Active screens': 'מסכים פעילים',
   'No one is using the app right now.': 'אף אחד לא משתמש באפליקציה כרגע.',
   'Users by country': 'משתמשים לפי מדינה',
-  'Visitors and app users, pages and screens, sources, locations, and bots, plus any custom events you track.': 'מבקרים ומשתמשי אפליקציה, דפים ומסכים, מקורות, מיקומים ובוטים, וגם כל אירוע מותאם שאתם עוקבים אחריו.',
+  'Visitors and app users, pages and screens, sources, locations, and bots, plus any custom events you track.':
+    'מבקרים ומשתמשי אפליקציה, דפים ומסכים, מקורות, מיקומים ובוטים, וגם כל אירוע מותאם שאתם עוקבים אחריו.',
   'What visitors are browsing with': 'באיזה כלים המבקרים גולשים',
   'What your users are on': 'במה המשתמשים שלך משתמשים',
   'Active users': 'משתמשים פעילים',
@@ -4081,4 +4082,27 @@ export const heProjectMiscDictionary: Record<string, string> = {
   'The note is removed from the chart for everyone.':
     'ההערה תוסר מהגרף עבור כולם.',
   'Former member': 'חבר לשעבר',
+
+  // Monitors
+  'Failed to load monitors': 'טעינת המוניטורים נכשלה',
+  'Could not refresh monitors': 'לא ניתן לרענן את המוניטורים',
+  'Showing the last loaded monitors.': 'מוצגים המוניטורים האחרונים שנטענו.',
+
+  // Template and VCS deployments
+  'Failed to load template': 'טעינת התבנית נכשלה',
+  'Not available in this deployment': 'לא זמין בפריסה הזו',
+  'Deploy the template first, then connect a repository in the settings.':
+    'פרסו את התבנית תחילה, ואז חברו repo בהגדרות.',
+  'Template deployments from a connected repository are not available in this deployment. Deploy the template first, then connect a repository in the settings.':
+    'פריסות תבנית מ-repo מחובר אינן זמינות בפריסה הזו. פרסו את התבנית תחילה, ואז חברו repo בהגדרות.',
+  'Could not load the repository': 'לא ניתן לטעון את ה-repo',
+  'The linked repository or its branches could not be loaded. Try again before creating a deployment.':
+    'לא ניתן היה לטעון את ה-repo המקושר או את הענפים שלו. נסו שוב לפני יצירת פריסה.',
+  'Deployment not created': 'הפריסה לא נוצרה',
+  'This server does not support deployments from this source.':
+    'השרת הזה לא תומך בפריסות ממקור זה.',
+  'Appwrite could not read this repository, so a deployment created now would fail to build.':
+    'Appwrite לא הצליחה לקרוא את ה-repo הזה, ולכן פריסה שתיווצר כעת תיכשל בבנייה.',
+  'The Git installation could not be reached, so this deployment cannot be created.':
+    'לא ניתן היה להגיע להתקנת Git, ולכן לא ניתן ליצור את הפריסה הזו.',
 }

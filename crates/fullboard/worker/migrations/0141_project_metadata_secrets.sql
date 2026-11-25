@@ -109,6 +109,7 @@ END;
 CREATE TRIGGER platform_project_sealed_shape_insert
 BEFORE INSERT ON platform_projects
 WHEN (coalesce(length(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')), 0) > 0
+      AND json_type(NEW.project_metadata, '$.smtp.sealedPassword') = 'text'
       AND json_extract(NEW.project_metadata, '$.smtp.sealedPassword') <> 'sealed:unavailable'
       AND coalesce(CASE WHEN json_valid(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')) THEN
               json_type(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')) = 'object'
@@ -117,6 +118,7 @@ WHEN (coalesce(length(json_extract(NEW.project_metadata, '$.smtp.sealedPassword'
           AND json_extract(json_extract(NEW.project_metadata, '$.smtp.sealedPassword'), '$.data') IS NOT NULL
           END, 0) = 0)
    OR (coalesce(length(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')), 0) > 0
+      AND json_type(NEW.project_metadata, '$.ldap.sealedBindPassword') = 'text'
       AND json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword') <> 'sealed:unavailable'
       AND coalesce(CASE WHEN json_valid(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')) THEN
               json_type(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')) = 'object'
@@ -131,6 +133,7 @@ END;
 CREATE TRIGGER platform_project_sealed_shape_update
 BEFORE UPDATE OF project_metadata ON platform_projects
 WHEN (coalesce(length(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')), 0) > 0
+      AND json_type(NEW.project_metadata, '$.smtp.sealedPassword') = 'text'
       AND json_extract(NEW.project_metadata, '$.smtp.sealedPassword') <> 'sealed:unavailable'
       AND coalesce(CASE WHEN json_valid(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')) THEN
               json_type(json_extract(NEW.project_metadata, '$.smtp.sealedPassword')) = 'object'
@@ -139,6 +142,7 @@ WHEN (coalesce(length(json_extract(NEW.project_metadata, '$.smtp.sealedPassword'
           AND json_extract(json_extract(NEW.project_metadata, '$.smtp.sealedPassword'), '$.data') IS NOT NULL
           END, 0) = 0)
    OR (coalesce(length(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')), 0) > 0
+      AND json_type(NEW.project_metadata, '$.ldap.sealedBindPassword') = 'text'
       AND json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword') <> 'sealed:unavailable'
       AND coalesce(CASE WHEN json_valid(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')) THEN
               json_type(json_extract(NEW.project_metadata, '$.ldap.sealedBindPassword')) = 'object'

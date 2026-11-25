@@ -27,6 +27,7 @@ const REQUIRED: &[&str] = &[
     "build/graphql.rs",
     "build/index.js",
     "build/index_bg.wasm",
+    "build/package.json",
     "build/worker/shim.mjs",
 ];
 
@@ -338,17 +339,13 @@ fn status_snapshot(git_root: &Path, scope: &Scope) -> Result<WorkingTree> {
         hasher.update(path.as_bytes());
         hasher.update(b"\n");
     }
-    Ok(WorkingTree {
-        status_sha256: format!("{:x}", hasher.finalize()),
-        diff_sha256: tracked_diff(root)?,
-        untracked,
-    })
+    Ok(WorkingTree { status_sha256: format!("{:x}", hasher.finalize()), diff_sha256: tracked_diff(root)?, untracked })
 }
 
 /// Hashes every tracked change relative to HEAD, including its content. The
 /// status digest only carries paths and codes, so this is what notices an edit
 /// to an already modified file. Rename detection and the diff algorithm are
-/// pinned so the hash does not depend on the local diff configuration.
+/// pinned so a different local configuration cannot change the hash.
 fn tracked_diff(root: &str) -> Result<String> {
     let diff = git(&[
         "-C",

@@ -262,7 +262,6 @@ pub struct CompileFailure {
     pub message: Vec<u8>,
 }
 
-
 /// `PCRE2_UNSET`: an unset capture offset.
 pub(crate) const UNSET: usize = usize::MAX;
 
@@ -458,4 +457,3 @@ pub fn preg_quote(s: &[u8], delimiter: Option<&[u8]>) -> Vec<u8> {
     }
     out
 }
-

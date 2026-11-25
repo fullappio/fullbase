@@ -246,6 +246,11 @@ async fn list(
                 }
                 None => {}
             }
+            if grant.admin {
+                for member in &mut documents {
+                    reveal_admin(db, grant, member).await?;
+                }
+            }
             private_json(&json!({"total": total, "memberships": documents}), 200)
         }
         Page::Rejected(response) => Ok(response),
@@ -256,7 +261,7 @@ async fn list(
 /// listings and reads. A member always sees their own, and an API key bypasses
 /// the flag.
 async fn user_id_visible(db: &D1Database, grant: &Grant) -> Result<bool> {
-    if grant.key() {
+    if grant.privileged() {
         return Ok(true);
     }
     let visible = db
@@ -282,15 +287,51 @@ async fn hide_foreign_user_id(db: &D1Database, grant: &Grant, member: &mut Value
 }
 
 async fn model(db: &D1Database, grant: &Grant, team: &str, id: &str) -> Result<Option<Value>> {
-    db.prepare(format!(
-        "SELECT response FROM ({MODELS} WHERE m.project_id = ?1 AND m.team_id = ?8 AND m.id = ?9
+    let member = db
+        .prepare(format!(
+            "SELECT response FROM ({MODELS} WHERE m.project_id = ?1 AND m.team_id = ?8 AND m.id = ?9
         AND {AUTHORIZED} AND ({MEMBER} OR m.user_id = ?2))"
-    ))
-    .bind_refs(grant.bindings().iter().chain([&D1Type::Text(team), &D1Type::Text(id)]))?
-    .first::<String>(Some("response"))
-    .await?
-    .map(|data| serde_json::from_str(&data).map_err(Into::into))
-    .transpose()
+        ))
+        .bind_refs(grant.bindings().iter().chain([&D1Type::Text(team), &D1Type::Text(id)]))?
+        .first::<String>(Some("response"))
+        .await?
+        .map(|data| serde_json::from_str::<Value>(&data))
+        .transpose()?;
+    let Some(mut member) = member else {
+        return Ok(None);
+    };
+    reveal_admin(db, grant, &mut member).await?;
+    Ok(Some(member))
+}
+
+/// A privileged caller sees every member's identity regardless of the
+/// project's membership privacy flags, like the reference's server mode.
+async fn reveal_admin(db: &D1Database, grant: &Grant, member: &mut Value) -> Result<()> {
+    if !grant.admin {
+        return Ok(());
+    }
+    #[derive(Deserialize)]
+    struct Identity {
+        name: String,
+        email: String,
+    }
+    let Some(user) = member["userId"].as_str().filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    let identity = db
+        .prepare(
+            "SELECT coalesce(json_extract(account_profile, '$.name'), '') AS name,
+                    coalesce(email, '') AS email
+             FROM platform_users WHERE project_id = ?1 AND id = ?2",
+        )
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(user)])?
+        .first::<Identity>(None)
+        .await?;
+    if let Some(identity) = identity {
+        member["userName"] = json!(identity.name);
+        member["userEmail"] = json!(identity.email);
+    }
+    Ok(())
 }
 
 async fn missing(db: &D1Database, grant: &Grant, id: &str, delete: bool) -> Result<Response> {
@@ -411,6 +452,17 @@ async fn invites_enabled(db: &D1Database, project: &str) -> Result<bool> {
     Ok(enabled != Some(0))
 }
 
+/// The address the reference searches when `canonicalEmails` is on: the
+/// provider's canonical local part with the domain the caller typed. `None`
+/// when the address has no alias to strip.
+fn unaliased_email(email: &str) -> Option<String> {
+    let parsed = valid_email(email)?;
+    let canonical = parsed.canonical().ok()?;
+    let local = String::from_utf8_lossy(&canonical.local);
+    let unaliased = format!("{local}@{}", String::from_utf8_lossy(parsed.domain()));
+    (unaliased != email).then_some(unaliased)
+}
+
 async fn valid_project_url(db: &D1Database, grant: &Grant, value: &str) -> Result<bool> {
     let hosts = db
         .prepare("SELECT platform_hosts AS hosts FROM platform_projects WHERE id = ?1")
@@ -428,18 +480,22 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
+    // An API key and a console admin in `mode=admin` are the server: they add a
+    // confirmed member directly, without a redirect, the invites policy or a
+    // mail transport. Only a session invitation needs those.
+    let privileged = grant.privileged();
     let url = body.url.as_deref().unwrap_or_default();
     if url.is_empty() {
-        if !grant.key() {
+        if !privileged {
             return http::error(400, "general_argument_invalid", "URL is required");
         }
     } else if !valid_project_url(db, grant, url).await? {
         return invalid_parameter("url", "Redirect URL must use a hostname registered for the project.");
     }
-    if !grant.key() && !invites_enabled(db, &grant.project).await? {
+    if !privileged && !invites_enabled(db, &grant.project).await? {
         return http::error(501, "user_auth_method_unsupported", "Invites authentication is disabled for this project");
     }
-    if !grant.key() && email::sender(env).is_none() {
+    if !privileged && email::sender(env).is_none() {
         return http::error(503, "general_smtp_disabled", "SMTP disabled");
     }
     let user = body.user_id.as_deref().unwrap_or_default();
@@ -474,7 +530,18 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
     if !owner {
         return http::error(401, "user_unauthorized", "User is not allowed to send invitations for this team");
     }
-    let invitee = db
+    let Some(policy) = policy::policy_document(db, &grant.project).await? else {
+        return team_missing();
+    };
+    let settings: Policy = serde_json::from_str(&policy)?;
+    let lookup = |column: &'static str, value: &str| {
+        db.prepare(format!(
+            "SELECT id, coalesce(email, '') AS email, coalesce(json_extract(account_profile, '$.phone'), '') AS phone
+             FROM platform_users WHERE project_id = ?1 AND {column} = ?2 LIMIT 1",
+        ))
+        .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(value)])
+    };
+    let mut invitee = db
         .prepare(
             "SELECT id, coalesce(email, '') AS email, coalesce(json_extract(account_profile, '$.phone'), '') AS phone
          FROM platform_users WHERE project_id = ?1 AND (
@@ -485,15 +552,21 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         .bind_refs([&D1Type::Text(&grant.project), &D1Type::Text(user), &D1Type::Text(&email), &D1Type::Text(phone)])?
         .first::<Invitee>(None)
         .await?;
+    // The reference searches the unaliased address when `canonicalEmails` is
+    // on, so an invitation to `user+tag@provider` reaches the account that
+    // owns `user@provider` instead of creating a second one.
+    if invitee.is_none()
+        && user.is_empty()
+        && settings.canonical_emails
+        && let Some(unaliased) = unaliased_email(&email)
+    {
+        invitee = lookup("email", &unaliased)?.first::<Invitee>(None).await?;
+    }
     let invitee = match invitee {
         Some(invitee) => invitee,
         None if !user.is_empty() => return http::error(404, "user_not_found", "User with given userId doesn't exist."),
         None => {
-            let Some(policy) = policy::policy_document(db, &grant.project).await? else {
-                return team_missing();
-            };
-            let settings: Policy = serde_json::from_str(&policy)?;
-            if !grant.key() && grant.project != "console" {
+            if !privileged && grant.project != "console" {
                 let limit = settings.limit.unwrap_or(0);
                 if limit != 0 {
                     let total = db
@@ -568,7 +641,7 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         };
         return http::error(409, "user_already_exists", message);
     }
-    if !grant.key() {
+    if !privileged {
         return invitation::create(env, db, grant, team, &id, &invitee, &roles, url).await;
     }
     let date = stamp()?;

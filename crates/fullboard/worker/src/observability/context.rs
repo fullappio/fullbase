@@ -55,11 +55,7 @@ pub fn request_id_from(product: Option<&str>, legacy: Option<&str>, cf_ray: Opti
 /// [`APPWRITE_REQUEST_ID_HEADER`] wins over [`LEGACY_REQUEST_ID_HEADER`] because
 /// it is the product name; `CF-Ray` is the fallback because Cloudflare assigns
 /// it at the edge and it is already shown in Workers Logs.
-pub fn incoming_request_id_from(
-    product: Option<&str>,
-    legacy: Option<&str>,
-    cf_ray: Option<&str>,
-) -> Option<String> {
+pub fn incoming_request_id_from(product: Option<&str>, legacy: Option<&str>, cf_ray: Option<&str>) -> Option<String> {
     if let Some(value) = product.map(str::trim).filter(|value| is_safe_request_id(value)) {
         return Some(value.to_owned());
     }
@@ -249,11 +245,7 @@ pub fn trace_id(request_id: &str) -> String {
         return value.to_ascii_lowercase();
     }
     let bytes = value.as_bytes();
-    format!(
-        "{:016x}{:016x}",
-        fnv1a64(FNV_OFFSET, bytes),
-        fnv1a64(FNV_OFFSET ^ FNV_SECOND_SEED, bytes)
-    )
+    format!("{:016x}{:016x}", fnv1a64(FNV_OFFSET, bytes), fnv1a64(FNV_OFFSET ^ FNV_SECOND_SEED, bytes))
 }
 
 /// A 16-hex-character span id derived from a seed.

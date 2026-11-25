@@ -87,37 +87,6 @@ impl Row {
     }
 }
 
-impl Row {
-    /// The stored document with the reference's raw attribute names (`security`, `httpUser`),
-    /// as `V26` reads them when it embeds a project's webhooks.
-    fn stored(&self) -> Value {
-        json!({
-            "$id": self.id,
-            "$createdAt": self.created_at,
-            "$updatedAt": self.updated_at,
-            "name": self.name,
-            "url": self.url,
-            "events": self.events(),
-            "security": self.tls == 1,
-            "httpUser": self.http_user,
-            "enabled": self.enabled == 1,
-            "logs": self.logs,
-            "attempts": self.attempts,
-        })
-    }
-}
-
-/// Every webhook document, for the `< 1.9.5` project expansion (`compat::V26`).
-pub(crate) async fn documents(db: &D1Database, project: &str) -> Result<Vec<Value>> {
-    let rows = db
-        .prepare(format!("SELECT {COLUMNS} FROM platform_webhooks WHERE project_id=?1 ORDER BY sequence"))
-        .bind_refs([D1Type::Text(project)].iter())?
-        .all()
-        .await?
-        .results::<Row>()?;
-    Ok(rows.into_iter().map(|row| row.stored()).collect())
-}
-
 #[derive(Deserialize)]
 struct Settings {
     rest_enabled: u8,
@@ -862,12 +831,6 @@ async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
              WHERE project_id=?1 AND id=?2 AND revision=?5 RETURNING id",
         )
         .bind_refs(args.iter())?;
-    let model = current.model("");
-    let event = outbox(db, grant, &current.id, "update", "webhooks.update", &stamp, &model.to_string())?;
-    let results = db.batch(vec![update, event]).await?;
-    if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
-        return conflict();
-    }
     let row = Row {
         id: current.id,
         name: current.name,
@@ -885,6 +848,12 @@ async fn rotate(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         sequence: current.sequence,
         revision: current.revision + 1,
     };
+    let model = row.model("");
+    let event = outbox(db, grant, &row.id, "update", "webhooks.update", &stamp, &model.to_string())?;
+    let results = db.batch(vec![update, event]).await?;
+    if results.first().map(|result| result.results::<Value>()).transpose()?.is_none_or(|rows| rows.is_empty()) {
+        return conflict();
+    }
     http::json_response(&row.model(&clear_secret))
 }
 

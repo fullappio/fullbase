@@ -1170,9 +1170,9 @@ try {
 
   // The PINGREQ is refused instead of answered: a revoked credential never gets a PINGRESP.
   try {
-    await ping(deviceMqtt);
+    await deviceMqtt.send(pack(0xc0));
   } catch {
-    // The revocation pass may have closed the socket before the ping was answered.
+    // The revocation pass may have closed the socket before the ping was sent.
   }
   const deviceFrames = [];
   const deviceDeadline = Date.now() + 10_000;

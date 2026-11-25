@@ -70,7 +70,7 @@ None open at this snapshot.
 
 **Was:** `RAISE(ABORT, 'literal:' || NEW.id)` is rejected by SQLite (`near "||": syntax error`); the set stopped at `0134` and `0136`–`0138` never applied.
 
-**Now:** both triggers use `SELECT RAISE(ABORT, 'relationship_value_invalid');`. The two `BEFORE INSERT` guards are present in the replayed schema and all 126 files apply. Keep a CI step that applies the full set to a fresh SQLite/D1 instance and fails on any statement error; that is what would have caught this.
+**Now:** both triggers use `SELECT RAISE(ABORT, 'relationship_value_invalid');`. The two `BEFORE INSERT` guards are present in the replayed schema and all 129 files apply. Keep a CI step that applies the full set to a fresh SQLite/D1 instance and fails on any statement error; that is what would have caught this.
 
 #### M-02 — Closed: project-transfer bearer secret is sealed at rest
 
@@ -187,12 +187,12 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 | Assumption | Status | Action |
 |---|---|---|
-| `STRICT` tables | Supported; all 151 application tables use it | Keep it |
+| `STRICT` tables | Supported; all 152 application tables use it | Keep it |
 | FTS5 (`fts5`, `unicode61 remove_diacritics 2`) | Supported by D1 | Safe after `0132_record_search_index.sql`; test the external-content mapping under load |
 | JSON functions (`json_valid`, `json_type`, `json_extract`, `json_each`, `json_group_array`) | Supported | Fine; note `json_group_array` order is not guaranteed |
 | Partial and expression indexes | Supported; all expressions here are deterministic (`lower`, `json_extract`, `length`) | Fine. Verify `platform_sessions_provider_subject` and `platform_compute_branch_deployments` on a remote staging DB |
 | `GENERATED ALWAYS ... VIRTUAL` | Supported by SQLite/D1 | Fine, but the generated-column FK in M-12 needs its own index |
-| `ALTER TABLE ... RENAME` rebuilds | Supported; all 126 files apply with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
+| `ALTER TABLE ... RENAME` rebuilds | Supported; all 129 files apply with FKs on | Fine for these files; future rebuilds that introduce FKs over orphan data need `PRAGMA defer_foreign_keys=ON` or a data cleanup |
 | `unixepoch('subsec')` | Requires SQLite ≥ 3.42 | The repository does not pin the D1 SQLite version. Verify on the target D1 before promotion; if unavailable, replace with `CAST(strftime('%s','now') AS INTEGER)*1000` |
 | `WITH ... MATERIALIZED`, window functions, `ON CONFLICT ... WHERE` | Supported by modern SQLite | Fine |
 | `CREATE TABLE ... AS SELECT` (0130 scratch tables) | SQLite core; not called out in the D1 SQL-statements page | Verify on a remote staging database; if D1 rejects it, replace the scratch copies with explicit `CREATE TABLE` + `INSERT ... SELECT` |
@@ -270,9 +270,9 @@ The migrations use only features D1 documents as supported. The risks are limits
 |---:|---|---|---|---|
 | 1 | Project deletion falls back to the unbounded cascade because the deletion worker stops at the first short/empty table | High | M-03 (`project/deletions.rs`, `0111`) | Fix the scan loop; delete only after every tenant table is drained |
 | 2 | `0130` cannot recover an already-deleted outbox high-water, copies every ledger, and its stale webhook scratch list loses `claim_token` on restore | High | M-04 (`0004`, `0130`, `0106`, `realtime/delivery.rs`) | Seed a durable high-water, force one cursor reset, remove the webhook copy, size-test the rebuild |
-| 3 | In-place edits to applied migrations cannot reach a database that applied the old file, while the Worker expects the new columns | High | M-05 (`0106`, `0112`, `0111`, `0104`) | Freeze applied files, ship repairs as new migrations (`0139`/`0140` pattern), lock hashes in CI |
+| 3 | In-place edits to applied migrations cannot reach a database that applied the old file, while the Worker expects the new columns | High | M-05 (`0106`, `0112`, `0111`, `0104`) | Freeze applied files, ship repairs as new migrations (`0139`–`0142` pattern), lock hashes in CI |
 | 4 | `0131` silently drops pre-existing relation edges that fail its new FKs | High | M-10 (`0131`) | Quarantine/count orphans before dropping them |
-| 5 | No retention for JWT ownership, transfers, notifications, usage gauges, probe signals and migration history | High | M-11, M-16–M-19, M-32; §7 | Add bounded prunes per table and a per-tenant capacity alarm |
+| 5 | No retention for JWT ownership, usage gauges, probe signals, review history and identity conflicts | High | M-11, M-17, M-13, M-32; §7 | Add bounded prunes per table and a per-tenant capacity alarm |
 | 6 | One 10 GB D1 database holds every tenant | High | §1, §5 | Archive old tenants or split per-tenant databases before the limit |
 | 7 | VCS jobs are only drained by webhook traffic, and builds still never execute | Medium | M-08 (`vcs.rs` `scheduled`, no Cron entry) | Add `vcs::scheduled` to the Cron matrix; land the build consumer or document the limitation |
 | 8 | Trigger write amplification on a single-writer database | High | §1 (21 triggers on `platform_users`), M-27–M-31 | Batch or move trigger work into workers where correctness allows |
@@ -283,7 +283,7 @@ The migrations use only features D1 documents as supported. The risks are limits
 
 “Safe” here means **no open Critical or High finding of its own** in this audit. Every file still inherits the platform-wide risks (single 10 GB D1 database, trigger write amplification, raw replay is not supported) and any later migration that alters its tables.
 
-**Files named by an open Critical/High finding:** `0004`, `0038`, `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130`, `0131`. `0139` and `0140` are repair migrations; they are safe to apply and are the model for future fixes. All other files carry only Medium/Low caveats (§4) or none.
+**Files named by an open Critical/High finding:** `0004`, `0038`, `0104`, `0106`, `0107`, `0109`, `0111`, `0112`, `0118`, `0130`, `0131`. `0139`–`0142` are repair/access-path migrations; they are safe to apply and are the model for future fixes. All other files carry only Medium/Low caveats (§4) or none.
 
 Notes:
 
@@ -302,7 +302,7 @@ Notes:
 ## 10. Verification limits
 
 - The replay proves SQLite syntax, ordering, FK targets and trigger creation. It does not prove D1 remote behavior, D1's current SQLite version, or Miniflare parity.
-- The local D1 state is at 99 applied migrations, so no route using `0100`–`0140` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
+- The local D1 state is at 99 applied migrations, so no route using `0100`–`0142` was exercised here. Production must apply the full set before serving traffic; `0130` additionally needs a production-sized duration test because it rewrites the outbox and its ledgers.
 - The static Rust-literal prepare sweep of the previous revision was not re-run; a schema change can still break a dynamic query that only a compile/prepare pass would find.
 - The Worker and migration trees are under active edit. Re-run the replay after any migration edit, especially for line numbers, the in-place migration drift in M-05, and the trigger definitions recreated by `0130`/`0131`/`0139`.
 - No remote credentials, Cloudflare account, or network were used. No migration, Rust, configuration, RFC, or existing document was modified.

@@ -47,7 +47,8 @@ dev/openldap/certs/
 .dev.vars.*
 !.dev.vars.example
 
-# Wrangler local state and proof work directories
+# Wrangler local state, proof runner reports and campaign work directories
 .wrangler/
+.proof-runner/
 crates/fullboard/**/state/
 crates/fullboard/**/*-state/

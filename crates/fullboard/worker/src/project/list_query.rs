@@ -174,7 +174,14 @@ impl Plan {
                 }
             }
             "orderAsc" | "orderDesc" => {
-                let Some(field) = find(query, fields) else { return Err(()) };
+                let attribute = query.attribute.as_deref().unwrap_or_default();
+                let field = if attribute.is_empty() {
+                    // `Query::orderAsc()`/`orderDesc()` without an attribute order
+                    // by the collection sequence.
+                    fields.iter().find(|field| field.name == "$sequence").ok_or(())?
+                } else {
+                    find(query, fields).ok_or(())?
+                };
                 if field.array {
                     return Err(());
                 }
@@ -390,19 +397,19 @@ impl Plan {
             let operator = if forward { ">" } else { "<" };
             let mut parts = Vec::with_capacity(index + 1);
             for previous in 0..index {
-                parts.push(format!("({} = ?)", self.order[previous].0));
+                parts.push(format!("{} = ?", self.order[previous].0));
                 condition_values.push(values[previous].clone());
             }
-            parts.push(format!("({field} {operator} ?)"));
+            parts.push(format!("{field} {operator} ?"));
             condition_values.push(values[index].clone());
-            clauses.push(parts.join(" AND "));
+            clauses.push(format!("({})", parts.join(" AND ")));
         }
-        let mut parts = self.order.iter().map(|(field, _)| format!("({field} = ?)")).collect::<Vec<_>>();
+        let mut parts = self.order.iter().map(|(field, _)| format!("{field} = ?")).collect::<Vec<_>>();
         condition_values.extend(values.iter().take(self.order.len()).cloned());
         let operator = if tie_ascending == after { ">" } else { "<" };
-        parts.push(format!("({tie} {operator} ?)"));
+        parts.push(format!("{tie} {operator} ?"));
         condition_values.push(tie_value.clone());
-        clauses.push(parts.join(" AND "));
+        clauses.push(format!("({})", parts.join(" AND ")));
         Some((format!("({})", clauses.join(" OR ")), condition_values))
     }
 
@@ -592,4 +599,108 @@ pub(crate) fn bind_values(values: &[Value]) -> Vec<D1Type<'_>> {
             _ => D1Type::Text(""),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        Plan {
+            limit: 25,
+            offset: 0,
+            include_total: true,
+            order: vec![("active", true), ("schedule", false)],
+            order_integer: vec![true, false],
+            conditions: Vec::new(),
+            searches: Vec::new(),
+            cursor: None,
+            random: false,
+            selections: Vec::new(),
+            select_all: false,
+        }
+    }
+
+    #[test]
+    fn keyset_after_walks_every_order_column_and_the_tie() {
+        let (sql, values) = plan()
+            .keyset_sql(
+                &[Value::String("1".to_owned()), Value::String("beta".to_owned())],
+                &Value::from(7i64),
+                true,
+                "rowid",
+            )
+            .expect("keyset");
+        assert_eq!(
+            sql,
+            "((active > ?) OR (active = ? AND schedule < ?) OR (active = ? AND schedule = ? AND rowid > ?))"
+        );
+        assert_eq!(
+            values,
+            vec![
+                Value::from(1),
+                Value::from(1),
+                Value::String("beta".to_owned()),
+                Value::from(1),
+                Value::String("beta".to_owned()),
+                Value::from(7),
+            ]
+        );
+    }
+
+    #[test]
+    fn keyset_before_mirrors_every_comparison() {
+        let (sql, values) = plan()
+            .keyset_sql(&[Value::from(1), Value::String("beta".to_owned())], &Value::from(7i64), false, "rowid")
+            .expect("keyset");
+        assert_eq!(
+            sql,
+            "((active < ?) OR (active = ? AND schedule > ?) OR (active = ? AND schedule = ? AND rowid < ?))"
+        );
+        assert_eq!(values.len(), 6);
+    }
+
+    #[test]
+    fn keyset_rejects_a_null_or_incomplete_cursor_row() {
+        let plan = plan();
+        assert!(
+            plan.keyset_sql(&[Value::Null, Value::String("beta".to_owned())], &Value::from(1), true, "rowid").is_none()
+        );
+        assert!(plan.keyset_sql(&[Value::from(1)], &Value::from(1), true, "rowid").is_none());
+        assert!(
+            plan.keyset_sql(&[Value::from(1), Value::from(2), Value::from(3)], &Value::from(1), true, "rowid")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn random_order_ignores_the_cursor_boundary() {
+        let mut plan = plan();
+        plan.random = true;
+        assert_eq!(plan.order_sql(&[], "rowid"), "RANDOM()");
+        assert_eq!(
+            plan.cursor_condition("active", true, 7, &Value::from(1), true, "rowid"),
+            Some(("1".to_owned(), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn single_order_cursor_is_a_full_keyset() {
+        let mut plan = plan();
+        plan.order = vec![("active", false)];
+        plan.order_integer = vec![true];
+        let (sql, values) =
+            plan.cursor_condition("active", true, 9, &Value::String("1".to_owned()), true, "rowid").expect("keyset");
+        assert_eq!(sql, "((active < ?) OR (active = ? AND rowid < ?))");
+        assert_eq!(values, vec![Value::from(1), Value::from(1), Value::from(9)]);
+    }
+
+    #[test]
+    fn total_is_capped_and_disabled_without_counting() {
+        let mut plan = plan();
+        assert_eq!(plan.total(9_000), TOTAL_LIMIT);
+        assert_eq!(plan.total(12), 12);
+        plan.include_total = false;
+        assert_eq!(plan.total(12), 0);
+    }
 }

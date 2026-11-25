@@ -185,6 +185,8 @@ struct Fill<'a> {
     segment: usize,
     lane_length: usize,
     total: usize,
+    /// Only read by the x86_64 `compress`; the wasm build still carries it.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     avx2: bool,
 }
 

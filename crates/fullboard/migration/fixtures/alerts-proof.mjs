@@ -4,8 +4,11 @@
 // the alerts worker runs: monitor and alert lists, gets, search, pagination,
 // cursor order, project isolation, usage and probe monitor create/update/delete
 // with their audit rows, the acknowledgement transition and its event, the
-// refusal on a resolved alert, and the usage aggregation. No external service
-// and no binary needed.
+// refusal on a resolved alert, the usage aggregation, and the scheduled
+// evaluator: due selection, the per-run batch, lease claims and expiry, pause,
+// probe success/failure/recovery with replay dedupe, usage thresholds, and
+// project-scoped evaluation with colliding IDs. No external service and no
+// binary needed.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -740,11 +743,14 @@ const lease = isoMs(scheduleBase);
 const claimedLease = claimMonitor(leased, lease);
 assert.equal(claimedLease.evaluated_at, lease);
 assert.equal(isDue(claimedLease, scheduleBase + 1_000), false);
-assert.equal(claimMonitor(claimedLease, isoMs(scheduleBase + 1_000)), null);
+// The cadence keeps the next run from selecting it, and a concurrent run that
+// read the old row loses the compare-and-swap.
+assert.deepEqual(scheduledRun(scheduleBase + 1_000), []);
+assert.equal(claimMonitor(leased, isoMs(scheduleBase + 1_000)), null);
 assert.equal(isDue(claimedLease, scheduleBase + 60_000), true);
-const reclaimable = db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(project, "monitor-lease");
-const reclaimed = claimMonitor(reclaimable, isoMs(scheduleBase + 60_000));
-assert.equal(reclaimed.evaluated_at, isoMs(scheduleBase + 60_000));
+const reclaimed = scheduledRun(scheduleBase + 60_000);
+assert.deepEqual(reclaimed.map((outcome) => outcome.monitorId), ["monitor-lease"]);
+assert.equal(db.prepare("SELECT evaluated_at FROM platform_monitors WHERE id='monitor-lease'").get().evaluated_at, isoMs(scheduleBase + 60_000));
 assert.equal(db.prepare(`
   UPDATE platform_monitors SET status='firing'
   WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at=? RETURNING id
@@ -787,7 +793,6 @@ pass("a failing probe opens one alert and a replay opens none");
 
 // 23. A derived alert ID that already belongs to a resolved alert falls back
 //     to the reference's suffixed ID instead of losing the firing.
-pauseAll();
 const colliding = insertScheduled({ id: "monitor-collision", evaluated_at: isoMs(scheduleBase - 3_600_000) });
 const collisionClaim = isoMs(scheduleBase);
 const collisionId = createHash("md5").update(`${colliding.sequence}:${collisionClaim}`).digest("hex");
@@ -890,11 +895,11 @@ pauseAll();
 const sharedEnd = scheduleBase + 2_400_000;
 const sharedOptions = {
   id: "monitor-shared",
-  sequence: 7,
+  sequence: 777,
   type: "usage",
-  metric: "network.requests",
+  metric: "messages.sent",
   comparator: "greaterThan",
-  threshold: 1000,
+  threshold: 100,
   window_seconds: 3_600,
   interval_seconds: 0,
   timeout_seconds: 0,
@@ -905,8 +910,8 @@ const sharedOptions = {
 };
 insertScheduled({ ...sharedOptions, project_id: project, resource_id: project });
 insertScheduled({ ...sharedOptions, project_id: other, resource_id: other });
-metric(project, "network.requests", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 500);
-metric(other, "network.requests", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 9_000);
+metric(project, "messages.sent", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 500);
+metric(other, "messages.sent", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 9_000);
 const sharedRun = scheduledRun(sharedEnd);
 assert.equal(sharedRun.length, 2);
 const mine = sharedRun.find((outcome) => outcome.projectId === project);
@@ -918,7 +923,7 @@ assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts W
 assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(other, theirs.alertId).total, 1);
 assert.equal(db.prepare("SELECT value FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(project, mine.alertId).value, 500);
 assert.equal(db.prepare("SELECT value FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(other, theirs.alertId).value, 9_000);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_usage_metrics WHERE project_id=? AND metric='network.requests'").get(project).total, 2);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_usage_metrics WHERE project_id=? AND metric='messages.sent'").get(project).total, 1);
 pass("evaluation is project-scoped even with colliding monitor and alert IDs");
 
 // 27. Recording a check prunes the monitor's older readings, so the signal

@@ -1,15 +1,15 @@
 //! Proof for the candidate freeze: `freeze-candidate <directory>` (committed
 //! gate), `freeze-candidate --allow-dirty` and `verify-candidate`.
 //!
-//! `candidate_` builds throwaway repositories and candidate directories in a
-//! temp root. The suite proves that a candidate must carry the deploy inputs
+//! Each test builds a throwaway repository and candidate directory in a temp
+//! root. The suite proves that a candidate must carry the deploy inputs
 //! (`Cargo.lock`, `entry.mjs`, `runtime_catalog.jsonl`, `wrangler.toml`,
 //! `migrations/`, `build/graphql.rs`, `build/index.js`, `build/index_bg.wasm`,
-//! `build/worker/shim.mjs`), that `build/.tmp` scratch is excluded, and that a
-//! frozen manifest rejects a tampered, missing or extra artifact, an unknown
-//! manifest version, an artifact path escaping the candidate directory, a
-//! changed commit, a changed tracked status, a changed tracked diff, and an
-//! added or removed untracked path.
+//! `build/package.json`, `build/worker/shim.mjs`), that `build/.tmp` scratch is
+//! excluded, and that a frozen manifest rejects a tampered, missing or extra
+//! artifact, an unknown manifest version, an artifact path escaping the
+//! candidate directory, a changed commit, a changed tracked status, a changed
+//! tracked diff, and an added or removed untracked path.
 
 use std::{
     fs,
@@ -33,6 +33,7 @@ const ARTIFACTS: &[&str] = &[
     "build/graphql.rs",
     "build/index.js",
     "build/index_bg.wasm",
+    "build/package.json",
     "build/worker/shim.mjs",
 ];
 
@@ -120,13 +121,13 @@ fn committed(scratch: &Scratch, repo: &Path) {
 }
 
 /// Writes the complete candidate tree under `directory` (relative to the
-/// scratch root), including a `build/.tmp` scratch directory that a freeze
-/// must ignore.
+/// scratch root), including `build/.tmp` scratch that a freeze must ignore.
 fn candidate(scratch: &Scratch, directory: &str) -> PathBuf {
     for artifact in ARTIFACTS {
         scratch.file(&format!("{directory}/{artifact}"), &format!("{artifact} v1\n"));
     }
     scratch.file(&format!("{directory}/build/.tmp/junk.tmp"), "build scratch\n");
+    scratch.file(&format!("{directory}/build/partial.tmp"), "in-flight bundle\n");
     scratch.path().join(directory)
 }
 

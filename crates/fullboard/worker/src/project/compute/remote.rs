@@ -291,6 +291,7 @@ pub(super) async fn template(
         Err(response) => return response,
     };
     options["activate"] = activate.into();
+    detect_site_adapter(kind, &model, &mut options, &source);
     store(
         env,
         db,
@@ -368,6 +369,7 @@ pub(super) async fn vcs(
         Err(response) => return response,
     };
     options["activate"] = activate.into();
+    detect_site_adapter(kind, &model, &mut options, &source.payload);
     store(
         env,
         db,
@@ -534,6 +536,32 @@ pub(super) async fn connected_template_source(
         };
     source.payload = SourcePayload::External(EXTERNAL_TEMPLATE.to_owned());
     Ok(Ok(source))
+}
+
+/// A site template that does not pin a rendering mode builds as a static site
+/// when its archive has no Worker descriptor. This mirrors the reference's
+/// manifest detection without requiring the open-runtimes jobs service.
+pub(super) fn detect_site_adapter(kind: Kind, model: &Value, options: &mut Value, payload: &SourcePayload) {
+    if kind != Kind::Site || !text_value(model, "adapter").is_empty() {
+        return;
+    }
+    let SourcePayload::Bytes(source) = payload else { return };
+    if !has_worker_descriptor(source) {
+        options["adapter"] = "static".into();
+    }
+}
+
+fn has_worker_descriptor(source: &[u8]) -> bool {
+    let decoder = flate2::read::MultiGzDecoder::new(std::io::Cursor::new(source));
+    let mut archive = tar::Archive::new(decoder);
+    archive
+        .entries()
+        .map(|entries| {
+            entries.filter_map(|entry| entry.ok()).any(|entry| {
+                entry.path_bytes().as_ref() == b"worker.json"
+            })
+        })
+        .unwrap_or(false)
 }
 
 fn repository_from_id(id: &str) -> Repository {

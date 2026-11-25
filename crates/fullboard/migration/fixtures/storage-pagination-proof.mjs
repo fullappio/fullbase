@@ -72,6 +72,10 @@ function query(value) {
   return new URLSearchParams({ "queries[]": JSON.stringify(value) }).toString();
 }
 
+function queries(...values) {
+  return values.map(query).join("&");
+}
+
 let uploadSequence = 0;
 async function upload(bucket, filename, bytes, fileId) {
   uploadSequence += 1;
@@ -191,6 +195,63 @@ try {
     "bucket cursor uses the imported sequence boundary",
   );
   passed("bucket_imported_sequence_order_filter_and_cursor");
+
+  const bucketLimited = await request(
+    "GET",
+    "/storage/buckets?" + queries({ method: "limit", values: [2] }, { method: "offset", values: [1] }),
+  );
+  assert.deepEqual(
+    bucketLimited.buckets.map((bucket) => bucket.$id),
+    ["seq-c", "seq-a"],
+    "limit and offset apply after the imported sequence order",
+  );
+  assert.equal(bucketLimited.total, 4, "the total counts every bucket in the page source");
+  const bucketWithoutTotal = await request("GET", "/storage/buckets?total=false");
+  assert.equal(bucketWithoutTotal.total, 0, "total=false returns a zero count");
+  assert.equal(bucketWithoutTotal.buckets.length, 4, "total=false still returns the page");
+  const bucketDescending = await request(
+    "GET",
+    "/storage/buckets?" + query({ method: "orderDesc", values: [] }),
+  );
+  assert.deepEqual(
+    bucketDescending.buckets.map((bucket) => bucket.$id),
+    ["hidden-bucket", "seq-a", "seq-c", "seq-b"],
+    "orderDesc walks the imported sequence backwards",
+  );
+  const bucketSearched = await request("GET", "/storage/buckets?search=seq-a");
+  assert.deepEqual(bucketSearched.buckets.map((bucket) => bucket.$id), ["seq-a"]);
+  const bucketSelect = await raw("GET", "/storage/buckets?" + query({ method: "select", values: ["name"] }));
+  assert.equal(bucketSelect.status, 400, "the reference has no Select validator for buckets");
+  assert.equal((await bucketSelect.json()).type, "general_query_invalid");
+  passed("bucket_page_limit_offset_total_order_search_and_select");
+
+  const fileLimited = await request(
+    "GET",
+    "/storage/buckets/seq-b/files?" + queries({ method: "limit", values: [2] }, { method: "offset", values: [1] }),
+  );
+  assert.deepEqual(
+    fileLimited.files.map((file) => file.$id),
+    ["file-c", "file-a"],
+    "file limit and offset apply after the imported sequence order",
+  );
+  assert.equal(fileLimited.total, 3);
+  const fileWithoutTotal = await request("GET", "/storage/buckets/seq-b/files?total=false");
+  assert.equal(fileWithoutTotal.total, 0);
+  assert.equal(fileWithoutTotal.files.length, 3);
+  const fileByName = await request(
+    "GET",
+    "/storage/buckets/seq-b/files?" + query({ method: "equal", attribute: "mimeType", values: ["text/plain"] }),
+  );
+  assert.equal(fileByName.total, 3, "mimeType is a filterable file attribute");
+  const fileOrdered = await request(
+    "GET",
+    "/storage/buckets/seq-b/files?" + query({ method: "orderDesc", attribute: "name", values: [] }),
+  );
+  assert.deepEqual(fileOrdered.files.map((file) => file.$id), ["file-c", "file-b", "file-a"]);
+  const fileSelect = await raw("GET", "/storage/buckets/seq-b/files?" + query({ method: "select", values: ["name"] }));
+  assert.equal(fileSelect.status, 400, "the reference has no Select validator for files");
+  assert.equal((await fileSelect.json()).type, "general_query_invalid");
+  passed("file_page_limit_offset_total_order_filter_and_select");
 
   for (const id of ["file-a", "file-b", "file-c"]) {
     const response = await upload("seq-b", id + ".txt", plaintext, id);

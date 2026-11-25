@@ -1,11 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useParams } from '@tanstack/react-router'
-import {
-  FileText,
-  RefreshCw,
-  Trash2,
-  ExternalLink,
-  Globe} from 'lucide-react'
+import { FileText, RefreshCw, Trash2, ExternalLink, Globe } from 'lucide-react'
 import { RowActionsMenuTrigger } from '@/components/global/shared/RowActionsMenuTrigger'
 import { MenuItemContent } from '@/components/global/shared/ContextMenuIcon'
 import { Button } from '@/components/ui/button'
@@ -18,12 +13,14 @@ import {
   TableCell,
   TableHead,
   TableHeader,
-  TableRow} from '@/components/ui/table'
+  TableRow,
+} from '@/components/ui/table'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   getRuleStatusBadgeConfig,
   isWaitingForDns,
@@ -36,7 +33,8 @@ import {
 import {
   useSiteDomains,
   useProject,
-  useOrganizationDomains} from '@/lib/react-query/hooks'
+  useOrganizationDomains,
+} from '@/lib/react-query/hooks'
 import { DeleteDomainDialog } from '@/components/pages/projects/$projectId/settings/domains/DeleteDomain'
 import { ProxyRuleContextMenu } from '@/components/pages/projects/$projectId/settings/domains/ProxyRuleContextMenu'
 import { RuleStatusBadge } from '@/components/pages/projects/$projectId/settings/domains/RuleStatusBadge'
@@ -73,13 +71,11 @@ export function SiteDomainsView() {
 
   const searchValue = search?.search || ''
 
-  const { rules, total, isLoading: domainsLoading } = useSiteDomains(
-    projectId,
-    siteId,
-    currentPage,
-    pageSize,
-    searchValue,
-  )
+  const {
+    rules,
+    total,
+    isLoading: domainsLoading,
+  } = useSiteDomains(projectId, siteId, currentPage, pageSize, searchValue)
 
   const { domains: orgDomains } = useOrganizationDomains(
     isCloudProfile() ? project?.teamId : undefined,
@@ -177,122 +173,128 @@ export function SiteDomainsView() {
                         onRecords={handleRecords}
                         onDelete={handleDelete}
                       >
-                      <TableRow
-                        className="cursor-pointer"
-                        // The row opens its DNS records; its links and buttons keep their own action.
-                        onClick={(event) => {
-                          if ((event.target as HTMLElement).closest('a, button')) return
-                          handleRecords(ruleData)
-                        }}
-                      >
-                        <TableCell className="px-4 py-3">
-                          <a
-                            href={visitUrl(ruleData.domain)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 font-mono text-[13px] link-neutral"
-                          >
-                            {ruleData.domain}
-                            <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
-                          </a>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-[13px] text-muted-foreground">
-                          {ruleData.redirectUrl ? (
-                            <span>
-                              {t('Redirect to')} {ruleData.redirectUrl}
-                            </span>
-                          ) : ruleData.deploymentVcsProviderBranch ? (
-                            <span>
-                              {t('Deployed from')}{' '}
-                              {ruleData.deploymentVcsProviderBranch}
-                            </span>
-                          ) : (
-                            <span>{t('Active deployment')}</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <RuleStatusBadge rule={ruleData} />
-                            {statusConfig.variant !== 'success' &&
-                              canViewRuleLogs(ruleData) && (
-                                <Button
-                                  variant="link"
-                                  size="sm"
-                                  className="h-auto p-0 text-[13px]"
-                                  onClick={() => handleViewLogs(ruleData)}
-                                >
-                                  {t('View logs')}
-                                </Button>
-                              )}
-                            <CheckDomain
-                              projectId={projectId ?? ''}
-                              region={project?.region}
-                              rule={ruleData}
-                              organizationDomainId={getOrganizationDomainId(ruleData)}
-                            />
-                            {canRetryRule(ruleData) && !isWaitingForDns(ruleData) && (
-                              <Button
-                                variant="link"
-                                size="sm"
-                                className="h-auto p-0 text-[13px]"
-                                onClick={() => handleRetry(ruleData)}
-                              >
-                                {t('Retry')}
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="px-4 py-3">
-                          <DateTooltip date={ruleData.$createdAt} live />
-                        </TableCell>
-                        <TableCell
-                          className="px-4 py-3 text-end"
-                          // Its menu renders in a portal, whose clicks still bubble to the row.
-                          onClick={(event) => event.stopPropagation()}
+                        <TableRow
+                          className="cursor-pointer"
+                          // The row opens its DNS records; its links and buttons keep their own action.
+                          onClick={(event) => {
+                            if (
+                              (event.target as HTMLElement).closest('a, button')
+                            )
+                              return
+                            handleRecords(ruleData)
+                          }}
                         >
-                          <div className="flex justify-end">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <RowActionsMenuTrigger />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {canViewRuleLogs(ruleData) && (
-                                  <DropdownMenuItem
+                          <TableCell className="px-4 py-3">
+                            <a
+                              href={visitUrl(ruleData.domain)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 font-mono text-[13px] link-neutral"
+                            >
+                              {ruleData.domain}
+                              <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
+                            </a>
+                          </TableCell>
+                          <TableCell className="px-4 py-3 text-[13px] text-muted-foreground">
+                            {ruleData.redirectUrl ? (
+                              <span>
+                                {t('Redirect to')} {ruleData.redirectUrl}
+                              </span>
+                            ) : ruleData.deploymentVcsProviderBranch ? (
+                              <span>
+                                {t('Deployed from')}{' '}
+                                {ruleData.deploymentVcsProviderBranch}
+                              </span>
+                            ) : (
+                              <span>{t('Active deployment')}</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <RuleStatusBadge rule={ruleData} />
+                              {statusConfig.variant !== 'success' &&
+                                canViewRuleLogs(ruleData) && (
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="h-auto p-0 text-[13px]"
                                     onClick={() => handleViewLogs(ruleData)}
                                   >
-                                    <MenuItemContent icon={FileText}>
-                                      {t('Logs')}
-                                    </MenuItemContent>
-                                  </DropdownMenuItem>
+                                    {t('View logs')}
+                                  </Button>
                                 )}
-                                {canRetryRule(ruleData) && (
-                                  <DropdownMenuItem
+                              <CheckDomain
+                                projectId={projectId ?? ''}
+                                region={project?.region}
+                                rule={ruleData}
+                                organizationDomainId={getOrganizationDomainId(
+                                  ruleData,
+                                )}
+                              />
+                              {canRetryRule(ruleData) &&
+                                !isWaitingForDns(ruleData) && (
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="h-auto p-0 text-[13px]"
                                     onClick={() => handleRetry(ruleData)}
                                   >
-                                    <MenuItemContent icon={RefreshCw}>
-                                      {t('Retry')}
+                                    {t('Retry')}
+                                  </Button>
+                                )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="px-4 py-3">
+                            <DateTooltip date={ruleData.$createdAt} live />
+                          </TableCell>
+                          <TableCell
+                            className="px-4 py-3 text-end"
+                            // Its menu renders in a portal, whose clicks still bubble to the row.
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <div className="flex justify-end">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <RowActionsMenuTrigger />
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  {canViewRuleLogs(ruleData) && (
+                                    <DropdownMenuItem
+                                      onClick={() => handleViewLogs(ruleData)}
+                                    >
+                                      <MenuItemContent icon={FileText}>
+                                        {t('Logs')}
+                                      </MenuItemContent>
+                                    </DropdownMenuItem>
+                                  )}
+                                  {canRetryRule(ruleData) && (
+                                    <DropdownMenuItem
+                                      onClick={() => handleRetry(ruleData)}
+                                    >
+                                      <MenuItemContent icon={RefreshCw}>
+                                        {t('Retry')}
+                                      </MenuItemContent>
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuItem
+                                    onClick={() => handleRecords(ruleData)}
+                                  >
+                                    <MenuItemContent icon={Globe}>
+                                      {t('Records')}
                                     </MenuItemContent>
                                   </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem
-                                  onClick={() => handleRecords(ruleData)}
-                                >
-                                  <MenuItemContent icon={Globe}>
-                                    {t('Records')}
-                                  </MenuItemContent>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleDelete(ruleData)}
-                                >
-                                  <MenuItemContent icon={Trash2}>
-                                    {t('Delete')}
-                                  </MenuItemContent>
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                                  <DropdownMenuItem
+                                    onClick={() => handleDelete(ruleData)}
+                                  >
+                                    <MenuItemContent icon={Trash2}>
+                                      {t('Delete')}
+                                    </MenuItemContent>
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </TableCell>
+                        </TableRow>
                       </ProxyRuleContextMenu>
                     )
                   })}

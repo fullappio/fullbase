@@ -265,7 +265,7 @@ or rebuilt from an imported document), **R** runtime-only.
 | `platform_webhook_deliveries` | `0106` | R | produced by the outbox trigger at runtime |
 | `platform_videos` | `0107` | **I** | `videos-sql` |
 | `platform_video_profiles` | `0107` | **I** | `videos-sql` |
-| `platform_video_renditions` | `0107` | **I** | `videos-sql` (row; artifact bytes missing, §6.3) |
+| `platform_video_renditions` | `0107` | **I** | `videos-sql` (row); artifact bytes come from `videos-objects`, which has no upload twin (§6.3) |
 | `platform_video_rendition_segments` | `0107` | **I** | `videos-sql` |
 | `platform_video_captions` | `0107` | **I** | `videos-sql` |
 | `platform_video_caption_segments` | `0107` | **I** | `videos-sql` |
@@ -282,14 +282,14 @@ or rebuilt from an imported document), **R** runtime-only.
 | `platform_review_sequences` | `0109` | D | per-kind high-water triggers (and `reviews-sql` carries `$sequence`) |
 | `platform_reports` | `0109` | **I** | `reports-sql` / `reviews-sql` |
 | `platform_insights` | `0109` | **I** | `reports-sql` / `reviews-sql` |
-| `platform_notifications` | `0110` | **I** | `notifications-sql` (no runtime producer yet) |
+| `platform_notifications` | `0110` | **I** | `notifications-sql`; also produced at runtime by `notifications/producer.rs` (lazy, bounded) |
 | `platform_usage_events` | `0110` | **I** | `usage-sql` (no runtime producer; ClickHouse series not exportable) |
 | `platform_usage_gauges` | `0110` | **I** | `usage-sql`; also written by `workers/stats.rs` |
 | `platform_monitors` | `0118` | **I** | `alerts-sql` / `monitors-sql` |
 | `platform_monitor_alerts` | `0118` | **I** | `alerts-sql` / `monitors-sql` |
 | `platform_monitor_sequences` | `0118` | **I** | `alerts-sql` writes the high-water |
 | `platform_monitor_usage_metrics` | `0118` | R | no writer in this tree |
-| `platform_monitor_probe_signals` | `0118` | R | no probe runner in this tree |
+| `platform_monitor_probe_signals` | `0118` | R | written by `alerts/evaluate.rs`; the evaluator is implemented but not scheduled |
 | `platform_schedules` | `0111` | **I** | `schedules-sql` |
 | `platform_project_transfers` | `0111` | **I** | `project-transfers-sql`; claimability caveat §6.5 |
 | `platform_vcs_installations` | `0112` | **I** | `vcs-sql` |
@@ -299,8 +299,8 @@ or rebuilt from an imported document), **R** runtime-only.
 | `platform_vcs_jobs` | `0112` | R | durable webhook/build fan-out |
 | `platform_worker_jobs` | `0119` | R | scheduler bookkeeping |
 | `platform_messaging_target_sequences` | `0101` | D | trigger on `platform_users.account_profile.targets` |
-| `platform_user_photos` | `0105` | **I** | `avatars-sql` (row); bytes missing, §6.2 |
-| `platform_team_photos` | `0105` | **I** | `avatars-sql` (row); bytes missing, §6.2 |
+| `platform_user_photos` | `0105` | **I** | `avatars-sql` (row) + `avatars-objects` (manifest, no upload twin), §6.2 |
+| `platform_team_photos` | `0105` | **I** | `avatars-sql` (row) + `avatars-objects` (manifest, no upload twin), §6.2 |
 
 **Console.** The console tenant is a `platform_projects` row (`projects-sql`,
 with `project_metadata` carrying SMTP, LDAP, labels, prefs, protocols and the

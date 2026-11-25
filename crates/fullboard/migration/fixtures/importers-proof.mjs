@@ -508,7 +508,9 @@ const absentHook = importFile("webhooks-sql", "services-webhooks.jsonl");
 const absentHookSql = absentHook.split("\n").map((line) => line.replace(/parity-services-other/g, "absent-project")).join("\n");
 assert.throws(() => db.exec(absentHookSql), /FOREIGN KEY constraint failed/);
 
-const compute = importFile("compute-sql", "compute-catalog.jsonl");
+const compute = importFile("compute-sql", "compute-catalog.jsonl")
+  .replaceAll("'parity-compute-a'", "'absent-compute-a'")
+  .replaceAll("'parity-compute-b'", "'absent-compute-b'");
 const deploymentOnly = compute.slice(compute.indexOf("INSERT INTO platform_compute_deployments"));
 assert.ok(deploymentOnly.startsWith("INSERT INTO platform_compute_deployments"));
 assert.throws(() => db.exec(deploymentOnly), /FOREIGN KEY constraint failed/);
@@ -599,7 +601,11 @@ const manifestTables = [
 const skeleton = manifestTables.map((table) => ({ table }));
 skeleton.push({ table: "platform_webhooks", projectId: "parity-services" });
 const freeze = (entries) =>
-  importText("import-manifest", entries.map((entry) => JSON.stringify(entry)).join("\n"))
+  execFileSync(importer, ["import-manifest", wrangler, wranglerConfig, workspace], {
+    input: entries.map((entry) => JSON.stringify(entry)).join("\n"),
+    env,
+  })
+    .toString()
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));

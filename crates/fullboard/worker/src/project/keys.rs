@@ -19,6 +19,7 @@ use crate::{
     access::Scope,
     account::{input_with_limit, invalid_parameter, iso},
     auth_secrets,
+    compat,
     catalog_page::{self, Page},
     collections::decode_id,
     database_queries::Catalog,
@@ -115,8 +116,48 @@ fn may_grant(scopes: &str, expiry: &str) -> String {
     )
 }
 
+/// The grant boundary for creating or changing a key. A project key is bounded
+/// by its own scopes and deadline. An organization key holds organization
+/// scopes, so project scopes cannot bound it; its own lifetime still does, as
+/// the reference's `Key::mayCreate()` special case.
+fn boundary(grant: &Grant<'_>, scopes: &str, expiry: &str) -> String {
+    if grant.trusted {
+        format!(
+            r#"(EXISTS (
+            SELECT 1 FROM platform_project_keys issuer
+            WHERE issuer.project_id='console' AND issuer.id=json_extract(?2,'$.user') AND issuer.ephemeral=0
+              AND (issuer.expires_at_ms IS NULL OR ({expiry})<=issuer.expires_at_ms)
+        ))"#
+        )
+    } else {
+        may_grant(scopes, expiry)
+    }
+}
+
+/// Whether a read reveals the stored secret. A project key needs `keys.write`
+/// and a grant covering the key it reads; a session that reached an admin route
+/// may read it; an organization key follows
+/// `organization.projects.keys.write` like the reference organization routes.
+fn reveal(scopes: &str, expiry: &str) -> String {
+    let can_grant = may_grant(scopes, expiry);
+    format!(
+        r#"(CASE
+        WHEN json_extract(?2,'$.key') IS NOT NULL THEN {can_grant}
+        WHEN coalesce(json_extract(?2,'$.session'),'')<>'' THEN 1
+        ELSE EXISTS (
+          SELECT 1 FROM platform_project_keys organization
+          WHERE organization.project_id='console' AND organization.id=json_extract(?2,'$.user')
+            AND organization.ephemeral=0
+            AND 'organization.projects.keys.write' IN (SELECT value FROM json_each(organization.scopes))
+            AND (organization.expires_at_ms IS NULL
+                 OR organization.expires_at_ms>=CAST(unixepoch('subsec')*1000 AS INTEGER))
+        )
+      END)"#
+    )
+}
+
 fn list_source(identified_only: bool, granted: &str) -> String {
-    let reveal = may_grant("k.scopes", "k.expires_at_ms");
+    let reveal = reveal("k.scopes", "k.expires_at_ms");
     let qualified =
         if identified_only { "AND k.id IS NOT NULL" } else { "AND json_type(k.profile,'$.\"$id\"')='text'" };
     format!(
@@ -222,8 +263,16 @@ async fn write(
         Ok(body) => body,
         Err(response) => return Ok(response),
     };
-    if format.before((1, 9, 1)) && !body.get("scopes").is_some_and(Value::is_array) {
-        body.insert("scopes".to_owned(), json!([]));
+    let action = match (update_id, grant.names.is_some()) {
+        (Some(_), true) => "organization.updateProjectKey",
+        (Some(_), false) => "project.updateKey",
+        (None, true) => "organization.createProjectKey",
+        (None, false) => "project.createKey",
+    };
+    if let Err(error) =
+        compat::shape_request_selected(format.selection(), action, &mut body, &compat::Context::default())
+    {
+        return http::request_error(error);
     }
     let id = match update_id {
         Some(id) => id.to_owned(),
@@ -236,29 +285,27 @@ async fn write(
     };
     let name = match body.get("name") {
         None => return missing("name"),
-        Some(value) if value.as_str().is_some_and(|name| !name.is_empty() && name.chars().count() <= 128) => value,
+        Some(value) if value.as_str().is_some_and(|name| name.chars().count() <= 128) => value,
         _ => {
-            return invalid_parameter(
-                "name",
-                "Value must be a valid string and at least 1 chars and no longer than 128 chars",
-            );
+            return invalid_parameter("name", "Value must be a valid string and no longer than 128 chars");
         }
     };
     let scopes = match validated_scopes(&body) {
         Ok(value) => value,
         Err(response) => return response,
     };
+    // The reference validates the date but stores the caller's string, so a
+    // client reading the key back sees the expiration it wrote.
     let expiry = match body.get("expire") {
         None | Some(Value::Null) => None,
         Some(expiry) => {
-            let Some(millis) = expiry
-                .as_str()
-                .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
-                .map(|date| date.timestamp_millis())
-            else {
+            let Some(text) = expiry.as_str() else {
                 return invalid_parameter("expire", "Value must be a valid date");
             };
-            Some(millis)
+            let Ok(date) = DateTime::parse_from_rfc3339(text) else {
+                return invalid_parameter("expire", "Value must be a valid date");
+            };
+            Some((date.timestamp_millis(), text))
         }
     };
     let description = match body.get("description") {
@@ -270,13 +317,14 @@ async fn write(
         return denied();
     }
     let stamp = iso(Date::now().as_millis() as i64)?;
-    let rendered_expire = expiry.map(iso).transpose()?.unwrap_or_default();
-    let update = json!({"name": name, "scopes": scopes, "expires": expiry, "expire": rendered_expire,
+    let expires_at = expiry.map(|(millis, _)| millis);
+    let rendered_expire = expiry.map(|(_, text)| text).unwrap_or_default();
+    let update = json!({"name": name, "scopes": scopes, "expires": expires_at, "expire": rendered_expire,
                         "description": description, "updated": stamp})
     .to_string();
     let access = grant.scopes()?;
     let bindings = [grant.project, grant.proof, &access, &id, &update].map(D1Type::Text);
-    let boundary = may_grant("json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
+    let boundary = boundary(grant, "json_extract(?5,'$.scopes')", "json_extract(?5,'$.expires')");
     let granted = authorization(grant);
     let (action, statement) = if update_id.is_some() {
         let statement = db

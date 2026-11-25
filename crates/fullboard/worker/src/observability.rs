@@ -28,8 +28,14 @@
 //!
 //! `lib.rs`/`http.rs` call [`request_id`], [`redact_route`], [`error_log`] and
 //! [`Timer`]: every fetch response carries a correlation id and every 5xx emits
-//! one `http_error` line. The remaining entry points are hooks for call sites
-//! that the fetch pipeline does not own yet:
+//! one `http_error` line. The wire header is `X-Request-Id` because `cors.rs`
+//! allows and exposes that name and the response setter in `http.rs` writes it;
+//! [`APPWRITE_REQUEST_ID_HEADER`] (`X-Appwrite-Request-Id`) is the product alias
+//! accepted first by [`request_id_from`], so a pipeline that can read a second
+//! header gets the product name without a CORS change.
+//!
+//! The remaining entry points are hooks for call sites that the fetch pipeline
+//! does not own yet:
 //!
 //! | Hook | Emits |
 //! |---|---|

@@ -312,7 +312,8 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant) -> Result
     if grant.project == "console" && grant.key() {
         return Denial::Unauthorized.response();
     }
-    if !roles.iter().any(|role| role == "owner") {
+    let privileged = grant.privileged();
+    if !privileged && !roles.iter().any(|role| role == "owner") {
         roles.push("owner".to_owned());
     }
     let nonce = identifiers::mutation_token()?;
@@ -333,26 +334,31 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant) -> Result
             &D1Type::Text(&created),
             &D1Type::Text(&nonce),
         ]))?;
-    let member = db
-        .prepare(
-            "INSERT INTO platform_memberships (project_id, id, team_id, user_id, roles, confirmed,
+    // The reference adds no creator membership for a privileged caller: an API
+    // key or a console admin acts as the server, so the team starts empty.
+    let member = (!privileged)
+        .then(|| {
+            db.prepare(
+                "INSERT INTO platform_memberships (project_id, id, team_id, user_id, roles, confirmed,
                                            created_at, updated_at, invited_at, joined_at)
-         SELECT ?1, ?3, ?4, ?2, ?5, 1, ?6, ?6, ?6, ?6
-         WHERE ?2 <> '' AND EXISTS (
-             SELECT 1 FROM platform_teams WHERE project_id = ?1 AND id = ?4 AND mutation_id = ?7
-         )",
-        )
-        .bind_refs([
-            &D1Type::Text(&grant.project),
-            &D1Type::Text(&grant.actor),
-            &D1Type::Text(&membership),
-            &D1Type::Text(&id),
-            &D1Type::Text(&roles),
-            &D1Type::Text(&created),
-            &D1Type::Text(&nonce),
-        ])?;
+             SELECT ?1, ?3, ?4, ?2, ?5, 1, ?6, ?6, ?6, ?6
+             WHERE ?2 <> '' AND EXISTS (
+                 SELECT 1 FROM platform_teams WHERE project_id = ?1 AND id = ?4 AND mutation_id = ?7
+             )",
+            )
+            .bind_refs([
+                &D1Type::Text(&grant.project),
+                &D1Type::Text(&grant.actor),
+                &D1Type::Text(&membership),
+                &D1Type::Text(&id),
+                &D1Type::Text(&roles),
+                &D1Type::Text(&created),
+                &D1Type::Text(&nonce),
+            ])
+        })
+        .transpose()?;
     let model = json!({"$id": id, "$createdAt": created, "$updatedAt": created, "name": body.name,
-        "total": u8::from(!grant.key()), "prefs": {}});
+        "total": u8::from(!privileged), "prefs": {}});
     let audit = db.prepare(
         "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
          SELECT ?1, ?2, 'teams.' || ?3 || '.create', 'team.create', 'team/' || ?3, ?4, ?5
@@ -361,7 +367,10 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant) -> Result
         &D1Type::Text(&grant.project), &D1Type::Text(&grant.actor), &D1Type::Text(&id),
         &D1Type::Text(&model.to_string()), &D1Type::Text(&created), &D1Type::Text(&nonce),
     ])?;
-    let rows = db.batch(vec![team, member, audit]).await?;
+    let mut writes = vec![team];
+    writes.extend(member);
+    writes.push(audit);
+    let rows = db.batch(writes).await?;
     if !rows[0].results::<Value>()?.is_empty() {
         return private_json(&model, 201);
     }
@@ -454,6 +463,43 @@ async fn change(
     let mut writes = Vec::new();
     if column.is_empty() {
         writes.push(log);
+        // The reference enqueues `DELETE_TYPE_TEAM_PROJECTS` for a console
+        // organization and deletes each owned project in its worker. Reuse the
+        // durable per-project job: one bounded job per project, the same
+        // deleting status and one delete audit each, all in the team's batch.
+        // The membership and invitation cascade is the team's foreign key.
+        let owned = team_projects();
+        writes.push(
+            db.prepare(format!(
+                "INSERT INTO platform_project_deletions(project_id,actor_id,stage,deleted_rows,attempts,
+                                                       created_at,updated_at)
+                 SELECT p.id, ?2, 'tenant', 0, 0, ?9, ?9 FROM platform_projects p WHERE {owned}
+                 ON CONFLICT(project_id) DO UPDATE SET actor_id=excluded.actor_id, stage='tenant',
+                   deleted_rows=0, attempts=0, created_at=excluded.created_at,
+                   updated_at=excluded.updated_at, completed_at=NULL
+                 WHERE platform_project_deletions.stage='done'",
+            ))
+            .bind_refs(fixed.iter().chain([&team, &D1Type::Text(&now)]))?,
+        );
+        writes.push(
+            db.prepare(format!(
+                "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource,
+                                             payload, created_at)
+                 SELECT p.id, ?2, 'projects.' || p.id || '.delete', 'project.delete', 'project/' || p.id,
+                        json_object('$id', p.id), ?9
+                 FROM platform_projects p WHERE {owned}",
+            ))
+            .bind_refs(fixed.iter().chain([&team, &D1Type::Text(&now)]))?,
+        );
+        writes.push(
+            db.prepare(format!(
+                "UPDATE platform_projects AS p SET project_metadata =
+                   json_set(p.project_metadata, '$.status', 'deleting', '$.deletedAt', ?9,
+                            '$.\"$updatedAt\"', ?9)
+                 WHERE {owned}",
+            ))
+            .bind_refs(fixed.iter().chain([&team, &D1Type::Text(&now)]))?,
+        );
         writes.push(
             db.prepare(format!("DELETE FROM platform_teams AS t WHERE {where_clause} RETURNING id"))
                 .bind_refs(fixed.iter().chain([&team]))?,
@@ -468,7 +514,11 @@ async fn change(
         writes.push(log);
     }
     let result = db.batch(writes).await?;
-    let changed = &result[usize::from(column.is_empty())];
+    let changed = if column.is_empty() {
+        result.last().ok_or_else(|| worker::Error::RustError("missing team deletion result".into()))?
+    } else {
+        result.first().ok_or_else(|| worker::Error::RustError("missing team update result".into()))?
+    };
     if changed.results::<Value>()?.is_empty() {
         return match get(db, grant, id).await? {
             Some(_) => Denial::Unauthorized.response(),

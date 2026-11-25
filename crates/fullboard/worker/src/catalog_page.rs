@@ -276,7 +276,11 @@ async fn read_filtered(
         .filter(|row| plan.matches_response(&row.response))
         .skip(usize::try_from(plan.offset).unwrap_or(usize::MAX))
         .take(usize::try_from(plan.limit).unwrap_or(0))
-        .map(|row| project(row, &plan))
+        .map(|row| {
+            let mut record = model(&row.response)?;
+            plan.project(&mut record);
+            Ok(record)
+        })
         .collect::<Result<Vec<_>>>()?;
     if before {
         documents.reverse();

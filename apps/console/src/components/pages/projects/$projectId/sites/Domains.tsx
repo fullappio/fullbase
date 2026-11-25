@@ -9,7 +9,8 @@ import {
   RefreshCw,
   Trash2,
   ExternalLink,
-  Pencil} from 'lucide-react'
+  Pencil,
+} from 'lucide-react'
 import { RowActionsMenuTrigger } from '@/components/global/shared/RowActionsMenuTrigger'
 import { MenuItemContent } from '@/components/global/shared/ContextMenuIcon'
 import { Button } from '@/components/ui/button'
@@ -22,17 +23,20 @@ import {
   TableCell,
   TableHead,
   TableHeader,
-  TableRow} from '@/components/ui/table'
+  TableRow,
+} from '@/components/ui/table'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   siteDomainsQueryOptions,
   useProject,
   useProjectSite,
-  useOrganizationDomains} from '@/lib/react-query/hooks'
+  useOrganizationDomains,
+} from '@/lib/react-query/hooks'
 import { VerifyDomain } from './_components/VerifyDomain'
 import { DomainRecordsDialog } from '@/components/pages/projects/$projectId/settings/domains/DomainRecords'
 import { ViewLogsDialog } from '@/components/pages/projects/$projectId/settings/domains/ViewLogs'
@@ -102,7 +106,8 @@ export function View() {
     isLoading: domainsLoading,
     isFetching: domainsFetching,
     error: domainsError,
-    refetch: refetchDomains} = useQuery(
+    refetch: refetchDomains,
+  } = useQuery(
     siteDomainsQueryOptions(
       projectId,
       siteId,
@@ -262,7 +267,7 @@ export function View() {
                       rule={rule}
                       onViewLogs={handleViewLogs}
                       onRetry={handleRetry}
-                        onUpdate={setUpdateRule}
+                      onUpdate={setUpdateRule}
                       onRecords={handleRecords}
                       onDelete={handleDelete}
                     >
@@ -270,7 +275,10 @@ export function View() {
                         className="cursor-pointer"
                         // The row opens its DNS records; its links and buttons keep their own action.
                         onClick={(event) => {
-                          if ((event.target as HTMLElement).closest('a, button')) return
+                          if (
+                            (event.target as HTMLElement).closest('a, button')
+                          )
+                            return
                           handleRecords(rule)
                         }}
                       >
@@ -317,7 +325,9 @@ export function View() {
                               projectId={projectId ?? ''}
                               region={project?.region}
                               rule={rule}
-                              organizationDomainId={getOrganizationDomainId(rule)}
+                              organizationDomainId={getOrganizationDomainId(
+                                rule,
+                              )}
                             />
                             {canRetryRule(rule) && !isWaitingForDns(rule) && (
                               <Button

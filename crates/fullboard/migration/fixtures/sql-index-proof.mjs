@@ -147,6 +147,24 @@ const expectedIndexes = [
     columns: ["id", "project_id"],
     partial: false,
   },
+  {
+    name: "platform_messaging_delivery_plans_ready",
+    table: "platform_messaging_delivery_plans",
+    columns: ["phase", "touched_at_ms", "project_id", "message_id"],
+    partial: false,
+  },
+  {
+    name: "platform_function_event_payloads_project",
+    table: "platform_function_event_payloads",
+    columns: ["project_id"],
+    partial: false,
+  },
+  {
+    name: "platform_record_operator_runs_project",
+    table: "platform_record_operator_runs",
+    columns: ["project_id"],
+    partial: false,
+  },
 ];
 
 const indexList = (database, table) =>
@@ -400,7 +418,7 @@ const sweeps = [
         AND p.touched_at_ms < 1900000000000
       ORDER BY p.touched_at_ms LIMIT 500)`,
     table: "platform_messaging_delivery_plans",
-    index: /(platform_messaging_delivery_plans_retention|sqlite_autoindex_platform_messaging_delivery_plans_1)/,
+    index: /(platform_messaging_delivery_plans_(retention|ready)|sqlite_autoindex_platform_messaging_delivery_plans_1)/,
   },
   {
     name: "sweep.deployments",
@@ -551,6 +569,17 @@ const sweeps = [
     table: "platform_schema_jobs",
     index: /platform_schema_jobs_collection/,
   },
+  {
+    name: "dispatch.ready_plans",
+    sql: `SELECT p.project_id, p.message_id, CAST(p.message_sequence AS TEXT) AS message_sequence
+      FROM platform_messaging_delivery_plans p
+      JOIN platform_messaging_messages m
+        ON (m.project_id,m.id,m.sequence) = (p.project_id,p.message_id,p.message_sequence)
+      WHERE p.phase = 'ready' AND m.status = 'processing'
+      ORDER BY p.touched_at_ms, p.project_id, p.message_id LIMIT 32`,
+    table: "platform_messaging_delivery_plans",
+    index: /platform_messaging_delivery_plans_ready/,
+  },
 ];
 
 for (const sweep of sweeps) {
@@ -562,6 +591,13 @@ for (const sweep of sweeps) {
   assert.deepEqual(plainScans(plan), [], `${sweep.name}: table scan\n${plan.join("\n")}`);
 }
 pass(`the ${sweeps.length} cleanup/claim statements seek an index with no table scan`);
+
+// The project-delete cascade is the last resort after the deletion worker has
+// drained the tenant. Every child it touches must seek its tenant key: the two
+// children that used to scan are covered by 0142.
+const cascade = explain(db, "DELETE FROM platform_projects WHERE id = 'p'");
+assert.deepEqual(plainScans(cascade), [], `project-delete cascade scans a tenant table\n${cascade.join("\n")}`);
+pass("the project-delete cascade seeks every tenant table");
 
 // ---------------------------------------------------------------------------
 // 4. Row-count sanity: two projects, scoped results, no cross-tenant bleed.

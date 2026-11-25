@@ -3,7 +3,8 @@ import { useNavigate } from '@tanstack/react-router'
 import {
   useProjectDomains,
   useProject,
-  useOrganizationDomains} from '@/lib/react-query/hooks'
+  useOrganizationDomains,
+} from '@/lib/react-query/hooks'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -11,12 +12,14 @@ import {
   TableCell,
   TableHead,
   TableHeader,
-  TableRow} from '@/components/ui/table'
+  TableRow,
+} from '@/components/ui/table'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuTrigger} from '@/components/ui/dropdown-menu'
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   getRuleStatusBadgeConfig,
   isWaitingForDns,
@@ -27,7 +30,8 @@ import {
   FileText,
   RefreshCw,
   Trash2,
-  Globe} from 'lucide-react'
+  Globe,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { RowActionsMenuTrigger } from '@/components/global/shared/RowActionsMenuTrigger'
 import { MenuItemContent } from '@/components/global/shared/ContextMenuIcon'
@@ -208,7 +212,8 @@ export function Domains({
                       className="cursor-pointer"
                       // The row opens its DNS records; its links and buttons keep their own action.
                       onClick={(event) => {
-                        if ((event.target as HTMLElement).closest('a, button')) return
+                        if ((event.target as HTMLElement).closest('a, button'))
+                          return
                         handleRecords(rule)
                       }}
                     >
@@ -278,25 +283,33 @@ export function Domains({
                                 <DropdownMenuItem
                                   onClick={() => handleViewLogs(rule)}
                                 >
-                                  <MenuItemContent icon={FileText}>{t('Logs')}</MenuItemContent>
+                                  <MenuItemContent icon={FileText}>
+                                    {t('Logs')}
+                                  </MenuItemContent>
                                 </DropdownMenuItem>
                               )}
                               {canRetryRule(rule) && (
                                 <DropdownMenuItem
                                   onClick={() => handleRetry(rule)}
                                 >
-                                  <MenuItemContent icon={RefreshCw}>{t('Retry')}</MenuItemContent>
+                                  <MenuItemContent icon={RefreshCw}>
+                                    {t('Retry')}
+                                  </MenuItemContent>
                                 </DropdownMenuItem>
                               )}
                               <DropdownMenuItem
                                 onClick={() => handleRecords(rule)}
                               >
-                                <MenuItemContent icon={Globe}>{t('Records')}</MenuItemContent>
+                                <MenuItemContent icon={Globe}>
+                                  {t('Records')}
+                                </MenuItemContent>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 onClick={() => handleDelete(rule)}
                               >
-                                <MenuItemContent icon={Trash2}>{t('Delete')}</MenuItemContent>
+                                <MenuItemContent icon={Trash2}>
+                                  {t('Delete')}
+                                </MenuItemContent>
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>

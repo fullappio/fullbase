@@ -182,6 +182,7 @@ try {
     statement("INSERT INTO platform_projects(id) VALUES(?),(?)", tenant, other),
     provider("native", "appwrite", "push", 1),
     provider("native", "appwrite", "push", 1, other),
+    provider("mock-email", "mock", "email", 2, tenant, { endpoint: "http://127.0.0.1:9901/mock" }),
     user("sched", [target("sched")]),
     user("partial-ok", [target("partial-ok")]),
     user("partial-gone", [target("partial-gone")]),
@@ -192,6 +193,10 @@ try {
     user("owner-a", [target("owner-a")]),
     user("owner-b", [target("owner-b")], other),
     user("quota"),
+    user("network-quota", [emailTarget("network-quota", "quota@example.test")]),
+    user("network-quota-terminal", [emailTarget("network-quota-terminal", "quota-terminal@example.test")]),
+    user("network-good", [emailTarget("network-good", "good@example.test")]),
+    user("network-bad", [emailTarget("network-bad", "bad@example.test")]),
     statement(
       "INSERT INTO platform_messaging_topics(project_id,id,name,created_at,updated_at) VALUES(?,?,?,?,?)",
       tenant,
@@ -233,15 +238,20 @@ try {
       id,
     ).all();
 
-  const newMessage = async (id, users, { project = tenant, status = "processing", due = Date.now(), data } = {}) => {
+  const newMessage = async (
+    id,
+    users,
+    { project = tenant, status = "processing", due = Date.now(), data, channel = "push" } = {},
+  ) => {
     await statement(
-      "INSERT INTO platform_messaging_messages(project_id,id,created_at,updated_at,provider_type,status,data,users,dispatch_due_at_ms) VALUES(?,?,?,?, 'push', ?, ?, ?, ?)",
+      "INSERT INTO platform_messaging_messages(project_id,id,created_at,updated_at,provider_type,status,data,users,dispatch_due_at_ms) VALUES(?,?,?,?, ?, ?, ?, ?, ?)",
       project,
       id,
       stamp,
       stamp,
+      channel,
       status,
-      JSON.stringify(data ?? { title: "Delivery hardening", body: id }),
+      JSON.stringify(data ?? (channel === "push" ? { title: "Delivery hardening", body: id } : { subject: id, content: id })),
       JSON.stringify(users),
       due,
     ).run();
@@ -346,6 +356,64 @@ try {
     ["users/partial-ok"],
   );
   passed("partial_provider_failure");
+
+  // ---------------------------------------------------------------------------
+  // Network provider quota: a 400 answer whose wording says the quota is
+  // exhausted is retried (the reference retry vocabulary), and the second
+  // provider answer is the delivery evidence. A permanent 400 stays terminal
+  // on the first answer.
+  // ---------------------------------------------------------------------------
+  await newMessage("network-quota", ["network-quota"], {
+    channel: "email", data: { subject: "Quota", content: "Quota retry" },
+  });
+  await sendWake(tenant, "network-quota");
+  const networkQuota = await terminal(tenant, "network-quota");
+  assert.equal(networkQuota.status, "sent");
+  assert.equal(networkQuota.delivered_total, 1);
+  assert.deepEqual(JSON.parse(networkQuota.delivery_errors), []);
+  assert.equal(networkAttempts.get("quota@example.test"), 2, "a quota refusal was not retried");
+  const networkQuotaRow = await get(
+    "SELECT mqtt_state,mqtt_error FROM platform_messaging_delivery_recipients WHERE (project_id,message_id)=(?,?)",
+    tenant,
+    "network-quota",
+  );
+  assert.equal(networkQuotaRow.mqtt_state, "recorded");
+  assert.equal(JSON.parse(networkQuotaRow.mqtt_error).id, "receipt-quota-example-test");
+  passed("network_quota_retry");
+
+  await newMessage("network-quota-terminal", ["network-quota-terminal"], {
+    channel: "email", data: { subject: "Quota terminal", content: "Quota terminal" },
+  });
+  await sendWake(tenant, "network-quota-terminal");
+  const networkQuotaTerminal = await terminal(tenant, "network-quota-terminal");
+  assert.equal(networkQuotaTerminal.status, "failed");
+  assert.equal(networkQuotaTerminal.delivered_total, 0);
+  assert.equal(networkAttempts.get("quota-terminal@example.test"), 5, "the retry cap was not five attempts");
+  assert.equal(JSON.parse(networkQuotaTerminal.delivery_errors).length, 1);
+  assert.match(JSON.parse(networkQuotaTerminal.delivery_errors)[0], /quota exceeded/);
+  passed("network_quota_terminal");
+
+  await newMessage("network-partial", ["network-good", "network-bad"], {
+    channel: "email", data: { subject: "Partial", content: "Partial network" },
+  });
+  await sendWake(tenant, "network-partial");
+  const networkPartial = await terminal(tenant, "network-partial");
+  assert.equal(networkPartial.status, "failed");
+  assert.equal(networkPartial.delivered_total, 1);
+  assert.equal(JSON.parse(networkPartial.delivery_errors).length, 1);
+  assert.match(JSON.parse(networkPartial.delivery_errors)[0], /bad@example\.test/);
+  assert.match(JSON.parse(networkPartial.delivery_errors)[0], /invalid recipient/);
+  assert.deepEqual(
+    (await recipients(tenant, "network-partial")).results.map((row) => [row.destination, row.mqtt_state]),
+    [
+      ["bad@example.test", "failed"],
+      ["good@example.test", "recorded"],
+    ],
+  );
+  assert.equal(networkAttempts.get("bad@example.test"), 1, "an invalid recipient was retried");
+  assert.equal(networkAttempts.get("good@example.test"), 1);
+  assert.ok(outboundRequests >= 4);
+  passed("network_partial_provider_failure");
 
   // ---------------------------------------------------------------------------
   // Retry with idempotence: duplicate queue deliveries and a lost acknowledgement

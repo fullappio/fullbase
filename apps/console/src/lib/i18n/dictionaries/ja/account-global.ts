@@ -1352,4 +1352,43 @@ export const jaAccountGlobalDictionary: Record<string, string> = {
     'プロジェクトを組織に引き継げるのは、その組織のオーナーだけです。受け取るには、あなたがオーナーとなる組織を作成してください。',
   'Until the project is claimed, the site only opens on a device that has opened its owner link. Use Visit on that device first.':
     'プロジェクトが引き継がれるまでは、オーナーリンクを開いたデバイスでのみサイトが開きます。先にそのデバイスで「Visit」を使用してください。',
+
+  // User detail security tab: passkeys and MFA recovery codes
+  'Manage the passkeys and MFA recovery codes issued for this user.':
+    'このユーザーに発行されたパスキーと MFA リカバリーコードを管理します。',
+  'Passkeys are created by the user from your app sign-in flow. Administrators can rename or revoke them here.':
+    'パスキーはアプリのサインインフローでユーザーが作成します。管理者はここで名前の変更や取り消しができます。',
+  'Passkeys are registered by the user on their device, not by an administrator.':
+    'パスキーは管理者ではなく、ユーザーがデバイス上で登録します。',
+  'This user has not registered a passkey. They can add one from your app sign-in flow.':
+    'このユーザーはまだパスキーを登録していません。アプリのサインインフローから追加できます。',
+  'The user will no longer be able to sign in with this passkey. This action cannot be undone.':
+    'このユーザーはこのパスキーでサインインできなくなります。この操作は元に戻せません。',
+  'MFA recovery codes': 'MFA リカバリーコード',
+  'Recovery codes let this user sign in when their second factor is unavailable. Each code works once.':
+    'リカバリーコードを使うと、2 つ目の要素が利用できないときもこのユーザーはサインインできます。各コードは 1 回だけ使用できます。',
+  'View codes': 'コードを表示',
+  'No recovery codes have been generated for this user yet.':
+    'このユーザーのリカバリーコードはまだ生成されていません。',
+  'Enable MFA for this user before generating recovery codes.':
+    'リカバリーコードを生成する前に、このユーザーの MFA を有効にしてください。',
+  'MFA is disabled for this user': 'このユーザーは MFA が無効です',
+  'Loading recovery codes...': 'リカバリーコードを読み込み中...',
+  'Generate recovery codes': 'リカバリーコードを生成',
+  'Recovery codes generated': 'リカバリーコードを生成しました',
+  'Recovery codes regenerated': 'リカバリーコードを再生成しました',
+  'Every recovery code issued for this user stops working immediately. Share the new codes with the user after they are generated.':
+    'このユーザーに発行されたすべてのリカバリーコードは直ちに無効になります。生成後、新しいコードを安全な方法でユーザーに共有してください。',
+  'Recovery codes are ready. Regenerating invalidates every existing code.':
+    'リカバリーコードは準備できています。再生成すると既存のコードはすべて無効になります。',
+  'Recovery codes already exist for this user.':
+    'このユーザーのリカバリーコードはすでに存在します。',
+  'Recovery code state could not be loaded.':
+    'リカバリーコードの状態を読み込めませんでした。',
+  'Save these recovery codes now.':
+    '今すぐこれらのリカバリーコードを保存してください。',
+  'Anyone with a code can pass this user second factor check.':
+    'コードを持っている人は誰でも、このユーザーの 2 つ目の要素の確認を通過できます。',
+  'Share these codes with the user through a secure channel. Each code can only be used once.':
+    '安全な経路でユーザーにコードを共有してください。各コードは 1 回だけ使用できます。',
 }

@@ -679,9 +679,9 @@ for (const [service, ns] of [
     }),
     R(service, `${base}/:functionId/deployments/duplicate`, "project/compute/duplicates.rs", {
       POST: {
-        anchor: '"Git deployment rebuilds require a compatible repository binding."',
+        anchor: "pub(super) async fn respond",
         status: "partial",
-        note: "501 when the deployment carries a VCS repository binding",
+        note: "VCS-bound duplication answers 501 in compute/remote.rs when the provider is unbound",
       },
     }),
     R(service, `${base}/:functionId/deployments/template`, "project/compute.rs", {
@@ -1031,15 +1031,15 @@ RULES.push(
   R("Project", "/v1/projects/:projectId/auth/:methodId", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
   R("Project", "/v1/projects/:projectId/auth/:policy", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
   R("Project", "/v1/projects/:projectId/keys", "project.rs", {
-    GET: { anchor: "Self::Key(route, Some(project))" },
-    POST: { anchor: "Self::Key(route, Some(project))" },
+    GET: { anchor: "Self::Key(key, Some(project))" },
+    POST: { anchor: "Self::Key(key, Some(project))" },
   }),
   R("Project", "/v1/projects/:projectId/keys/:keyId", "project.rs", {
-    GET: { anchor: "Self::Key(route, Some(project))" },
-    PUT: { anchor: "Self::Key(route, Some(project))" },
-    DELETE: { anchor: "Self::Key(route, Some(project))" },
+    GET: { anchor: "Self::Key(key, Some(project))" },
+    PUT: { anchor: "Self::Key(key, Some(project))" },
+    DELETE: { anchor: "Self::Key(key, Some(project))" },
   }),
-  R("Project", "/v1/projects/:projectId/jwts", "project.rs", { POST: { anchor: "Self::Key(route, Some(project))" } }),
+  R("Project", "/v1/projects/:projectId/jwts", "project.rs", { POST: { anchor: "keys::Route::lookup(method, action, true)" } }),
   R("Project", "/v1/projects/:projectId/platforms", "project.rs", {
     GET: { anchor: "Self::Platform(route, Some(project))" },
     POST: { anchor: "Self::Platform(route, Some(project))" },
@@ -1057,17 +1057,17 @@ RULES.push(
     PATCH: { anchor: "Self::EmailTemplate(route, Some(project))" },
   }),
   R("Project", "/v1/projects/:projectId/smtp", "project.rs", { PATCH: { anchor: "Self::Smtp(route, Some(project))" } }),
-  R("Project", "/v1/projects/:projectId/smtp/tests", "project.rs", {
+  R("Project", "/v1/projects/:projectId/smtp/tests", "project/smtp.rs", {
     POST: {
-      anchor: "Self::Smtp(route, Some(project))",
+      anchor: "requires an SMTP transport",
       status: "partial",
       note: "handler exists; always 501 (no SMTP transport)",
     },
   }),
   R("Project", "/v1/projects/:projectId/ldap", "project.rs", { PATCH: { anchor: "Self::Ldap(route, Some(project))" } }),
-  R("Project", "/v1/projects/:projectId/ldap/tests", "project.rs", {
+  R("Project", "/v1/projects/:projectId/ldap/tests", "project/ldap.rs", {
     POST: {
-      anchor: "Self::Ldap(route, Some(project))",
+      anchor: "requires an LDAP transport",
       status: "partial",
       note: "handler exists; always 501 (no LDAP transport)",
     },
@@ -1126,11 +1126,7 @@ RULES.push(
   R("Project", "/v1/project/oauth2", "project.rs", { GET: { anchor: '"/v1/project/oauth2"' } }),
   R("Project", "/v1/project/oauth2/:provider", "project.rs", {
     GET: { anchor: "Self::OAuth2Read(Some(id))" },
-    PATCH: {
-      anchor: "oauth2::has_provider(id)",
-      status: "partial",
-      note: "provider update validates and stores the configuration; provider-server flows are not deployed",
-    },
+    PATCH: { anchor: "oauth2::has_provider(id)" },
   }),
   R("Project", "/v1/project/sessions", "project.rs", { DELETE: { anchor: "Credentials::Sessions" } }),
   R("Project", "/v1/project/passwords", "project.rs", { DELETE: { anchor: "Credentials::Passwords" } }),
@@ -1150,10 +1146,10 @@ RULES.push(
   }),
   R("Project", "/v1/project/keys/ephemeral", "project.rs", { POST: { anchor: "Self::Key(route, None)" } }),
   R("Project", "/v1/project/platforms", "project.rs", { GET: { anchor: "Self::Platform(route, None)" } }),
-  R("Project", "/v1/project/platforms/:kind", "project.rs", {
+  R("Project", "/v1/project/platforms/:kind", "project/platforms.rs", {
     POST: { anchor: "(Method::Post, Some(kind), None) if !legacy" },
   }),
-  R("Project", "/v1/project/platforms/:kind/:platformId", "project.rs", {
+  R("Project", "/v1/project/platforms/:kind/:platformId", "project/platforms.rs", {
     PUT: { anchor: "(Method::Put, Some(kind), Some(id)) if !legacy" },
   }),
   R("Project", "/v1/project/platforms/:platformId", "project.rs", {
@@ -1168,17 +1164,17 @@ RULES.push(
     GET: { anchor: "Self::EmailTemplate(route, None)" },
   }),
   R("Project", "/v1/project/smtp", "project.rs", { PATCH: { anchor: "Self::Smtp(route, None)" } }),
-  R("Project", "/v1/project/smtp/tests", "project.rs", {
+  R("Project", "/v1/project/smtp/tests", "project/smtp.rs", {
     POST: {
-      anchor: "Self::Smtp(route, None)",
+      anchor: "requires an SMTP transport",
       status: "partial",
       note: "handler exists; always 501 (no SMTP transport)",
     },
   }),
   R("Project", "/v1/project/ldap", "project.rs", { PATCH: { anchor: "Self::Ldap(route, None)" } }),
-  R("Project", "/v1/project/ldap/tests", "project.rs", {
+  R("Project", "/v1/project/ldap/tests", "project/ldap.rs", {
     POST: {
-      anchor: "Self::Ldap(route, None)",
+      anchor: "requires an LDAP transport",
       status: "partial",
       note: "handler exists; always 501 (no LDAP transport)",
     },

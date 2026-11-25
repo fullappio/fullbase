@@ -54,7 +54,7 @@ and the coverage tables to judge a surface.
 
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
-| [deployment.md](deployment.md) | audit | current | Readiness audit of `wrangler.toml`: bindings, 126 migrations, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. |
+| [deployment.md](deployment.md) | audit | current | Readiness audit of `wrangler.toml`: bindings, 129 migrations, env vars and secrets, ingress, runtime gaps; provisioning commands in §15. |
 | [provisioning.md](provisioning.md) | runbook | current | Executable `provision-cloudflare.sh` runbook: validate, create D1/R2/queue/DLQ, apply, set secrets, build, deploy. Only `--check`/`--dry-run` were run. |
 | [operations.md](operations.md) | runbook | current | Target-state on-call runbook: service map, SLOs and alerts, D1/R2/Queue/DO recovery, key rotation, incident procedure. |
 | [observability.md](observability.md) | reference | current | Workers Logs, trace events and queue retry/DLQ settings added to the Worker config; config only, not deployed. |
@@ -69,9 +69,9 @@ and the coverage tables to judge a surface.
 | Document | Kind | Status | What it gives you |
 |---|---|---|---|
 | [data-model.md](data-model.md) | reference | snapshot | D1 schema and persistence reference: migration set, logical tables, FTS5, views, triggers, tenancy keys, row lifecycle. Written against 123 migrations. |
-| [migration-lint.md](migration-lint.md) | audit | current | Lints the 126-file D1 migration set: numbering, D1 compatibility, tenant keys; 126/126 replay, 151 tables, 13 FTS5 virtual tables, 10 top risks. |
-| [data-import.md](data-import.md) | audit | current | What the `fullboard-migration` importers load into D1 versus what the migrations created; residual import gaps after 126 migrations. |
-| [media-import.md](media-import.md) | plan | plan | Design for the missing `avatars-objects` and `videos-objects` importers that complete final-gaps item B2. Not implemented. |
+| [migration-lint.md](migration-lint.md) | audit | current | Lints the 129-file D1 migration set: numbering, D1 compatibility, tenant keys; 129/129 replay, 152 tables, 182 triggers, 22 views, open findings M-03/M-04/M-05/M-10 and residual M-08. |
+| [data-import.md](data-import.md) | audit | current | What the 29 `*-sql` importers, 6 artifact modes and 2 manifest modes load into D1 versus what 129 migrations created; coverage, residual gaps, import order, validation bar. |
+| [media-import.md](media-import.md) | plan | current | Media object import contract: R2 keys, digests, manifests and the `avatars-objects`/`videos-objects` prepare commands. The commands are registered; the upload applier is not. |
 | [retention.md](retention.md) | audit | snapshot | What is kept, how long and by what: 44 Cron entries, per-table matrix, R2 orphans, deletion gaps, 15 retention risks, unbounded tables. |
 
 ## Security and privacy
@@ -92,7 +92,7 @@ and the coverage tables to judge a surface.
 |---|---|---|---|
 | [sdk-api-coverage.md](sdk-api-coverage.md) | audit | current | Published SDK surface (789 locked methods) against Worker routes: 731 served, 14 partial, 0 missing normal methods, 44 preview-only; refreshed 23:34Z. |
 | [console-api-coverage.md](console-api-coverage.md) | audit | current | Console call sites against Worker routes: 1,011/1,011 in scope served, 0 missing, 554 Cloud-only; refreshed 23:34Z. |
-| [e2e-coverage.md](e2e-coverage.md) | audit | current | Reference E2E suites to migration scenarios: 158 manifests, 3,118 scenarios, 3,063 registered (3,017 HTTP + 46 realtime), 9 candidate-only manifests. |
+| [e2e-coverage.md](e2e-coverage.md) | audit | current | Reference E2E suites to migration scenarios: 158 manifests, 3,118 scenarios, 3,063 registered (3,017 HTTP + 46 realtime), 9 candidate-only manifests at its 23:34Z snapshot; the tree now has 164 / 3,197, 149 registered / 15 candidate-only. |
 | [console-ui-coverage.md](console-ui-coverage.md) | audit | snapshot | The 512 Console route sources against reference pages and Worker APIs; static, Console not built. Some “blocked” rows are now served. |
 | [console-ui-quality.md](console-ui-quality.md) | audit | snapshot | Console i18n, accessibility and route UX: 3 languages, 400 missing dictionary keys, focus/contrast findings, no automated a11y gate. |
 | [console-cloud-parity.md](console-cloud-parity.md) | plan | current | Per-family plan for Cloud-only, frontend-only and self-hosted-gated Console surfaces: current behaviour, correct gate, Worker support, ship prerequisites. Replaces the pending “console-feature-parity” request. |
@@ -128,30 +128,32 @@ and the coverage tables to judge a surface.
 
 The following documents cite counts that no longer match the tree. They remain useful for
 their analysis, but re-run the cited comparison before quoting a number. Current anchors:
-**126 migrations** (`0001`–`0140`), **1,510 contracts**, **851/851 routes**, **789 SDK
-methods**, **1,011/1,011 Console call sites**, **158 E2E manifests / 3,118 scenarios**.
+**129 migrations** (`0001`–`0142`, `0141` twice), **1,510 contracts**, **851/851 routes**, **789 SDK
+methods**, **1,011/1,011 Console call sites**, **164 E2E manifests / 3,197 scenarios**.
 
 | Document | Stale claim | Current state |
 |---|---|---|
-| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 126 migrations, `0001`–`0140` |
-| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 126 files, latest `0140`; table count not re-measured |
-| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 126 migrations; write-path counts still as audited |
-| [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 126 migrations |
-| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 126 migrations; regenerate the bundle and SBOM before quoting hashes |
-| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 126 migrations, last `0140`; the drill result itself stands for its 124-file input |
-| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 126 migrations; campaign inventory is 40/94 |
+| [architecture.md](architecture.md) | 113 migrations, `0001`–`0119`; local D1 “14 migrations behind” | 129 migrations, `0001`–`0142` |
+| [data-model.md](data-model.md) | 123 files, latest `0138`; 151 tables | 129 files, latest `0142`; 152 tables |
+| [concurrency.md](concurrency.md) | 269 Rust files; migrations `0001`–`0119` | 129 migrations; write-path counts still as audited |
+| [privacy.md](privacy.md) | 123 migrations and 273 Rust files at inspection | 129 migrations |
+| [sbom.md](sbom.md) | 123 migrations, `0001`–`0138`; 569 components from the 20:49Z bundle | 129 migrations; regenerate the bundle and SBOM before quoting hashes |
+| [backup-drill.md](backup-drill.md) | 124 migrations, last `0139`; pinned tree digest | 129 migrations, last `0142`; the drill result itself stands for its 124-file input |
+| [ci.md](ci.md) | Job description says 113 migrations; repeats 39/68 campaign counts | 129 migrations; campaign inventory is 40/94 |
+| [e2e-coverage.md](e2e-coverage.md) | 158 manifests / 3,118 scenarios / 9 candidate-only at 23:34Z | 164 manifests / 3,197 scenarios / 15 candidate-only |
 | [api-mapping.md](api-mapping.md) | 15 routes missing at the 22:00Z candidate snapshot | All 15 now have handlers (final-gaps §7) |
 | [config-coverage.md](config-coverage.md) | Two open catalogue mismatches (`rows.read`, `documents.read`, `war`) | Fixed in source; proof not rerun |
 | [security-review.md](security-review.md) | Findings 1, 2, 3, 5, 6 and 17 listed as open | 16 fixed, 2 partial, 2 open per security-verification |
 | [console-ui-coverage.md](console-ui-coverage.md) | Rows 2–12 “blocked” on missing routes | Routes now served; see the refreshed console-api-coverage |
 | [release-notes.md](release-notes.md) | Registry 99/720/570/112; SDK 703 served / 16 partial / 26 missing; Console 967/1,011 with 44 missing | Registry 504/336/570/91; SDK 731 / 14 / 0 normal (44 preview); Console 1,011/1,011, 0 missing |
-| [final-report.md](final-report.md) | E2E 140 manifests / 2,970 scenarios; local campaign 39 automated / 68 manual | 158 manifests / 3,118 scenarios (149 registered / 3,063); 40 automated / 94 manual |
+| [final-report.md](final-report.md) | E2E 140 manifests / 2,970 scenarios; local campaign 39 automated / 68 manual | 164 manifests / 3,197 scenarios (149 registered / 3,063, 15 candidate-only / 134); 40 automated / 94 manual |
 | [final-gaps.md](final-gaps.md) | §7 still calls 26 SDK methods and 44 Console sites missing; says the docs set grew to 42 files | Both surfaces now report 0 missing; 55 top-level doc files |
 | [migration-status.md](migration-status.md) | 45 documents; console feature parity listed as undocumented | 55 files; parity covered by console-cloud-parity and console-feature-gaps. Its registry (1,510 / 91 discovered) matches registry-final |
-| [local-campaign.md](local-campaign.md) | 110 artifacts, 39 automated / 68 manual, 140 registered manifests | 137 artifacts, 40 automated / 94 manual, 150 manifests listed (149 unique) |
+| [local-campaign.md](local-campaign.md) | 110 artifacts, 39 automated / 68 manual, 140 registered manifests | 137 artifacts, 40 automated / 94 manual, 164 scenario manifests (149 registered) |
 
 This index itself previously repeated the 45-document count, 15/2/3 security split, 967/1,011
-Console total, 26 missing SDK methods and 39/68 campaign counts. Those are corrected above.
+Console total, 26 missing SDK methods, 126 migrations and 39/68 campaign counts. Those are
+corrected above.
 
 ## Documents requested but absent
 

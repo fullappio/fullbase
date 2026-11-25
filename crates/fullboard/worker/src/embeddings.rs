@@ -103,7 +103,7 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
             "The requested service is disabled. You can enable the service from the Appwrite console.",
         );
     }
-    let provider = match provider(env) {
+    let provider = match provider(env)? {
         Ok(provider) => provider,
         Err(response) => return Ok(response),
     };
@@ -364,17 +364,18 @@ fn setting(env: &Env, name: &str) -> Option<String> {
 /// `_APP_EMBEDDING_PROVIDER`: `appwrite` (the default, and what an unset value
 /// means) or `local`. A name this runtime has no adapter for is an explicit
 /// 501, never a silent fallback to the remote default.
-fn provider(env: &Env) -> std::result::Result<Provider, Response> {
-    match setting(env, "EMBEDDING_PROVIDER").as_deref() {
-        None | Some("appwrite") => Ok(Provider::Appwrite),
-        Some("local") => Ok(Provider::Local),
-        Some(name) => Err(http::error(
+fn provider(env: &Env) -> Result<std::result::Result<Provider, Response>> {
+    let name = setting(env, "EMBEDDING_PROVIDER");
+    match name.as_deref() {
+        None | Some("appwrite") => Ok(Ok(Provider::Appwrite)),
+        Some("local") => Ok(Ok(Provider::Local)),
+        Some(name) => Ok(Err(http::error(
             501,
             "general_service_unsupported",
             &format!(
                 "The configured embedding provider \"{name}\" is not available in this Worker runtime. Set _APP_EMBEDDING_PROVIDER to \"appwrite\" or \"local\", or remove it."
             ),
-        )?),
+        )?)),
     }
 }
 
@@ -433,7 +434,7 @@ async fn embed(
     loop {
         match call(endpoint, timeout, api_key, &payload).await {
             Call::Ready { status, body } if (200..300).contains(&status) => {
-                return vectors(&body).ok_or(Failure::Unavailable);
+                return batch(&body, texts.len()).ok_or(Failure::Unavailable);
             }
             Call::Ready { status, body } => {
                 if let Some(failure) = too_long(&body) {
@@ -529,6 +530,13 @@ fn too_long(body: &[u8]) -> Option<Failure> {
     })
 }
 
+/// The provider answer, accepted only when it carries exactly one vector per
+/// text in the batch: the reference embedder raises on a count mismatch, which
+/// this route reports as a failed chunk rather than misaligned results.
+fn batch(body: &[u8], expected: usize) -> Option<Vec<Vec<f64>>> {
+    vectors(body).filter(|vectors| vectors.len() == expected)
+}
+
 /// Validates the provider answer the way the adapter does: an object with one
 /// non-empty numeric vector per text, in order. Tokens and duration are not
 /// part of the response.
@@ -552,7 +560,7 @@ fn vectors(body: &[u8]) -> Option<Vec<Vec<f64>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_blank, vectors};
+    use super::{MODELS, batch, is_blank, local_vector, vectors};
 
     #[test]
     fn blank_uses_unicode_separators_and_format_characters() {
@@ -572,5 +580,27 @@ mod tests {
         assert_eq!(vectors(br#"{"embeddings":[["x"]]}"#), None);
         assert_eq!(vectors(br#"{"embeddings":[[0]]"#), None);
         assert_eq!(vectors(br#"[]"#), None);
+    }
+
+    #[test]
+    fn batch_requires_one_vector_per_text() {
+        assert_eq!(batch(br#"{"embeddings":[[0],[1]]}"#, 2), Some(vec![vec![0.0], vec![1.0]]));
+        assert_eq!(batch(br#"{"embeddings":[[0],[1]]}"#, 1), None);
+        assert_eq!(batch(br#"{"embeddings":[[0]]}"#, 2), None);
+        assert_eq!(batch(br#"{"embeddings":[]}"#, 0), Some(Vec::new()));
+    }
+
+    #[test]
+    fn local_vectors_are_deterministic_and_model_sized() {
+        for model in MODELS {
+            let first = local_vector(model, "Appwrite helps developers build applications.");
+            let second = local_vector(model, "Appwrite helps developers build applications.");
+            let other = local_vector(model, "Find documents with semantic search.");
+            assert_eq!(first.len(), model.dimension);
+            assert_eq!(first, second, "{} must be deterministic", model.name);
+            assert_ne!(first, other, "{} must separate texts", model.name);
+            assert!(first.iter().all(|value| value.is_finite() && (-1.0..=1.0).contains(value)));
+            assert!(first.iter().any(|value| *value != 0.0));
+        }
     }
 }

@@ -1,12 +1,15 @@
 // Static site serving proof.
 //
-// Exercises the Worker's custom-domain and preview-URL serving against a real
-// Miniflare D1 + R2 state: index and clean-URL resolution, directory redirects,
-// SPA fallback, the documented custom-404 fallback, HEAD, byte ranges,
-// conditional requests, percent-encoding, case sensitivity, `.env` withholding,
-// path-traversal refusal, CORS/security headers, branded error pages, the
-// project resource block list, preview internal-key exemptions, a missing
-// deployment, a disabled site and cross-project isolation with identical
+// Exercises the Worker's custom-domain, subdomain and preview-URL serving
+// against a real Miniflare D1 + R2 state: index and clean-URL resolution,
+// directory redirects, SPA fallback, the documented custom-404 fallback,
+// immutable caching for hashed assets, `Content-Type`, HEAD, byte ranges,
+// conditional requests, precompressed gzip/brotli pass-through,
+// percent-encoding, case sensitivity, `.well-known` publication, build-internal
+// withholding, path-traversal refusal, CORS/security headers, branded error
+// pages, per-domain redirect rules, the project resource block list, preview
+// internal-key exemptions, missing/deleted deployments, disabled and deleted
+// sites, disabled rules and cross-project isolation with identical
 // project-visible identifiers.
 //
 // Run after building the Worker and applying the migrations in a fresh local
@@ -33,6 +36,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 
 const [bundle, dataDirectory] = process.argv.slice(2);
 if (!bundle || !dataDirectory) {
@@ -94,12 +98,22 @@ const modifiedAt = 1_767_225_600; // Thu, 01 Jan 2026 00:00:00 GMT
 const lastModified = "Thu, 01 Jan 2026 00:00:00 GMT";
 const cacheControl = "public, max-age=0, must-revalidate";
 const cdnCacheControl = "no-store";
+const immutableCache = "public, max-age=31536000, immutable";
 const html = "text/html; charset=utf-8";
 const text = "text/plain; charset=utf-8";
+const javascript = "text/javascript; charset=utf-8";
+const json = "application/json";
 const binary = "application/octet-stream";
 
 const block = Buffer.from("0123456789abcdefghijklmnopqrstuv");
 const secret = "A secret that must never be served";
+const script = "console.log('immutable')\n";
+const scriptBytes = Buffer.from(script);
+const scriptBrotli = brotliCompressSync(scriptBytes);
+const scriptGzip = gzipSync(scriptBytes);
+const indexHtml = "<h1>A index</h1>";
+const indexBrotli = brotliCompressSync(Buffer.from(indexHtml));
+const indexGzip = gzipSync(Buffer.from(indexHtml));
 
 async function cleanup() {
   projectMetadata[projectA].blocks = [];
@@ -199,27 +213,51 @@ async function seedSite({
     .run();
 }
 
-async function seedRule({ project, id, domain, deployment, site, trigger = "manual" }) {
-  const document = JSON.stringify({
-    $id: id,
-    domain,
-    type: "deployment",
-    status: "verified",
-    trigger,
-    deploymentId: deployment,
-    deploymentResourceType: "site",
-    deploymentResourceId: site,
-  });
+async function seedRule({
+  project,
+  id,
+  domain,
+  deployment,
+  site,
+  trigger = "manual",
+  routeEnabled = 1,
+  kind = "deployment",
+  target,
+  status = 301,
+}) {
+  const document =
+    kind === "redirect"
+      ? JSON.stringify({
+          $id: id,
+          domain,
+          type: "redirect",
+          status: "verified",
+          redirectUrl: target,
+          redirectStatusCode: status,
+        })
+      : JSON.stringify({
+          $id: id,
+          domain,
+          type: "deployment",
+          status: "verified",
+          trigger,
+          deploymentId: deployment,
+          deploymentResourceType: "site",
+          deploymentResourceId: site,
+        });
   await db
     .prepare(
       "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document) VALUES(?1,?2,?3,?4,?5,?6)",
     )
-    .bind(project, id, domain, 1, "{}", document)
+    .bind(project, id, domain, routeEnabled, "{}", document)
     .run();
 }
 
 async function request(host, path, init = {}, scheme = "http") {
-  const response = await runtime.dispatchFetch(`${scheme}://${host}${path}`, { redirect: "manual", ...init });
+  // The scenarios pin `identity` so body hashes do not depend on the client's
+  // default compression; encoding tests override this explicitly.
+  const headers = { "accept-encoding": "identity", ...(init.headers ?? {}) };
+  const response = await runtime.dispatchFetch(`${scheme}://${host}${path}`, { redirect: "manual", ...init, headers });
   const bytes = Buffer.from(await response.arrayBuffer());
   return { status: response.status, headers: response.headers, body: bytes.toString("utf8"), bytes };
 }
@@ -268,8 +306,9 @@ try {
   await cleanup();
 
   // Project A: a static site with a custom 404 fallback, a clean URL, a
-  // directory index, a binary asset, a percent-encoded name and a synthetic
-  // environment file.
+  // directory index, a binary asset, a percent-encoded name, hashed assets with
+  // precompressed siblings, a public `.well-known` file, build internals that
+  // must stay private and a synthetic environment file.
   await seedSite({
     project: projectA,
     site: "static-shared",
@@ -277,12 +316,24 @@ try {
     deployment: "static-ready",
     fallback: "404.html",
     files: [
-      { path: "index.html", body: "<h1>A index</h1>", type: html },
+      { path: "index.html", body: indexHtml, type: html },
+      { path: "index.html.br", body: indexBrotli, type: binary },
+      { path: "index.html.gz", body: indexGzip, type: binary },
       { path: "guide.html", body: "<h1>Guide</h1>", type: html },
       { path: "docs/index.html", body: "<h1>Docs</h1>", type: html },
       { path: "assets/block.bin", body: block, type: binary },
       { path: "assets/Bonjour monde.txt", body: "bonjour", type: text },
       { path: "assets/secret-a.txt", body: secret, type: text },
+      { path: "assets/app.js", body: script, type: javascript },
+      { path: "assets/app.4f3a2b1c.js", body: scriptBytes, type: javascript },
+      { path: "assets/app.4f3a2b1c.js.br", body: scriptBrotli, type: binary },
+      { path: "assets/app.4f3a2b1c.js.gz", body: scriptGzip, type: binary },
+      { path: ".well-known/assetlinks.json", body: "[]", type: json },
+      { path: "__opr/index.js", body: "withheld", type: javascript },
+      { path: ".extracted/index.js", body: "withheld", type: javascript },
+      { path: "code.tar", body: "withheld", type: binary },
+      { path: "code.tar.gz", body: "withheld", type: binary },
+      { path: "code.sqfs", body: "withheld", type: binary },
       { path: "404.html", body: "<h1>Custom A 404</h1>", type: html },
       { path: ".env.synthetic", body: "STATIC_SECRET=never", type: text },
     ],
@@ -377,6 +428,22 @@ try {
     status: "building",
     files: [{ path: "index.html", body: "<h1>Building preview</h1>", type: html }],
   });
+  // Two resources used to prove that deleting the site, or its pinned
+  // deployment, never leaves the host serving bytes.
+  await seedSite({
+    project: projectA,
+    site: "static-deleted",
+    siteSequence: "872",
+    deployment: "deleted-ready",
+    files: [{ path: "index.html", body: "<h1>Deleted index</h1>", type: html }],
+  });
+  await seedSite({
+    project: projectA,
+    site: "static-gone",
+    siteSequence: "873",
+    deployment: "gone-ready",
+    files: [{ path: "index.html", body: "<h1>Gone index</h1>", type: html }],
+  });
 
   await seedRule({
     project: projectA,
@@ -458,6 +525,47 @@ try {
     site: "static-shared",
     trigger: "deployment",
   });
+  // Platform hosts for branch and commit previews are plain subdomains of the
+  // sites domain; resolution is the same exact rule lookup.
+  await seedRule({
+    project: projectA,
+    id: "rule-subdomain-a",
+    domain: "commit-abc123-static-proof-a.sites.test",
+    deployment: "static-ready",
+    site: "static-shared",
+  });
+  // A domain-level redirect rule is served before any site lookup.
+  await seedRule({
+    project: projectA,
+    id: "rule-redirect-a",
+    domain: "redirect-a.test",
+    kind: "redirect",
+    target: "https://example.test/new-home",
+    status: 308,
+  });
+  // A disabled rule answers the reference's `rule_not_found`.
+  await seedRule({
+    project: projectA,
+    id: "rule-route-disabled-a",
+    domain: "disabled-rule-a.test",
+    deployment: "static-ready",
+    site: "static-shared",
+    routeEnabled: 0,
+  });
+  await seedRule({
+    project: projectA,
+    id: "rule-deleted-a",
+    domain: "deleted-a.test",
+    deployment: "deleted-ready",
+    site: "static-deleted",
+  });
+  await seedRule({
+    project: projectA,
+    id: "rule-gone-a",
+    domain: "gone-a.test",
+    deployment: "gone-ready",
+    site: "static-gone",
+  });
 
   // Index, cache headers, validator headers and request logging.
   const root = await request("static-a.test", "/");
@@ -479,6 +587,32 @@ try {
     .first();
   assert.ok(logged.total > 0, "the static request is recorded in the site log");
   passed("index_and_headers");
+
+  // Hashed names are immutable for the lifetime of the deployment; unhashed
+  // names and HTML keep the reference's revalidating policy.
+  const hashed = await request("static-a.test", "/assets/app.4f3a2b1c.js");
+  assert.equal(hashed.status, 200);
+  assert.equal(hashed.body, script);
+  assert.equal(header(hashed, "content-type"), javascript);
+  assert.equal(header(hashed, "cache-control"), immutableCache);
+  assert.equal(header(hashed, "cdn-cache-control"), immutableCache);
+  assert.equal(header(hashed, "content-encoding"), null);
+  assert.match(header(hashed, "vary"), /Accept-Encoding/i);
+  const mutable = await request("static-a.test", "/assets/app.js");
+  assert.equal(mutable.status, 200);
+  assert.equal(mutable.body, script);
+  assert.equal(header(mutable, "cache-control"), cacheControl);
+  assert.equal(header(mutable, "cdn-cache-control"), cdnCacheControl);
+  assert.equal(header(mutable, "content-encoding"), null);
+  assert.doesNotMatch(header(mutable, "vary") ?? "", /Accept-Encoding/i);
+  const immutablePreview = await request("preview-a.test", "/assets/app.4f3a2b1c.js", {
+    headers: { "x-appwrite-key": internalKey() },
+  });
+  assert.equal(immutablePreview.status, 200);
+  assert.equal(immutablePreview.body, script);
+  assert.match(header(immutablePreview, "cache-control"), /^no-store/);
+  assert.equal(header(immutablePreview, "cdn-cache-control"), "no-store");
+  passed("immutable_cache_headers");
 
   // Baseline CORS/security headers: the rule's own host and the project's
   // registered platform hosts may be reflected; unknown origins get no ACAO.

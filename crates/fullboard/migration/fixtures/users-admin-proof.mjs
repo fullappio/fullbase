@@ -1001,6 +1001,16 @@ try {
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/recovery-codes", { method: "PUT" });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.notDeepEqual(response.body.recoveryCodes, recoveryCodes);
+  sensitive(response, "mfa recovery rotate");
+  // The reference generation event marks recoveryCodes sensitive; the outbox
+  // must not copy the plaintext codes to webhooks or functions.
+  const recoveryEvent = await scalar(
+    "SELECT payload FROM platform_outbox WHERE project_id=? AND event='users.proof-mfa.update.mfa.recovery-codes' ORDER BY id DESC LIMIT 1",
+    project,
+  );
+  assert.ok(recoveryEvent, "recovery rotation event exists");
+  assert.ok(!recoveryEvent.payload.includes(recoveryCodes[0]), "recovery event does not leak codes");
+  assert.deepEqual(JSON.parse(recoveryEvent.payload), { recoveryCodes: [] });
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/factors");
   assert.equal(response.body.recoveryCode, true);
 
@@ -1013,11 +1023,16 @@ try {
   ).run();
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/factors");
   assert.equal(response.body.totp, true);
-  response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/authenticators/email", { method: "DELETE" });
-  assert.equal(response.status, 400);
-  assert.equal(response.body.type, "general_argument_invalid");
+  for (const type of ["email", "phone", "custom", "recoveryCode"]) {
+    response = await request(project, writeKey, `/v1/users/proof-mfa/mfa/authenticators/${type}`, {
+      method: "DELETE",
+    });
+    assert.equal(response.status, 400, type);
+    assert.equal(response.body.type, "general_argument_invalid", type);
+  }
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/authenticators/totp", { method: "DELETE" });
   assert.equal(response.status, 204);
+  sensitive(response, "mfa authenticator delete");
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/authenticators/totp", { method: "DELETE" });
   assert.equal(response.status, 404);
   assert.equal(response.body.type, "user_authenticator_not_found");
@@ -1047,6 +1062,18 @@ try {
   });
   assert.equal(response.status, 200);
   passed("mfa_admin");
+
+  // 9b. Every factor type the reference reports, including the opt-in custom one.
+  response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/mfa/factors");
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(Object.keys(response.body).sort(), ["custom", "email", "phone", "recoveryCode", "totp"]);
+  assert.equal(response.body.custom, true);
+  assert.equal(response.body.totp, false);
+  assert.equal(response.body.email, false);
+  assert.equal(response.body.phone, false);
+  assert.equal(response.body.recoveryCode, false);
+  sensitive(response, "custom factor list");
+  passed("mfa_factor_matrix");
 
   // 10. Passkey administration. The reference has no admin create route; account self-service owns it.
   response = await request(project, writeKey, "/v1/users", {
@@ -1226,8 +1253,33 @@ try {
   ]);
   assert.ok((await count("platform_sessions", "proof-delete")) > 0);
   assert.ok((await count("platform_account_tokens", "proof-delete")) > 0);
+  const deletePush = "delete-secret-device-9876";
+  await stmt(
+    "UPDATE platform_users SET account_profile=json_set(account_profile,'$.targets', json_insert(coalesce(json_extract(account_profile,'$.targets'), json('[]')), '$[#]', json(?))) WHERE project_id=? AND id=?",
+    JSON.stringify({
+      $id: "proof-delete-push",
+      $createdAt: stamp,
+      $updatedAt: stamp,
+      name: "Delete Device",
+      userId: "proof-delete",
+      providerId: "",
+      providerType: "push",
+      identifier: deletePush,
+      expired: false,
+    }),
+    project,
+    "proof-delete",
+  ).run();
   response = await request(project, writeKey, "/v1/users/proof-delete", { method: "DELETE" });
   assert.equal(response.status, 204);
+  sensitive(response, "user delete");
+  const deleteEvent = await scalar(
+    "SELECT payload FROM platform_outbox WHERE project_id=? AND event='users.proof-delete.delete' ORDER BY id DESC LIMIT 1",
+    project,
+  );
+  assert.ok(deleteEvent, "delete event exists");
+  assert.ok(!deleteEvent.payload.includes(deletePush), "delete event has no push token");
+  assert.equal("targets" in JSON.parse(deleteEvent.payload), false, "delete event has no targets");
   for (const table of [
     "platform_sessions",
     "platform_account_tokens",
@@ -1241,6 +1293,18 @@ try {
     assert.equal(await count(table, "proof-delete"), 0, table);
   }
   assert.equal(Number((await scalar("SELECT count(*) AS total FROM platform_users WHERE project_id=? AND id=?", project, "proof-delete")).total), 0);
+  assert.equal(
+    Number(
+      (
+        await scalar(
+          "SELECT count(*) AS total FROM platform_identity_email_owners WHERE project_id=? AND user_id=?",
+          project,
+          "proof-delete",
+        )
+      ).total,
+    ),
+    0,
+  );
   assert.ok(
     await scalar(
       "SELECT 1 AS present FROM platform_outbox WHERE project_id=? AND event=? AND audit_event='user.delete'",
@@ -1279,6 +1343,252 @@ try {
   );
   assert.equal((await request(project, writeKey, "/v1/users/proof-mfa/logs")).status, 404);
   passed("audit_rows");
+
+  // 13. P-01/P-05: no verifier material and no push device credentials in any
+  // admin read, and no targets in any user event payload.
+  response = await request(project, writeKey, "/v1/users", {
+    method: "POST",
+    body: {
+      userId: "proof-privacy",
+      email: "proof-privacy@example.com",
+      phone: "+16175551219",
+      password: "Synthetic-pass-1234",
+      name: "Privacy User",
+    },
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  redactedUser(response.body, "privacy create");
+  noVerifierMaterial(response, "privacy create");
+  sensitive(response, "privacy create");
+  const privacyPush = "privacy-device-token-qrst";
+  await stmt(
+    "UPDATE platform_users SET account_profile=json_set(account_profile,'$.targets', json_insert(coalesce(json_extract(account_profile,'$.targets'), json('[]')), '$[#]', json(?))) WHERE project_id=? AND id=?",
+    JSON.stringify({
+      $id: "proof-privacy-push",
+      $createdAt: stamp,
+      $updatedAt: stamp,
+      name: "Privacy Device",
+      userId: "proof-privacy",
+      providerId: "",
+      providerType: "push",
+      identifier: privacyPush,
+      expired: false,
+    }),
+    project,
+    "proof-privacy",
+  ).run();
+  const maskedPush = (body) => body.targets.find((target) => target.providerType === "push");
+  response = await request(project, writeKey, "/v1/users/proof-privacy");
+  assert.equal(response.status, 200);
+  redactedUser(response.body, "privacy get");
+  noVerifierMaterial(response, "privacy get");
+  sensitive(response, "privacy get");
+  assert.equal(maskedPush(response.body).identifier, "push:qrst");
+  assert.equal(response.body.targets.find((target) => target.providerType === "email").identifier, "proof-privacy@example.com");
+  assert.ok(!response.text.includes(privacyPush), "get response has no push token");
+  response = await request(project, writeKey, "/v1/users?search=proof-privacy@example.com");
+  assert.equal(response.status, 200);
+  assert.equal(response.body.total, 1);
+  redactedUser(response.body.users[0], "privacy list");
+  noVerifierMaterial(response, "privacy list");
+  sensitive(response, "privacy list");
+  assert.equal(maskedPush(response.body.users[0]).identifier, "push:qrst");
+  assert.ok(!response.text.includes(privacyPush), "list response has no push token");
+
+  response = await request(project, writeKey, "/v1/users/proof-privacy/labels", {
+    method: "PUT",
+    body: { labels: ["privacy"] },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  redactedUser(response.body, "privacy labels");
+  sensitive(response, "privacy labels");
+  const updateEvent = await scalar(
+    "SELECT payload FROM platform_outbox WHERE project_id=? AND event='users.proof-privacy.update.labels' ORDER BY id DESC LIMIT 1",
+    project,
+  );
+  assert.ok(updateEvent, "labels event exists");
+  assert.ok(!updateEvent.payload.includes(privacyPush), "update event has no push token");
+  assert.equal("targets" in JSON.parse(updateEvent.payload), false, "update event has no targets");
+  assert.deepEqual(JSON.parse(updateEvent.payload).labels, ["privacy"]);
+  assert.equal(JSON.parse(updateEvent.payload).email, "proof-privacy@example.com");
+  const createEvent = await scalar(
+    "SELECT payload FROM platform_outbox WHERE project_id=? AND event='users.proof-privacy.create' LIMIT 1",
+    project,
+  );
+  assert.ok(createEvent, "create event exists");
+  assert.equal("targets" in JSON.parse(createEvent.payload), false, "create event has no targets");
+  passed("privacy_redaction");
+
+  // 14. P-02: admin session and identity reads never decrypt third-party OAuth
+  // tokens. The rows deliberately hold unsealed values, so a decrypt attempt
+  // would fail the request instead of returning a 200.
+  response = await request(project, writeKey, "/v1/users", {
+    method: "POST",
+    body: {
+      userId: "proof-oauth",
+      email: "proof-oauth@example.com",
+      password: "Synthetic-pass-1234",
+      name: "OAuth User",
+    },
+  });
+  assert.equal(response.status, 201);
+  const oauthSession = await request(project, writeKey, "/v1/users/proof-oauth/sessions", { method: "POST" });
+  assert.equal(oauthSession.status, 201, JSON.stringify(oauthSession.body));
+  const oauthTokens = {
+    providerAccessToken: "oauth-access-secret-123",
+    providerRefreshToken: "oauth-refresh-secret-456",
+    providerIdToken: "oauth-id-secret-789",
+  };
+  await db.batch([
+    stmt(
+      "UPDATE platform_sessions SET provider_credentials=? WHERE project_id=? AND user_id=? AND id=?",
+      JSON.stringify(oauthTokens),
+      project,
+      "proof-oauth",
+      oauthSession.body.$id,
+    ),
+    stmt(
+      "INSERT INTO platform_identities(project_id,id,user_id,provider,provider_uid,provider_email,response,credentials) VALUES(?,?,?,?,?,?,?,?)",
+      project,
+      "proof-oauth-identity",
+      "proof-oauth",
+      "github",
+      "proof-oauth-uid",
+      "proof-oauth@example.com",
+      "{}",
+      JSON.stringify(oauthTokens),
+    ),
+  ]);
+  for (const key of [writeKey, readKey]) {
+    response = await request(project, key, "/v1/users/proof-oauth/sessions");
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.ok(response.body.sessions.length >= 1);
+    for (const item of response.body.sessions) {
+      assert.equal(item.providerAccessToken, "");
+      assert.equal(item.providerRefreshToken, "");
+    }
+    for (const token of Object.values(oauthTokens)) {
+      assert.ok(!response.text.includes(token), "admin session list leaks " + token);
+    }
+    sensitive(response, "oauth session list");
+  }
+  for (const key of [writeKey, readKey]) {
+    response = await request(
+      project,
+      key,
+      "/v1/users/identities?" + query({ method: "equal", attribute: "userId", values: ["proof-oauth"] }),
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.total, 1);
+    assert.equal(response.body.identities[0].providerAccessToken, "");
+    assert.equal(response.body.identities[0].providerRefreshToken, "");
+    assert.equal(response.body.identities[0].providerIdToken, "");
+    for (const token of Object.values(oauthTokens)) {
+      assert.ok(!response.text.includes(token), "admin identity list leaks " + token);
+    }
+    sensitive(response, "oauth identity list");
+  }
+  passed("oauth_token_redaction");
+
+  // 15. P-14: a corrected e-mail releases the old address and its ownership row,
+  // unless an OAuth identity still claims it.
+  const ownerOf = async (email) =>
+    scalar(
+      "SELECT user_id FROM platform_identity_email_owners WHERE project_id=? AND email=?",
+      project,
+      email.toLowerCase(),
+    );
+  const legacyCount = async (user, email) =>
+    Number(
+      (
+        await scalar(
+          "SELECT count(*) AS total FROM platform_legacy_identity_emails WHERE project_id=? AND user_id=? AND lower(email)=?",
+          project,
+          user,
+          email.toLowerCase(),
+        )
+      ).total,
+    );
+  response = await request(project, writeKey, "/v1/users", {
+    method: "POST",
+    body: {
+      userId: "proof-owner-old",
+      email: "proof-owner-old@example.com",
+      password: "Synthetic-pass-1234",
+    },
+  });
+  assert.equal(response.status, 201);
+  await stmt(
+    "INSERT INTO platform_legacy_identity_emails(project_id,user_id,email) VALUES(?,?,?)",
+    project,
+    "proof-owner-old",
+    "proof-owner-old@example.com",
+  ).run();
+  assert.equal((await ownerOf("proof-owner-old@example.com")).user_id, "proof-owner-old");
+  response = await request(project, writeKey, "/v1/users/proof-owner-old/email", {
+    method: "PATCH",
+    body: { email: "proof-owner-new@example.com" },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  sensitive(response, "ownership email change");
+  assert.equal(await legacyCount("proof-owner-old", "proof-owner-old@example.com"), 0);
+  assert.equal(await ownerOf("proof-owner-old@example.com"), undefined);
+  response = await request(project, writeKey, "/v1/users", {
+    method: "POST",
+    body: { userId: "proof-owner-reuse", email: "proof-owner-old@example.com", password: "Synthetic-pass-1234" },
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  response = await request(project, writeKey, "/v1/users", {
+    method: "POST",
+    body: {
+      userId: "proof-owner-identity",
+      email: "proof-owner-identity@example.com",
+      password: "Synthetic-pass-1234",
+    },
+  });
+  assert.equal(response.status, 201);
+  await stmt(
+    "INSERT INTO platform_identities(project_id,id,user_id,provider,provider_uid,provider_email,response) VALUES(?,?,?,?,?,?,?)",
+    project,
+    "proof-owner-identity-row",
+    "proof-owner-identity",
+    "github",
+    "proof-owner-identity-uid",
+    "proof-owner-identity@example.com",
+    "{}",
+  ).run();
+  assert.equal((await ownerOf("proof-owner-identity@example.com")).user_id, "proof-owner-identity");
+  response = await request(project, writeKey, "/v1/users/proof-owner-identity/email", {
+    method: "PATCH",
+    body: { email: "proof-owner-identity-new@example.com" },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal((await ownerOf("proof-owner-identity@example.com")).user_id, "proof-owner-identity");
+  passed("email_ownership_release");
+
+  // 16. Import variants reject malformed verifiers before writing a user.
+  const invalidHashes = [
+    ["md5", { password: "short" }, "md5 length"],
+    ["bcrypt", { password: "not-a-bcrypt-hash" }, "bcrypt format"],
+    ["argon2", { password: "not-an-argon2-hash" }, "argon2 format"],
+    ["sha", { password: "4243da0a694e8a2f727c8060fe0507c8fa01ca68146c76d2c190805b638c20c6", passwordVersion: "md4" }, "sha version"],
+    ["scrypt", { password: "3fdef49701bc4cfaacd551fe017283513284b4731e6945c263246ef948d3cf63", passwordCpu: 16384 }, "scrypt salt"],
+    ["scrypt-modified", { password: "UlM7JiXRcQhzAGlaonpSqNSLIz475WMddOgLjej5De9vxTy48K6WtqlEzrRFeK4t0COfMhWCb8wuMHgxOFCHFQ==", passwordSalt: "UxLMreBr6tYyjQ==" }, "scrypt-modified separator"],
+    ["phpass", { password: "not-a-phpass-hash" }, "phpass format"],
+  ];
+  for (const [index, [path, extra, label]] of invalidHashes.entries()) {
+    response = await request(project, writeKey, `/v1/users/${path}`, {
+      method: "POST",
+      body: {
+        userId: `invalid-hash-${index}`,
+        email: `invalid-hash-${index}@example.com`,
+        name: `Invalid ${index}`,
+        ...extra,
+      },
+    });
+    assert.equal(response.status, 400, label + ": " + JSON.stringify(response.body));
+  }
+  passed("hash_variant_validation");
 
   process.stdout.write(
     JSON.stringify({ suite: "users-admin-proof", scope: "candidate", status: "passed", scenarios }) + "\n",

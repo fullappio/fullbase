@@ -934,4 +934,3 @@ fn now_ms() -> i64 {
 fn stamp() -> Result<String> {
     iso(now_ms())
 }
-

@@ -17,6 +17,7 @@
 // remote service. The state directory is disposable.
 
 import { createHash } from "node:crypto";
+import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -727,7 +728,7 @@ function benchHeaders() {
     "x-appwrite-project": PROJECT,
     accept: "application/json",
     "user-agent": "fullboard-loadbench/1",
-    cookie: `a_session_${PROJECT}=${Buffer.from(JSON.stringify({ id: SESSION, secret: SESSION_SECRET })).toString("base64")}`,
+    cookie: `a_session_${PROJECT}=${Buffer.from(JSON.stringify({ id: USER, secret: SESSION_SECRET })).toString("base64")}`,
   };
 }
 
@@ -939,10 +940,11 @@ async function runCell(baseUrl, route, concurrency, durationMs, timeoutMs) {
       attempted += 1;
       const key = result.status > 0 ? String(result.status) : "network";
       statuses[key] = (statuses[key] ?? 0) + 1;
-      if (result.error || result.status >= 400 || result.status === 0) {
+      const accepted = result.status === 101 || (result.status >= 200 && result.status < 300);
+      if (result.error || !accepted) {
         errors += 1;
         if (!firstError) firstError = { status: result.status, error: result.error, body: result.errorBody };
-      } else if (result.status >= 200 && result.status < 300) {
+      } else {
         success += 1;
         latencies.push(result.ms);
         bytes += result.bytes;
@@ -984,6 +986,10 @@ function markdown(summary) {
   lines.push("| Route | Concurrency | Requests | 2xx | Errors | RPS | p50 ms | p95 ms | p99 ms | max ms | Worker CPU ms/req |");
   lines.push("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
   for (const route of summary.routes) {
+    if (route.skipped) {
+      lines.push(`| ${route.name} | - | - | - | - | - | - | - | - | - | not run: ${route.reason} |`);
+      continue;
+    }
     for (const cell of route.cells) {
       lines.push(
         `| ${route.name} | ${cell.concurrency} | ${cell.attempted} | ${cell.success} | ${cell.errors} | ${cell.rps} | ${cell.latencyMs.p50 ?? "-"} | ${cell.latencyMs.p95 ?? "-"} | ${cell.latencyMs.p99 ?? "-"} | ${cell.latencyMs.max ?? "-"} | ${cell.workerCpuMsPerRequest ?? "-"} |`,
@@ -1005,6 +1011,7 @@ async function main() {
   mkdirSync(options.out, { recursive: true });
   options.work = join(options.out, "workloads");
 
+  process.__loadAtStart = readFileSync("/proc/loadavg", "utf8").trim();
   const bundle = bundleInfo(options.bundle);
   process.stderr.write(
     `bundle ${bundle.directory}\n  index.js ${bundle.index.sha256}\n  index_bg.wasm ${bundle.wasm.sha256}\n`,
@@ -1038,6 +1045,24 @@ async function main() {
   try {
     for (const route of selected) {
       process.stderr.write(`route ${route.name}\n`);
+      const preflight = route.websocket
+        ? await websocketOnce(route, 15_000)
+        : await httpOnce(baseUrl, route, 0, 15_000);
+      process.stderr.write(`  preflight ${preflight.status}${preflight.error ? ` ${preflight.error}` : ""}\n`);
+      if (preflight.error || preflight.status >= 400) {
+        const reason = preflight.error ? `network ${preflight.error}` : `HTTP ${preflight.status}`;
+        process.stderr.write(`  unavailable (${reason}): ${preflight.errorBody?.slice(0, 160) ?? ""}\n`);
+        results.push({
+          name: route.name,
+          label: route.label,
+          skipped: true,
+          reason,
+          firstError: { status: preflight.status, error: preflight.error, body: preflight.errorBody },
+          warmup: null,
+          cells: [],
+        });
+        continue;
+      }
       const warm = await warmup(baseUrl, route, options.warmupMs);
       if (warm && warm.success === 0) {
         process.stderr.write(`  warmup failed: ${JSON.stringify(warm.firstError)}\n`);
@@ -1059,7 +1084,7 @@ async function main() {
             `${cell.firstError ? ` first=${JSON.stringify(cell.firstError)}` : ""}\n`,
         );
       }
-      results.push({ name: route.name, label: route.label, warmup: warm, cells });
+      results.push({ name: route.name, label: route.label, preflight: preflight.status, warmup: warm, cells });
     }
   } finally {
     await runtime.dispose();
@@ -1069,6 +1094,13 @@ async function main() {
   const summary = {
     version: 1,
     startedAt,
+    hostAtStart: {
+      loadAverage: process.__loadAtStart,
+      node: process.version,
+      cpus: process.availableParallelism?.() ?? null,
+      cpuModel: os.cpus()[0]?.model ?? null,
+      memoryTotalBytes: os.totalmem(),
+    },
     finishedAt: new Date().toISOString(),
     bundle,
     migrations: {

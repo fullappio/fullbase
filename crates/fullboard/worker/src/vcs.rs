@@ -371,11 +371,7 @@ impl<'a> Route<'a> {
                 }
                 match jobs::status(&db, &caller.project, id).await? {
                     Some(job) => private_json(&job),
-                    None => http::error(
-                        404,
-                        "job_not_found",
-                        "VCS job with the requested ID could not be found.",
-                    ),
+                    None => http::error(404, "job_not_found", "VCS job with the requested ID could not be found."),
                 }
             }
             Self::Repositories(id) => list_repositories(request, env, &db, &caller, id).await,
@@ -1478,7 +1474,7 @@ async fn store_pkce(db: &D1Database, state: &State, provider: Provider, verifier
             D1Type::Text(provider.key()),
             D1Type::Text(verifier),
             D1Type::Text(&created),
-            D1Type::Real((now_ms() + 15 * 60 * 1000) as f64),
+            D1Type::Real((now_ms() + 3_600_000) as f64),
         ]
         .iter(),
     )?
@@ -1624,9 +1620,10 @@ fn request_param(request: &Request, name: &str) -> String {
 }
 
 fn query_flag(request: &Request, name: &str) -> bool {
-    request.url().ok().is_some_and(|url| {
-        url.query_pairs().any(|(key, value)| key == name && matches!(value.as_ref(), "1" | "true"))
-    })
+    request
+        .url()
+        .ok()
+        .is_some_and(|url| url.query_pairs().any(|(key, value)| key == name && matches!(value.as_ref(), "1" | "true")))
 }
 
 async fn callback(request: &mut Request, env: &Env, provider: Provider) -> Result<Response> {
@@ -1942,7 +1939,7 @@ async fn entire_origin_callback(
             return http::error(400, "general_argument_invalid", "Receipt state does not match the state parameter.");
         }
         if let Some(receipt_verified) = State::verify(receipt_state, env)
-            && receipt_verified.project_id != state.project_id
+            && (receipt_verified.project_id != state.project_id || receipt_verified.provider != provider.key())
         {
             return http::error(400, "general_argument_invalid", "Receipt state does not match the state parameter.");
         }

@@ -2385,6 +2385,7 @@ dependencies = [
  "indexmap",
  "md-5",
  "md2",
+ "regex",
  "ripemd",
  "rustix",
  "ryu",

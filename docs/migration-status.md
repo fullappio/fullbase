@@ -1,9 +1,10 @@
 # État de la migration Rust/Cloudflare
 
-Instantané de la branche `work/migration-rust-cloudflare`, HEAD `533b2fd54e`, au
-**25 novembre 2026, 00:00 UTC**. L'arbre est encore en cours d'édition : 17 fichiers
-suivis modifiés et 4 chemins non suivis. La référence Appwrite reste le commit
-`f5ceb0b92ad128b13f81110b85f63d044d426654`, et la branche porte **272 commits**
+Instantané de la branche `work/migration-rust-cloudflare`, HEAD `2bef6fc8cd`, au
+**25 novembre 2026, 00:45 UTC**. L'arbre de travail est plus avancé et non propre
+(45 fichiers suivis modifiés, 5 chemins non suivis au relevé) ; les compteurs
+ci-dessous décrivent le commit. La référence Appwrite reste le commit
+`f5ceb0b92ad128b13f81110b85f63d044d426654`, et la branche porte **286 commits**
 depuis ce point.
 
 Ce document est le point de situation ; [`README.md`](README.md) indexe 45 des 55
@@ -86,31 +87,31 @@ tagging, le versioning et les sous-ressources non modélisées restent refusés.
 
 ## Schéma D1
 
-`crates/fullboard/worker/migrations` compte **126 fichiers** au HEAD, de
-`0001_platform.sql` à `0140_compute_deployment_lookup.sql`. Les numéros `0102`,
+`crates/fullboard/worker/migrations` compte **129 fichiers** au commit, de
+`0001_platform.sql` à `0142_sql_hot_path_indexes.sql`. Les numéros `0102`,
 `0115`–`0117` et `0120`–`0129` ne sont pas utilisés (14 numéros absents) ; `0113` et
 `0135` existent, et `0132` ne nomme plus que `0132_record_search_index.sql`. Les derniers
 ajouts sont l'outbox monotone (`0130`), l'intégrité puis la validation des relations
 (`0131`, `0134`), l'index de recherche (`0132`), l'instantané de ligne précédente
 (`0133`), les index de nettoyage (`0135`), l'enveloppe d'envoi Storage (`0136`), le Cron
-(`0137`), les schedules (`0138`), les identifiants projet (`0139`) et l'index de recherche
-des déploiements (`0140`).
+(`0137`), les schedules (`0138`), les identifiants projet (`0139`), l'index de recherche
+des déploiements (`0140`), les secrets de métadonnées projet et la rétention (`0141`) et
+les index de chemin chaud SQL (`0142`). **`0141` est utilisé deux fois** :
+`0141_project_metadata_secrets.sql` et `0141_retention.sql`.
 
-**Replay complet.** Les 126 fichiers s'appliquent depuis une base vide, une transaction
-par fichier et clés étrangères actives, et une seconde application produit la même
-signature de schéma. Le schéma obtenu compte **152 tables**, 13 tables FTS5 avec 64 tables
-d'ombre, 21 vues, 178 déclencheurs et 198 index explicites. La fixture
-`migrations-replay-proof.mjs` épingle encore les comptes de l'instantané à 123 migrations
-(123 migrations, 151 tables, 190 index) : elle échoue aujourd'hui sur `126 !== 123`, et
-les 14 assertions ne passent qu'après mise à jour de ces trois constantes. `0139` et
-`0140` n'ont donc pas de couverture dans son bloc de fin de série.
+**Replay bloqué.** La fixture `migrations-replay-proof.mjs` épingle encore les comptes de
+l'instantané à 123 migrations ; avec ce compte corrigé à 129, elle s'arrête sur
+`migration numbers are unique` (`128 !== 129`) à cause du doublon `0141`. Aucun replay
+complet des 129 fichiers n'est donc revendiqué pour ce commit, et le doublon doit être
+renuméroté avant le gel. Le dernier replay complet réussi portait sur les 126 fichiers de
+`533b2fd54e` : 152 tables, 13 tables FTS5 avec 64 tables d'ombre, 21 vues, 178
+déclencheurs et 198 index explicites. Wrangler appliquerait les deux `0141` dans l'ordre
+lexical, mais l'unicité des numéros reste la règle du dépôt.
 
 **État local.** Le dépôt ne contient plus de base locale : `.wrangler/` n'abrite que
 `cache/cf.json`, sans `state/`. Un état à 99 migrations appliquées (`0099_list_cache.sql`)
 subsiste uniquement hors dépôt, dans `/tmp/opencode/wrangler-state` ; il est périmé face
-aux 126 fichiers. L'état laissé par une exécution de la preuve GraphQL
-(`/tmp/opencode/graphql-state2`, projets `graphql-proof`) a bien appliqué les 126 fichiers
-jusqu'à `0140`. Les instantanés 116 et 123 fichiers de
+aux 129 fichiers. Les instantanés 116 et 123 fichiers de
 [`migration-lint.md`](migration-lint.md) et de [`sbom.md`](sbom.md) décrivent des arbres
 antérieurs.
 

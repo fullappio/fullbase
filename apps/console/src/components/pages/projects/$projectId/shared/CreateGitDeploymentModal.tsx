@@ -486,7 +486,11 @@ export function CreateGitDeploymentModal({
                 {t('Deployment not created')}
               </AlertTitle>
               <AlertDescription className="space-y-1 text-[12px] text-muted-foreground">
-                <p>{t('This server does not support deployments from this source.')}</p>
+                <p>
+                  {t(
+                    'This server does not support deployments from this source.',
+                  )}
+                </p>
                 <p>{getErrorMessage(unsupportedError)}</p>
               </AlertDescription>
             </Alert>

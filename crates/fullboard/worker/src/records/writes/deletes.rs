@@ -225,6 +225,171 @@ fn guards(database: &str, collection: &str, effects: &[Effect]) -> Result<String
     Ok(serde_json::to_string(&guards)?)
 }
 
+/// What a query delete does to the relationships other collections declare against it.
+///
+/// The bulk path has no single row to inspect, so it derives the same `setNull`/`restrict`/
+/// `cascade` outcomes `effect` derives from a deleted collection's own schema, using the
+/// one-way peer scan the immediate delete already uses. The closure itself is stored in
+/// `platform_record_delete_plan`, one depth-0 entry per captured row, so a bulk delete
+/// cascades exactly like a single delete and cleans the same rows.
+pub(crate) struct FilteredDelete {
+    /// At least one relationship attribute points at the deleted collection.
+    pub(crate) active: bool,
+    /// JSON guards read by [`batch_guard`].
+    pub(crate) guards: String,
+    /// `(related collection, inverse key)` scalar pairs whose key a deleted root clears.
+    pub(crate) detaches: Vec<(String, String)>,
+    /// A peer outcome the batch guard cannot express; the caller keeps the 501.
+    pub(crate) unsupported: bool,
+}
+
+pub(crate) async fn filtered_delete(
+    db: &D1Database,
+    project: &str,
+    database: &str,
+    collection: &str,
+) -> Result<FilteredDelete> {
+    let effects = peer_effects(db, project, database, collection).await?;
+    let mut detaches = Vec::new();
+    let mut unsupported = false;
+    for effect in &effects {
+        match effect {
+            Effect::DetachScalar { related, key } => detaches.push((related.clone(), key.clone())),
+            // `peer_effects` never restricts a junction (deleting the child side unlinks it),
+            // but a guard this shape cannot read must not be silently dropped.
+            Effect::Restrict(Pair::Junction { .. }) => unsupported = true,
+            Effect::Restrict(_) | Effect::DetachJunction { .. } | Effect::Cascade => {}
+        }
+    }
+    Ok(FilteredDelete { active: !effects.is_empty(), guards: guards(database, collection, &effects)?, detaches, unsupported })
+}
+
+/// The captured rows of a query delete as depth-0 plan entries, one per selected row. Binds
+/// `?1` project, `?2` database, `?3` collection and `?4` batch token. A rejected snapshot
+/// stages no plan, so a retried batch starts from an empty closure.
+pub(crate) fn batch_roots() -> &'static str {
+    "INSERT OR IGNORE INTO platform_record_delete_plan
+        (project_id,database_id,scope_id,operation_index,collection_id,record_id,depth)
+     SELECT ?1,?2,?4,item.position,?3,item.id,0
+     FROM platform_record_batch item
+     WHERE item.token=?4 AND EXISTS (SELECT 1 FROM platform_record_batch decision
+       WHERE decision.token=?4 AND decision.position=0 AND decision.rejection IS NULL)"
+}
+
+/// True while the batch has not been rejected; every statement of a filtered delete is gated on
+/// it so a snapshot retry or a peer `restrict` publishes and deletes nothing. Binds `?4` token.
+pub(crate) fn batch_ready() -> &'static str {
+    "EXISTS (SELECT 1 FROM platform_record_batch decision
+       WHERE decision.token=?4 AND decision.position=0 AND decision.rejection IS NULL)"
+}
+
+/// A depth-0 plan row still referenced by a peer, so the query delete cannot proceed. The guards
+/// are restrict-only and scalar; [`filtered_delete`] refuses any shape this cannot read. Binds
+/// `?1` guards, `?2` project and `?3` batch token.
+pub(crate) fn batch_guard() -> &'static str {
+    r#"EXISTS (
+        SELECT 1 FROM json_each(?1) g
+        JOIN platform_record_delete_plan p
+          ON p.project_id=?2 AND p.scope_id=?3 AND p.depth=0
+        JOIN platform_data_records peer
+          ON peer.project_id=p.project_id AND peer.database_id=p.database_id
+         AND peer.collection_id=json_extract(g.value,'$.related') AND peer.id<>p.record_id
+         AND json_extract(peer.response, json_extract(g.value,'$.path'))=p.record_id
+        WHERE json_extract(g.value,'$.block')='restrict')"#
+}
+
+/// Removes the batch closure even when a peer `restrict` refused the deletion. Binds `?1`
+/// project and `?4` batch token.
+pub(crate) fn batch_cleanup() -> &'static str {
+    "DELETE FROM platform_record_delete_plan WHERE project_id=?1 AND scope_id=?4"
+}
+
+pub(crate) struct BatchDetach<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) database: &'a str,
+    pub(crate) collection: &'a str,
+    pub(crate) token: &'a str,
+    pub(crate) related: &'a str,
+    pub(crate) key: &'a str,
+    pub(crate) actor: &'a str,
+    pub(crate) now: &'a str,
+    pub(crate) family: Family,
+}
+
+/// Clears the scalar inverse key of every peer that points at a deleted root, and publishes the
+/// peer `update` the immediate delete publishes. The peer event precedes its own update, exactly
+/// like `relations::peer_update`; both run before the roots disappear so the event names a row
+/// realtime can still resolve.
+pub(crate) fn batch_detach(db: &D1Database, detach: BatchDetach<'_>) -> Result<Vec<D1PreparedStatement>> {
+    let BatchDetach { project, database, collection, token, related, key, actor, now, family } = detach;
+    let (parents, children, audit) = if family == Family::Tables {
+        ("tables", "rows", "row.update")
+    } else {
+        ("collections", "documents", "document.update")
+    };
+    let event = format!("{}.{database}.{parents}.{related}.{children}.", record_event_namespace(family));
+    let path = format!("$.{}", serde_json::json!(key));
+    let payload = if family == Family::Tables {
+        "json_set(json_remove(peer.response,'$.\"$collectionId\"'),'$.\"$tableId\"',?8,\
+         '$.\"$updatedAt\"',?4,?5,json('null'))"
+    } else {
+        "json_set(peer.response,'$.\"$updatedAt\"',?4,?5,json('null'))"
+    };
+    let publish = db
+        .prepare(format!(
+            r#"INSERT INTO platform_outbox
+                 (project_id,actor_id,event,audit_event,audit_resource,payload,created_at,realtime_only)
+               SELECT ?1,?2,?9 || json_extract(peer.response,'$."$id"') || '.update',?10,'',
+                      {payload},?4,1
+               FROM platform_data_records peer
+               JOIN platform_record_delete_plan p
+                 ON p.project_id=?1 AND p.scope_id=?3 AND p.depth=0 AND p.collection_id=?6
+               WHERE peer.project_id=?1 AND peer.database_id=?7 AND peer.collection_id=?8
+                 AND json_extract(peer.response,?5)=p.record_id
+                 AND EXISTS(SELECT 1 FROM platform_record_batch d
+                            WHERE d.token=?3 AND d.position=0 AND d.rejection IS NULL)"#
+        ))
+        .bind_refs(
+            [
+                D1Type::Text(project),
+                D1Type::Text(actor),
+                D1Type::Text(token),
+                D1Type::Text(now),
+                D1Type::Text(&path),
+                D1Type::Text(collection),
+                D1Type::Text(database),
+                D1Type::Text(related),
+                D1Type::Text(&event),
+                D1Type::Text(audit),
+            ]
+            .iter(),
+        )?;
+    let clear = db
+        .prepare(
+            r#"UPDATE platform_data_records AS peer
+               SET response=json_set(peer.response,?4,json('null'),'$."$updatedAt"',?3)
+               WHERE peer.project_id=?1 AND peer.database_id=?6 AND peer.collection_id=?7
+                 AND EXISTS(SELECT 1 FROM platform_record_delete_plan p
+                            WHERE p.project_id=?1 AND p.scope_id=?2 AND p.depth=0 AND p.collection_id=?5
+                              AND json_extract(peer.response,?4)=p.record_id)
+                 AND EXISTS(SELECT 1 FROM platform_record_batch d
+                            WHERE d.token=?2 AND d.position=0 AND d.rejection IS NULL)"#,
+        )
+        .bind_refs(
+            [
+                D1Type::Text(project),
+                D1Type::Text(token),
+                D1Type::Text(now),
+                D1Type::Text(&path),
+                D1Type::Text(collection),
+                D1Type::Text(database),
+                D1Type::Text(related),
+            ]
+            .iter(),
+        )?;
+    Ok(vec![publish, clear])
+}
+
 /// The relation guards, read from the JSON document in `?7`.
 const GUARD: &str = r#"guard AS MATERIALIZED (
     SELECT json_extract(value, '$.kind') AS kind, json_extract(value, '$.block') AS block,
@@ -466,7 +631,7 @@ impl Target<'_> {
         Ok(Some(response))
     }
 
-    fn delete_restricted(&self) -> Result<Response> {
+    pub(super) fn delete_restricted(&self) -> Result<Response> {
         let entity = if self.tables() { "Row" } else { "Document" };
         http::error(
             403,

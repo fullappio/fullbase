@@ -1214,4 +1214,5 @@ export const heVideosDictionary: Record<string, string> = {
     'מבקרים יקבלו כאן שגיאה. אתם יכולים לצפות כי אתם חברי הפרויקט.',
   'Open access settings': 'פתיחת הגדרות הגישה',
   'Failed to download thumbnails': 'הורדת התמונות הממוזערות נכשלה',
+  'Some profiles could not be deleted.': 'לא ניתן היה למחוק חלק מהפרופילים.',
 }

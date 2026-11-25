@@ -97,6 +97,9 @@ function client(runtime) {
       headers["content-type"] = "application/json";
       init.body = JSON.stringify(body);
     }
+    if (process.env.TXN_PROOF_TRACE) {
+      console.error("[proof]", method, path.slice(0, 120));
+    }
     const response = await runtime.dispatchFetch("http://127.0.0.1" + path, init);
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
@@ -352,7 +355,7 @@ try {
     "/v1/databases/txn-db/collections/txn-items/documents/mixed-new?transactionId=" + mixed,
   );
   assert.equal(inside.status, 200);
-  assert.equal(inside.body.tag, "first");
+  assert.equal(inside.body.tag, "second", "the pending view shows the last staged write");
   const insideList = await request("/v1/databases/txn-db/collections/txn-items/documents?transactionId=" + mixed);
   assert.equal(insideList.status, 200);
   assert.equal(insideList.body.total, 2, "the pending view lists the staged create beside the committed rows");

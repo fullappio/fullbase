@@ -59,9 +59,19 @@ impl<'a> Route<'a> {
             Ok(actor) => actor,
             Err(denial) => return denial.response(),
         };
-        let Some(key) = actor.key.as_deref() else {
+        // The reference accepts a console session in admin mode (`AuthType::ADMIN`)
+        // and a project key (`AuthType::KEY`). An admin session reaches its
+        // project with authorization disabled, like a project key, so both
+        // bypass bucket and file ACLs here. An organization key has no project
+        // session and stays refused.
+        let admin = actor
+            .session
+            .as_ref()
+            .is_some_and(|session| session.has_session() && actor.key.is_none());
+        if actor.key.is_none() && !admin {
             return Denial::Unauthorized.response();
-        };
+        }
+        let key = actor.key.as_deref().unwrap_or_default();
         let db = env.d1("PLATFORM")?;
         match self {
             Self::List(bucket, file) | Self::Create(bucket, file) => {
@@ -70,7 +80,7 @@ impl<'a> Route<'a> {
                 if matches!(self, Self::List(..)) {
                     list(request, env, &db, &actor.project, &bucket, &file).await
                 } else {
-                    create(request, env, &db, [&actor.project, &bucket, &file, key]).await
+                    create(request, env, &db, [&actor.project, &bucket, &file, key], admin).await
                 }
             }
             Self::Get(id) | Self::Update(id) | Self::Delete(id) => {
@@ -78,7 +88,7 @@ impl<'a> Route<'a> {
                 if matches!(self, Self::Get(_)) {
                     get(env, &db, &actor.project, &id).await
                 } else {
-                    change(request, env, &db, &actor.project, &id, key, matches!(self, Self::Delete(_))).await
+                    change(request, env, &db, &actor.project, &id, key, admin, matches!(self, Self::Delete(_))).await
                 }
             }
         }
@@ -128,7 +138,7 @@ async fn list(
     }
 }
 
-async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 4]) -> Result<Response> {
+async fn create(request: &mut Request, env: &Env, db: &D1Database, args: [&str; 4], admin: bool) -> Result<Response> {
     let [project, bucket, file, _] = args;
     let (clock, timestamp) = clock();
     let expiry = match expiration(request, clock).await? {

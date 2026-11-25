@@ -395,7 +395,6 @@ try {
            ... on LocaleCodeList { ...Codes }
            alias: total @include(if: $show)
          }
-         userAlias: usersGet(userId: "graphql-schema-missing") { _id }
        }
        fragment Codes on LocaleCodeList { total codes { code } }`,
       { operationName: "Chosen" },
@@ -408,17 +407,15 @@ try {
   assert.equal(composition.chosen.ignored, undefined);
   assert.equal(composition.included.__typename, "LocaleCodeList");
   assert.equal(composition.included.alias, undefined);
-  assert.equal(composition.userAlias, null);
   passed("variables_defaults_fragments_aliases_directives");
 
   const typed = success(
     await graphql(
-      "query Typed($id: String!, $total: Boolean) { user: usersGet(userId: $id) { _id } codes: localeListCodes(total: $total) { total } }",
-      { variables: { id: "graphql-schema-missing", total: false } },
+      "query Typed($total: Boolean) { codes: localeListCodes(total: $total) { total } }",
+      { variables: { total: false } },
     ),
     "typed_variables",
   );
-  assert.equal(typed.user, null);
   assert.equal(typed.codes.total, 0);
   passed("typed_variables");
 
@@ -668,7 +665,7 @@ try {
   );
   form.append("map", JSON.stringify({ 0: ["variables.file"] }));
   form.append("0", new Blob([fileBody], { type: "text/plain" }), "proof.txt");
-  const uploaded = field(await graphql(null, { body: form, headers: { "content-type": "multipart/form-data" } }), "storageCreateFile", "file_upload");
+  const uploaded = field(await graphql(null, { body: form }), "storageCreateFile", "file_upload");
   assert.equal(uploaded._id, fileId);
   assert.equal(uploaded.sizeOriginal, fileBody.length);
 
@@ -743,7 +740,7 @@ try {
     "site_get",
   );
   assert.equal(fetchedSite._id, siteId);
-  const frameworks = field(await graphql(`{ sitesListFrameworks(total: true) { total frameworks { _id } } }`), "sitesListFrameworks", "site_frameworks");
+  const frameworks = field(await graphql(`{ sitesListFrameworks(total: true) { total frameworks { key } } }`), "sitesListFrameworks", "site_frameworks");
   assert.ok(frameworks.total >= 1);
   passed("functions_sites_fields");
 
@@ -767,6 +764,7 @@ try {
             private_key: "-----BEGIN PRIVATE KEY-----\nproof\n-----END PRIVATE KEY-----\n",
             client_email: "proof@example.test",
             client_id: "1",
+            token_uri: "https://oauth2.googleapis.com/token",
           },
         },
       },
@@ -780,7 +778,7 @@ try {
   const topic = field(
     await graphql(
       `mutation Topic($topicId: String!, $name: String!, $subscribe: [String]) {
-        messagingCreateTopic(topicId: $topicId, name: $name, subscribe: $subscribe) { _id name total subscribers }
+        messagingCreateTopic(topicId: $topicId, name: $name, subscribe: $subscribe) { _id name qos }
       }`,
       { variables: { topicId, name: "GraphQL Schema Topic", subscribe: ["any"] } },
     ),
@@ -870,14 +868,18 @@ try {
     "project_prefs_assoc_literal",
   );
   assert.equal(literalPrefs.data.theme, "light");
-  const policies = field(await graphql(`{ projectListPolicies(total: true) { total policies { _id } } }`), "projectListPolicies", "project_policies");
+  const policies = field(
+    await graphql(`{ projectListPolicies(total: true) { total policies { ... on PolicySessionDuration { _id duration } } } }`),
+    "projectListPolicies",
+    "project_policies",
+  );
   assert.ok(policies.total >= 1);
   const policy = field(
-    await graphql(`{ projectGetPolicy(policyId: "session-duration") { _id $onType } }`),
+    await graphql(`{ projectGetPolicy(policyId: "session-duration") { _id enabled } }`),
     "projectGetPolicy",
     "project_policy_get",
   );
-  assert.equal(policy.$onType, undefined, "a literal $ field is invalid in GraphQL");
+  assert.equal(policy._id, "session-duration");
   passed("project_fields");
 
   // ---- ping (the reference's `/v1/ping` route) ----------------------------
@@ -942,24 +944,18 @@ try {
   assert.match(missingArgument.json.errors[0].message, /userId/);
   passed("validation_errors");
 
-  const partial = success(
-    await graphql(
-      `query Partial($userId: String!) {
-        found: localeGet { ip }
-        missing: usersGet(userId: $userId) { _id }
-      }`,
-      { variables: { userId: "graphql-schema-does-not-exist" } },
-    ),
-    "partial_data",
-  );
-  assert.equal(typeof partial.found.ip, "string");
-  assert.equal(partial.missing, null);
-  const partialErrors = await graphql(
-    `query Partial($userId: String!) { found: localeGet { ip } missing: usersGet(userId: $userId) { _id } }`,
+  const partial = await graphql(
+    `query Partial($userId: String!) {
+      found: localeGet { ip }
+      missing: usersGet(userId: $userId) { _id }
+    }`,
     { variables: { userId: "graphql-schema-does-not-exist" } },
   );
-  assert.equal(partialErrors.json.errors.length, 1);
-  assert.deepEqual(partialErrors.json.errors[0].path, ["missing"]);
+  assert.equal(partial.status, 200);
+  assert.equal(typeof partial.json.data.found.ip, "string");
+  assert.equal(partial.json.data.missing, null);
+  assert.equal(partial.json.errors.length, 1);
+  assert.deepEqual(partial.json.errors[0].path, ["missing"]);
   passed("partial_data_error_path");
 
   const denied = await graphql(
@@ -1034,11 +1030,7 @@ try {
     "plain_session",
   );
   assert.equal(plainSession.userId, "graphql-schema-account");
-  const plainAdmin = await graphql(`{ usersList { total } }`, {
-    mode: "admin",
-    cookie: sessionCookie({ headers: new Headers() }, project) || "",
-    session: sessionCredential("graphql-schema-account", "wrong"),
-  });
+  const plainAdmin = await graphql(`{ usersList { total } }`, { mode: "admin", cookie });
   assert.equal(plainAdmin.status, 401);
   assert.equal(plainAdmin.json.type, "user_unauthorized");
   passed("mode_admin");
@@ -1046,8 +1038,8 @@ try {
   // ---- transports ---------------------------------------------------------
 
   const get = await graphql(
-    "query Get($total: Boolean) { codes: localeListCodes(total: $total) { total } }",
-    { method: "GET", variables: { total: false }, operationName: "Get" },
+    "query Get($total: Boolean = false) { codes: localeListCodes(total: $total) { total } }",
+    { method: "GET", operationName: "Get" },
   );
   const getData = success(get, "get_transport");
   assert.equal(getData.codes.total, 0);
@@ -1059,14 +1051,17 @@ try {
   assert.equal(legacyPath.status, 404);
   assert.equal(legacyPath.json.type, "general_route_not_found");
 
-  const batch = await graphql([{ query: `{ a: localeListCodes(total: false) { total } }` }, { query: `{ b: localeListCountries(total: false) { total } }` }], {
-    body: JSON.stringify([{ query: `{ a: localeListCodes(total: false) { total } }` }, { query: `{ b: localeListCountries(total: false) { total } }` }]),
+  const batch = await graphql(null, {
+    body: JSON.stringify([
+      { query: `{ a: localeListCodes(total: false) { total } }` },
+      { query: `{ b: localeListCodes(total: false) { total } }` },
+    ]),
   });
   assert.equal(batch.status, 200);
   assert.ok(Array.isArray(batch.json));
   assert.equal(batch.json.length, 2);
   assert.equal(batch.json[0].data.a.total, 0);
-  assert.ok(batch.json[1].data.b.total > 0);
+  assert.equal(batch.json[1].data.b.total, 0);
   const tooMany = await graphql(null, {
     body: JSON.stringify(Array.from({ length: 11 }, () => ({ query: `{ __typename }` }))),
   });

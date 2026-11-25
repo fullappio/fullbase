@@ -213,13 +213,9 @@ pub const ADAPTER_MESSAGE: &str = "Value must be static or ssr";
 pub const BOOLEAN_MESSAGE: &str = "Value must be a valid boolean";
 
 pub fn validate_name(value: &Value) -> Result<(), ValidationError> {
-    value
-        .as_str()
-        .filter(|name| !name.is_empty() && name.chars().count() <= NAME_MAX)
-        .map(|_| ())
-        .ok_or_else(|| {
-            ValidationError::parameter("name", format!("Value must be a valid string between 1 and {NAME_MAX} chars"))
-        })
+    value.as_str().filter(|name| !name.is_empty() && name.chars().count() <= NAME_MAX).map(|_| ()).ok_or_else(|| {
+        ValidationError::parameter("name", format!("Value must be a valid string between 1 and {NAME_MAX} chars"))
+    })
 }
 
 pub fn validate_text(field: &'static str, value: &Value, max: usize) -> Result<(), ValidationError> {
@@ -274,9 +270,11 @@ pub fn validate_runtime(
     value: &Value,
     supported: impl Fn(&str) -> bool,
 ) -> Result<(), ValidationError> {
-    value.as_str().filter(|runtime| supported(runtime)).map(|_| ()).ok_or_else(|| {
-        ValidationError::parameter(field, RUNTIME_MESSAGE)
-    })
+    value
+        .as_str()
+        .filter(|runtime| supported(runtime))
+        .map(|_| ())
+        .ok_or_else(|| ValidationError::parameter(field, RUNTIME_MESSAGE))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,8 +344,8 @@ pub fn valid_deployment_status(value: &str, allow_empty: bool) -> bool {
 }
 
 static MODELS_JSON: LazyLock<Value> = LazyLock::new(|| {
-    let models: Value = serde_json::from_str(include_str!("compute_models.json"))
-        .expect("valid Appwrite compute response model JSON");
+    let models: Value =
+        serde_json::from_str(include_str!("compute_models.json")).expect("valid Appwrite compute response model JSON");
     validate_registry(&models).unwrap_or_else(|error| panic!("invalid Appwrite compute response models: {error}"));
     models
 });
@@ -377,7 +375,10 @@ fn validate_registry(models: &Value) -> Result<(), String> {
             if !valid_default(default) {
                 return Err(format!("{model}.{field} has an unsupported default type"));
             }
-            if default.is_array() && field != "vars" && !default.as_array().is_some_and(|values| values.iter().all(Value::is_string)) {
+            if default.is_array()
+                && field != "vars"
+                && !default.as_array().is_some_and(|values| values.iter().all(Value::is_string))
+            {
                 return Err(format!("{model}.{field} must be an array of strings"));
             }
         }
@@ -388,12 +389,17 @@ fn validate_registry(models: &Value) -> Result<(), String> {
         }
         if model == FUNCTION || model == SITE {
             for field in ["buildSpecification", "runtimeSpecification"] {
-                let slug = fields.get(field).and_then(Value::as_str).ok_or_else(|| format!("{model}.{field} must be a string"))?;
-                Specification::parse(slug).ok_or_else(|| format!("{model}.{field} is not a registered specification"))?;
+                let slug = fields
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("{model}.{field} must be a string"))?;
+                Specification::parse(slug)
+                    .ok_or_else(|| format!("{model}.{field} is not a registered specification"))?;
             }
-            let latest = fields.get("latestDeploymentStatus").and_then(Value::as_str).ok_or_else(|| {
-                format!("{model}.latestDeploymentStatus must be a string")
-            })?;
+            let latest = fields
+                .get("latestDeploymentStatus")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{model}.latestDeploymentStatus must be a string"))?;
             if !valid_deployment_status(latest, true) {
                 return Err(format!("{model}.latestDeploymentStatus is not a deployment status"));
             }
@@ -494,27 +500,112 @@ mod tests {
     use serde_json::json;
 
     const FUNCTION_FIELDS: [&str; 37] = [
-        "$id", "$createdAt", "$updatedAt", "execute", "name", "description", "enabled", "live", "logging", "runtime",
-        "deploymentRetention", "deploymentId", "deploymentCreatedAt", "latestDeploymentId", "latestDeploymentCreatedAt",
-        "latestDeploymentStatus", "scopes", "vars", "events", "schedule", "interval", "timeout", "entrypoint",
-        "commands", "version", "installationId", "providerRepositoryId", "providerBranch", "providerRootDirectory",
-        "providerSilentMode", "providerComments", "providerDeployments", "providerStatuses", "providerBranches",
-        "providerPaths", "buildSpecification", "runtimeSpecification",
+        "$id",
+        "$createdAt",
+        "$updatedAt",
+        "execute",
+        "name",
+        "description",
+        "enabled",
+        "live",
+        "logging",
+        "runtime",
+        "deploymentRetention",
+        "deploymentId",
+        "deploymentCreatedAt",
+        "latestDeploymentId",
+        "latestDeploymentCreatedAt",
+        "latestDeploymentStatus",
+        "scopes",
+        "vars",
+        "events",
+        "schedule",
+        "interval",
+        "timeout",
+        "entrypoint",
+        "commands",
+        "version",
+        "installationId",
+        "providerRepositoryId",
+        "providerBranch",
+        "providerRootDirectory",
+        "providerSilentMode",
+        "providerComments",
+        "providerDeployments",
+        "providerStatuses",
+        "providerBranches",
+        "providerPaths",
+        "buildSpecification",
+        "runtimeSpecification",
     ];
     const SITE_FIELDS: [&str; 39] = [
-        "$id", "$createdAt", "$updatedAt", "name", "description", "enabled", "live", "logging", "framework",
-        "deploymentRetention", "deploymentId", "deploymentCreatedAt", "deploymentScreenshotLight",
-        "deploymentScreenshotDark", "latestDeploymentId", "latestDeploymentCreatedAt", "latestDeploymentStatus", "scopes",
-        "vars", "timeout", "installCommand", "buildCommand", "startCommand", "outputDirectory", "installationId",
-        "providerRepositoryId", "providerBranch", "providerRootDirectory", "providerSilentMode", "providerComments",
-        "providerDeployments", "providerStatuses", "providerBranches", "providerPaths", "buildSpecification",
-        "runtimeSpecification", "buildRuntime", "adapter", "fallbackFile",
+        "$id",
+        "$createdAt",
+        "$updatedAt",
+        "name",
+        "description",
+        "enabled",
+        "live",
+        "logging",
+        "framework",
+        "deploymentRetention",
+        "deploymentId",
+        "deploymentCreatedAt",
+        "deploymentScreenshotLight",
+        "deploymentScreenshotDark",
+        "latestDeploymentId",
+        "latestDeploymentCreatedAt",
+        "latestDeploymentStatus",
+        "scopes",
+        "vars",
+        "timeout",
+        "installCommand",
+        "buildCommand",
+        "startCommand",
+        "outputDirectory",
+        "installationId",
+        "providerRepositoryId",
+        "providerBranch",
+        "providerRootDirectory",
+        "providerSilentMode",
+        "providerComments",
+        "providerDeployments",
+        "providerStatuses",
+        "providerBranches",
+        "providerPaths",
+        "buildSpecification",
+        "runtimeSpecification",
+        "buildRuntime",
+        "adapter",
+        "fallbackFile",
     ];
     const DEPLOYMENT_FIELDS: [&str; 27] = [
-        "$id", "$createdAt", "$updatedAt", "type", "resourceId", "resourceType", "entrypoint", "sourceSize", "buildSize",
-        "totalSize", "buildId", "activate", "screenshotLight", "screenshotDark", "status", "buildLogs", "buildDuration",
-        "providerRepositoryName", "providerRepositoryOwner", "providerRepositoryUrl", "providerCommitHash",
-        "providerCommitAuthorUrl", "providerCommitAuthor", "providerCommitMessage", "providerCommitUrl", "providerBranch",
+        "$id",
+        "$createdAt",
+        "$updatedAt",
+        "type",
+        "resourceId",
+        "resourceType",
+        "entrypoint",
+        "sourceSize",
+        "buildSize",
+        "totalSize",
+        "buildId",
+        "activate",
+        "screenshotLight",
+        "screenshotDark",
+        "status",
+        "buildLogs",
+        "buildDuration",
+        "providerRepositoryName",
+        "providerRepositoryOwner",
+        "providerRepositoryUrl",
+        "providerCommitHash",
+        "providerCommitAuthorUrl",
+        "providerCommitAuthor",
+        "providerCommitMessage",
+        "providerCommitUrl",
+        "providerBranch",
         "providerBranchUrl",
     ];
     const VARIABLE_FIELDS: [&str; 9] =
@@ -582,13 +673,13 @@ mod tests {
             ("interval".to_owned(), json!(60)),
             ("description".to_owned(), json!("ok")),
         ]);
-        let document = document(FUNCTION, &input);
-        assert_eq!(document["name"], json!(""));
-        assert_eq!(document["timeout"], json!(15));
-        assert_eq!(document["enabled"], json!(true));
-        assert_eq!(document["scopes"], json!(["users.read"]));
-        assert_eq!(document["interval"], json!(60));
-        assert_eq!(document["description"], json!("ok"));
+        let shaped = document(FUNCTION, &input);
+        assert_eq!(shaped["name"], json!(""));
+        assert_eq!(shaped["timeout"], json!(15));
+        assert_eq!(shaped["enabled"], json!(true));
+        assert_eq!(shaped["scopes"], json!(["users.read"]));
+        assert_eq!(shaped["interval"], json!(60));
+        assert_eq!(shaped["description"], json!("ok"));
 
         let site = document(SITE, &Map::from_iter([("adapter".to_owned(), json!(null))]));
         assert_eq!(site["adapter"], Value::Null);
@@ -697,7 +788,10 @@ mod tests {
 
     #[test]
     fn validation_messages_match_the_reference_handlers() {
-        assert_eq!(validate_name(&json!("")), Err(ValidationError::parameter("name", "Value must be a valid string between 1 and 128 chars")));
+        assert_eq!(
+            validate_name(&json!("")),
+            Err(ValidationError::parameter("name", "Value must be a valid string between 1 and 128 chars"))
+        );
         assert_eq!(validate_name(&json!("a".repeat(129))).is_err(), true);
         assert!(validate_name(&json!("a".repeat(128))).is_ok());
         assert_eq!(
@@ -711,10 +805,7 @@ mod tests {
         assert!(validate_range("timeout", &json!(900), 1, FUNCTION_TIMEOUT_MAX).is_ok());
         assert!(validate_range("deploymentRetention", &json!(36500), 0, DEPLOYMENT_RETENTION_MAX).is_ok());
         assert!(validate_range("deploymentRetention", &json!(36501), 0, DEPLOYMENT_RETENTION_MAX).is_err());
-        assert_eq!(
-            validate_boolean("enabled", &json!(1)),
-            Err(ValidationError::parameter("enabled", BOOLEAN_MESSAGE))
-        );
+        assert_eq!(validate_boolean("enabled", &json!(1)), Err(ValidationError::parameter("enabled", BOOLEAN_MESSAGE)));
         assert_eq!(
             validate_strings("scopes", &json!(["users.read", 1]), SCOPES_MAX, |_| true),
             Err(ValidationError::parameter("scopes", "Value must be a valid array with at most 200 elements"))

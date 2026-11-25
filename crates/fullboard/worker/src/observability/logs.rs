@@ -299,13 +299,7 @@ pub fn queue_log(
 }
 
 /// One `span` line for an HTTP route, or `None` when the trace is not sampled.
-pub fn http_span(
-    trace: &Trace,
-    route: &str,
-    method: &str,
-    status: u16,
-    duration_ms: u64,
-) -> Option<String> {
+pub fn http_span(trace: &Trace, route: &str, method: &str, status: u16, duration_ms: u64) -> Option<String> {
     if !trace.sampled() {
         return None;
     }
@@ -411,7 +405,8 @@ pub fn metric_log(name: MetricName, value: u64, unit: MetricUnit, labels: Metric
         queue: queue.as_deref(),
         outcome: labels.outcome,
     };
-    serde_json::to_string(&event).unwrap_or_else(|_| String::from(r#"{"event":"metric","name":"http_requests","value":0,"unit":"count"}"#))
+    serde_json::to_string(&event)
+        .unwrap_or_else(|_| String::from(r#"{"event":"metric","name":"http_requests","value":0,"unit":"count"}"#))
 }
 
 /// A bounded, allowlisted label. Used for queue/binding names, which come from
@@ -792,7 +787,11 @@ mod tests {
             MetricName::QueueFailures,
             1,
             MetricUnit::Count,
-            MetricLabels { queue: Some("fullboard-events-local"), outcome: Some(QueueOutcome::Dropped), ..MetricLabels::default() },
+            MetricLabels {
+                queue: Some("fullboard-events-local"),
+                outcome: Some(QueueOutcome::Dropped),
+                ..MetricLabels::default()
+            },
         );
         let value = parse(&queue);
         assert_eq!(value["name"], "queue_failures");
@@ -822,11 +821,9 @@ mod tests {
             assert_eq!(category.as_str(), expected);
             assert_eq!(serde_json::to_string(&category).expect("category"), format!("\"{expected}\""));
         }
-        for (outcome, expected) in [
-            (QueueOutcome::Ok, "ok"),
-            (QueueOutcome::Retry, "retry"),
-            (QueueOutcome::Dropped, "dropped"),
-        ] {
+        for (outcome, expected) in
+            [(QueueOutcome::Ok, "ok"), (QueueOutcome::Retry, "retry"), (QueueOutcome::Dropped, "dropped")]
+        {
             assert_eq!(outcome.as_str(), expected);
         }
     }
@@ -871,7 +868,8 @@ mod tests {
 
     #[test]
     fn free_text_is_sanitized_before_it_can_be_logged() {
-        let redacted = crate::observability::redaction::redact_text("Cookie: a_session=secret-cookie; Path=/; HttpOnly");
+        let redacted =
+            crate::observability::redaction::redact_text("Cookie: a_session=secret-cookie; Path=/; HttpOnly");
         assert!(!redacted.contains("secret-cookie"), "{redacted}");
         assert!(redacted.contains("Cookie:"), "{redacted}");
     }

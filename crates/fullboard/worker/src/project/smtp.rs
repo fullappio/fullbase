@@ -165,13 +165,9 @@ async fn update(
 
 fn validate(input: &Map<String, Value>) -> std::result::Result<Map<String, Value>, String> {
     let mut changes = Map::new();
-    for (field, max) in [
-        ("username", 256usize),
-        ("password", 256),
-        ("senderName", 256),
-        ("replyToName", 256),
-        ("host", 253),
-    ] {
+    for (field, max) in
+        [("username", 256usize), ("password", 256), ("senderName", 256), ("replyToName", 256), ("host", 253)]
+    {
         let Some(value) = input.get(field) else { continue };
         if value.is_null() {
             continue;
@@ -318,10 +314,18 @@ async fn test(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant<'
                 "SMTP sender email must be configured on the project to send a test email.",
             );
         }
+        for field in ["host", "username", "password", "secure"] {
+            if !smtp[field].is_null() && !smtp[field].is_string() {
+                return http::error(400, "general_argument_invalid", &format!("Param \"{field}\" must be a string"));
+            }
+        }
         let host = smtp["host"].as_str().unwrap_or_default();
         let port = port(smtp.get("port")).unwrap_or(0);
         if !host.is_empty() && !valid_host(host) {
             return http::error(400, "general_argument_invalid", "Param \"host\" must be a valid hostname");
+        }
+        if !matches!(smtp["secure"].as_str().unwrap_or_default(), "" | "tls" | "ssl") {
+            return http::error(400, "general_argument_invalid", "Param \"secure\" must be one of (tls, ssl)");
         }
         if !host.is_empty() && port == 0 {
             return http::error(
@@ -364,10 +368,7 @@ async fn test(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant<'
         }
     };
     if let Some(refusal) = settings.refusal() {
-        worker::console_warn!(
-            "project SMTP test for {} cannot use the configured server: {refusal}",
-            grant.project
-        );
+        worker::console_warn!("project SMTP test for {} cannot use the configured server: {refusal}", grant.project);
         return http::error(
             501,
             "general_service_unsupported",
@@ -411,7 +412,8 @@ impl Settings {
         let enabled = smtp["enabled"].as_bool() == Some(true);
         let sender = smtp["senderEmail"].as_str().unwrap_or_default();
         if !enabled || sender.is_empty() {
-            let Some(platform) = env.var("AUTH_EMAIL_FROM").ok().map(|value| value.to_string()).filter(|value| !value.is_empty())
+            let Some(platform) =
+                env.var("AUTH_EMAIL_FROM").ok().map(|value| value.to_string()).filter(|value| !value.is_empty())
             else {
                 return Ok(None);
             };
@@ -483,7 +485,8 @@ async fn deliver(env: &Env, to: &str, settings: &Settings) -> Result<std::result
             message: "The platform email transport is not configured (binding `AUTH_EMAIL`).".to_owned(),
         }));
     };
-    let Some(send) = Reflect::get(&binding, &JsValue::from_str("send")).ok().and_then(|value| value.dyn_into::<Function>().ok())
+    let Some(send) =
+        Reflect::get(&binding, &JsValue::from_str("send")).ok().and_then(|value| value.dyn_into::<Function>().ok())
     else {
         return Ok(Err(Refusal {
             status: 503,
@@ -491,10 +494,9 @@ async fn deliver(env: &Env, to: &str, settings: &Settings) -> Result<std::result
             message: "The platform email transport cannot send (binding `AUTH_EMAIL` has no send function).".to_owned(),
         }));
     };
-    let message = json!({
+    let mut message = json!({
         "to": to,
         "from": address(&settings.from_email, &settings.from_name),
-        "replyTo": address(&settings.reply_to_email, &settings.reply_to_name),
         "subject": "Custom SMTP email sample",
         "text": format!(
             "This is a test email sent from {from}.\n\nFrom: {from}\nReply-To: {reply}\n",
@@ -502,6 +504,9 @@ async fn deliver(env: &Env, to: &str, settings: &Settings) -> Result<std::result
             reply = display(&settings.reply_to_name, &settings.reply_to_email),
         ),
     });
+    if !settings.reply_to_email.is_empty() {
+        message["replyTo"] = address(&settings.reply_to_email, &settings.reply_to_name);
+    }
     let message = match JSON::parse(&message.to_string()) {
         Ok(message) => message,
         Err(_) => {
@@ -563,13 +568,16 @@ fn binding_refusal(error: &JsValue) -> Refusal {
             kind: "project_smtp_config_invalid",
             message: format!("The platform email transport rejected the sender configuration: {detail}"),
         },
-        Some("E_RECIPIENT_NOT_ALLOWED" | "E_RECIPIENT_PLAN_RESTRICTED" | "E_RECIPIENT_SUPPRESSED" | "E_TOO_MANY_RECIPIENTS") => {
-            Refusal {
-                status: 400,
-                kind: "general_argument_invalid",
-                message: format!("The platform email transport rejected a test recipient: {detail}"),
-            }
-        }
+        Some(
+            "E_RECIPIENT_NOT_ALLOWED"
+            | "E_RECIPIENT_PLAN_RESTRICTED"
+            | "E_RECIPIENT_SUPPRESSED"
+            | "E_TOO_MANY_RECIPIENTS",
+        ) => Refusal {
+            status: 400,
+            kind: "general_argument_invalid",
+            message: format!("The platform email transport rejected a test recipient: {detail}"),
+        },
         _ => Refusal {
             status: 503,
             kind: "general_smtp_disabled",
@@ -609,7 +617,8 @@ fn inline_settings(input: &Map<String, Value>) -> std::result::Result<Settings, 
         return Err("Param \"secure\" must be one of (tls, ssl)".to_owned());
     }
     let sender_name = input.get("senderName").and_then(Value::as_str).unwrap_or_default();
-    let reply_to_email = input.get("replyTo").and_then(Value::as_str).filter(|value| !value.is_empty()).unwrap_or(sender_email);
+    let reply_to_email =
+        input.get("replyTo").and_then(Value::as_str).filter(|value| !value.is_empty()).unwrap_or(sender_email);
     Ok(Settings {
         from_email: sender_email.to_owned(),
         from_name: sender_name.to_owned(),
@@ -723,7 +732,7 @@ fn public(address: IpAddr) -> bool {
 fn valid_email(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 320
-        && !value.chars().any(char::is_whitespace)
+        && !value.chars().any(|character| character.is_whitespace() || character.is_control())
         && value.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
         })

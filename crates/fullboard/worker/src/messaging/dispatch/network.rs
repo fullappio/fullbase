@@ -33,7 +33,14 @@ use worker::{
     wasm_bindgen::JsCast,
 };
 
-use crate::{identifiers, messaging::providers::{Selection, delivery::{self, Failure, Message}}, origin};
+use crate::{
+    identifiers,
+    messaging::providers::{
+        Selection,
+        delivery::{self, Failure, Message},
+    },
+    origin,
+};
 
 use super::{NOW_MS, Wake};
 
@@ -100,17 +107,15 @@ struct Content {
 impl Content {
     fn parse(data: &Value) -> Self {
         let data = data.as_object().cloned().unwrap_or_default();
-        let text = |key: &str| {
-            data.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_owned)
-        };
+        let text =
+            |key: &str| data.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_owned);
         let ids = |key: &str| {
             data.get(key)
                 .and_then(Value::as_array)
                 .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default()
         };
-        let attachments =
-            data.get("attachments").and_then(Value::as_array).is_some_and(|items| !items.is_empty());
+        let attachments = data.get("attachments").and_then(Value::as_array).is_some_and(|items| !items.is_empty());
         Self {
             subject: text("subject").unwrap_or_default(),
             content: text("content").unwrap_or_default(),
@@ -170,12 +175,7 @@ async fn release(db: &D1Database, wake: &Wake, lease: &str) -> Result<()> {
 }
 
 async fn deliver(env: &Env, db: &D1Database, wake: &Wake, lease: &str) -> Result<bool> {
-    let rows = db
-        .prepare(SOURCE)
-        .bind_refs(wake.args().iter())?
-        .all()
-        .await?
-        .results::<Row>()?;
+    let rows = db.prepare(SOURCE).bind_refs(wake.args().iter())?.all().await?.results::<Row>()?;
     if rows.is_empty() {
         return Ok(false);
     }
@@ -192,10 +192,7 @@ async fn deliver(env: &Env, db: &D1Database, wake: &Wake, lease: &str) -> Result
     let mut statements = Vec::with_capacity(rows.len());
     for (row, result) in rows.iter().zip(results) {
         let (state, error) = match result {
-            Ok(receipt) => (
-                "recorded",
-                receipt.map(|id| receipt_json(row.provider.as_deref().unwrap_or(""), &id)),
-            ),
+            Ok(receipt) => ("recorded", receipt.map(|id| receipt_json(row.provider.as_deref().unwrap_or(""), &id))),
             Err(failure) => {
                 let message = truncate(failure.message());
                 worker::console_error!(
@@ -222,11 +219,12 @@ async fn deliver(env: &Env, db: &D1Database, wake: &Wake, lease: &str) -> Result
                      WHERE (m.project_id,m.id,m.sequence)=(?1,?2,CAST(?3 AS INTEGER)) AND m.status='processing'
                    )"
             ))
-            .bind_refs(
-                wake.args()
-                    .iter()
-                    .chain([&D1Type::Text(&row.delivery_key), &D1Type::Text(state), &error, &D1Type::Text(lease)]),
-            )?,
+            .bind_refs(wake.args().iter().chain([
+                &D1Type::Text(&row.delivery_key),
+                &D1Type::Text(state),
+                &error,
+                &D1Type::Text(lease),
+            ]))?,
         );
     }
     db.batch(statements).await?;
@@ -241,9 +239,7 @@ async fn send(
     content: &Content,
 ) -> std::result::Result<Option<String>, Failure> {
     if content.attachments && row.provider_type == "email" {
-        return Err(Failure::Unsupported(
-            "Email attachments are not implemented in this worker.".into(),
-        ));
+        return Err(Failure::Unsupported("Email attachments are not implemented in this worker.".into()));
     }
     let (Some(id), Some(provider), Some(channel)) =
         (row.provider_id.as_deref(), row.provider.as_deref(), row.channel.as_deref())
@@ -251,9 +247,7 @@ async fn send(
         return Err(Failure::Permanent("No enabled provider found.".into()));
     };
     if channel != row.provider_type {
-        return Err(Failure::Permanent(
-            "Provider with the requested ID is of the incorrect type.".into(),
-        ));
+        return Err(Failure::Permanent("Provider with the requested ID is of the incorrect type.".into()));
     }
     if row.mode == "wake" {
         // Wake signals share the adapter path but never count toward the message result.
@@ -391,4 +385,3 @@ async fn pause(milliseconds: u64) {
     });
     let _ = worker::wasm_bindgen_futures::JsFuture::from(promise).await;
 }
-

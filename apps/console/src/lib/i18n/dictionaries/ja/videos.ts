@@ -1243,4 +1243,6 @@ export const jaVideosDictionary: Record<string, string> = {
     '訪問者にはここでエラーが表示されます。あなたはプロジェクトメンバーなので視聴できます。',
   'Open access settings': 'アクセス設定を開く',
   'Failed to download thumbnails': 'サムネイルをダウンロードできませんでした',
+  'Some profiles could not be deleted.':
+    '一部のプロファイルを削除できませんでした。',
 }

@@ -46,7 +46,7 @@
 //
 // Counts re-measured on 2026-11-25 after 0141-0142: 129 migrations, 153
 // logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 182 triggers
-// and 218 explicit indexes. The tree currently ships two files numbered 0141
+// and 221 explicit indexes. The tree currently ships two files numbered 0141
 // (`0141_project_metadata_secrets.sql`, `0141_retention.sql`); both apply in
 // filename order, and the filename-numbering scenario reports the collision.
 //
@@ -75,7 +75,7 @@ const EXPECTED = {
   shadowTables: 64,
   views: 22,
   triggers: 182,
-  indexes: 218,
+  indexes: 221,
 };
 
 // Migrations whose statements are written to survive a second application:
@@ -98,6 +98,86 @@ const PROJECT = "migrations-replay-proof";
 const DATABASE = "replay-db";
 const COLLECTION = "replay-collection";
 const STAMP = "2026-11-24T00:00:00.000Z";
+
+// Seeds shared by the upgrade-path and re-apply scenarios. The helpers assume
+// the project row and the schema it targets already exist.
+function insertProject(database, project) {
+  database.prepare("INSERT INTO platform_projects (id) VALUES (?)").run(project);
+}
+
+function seedOutboxLedger(database, project, { claimToken = "" } = {}) {
+  database.prepare(
+    `INSERT INTO platform_users
+       (project_id, id, enabled, password_reset_required, minimum_factors, prefs)
+     VALUES (?, 'seed-user', 1, 0, 1, '{}')`,
+  ).run(project);
+  database.prepare(
+    `INSERT INTO platform_webhooks
+       (project_id, id, sequence, name, url, events, secret, created_at, created_at_ms, updated_at)
+     VALUES (?, 'seed-webhook', 1, 'seed webhook', 'https://example.test/hook', '[]', 'secret', ?, 1, ?)`,
+  ).run(project, STAMP, STAMP);
+  const outboxId = Number(
+    database
+      .prepare(
+        `INSERT INTO platform_outbox
+           (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+         VALUES (?, 'seed-user', 'users.seed-user.update', 'user.update', 'user/seed-user', '{}', ?)`,
+      )
+      .run(project, STAMP).lastInsertRowid,
+  );
+  database
+    .prepare("INSERT INTO platform_event_log (outbox_id, received_at) VALUES (?, ?)")
+    .run(outboxId, STAMP);
+  database
+    .prepare(
+      `INSERT INTO platform_realtime_acl (outbox_id, parent_acl, child_security, resource_version)
+       VALUES (?, '[]', 0, '1')`,
+    )
+    .run(outboxId);
+  database
+    .prepare(
+      `INSERT INTO platform_function_event_payloads (outbox_id, project_id, name, body)
+       VALUES (?, ?, 'users.seed-user.update', '{}')`,
+    )
+    .run(outboxId, project);
+  database
+    .prepare(
+      `INSERT INTO platform_webhook_deliveries
+         (project_id, webhook_id, outbox_id, event, payload, actor_id, status, attempts, claim_token,
+          next_attempt_at_ms, created_at_ms)
+       VALUES (?, 'seed-webhook', ?, 'users.seed-user.update', '{}', 'seed-user', 'sending', 0, ?, 1, 1)`,
+    )
+    .run(project, outboxId, claimToken);
+  return { outboxId };
+}
+
+function seedRecordGraph(database, project) {
+  database
+    .prepare("INSERT INTO platform_database_catalog (project_id, id, type, response) VALUES (?, 'seed-db', 'legacy', '{}')")
+    .run(project);
+  database
+    .prepare("INSERT INTO platform_collection_catalog (project_id, database_id, id, response) VALUES (?, 'seed-db', 'seed-collection', '{}')")
+    .run(project);
+  for (const id of ["seed-record", "seed-child"]) {
+    database
+      .prepare(
+        `INSERT INTO platform_data_records (project_id, database_id, collection_id, id, response)
+         VALUES (?, 'seed-db', 'seed-collection', ?, ?)`,
+      )
+      .run(project, id, JSON.stringify({ $id: id }));
+  }
+}
+
+function seedRelation(database, project, parentId, childId) {
+  return database
+    .prepare(
+      `INSERT INTO platform_record_relations
+         (project_id, database_id, parent_collection_id, parent_key, parent_id,
+          child_collection_id, child_key, child_id, created_at)
+       VALUES (?, 'seed-db', 'seed-collection', 'parent', ?, 'seed-collection', 'child', ?, ?)`,
+    )
+    .run(project, parentId, childId, STAMP);
+}
 
 let scenarios = 0;
 const failures = [];
@@ -243,24 +323,31 @@ pass("platform_video_profiles is defined once, by 0111, not by 0107");
 // ---------------------------------------------------------------------------
 // Replay: one transaction per file, foreign keys enforced, like Wrangler.
 // ---------------------------------------------------------------------------
-function applyAll() {
-  const db = new DatabaseSync(":memory:");
-  db.exec("PRAGMA foreign_keys = ON;");
-  for (const { file, sql } of sources) {
-    db.exec("BEGIN");
+function applyFile(database, file, sql) {
+  database.exec("BEGIN");
+  try {
+    database.exec(sql);
+    database.exec("COMMIT");
+  } catch (error) {
     try {
-      db.exec(sql);
-      db.exec("COMMIT");
-    } catch (error) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // The transaction may already be gone; the replay error is the report.
-      }
-      throw new Error(`${file}: ${error.message}`, { cause: error });
+      database.exec("ROLLBACK");
+    } catch {
+      // The transaction may already be gone; the replay error is the report.
     }
+    throw new Error(`${file}: ${error.message}`, { cause: error });
   }
-  return db;
+}
+
+function applyFiles(list, database = new DatabaseSync(":memory:")) {
+  database.exec("PRAGMA foreign_keys = ON;");
+  for (const { file, sql } of list) {
+    applyFile(database, file, sql);
+  }
+  return database;
+}
+
+function applyAll() {
+  return applyFiles(sources);
 }
 
 function schema(db) {
@@ -293,6 +380,31 @@ function signature(db) {
     .sort();
 }
 
+function counts(database) {
+  const current = schema(database);
+  return {
+    plainTables: current.plainTables.length,
+    ftsTables: current.ftsTables.length,
+    shadowTables: current.shadowTables.length,
+    views: current.views.length,
+    triggers: current.triggers.length,
+    indexes: current.indexes.length,
+  };
+}
+
+// `signature` rows are `type\0name\0table\0sql`; a delta names the object only,
+// so a re-applied migration reports `index platform_outbox_delivered` rather
+// than an unreadable SQL diff.
+function schemaDelta(before, after) {
+  const keys = (rows) => rows.map((row) => row.split("\u0000").slice(0, 2).join(" "));
+  const beforeKeys = new Set(keys(before));
+  const afterKeys = new Set(keys(after));
+  return {
+    removed: keys(before).filter((key) => !afterKeys.has(key)),
+    added: keys(after).filter((key) => !beforeKeys.has(key)),
+  };
+}
+
 const db = applyAll();
 pass(`all ${migrationFiles.length} migrations replay from an empty database`);
 
@@ -323,10 +435,374 @@ pass(
     `${schemaBefore.triggers.length} triggers, ${schemaBefore.indexes.length} indexes`,
 );
 
+check("the full apply passes PRAGMA integrity_check", () => {
+  assert.deepEqual(
+    db.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check),
+    ["ok"],
+    "integrity_check reports ok",
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [], "foreign_key_check reports no violation");
+});
+
 const replaySignature = signature(db);
 const secondReplaySignature = signature(applyAll());
 assert.deepEqual(secondReplaySignature, replaySignature, "a second replay from empty produces the same schema");
 pass("a second replay from empty produces the same schema signature");
+
+// ---------------------------------------------------------------------------
+// Wrangler's ledger. `d1_migrations` stores the filename after the file
+// commits; the schema is the same shape used by
+// `fixtures/backup-local-roundtrip.sh`. A second run skips every recorded
+// name, an edited file is invisible because no hash is stored, a renamed file
+// is a new name that runs again, and a failed file records nothing.
+// ---------------------------------------------------------------------------
+check("d1_migrations applies each filename once and records only committed files", () => {
+  const ledger = new DatabaseSync(":memory:");
+  ledger.exec(
+    `CREATE TABLE d1_migrations (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT UNIQUE,
+       applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+     );`,
+  );
+  ledger.exec("PRAGMA foreign_keys = ON;");
+
+  let applied = [];
+  const migrate = (list) => {
+    const done = new Set(ledger.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name));
+    for (const { file, sql } of list) {
+      if (done.has(file)) {
+        continue;
+      }
+      ledger.exec("BEGIN");
+      try {
+        ledger.exec(sql);
+        ledger.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(file);
+        ledger.exec("COMMIT");
+        applied.push(file);
+      } catch (error) {
+        try {
+          ledger.exec("ROLLBACK");
+        } catch {
+          // The failed statement is the report.
+        }
+        throw new Error(`${file}: ${error.message}`, { cause: error });
+      }
+    }
+  };
+
+  migrate(sources);
+  assert.deepEqual(applied, migrationFiles, "the first pass applies every file in filename order");
+  const appliedRows = ledger.prepare("SELECT id, name, applied_at FROM d1_migrations ORDER BY id").all();
+  assert.deepEqual(appliedRows.map((row) => row.name), migrationFiles, "the ledger stores the filename");
+  assert.deepEqual(
+    appliedRows.map((row) => row.id),
+    migrationFiles.map((_, index) => index + 1),
+    "the ledger id follows the apply order",
+  );
+  assert.ok(
+    appliedRows.every((row) => typeof row.applied_at === "string" && row.applied_at.length > 0),
+    "applied_at is recorded for every file",
+  );
+
+  applied = [];
+  migrate(sources);
+  assert.deepEqual(applied, [], "a second pass applies nothing");
+
+  // M-05: only the name is stored, so editing an applied file does not re-run
+  // it. The prefix is a comment so this proves the ledger, not a second SQL
+  // parse of the changed file.
+  applied = [];
+  migrate(sources.map((entry, index) => (index === 0 ? { ...entry, sql: `-- edited after apply\n${entry.sql}` } : entry)));
+  assert.deepEqual(applied, [], "edited contents under a recorded filename are not re-applied");
+
+  // Renaming an applied file makes the ledger see a new migration. Applying the
+  // renamed 0001 again collides with the objects the recorded 0001 created.
+  applied = [];
+  assert.throws(
+    () =>
+      migrate(
+        sources.map((entry, index) => (index === 0 ? { ...entry, file: "0001_platform_renamed.sql" } : entry)),
+      ),
+    /0001_platform_renamed\.sql: .*already exists/,
+    "a renamed applied file re-runs and fails on the existing schema",
+  );
+  assert.equal(
+    ledger.prepare("SELECT count(*) AS n FROM d1_migrations").get().n,
+    migrationFiles.length,
+    "a failed rename adds no ledger row",
+  );
+
+  // A failed file rolls back and is not recorded; the previous rows stay.
+  assert.throws(
+    () => migrate([{ file: "9999_broken.sql", sql: "CREATE TABLE broken (" }]),
+    /9999_broken\.sql:/,
+    "a failed migration is reported with its filename",
+  );
+  assert.equal(
+    ledger.prepare("SELECT count(*) AS n FROM d1_migrations").get().n,
+    migrationFiles.length,
+    "a failed file adds no ledger row",
+  );
+  assert.equal(
+    ledger.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='broken'").get().n,
+    0,
+    "a failed file rolls its statement back",
+  );
+
+  // The ledger belongs to D1, not to the application schema.
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='d1_migrations'").get().n,
+    0,
+    "the replay does not create d1_migrations",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Upgrade path. A database that stopped before 0130 (the local `.wrangler`
+// ledger is at 0099) applies 0001-0129, holds tenant data, and then receives
+// 0130-0142. The tail must land on the same schema as a fresh apply and keep
+// the outbox high-water mark; the two known data losses are asserted.
+// ---------------------------------------------------------------------------
+const preOutbox = sources.filter(({ file }) => file < "0130_outbox_autoincrement.sql");
+const fromOutbox = sources.filter(({ file }) => file >= "0130_outbox_autoincrement.sql");
+
+check("upgrade from the pre-0130 schema matches a fresh apply and keeps outbox ids", () => {
+  const upgrade = new DatabaseSync(":memory:");
+  upgrade.exec("PRAGMA foreign_keys = ON;");
+  applyFiles(preOutbox, upgrade);
+
+  assert.doesNotMatch(
+    upgrade.prepare("SELECT sql FROM sqlite_master WHERE name='platform_outbox'").get().sql,
+    /AUTOINCREMENT/i,
+    "the pre-0130 outbox is a rowid alias without AUTOINCREMENT",
+  );
+  assert.equal(
+    upgrade.prepare("SELECT strict FROM pragma_table_list WHERE name='platform_record_relations'").get().strict,
+    0,
+    "0093's relation table is not STRICT",
+  );
+  assert.deepEqual(
+    upgrade.prepare("PRAGMA foreign_key_list('platform_record_relations')").all(),
+    [],
+    "0093's relation table has no foreign keys",
+  );
+
+  insertProject(upgrade, "upgrade-project");
+  const { outboxId } = seedOutboxLedger(upgrade, "upgrade-project", { claimToken: "worker-claim" });
+  assert.equal(outboxId, 1, "the pre-0130 outbox starts at id 1");
+  seedRecordGraph(upgrade, "upgrade-project");
+  seedRelation(upgrade, "upgrade-project", "seed-record", "seed-child");
+  seedRelation(upgrade, "upgrade-project", "seed-record", "missing-child");
+
+  applyFiles(fromOutbox, upgrade);
+
+  assert.deepEqual(
+    upgrade.prepare("SELECT id, event FROM platform_outbox ORDER BY id").all().map((row) => ({ ...row })),
+    [{ id: 1, event: "users.seed-user.update" }],
+    "0130 copies the outbox row with its id",
+  );
+  assert.equal(
+    upgrade.prepare("SELECT seq FROM sqlite_sequence WHERE name='platform_outbox'").get().seq,
+    1,
+    "0130 seeds the AUTOINCREMENT high-water mark",
+  );
+  for (const table of [
+    "platform_event_log",
+    "platform_realtime_acl",
+    "platform_function_event_origins",
+    "platform_function_event_payloads",
+  ]) {
+    assert.equal(upgrade.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 1, `${table} is restored`);
+  }
+  assert.deepEqual(
+    { ...upgrade.prepare("SELECT outbox_id, status, claim_token FROM platform_webhook_deliveries").get() },
+    { outbox_id: 1, status: "sending", claim_token: "" },
+    "0130 restores the in-flight delivery without claim_token (M-04)",
+  );
+  assert.deepEqual(
+    upgrade
+      .prepare("SELECT parent_id, child_id FROM platform_record_relations ORDER BY parent_id, child_id")
+      .all()
+      .map((row) => ({ ...row })),
+    [{ parent_id: "seed-record", child_id: "seed-child" }],
+    "0131 keeps the valid edge and silently drops the orphan (M-10)",
+  );
+  assert.equal(
+    upgrade.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_record_relations'").get().n,
+    2,
+    "the tail applies 0134's two relation validation triggers",
+  );
+
+  assert.deepEqual(signature(upgrade), replaySignature, "the upgrade path produces the fresh-apply schema");
+  assert.deepEqual(
+    counts(upgrade),
+    {
+      plainTables: EXPECTED.plainTables,
+      ftsTables: EXPECTED.ftsTables,
+      shadowTables: EXPECTED.shadowTables,
+      views: EXPECTED.views,
+      triggers: EXPECTED.triggers,
+      indexes: EXPECTED.indexes,
+    },
+    "the upgrade path produces the expected object counts",
+  );
+  assert.deepEqual(upgrade.prepare("PRAGMA foreign_key_check").all(), [], "the upgraded schema has no dangling key");
+  assert.deepEqual(
+    upgrade.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check),
+    ["ok"],
+    "the upgraded schema passes integrity_check",
+  );
+
+  // AUTOINCREMENT keeps the high-water mark after every outbox row is gone.
+  upgrade.prepare("DELETE FROM platform_event_log").run();
+  upgrade.prepare("DELETE FROM platform_realtime_acl").run();
+  upgrade.prepare("DELETE FROM platform_function_event_payloads").run();
+  upgrade.prepare("DELETE FROM platform_function_event_origins").run();
+  upgrade.prepare("DELETE FROM platform_outbox").run();
+  assert.equal(upgrade.prepare("SELECT count(*) AS n FROM platform_outbox").get().n, 0);
+  const next = Number(
+    upgrade
+      .prepare(
+        `INSERT INTO platform_outbox
+           (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
+         VALUES ('upgrade-project', '', 'users.seed-user.update', 'user.update', 'user/seed-user', '{}', ?)`,
+      )
+      .run(STAMP).lastInsertRowid,
+  );
+  assert.equal(next, outboxId + 1, "the next outbox id continues above the deleted row");
+});
+
+// ---------------------------------------------------------------------------
+// Re-apply hazards. Wrangler never re-runs a recorded file, but a custom
+// splitter or a manual re-apply does. These scenarios assert the documented
+// damage instead of accepting a bare "the statements ran".
+// ---------------------------------------------------------------------------
+check("re-applying 0130 keeps outbox rows but drops the 0137/0141 indexes and the webhook claim", () => {
+  const redo = applyAll();
+  insertProject(redo, "reapply-0130");
+  seedOutboxLedger(redo, "reapply-0130", { claimToken: "worker-claim" });
+  const before = signature(redo);
+  const source = sources.find(({ file }) => file === "0130_outbox_autoincrement.sql");
+  assert.ok(source, "0130 is part of the migration set");
+  applyFile(redo, source.file, source.sql);
+
+  assert.deepEqual(
+    schemaDelta(before, signature(redo)),
+    {
+      removed: ["index platform_outbox_audit", "index platform_outbox_delivered"],
+      added: [],
+    },
+    "0130 drops the indexes 0137/0141 added to the rebuilt outbox",
+  );
+  assert.deepEqual(
+    redo
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='platform_outbox' AND sql IS NOT NULL ORDER BY name")
+      .all()
+      .map((row) => row.name),
+    ["platform_outbox_pending", "platform_outbox_realtime_cursor", "platform_outbox_transaction"],
+    "0130 restores only its own three outbox indexes",
+  );
+  assert.deepEqual(
+    redo.prepare("SELECT id, event FROM platform_outbox ORDER BY id").all().map((row) => ({ ...row })),
+    [{ id: 1, event: "users.seed-user.update" }],
+    "the rebuilt outbox keeps the row and its id",
+  );
+  for (const table of [
+    "platform_event_log",
+    "platform_realtime_acl",
+    "platform_function_event_origins",
+    "platform_function_event_payloads",
+  ]) {
+    assert.equal(redo.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 1, `${table} is restored`);
+  }
+  assert.deepEqual(
+    { ...redo.prepare("SELECT outbox_id, status, claim_token FROM platform_webhook_deliveries").get() },
+    { outbox_id: 1, status: "sending", claim_token: "" },
+    "0130 clears claim_token on the restored delivery (M-04: the owning worker cannot settle it)",
+  );
+  assert.equal(
+    redo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'platform_outbox_rebuild_%'").get().n,
+    0,
+    "the scratch copies are dropped",
+  );
+  assert.equal(
+    redo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_outbox'").get().n,
+    6,
+    "0130 recreates the six outbox triggers",
+  );
+  assert.deepEqual(
+    redo.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check),
+    ["ok"],
+    "the re-applied outbox passes integrity_check",
+  );
+});
+
+check("re-applying 0131 keeps edges but drops the 0134 validation triggers", () => {
+  const redo = applyAll();
+  insertProject(redo, "reapply-0131");
+  seedRecordGraph(redo, "reapply-0131");
+  seedRelation(redo, "reapply-0131", "seed-record", "seed-child");
+  const before = signature(redo);
+  const source = sources.find(({ file }) => file === "0131_relation_integrity.sql");
+  assert.ok(source, "0131 is part of the migration set");
+  applyFile(redo, source.file, source.sql);
+
+  assert.deepEqual(
+    schemaDelta(before, signature(redo)),
+    {
+      removed: [
+        "trigger platform_record_relations_child_exists",
+        "trigger platform_record_relations_parent_exists",
+      ],
+      added: [],
+    },
+    "0131 drops 0134's validation triggers with the rebuilt table",
+  );
+  assert.equal(
+    redo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_record_relations'").get().n,
+    0,
+    "the relation table has no validation trigger after the re-apply",
+  );
+  assert.deepEqual(
+    redo
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='platform_record_relations' AND sql IS NOT NULL ORDER BY name")
+      .all()
+      .map((row) => row.name),
+    ["platform_record_relations_child", "platform_record_relations_child_record", "platform_record_relations_parent_record"],
+    "0131 restores its three relation indexes",
+  );
+  assert.equal(
+    redo.prepare("SELECT strict FROM pragma_table_list WHERE name='platform_record_relations'").get().strict,
+    1,
+    "the rebuilt relation table is still STRICT",
+  );
+  assert.equal(
+    new Set(redo.prepare("PRAGMA foreign_key_list('platform_record_relations')").all().map((key) => key.id)).size,
+    5,
+    "the rebuilt relation table keeps its five cascades",
+  );
+  assert.deepEqual(
+    redo.prepare("SELECT parent_id, child_id FROM platform_record_relations").all().map((row) => ({ ...row })),
+    [{ parent_id: "seed-record", child_id: "seed-child" }],
+    "the valid edge survives the rebuild",
+  );
+  assert.throws(
+    () => seedRelation(redo, "reapply-0131", "seed-record", "missing-child"),
+    /FOREIGN KEY constraint failed/,
+    "without 0134 the guard is the raw foreign-key error, not relationship_value_invalid",
+  );
+  assert.equal(
+    redo.prepare("SELECT count(*) AS n FROM platform_record_relations").get().n,
+    1,
+    "the rejected edge leaves the table unchanged",
+  );
+  assert.deepEqual(
+    redo.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check),
+    ["ok"],
+    "the re-applied relation table passes integrity_check",
+  );
+});
 
 // Every foreign key must name a table the same replay created. SQLite accepts
 // a dangling target at `CREATE TABLE` time and only fails on a write, so a
@@ -413,12 +889,13 @@ assert.deepEqual(
     .all()
     .map((index) => index.name),
   [
+    "platform_outbox_audit",
     "platform_outbox_delivered",
     "platform_outbox_pending",
     "platform_outbox_realtime_cursor",
     "platform_outbox_transaction",
   ],
-  "0130 restores its three outbox indexes and 0137 adds the delivered sweep",
+  "0130 restores its three outbox indexes, 0137 adds the delivered sweep and 0141 the audit sweep",
 );
 assert.equal(
   db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND tbl_name='platform_outbox'").get().n,
@@ -760,4 +1237,218 @@ assert.equal(
 assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 pass("deleting the project cascades the user, record, relation, schedule, video profile and catalog rows");
 
-console.log(`migrations-replay-proof: ${scenarios} scenarios passed`);
+// ---------------------------------------------------------------------------
+// A fully seeded project on a fresh full apply. Every direct foreign key to
+// `platform_projects` must cascade; after the delete, no table that carries a
+// `project_id` may keep a row for that project. `platform_outbox` is the
+// documented exception: 0057 blanks its row instead of deleting it.
+// ---------------------------------------------------------------------------
+check("a fully seeded project cascades every project-scoped row after full apply", () => {
+  const cascade = applyAll();
+  const project = "cascade-project";
+  insertProject(cascade, project);
+
+  const { outboxId } = seedOutboxLedger(cascade, project, { claimToken: "cascade-claim" });
+  cascade
+    .prepare("INSERT INTO platform_project_keys (project_id, secret_digest, scopes, id) VALUES (?, ?, '[]', 'cascade-key')")
+    .run(project, "a".repeat(64));
+  cascade
+    .prepare("INSERT INTO platform_teams (project_id, id, name, created_at, updated_at) VALUES (?, 'cascade-team', 'Cascade', ?, ?)")
+    .run(project, STAMP, STAMP);
+  cascade
+    .prepare(
+      `INSERT INTO platform_memberships
+         (project_id, id, team_id, user_id, roles, confirmed, created_at, updated_at, invited_at)
+       VALUES (?, 'cascade-membership', 'cascade-team', 'seed-user', '["owner"]', 1, ?, ?, ?)`,
+    )
+    .run(project, STAMP, STAMP, STAMP);
+  cascade
+    .prepare(
+      `INSERT INTO platform_sessions
+         (project_id, user_id, id, secret_digest, created_at_ms, expires_at_ms, factors)
+       VALUES (?, 'seed-user', 'cascade-session', ?, 1, 2, 0)`,
+    )
+    .run(project, "b".repeat(64));
+
+  seedRecordGraph(cascade, project);
+  seedRelation(cascade, project, "seed-record", "seed-child");
+
+  cascade
+    .prepare("INSERT INTO platform_storage_buckets (project_id, id, generation, response) VALUES (?, 'cascade-bucket', 'cascade-generation', '{}')")
+    .run(project);
+  cascade
+    .prepare(
+      `INSERT INTO platform_storage_files
+         (project_id, bucket_id, bucket_generation, id, object_key, state, reserved_until_ms, response)
+       VALUES (?, 'cascade-bucket', 'cascade-generation', 'cascade-file', 'files/cascade', 'ready', 0, '{}')`,
+    )
+    .run(project);
+  cascade
+    .prepare("INSERT INTO platform_compute_resources (project_id, kind, id, source_sequence) VALUES (?, 'function', 'cascade-function', '1')")
+    .run(project);
+  cascade
+    .prepare(
+      `INSERT INTO platform_compute_deployments
+         (project_id, id, resource_kind, resource_id, resource_sequence, source_sequence, created_at_ms, status)
+       VALUES (?, 'cascade-deployment', 'function', 'cascade-function', '1', '1', 1, 'ready')`,
+    )
+    .run(project);
+  cascade
+    .prepare(
+      `INSERT INTO platform_videos
+         (project_id, id, sequence, bucket_id, file_id, timeline_status, created_at, updated_at, created_at_ms, updated_at_ms, response)
+       VALUES (?, 'cascade-video', 1, 'cascade-bucket', 'cascade-file', 'ready', ?, ?, 1, 1, '{}')`,
+    )
+    .run(project, STAMP, STAMP);
+  cascade
+    .prepare(
+      `INSERT INTO platform_schedules
+         (id, project_id, resource_type, resource_id, resource_updated_at, created_at, updated_at)
+       VALUES ('cascade-schedule', ?, 'function', 'cascade-function', ?, ?, ?)`,
+    )
+    .run(project, STAMP, STAMP, STAMP);
+  cascade.prepare("INSERT INTO platform_schedule_claims (schedule_id) VALUES ('cascade-schedule')").run();
+  cascade
+    .prepare(
+      `INSERT INTO platform_notifications
+         (project_id, id, resource_type, resource_id, created_at, updated_at)
+       VALUES (?, 'cascade-notification', 'user', 'seed-user', ?, ?)`,
+    )
+    .run(project, STAMP, STAMP);
+  cascade.prepare("INSERT INTO platform_usage_gauges (project_id, metric, time_ms, value) VALUES (?, 'cascade.metric', 1, 1.5)").run(project);
+  cascade
+    .prepare(
+      `INSERT INTO platform_vcs_installations
+         (project_id, id, provider, provider_installation_id, created_at, updated_at)
+       VALUES (?, 'cascade-vcs', 'github', '42', ?, ?)`,
+    )
+    .run(project, STAMP, STAMP);
+  cascade
+    .prepare("INSERT INTO platform_project_secret_backfill (project_id, field, created_at, updated_at) VALUES (?, 'smtp.password', ?, ?)")
+    .run(project, STAMP, STAMP);
+
+  const seeded = [
+    "platform_project_keys",
+    "platform_users",
+    "platform_teams",
+    "platform_memberships",
+    "platform_sessions",
+    "platform_database_catalog",
+    "platform_collection_catalog",
+    "platform_data_records",
+    "platform_record_relations",
+    "platform_storage_buckets",
+    "platform_storage_files",
+    "platform_compute_resources",
+    "platform_compute_deployments",
+    "platform_videos",
+    "platform_schedules",
+    "platform_webhooks",
+    "platform_webhook_deliveries",
+    "platform_notifications",
+    "platform_usage_gauges",
+    "platform_vcs_installations",
+    "platform_project_secret_backfill",
+  ];
+  for (const table of seeded) {
+    assert.ok(
+      cascade.prepare(`SELECT count(*) AS n FROM ${table} WHERE project_id=?`).get(project).n >= 1,
+      `${table} has a seeded row`,
+    );
+  }
+  assert.equal(
+    cascade.prepare("SELECT count(*) AS n FROM platform_schedule_claims WHERE schedule_id='cascade-schedule'").get().n,
+    1,
+    "the schedule claim is seeded",
+  );
+
+  const directProjectForeignKeys = [];
+  for (const table of tableNames) {
+    for (const key of cascade.prepare(`PRAGMA foreign_key_list(${JSON.stringify(table)})`).all()) {
+      if (key.table === "platform_projects") {
+        directProjectForeignKeys.push(`${table}.${key.from} -> ${key.on_delete}`);
+      }
+    }
+  }
+  assert.ok(
+    directProjectForeignKeys.length >= 60,
+    `the model declares ${directProjectForeignKeys.length} direct project foreign keys`,
+  );
+  assert.deepEqual(
+    directProjectForeignKeys.filter((key) => !key.endsWith(" -> CASCADE")),
+    [],
+    "every direct project foreign key is ON DELETE CASCADE",
+  );
+
+  const tenantTables = [...tableNames].filter((table) =>
+    cascade
+      .prepare(`PRAGMA table_info(${JSON.stringify(table)})`)
+      .all()
+      .some((column) => column.name === "project_id"),
+  );
+  assert.ok(tenantTables.length >= 130, `the model has ${tenantTables.length} tables with a project_id`);
+
+  const outboxIds = cascade.prepare("SELECT id FROM platform_outbox WHERE project_id=?").all(project).map((row) => row.id);
+  assert.ok(outboxIds.length >= 1, "the project emitted outbox rows");
+  assert.ok(outboxIds.includes(outboxId), "the outbox row seeded directly is present");
+
+  cascade.prepare("DELETE FROM platform_projects WHERE id=?").run(project);
+
+  // 0019 keeps token ownership after the session and project are gone so an
+  // old JWT can never become valid in another project. It is the one
+  // project_id-bearing ledger that intentionally survives the cascade.
+  const retained = new Set(["platform_jwt_session_owners"]);
+  for (const table of tenantTables) {
+    if (retained.has(table)) {
+      continue;
+    }
+    assert.equal(
+      cascade.prepare(`SELECT count(*) AS n FROM ${table} WHERE project_id=?`).get(project).n,
+      0,
+      `${table} keeps no row for the deleted project`,
+    );
+  }
+  assert.deepEqual(
+    cascade
+      .prepare("SELECT session_id, project_id FROM platform_jwt_session_owners ORDER BY session_id")
+      .all()
+      .map((row) => ({ ...row })),
+    [{ session_id: "cascade-session", project_id: project }],
+    "the JWT ownership ledger intentionally survives project deletion",
+  );
+  assert.equal(
+    cascade.prepare("SELECT count(*) AS n FROM platform_schedule_claims WHERE schedule_id='cascade-schedule'").get().n,
+    0,
+    "platform_schedule_claims cascades with its schedule",
+  );
+  for (const id of outboxIds) {
+    assert.deepEqual(
+      { ...cascade.prepare("SELECT project_id, event FROM platform_outbox WHERE id=?").get(id) },
+      { project_id: "", event: "" },
+      "0057 blanks the outbox row instead of deleting it",
+    );
+  }
+  assert.equal(
+    cascade.prepare("SELECT count(*) AS n FROM platform_projects WHERE id='console'").get().n,
+    1,
+    "the seeded console project survives",
+  );
+  assert.deepEqual(cascade.prepare("PRAGMA foreign_key_check").all(), [], "foreign_key_check reports no violation after the cascade");
+  assert.deepEqual(
+    cascade.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check),
+    ["ok"],
+    "integrity_check reports ok after the cascade",
+  );
+});
+
+if (failures.length > 0) {
+  console.error(
+    `migrations-replay-proof: ${scenarios - failures.length}/${scenarios} scenarios passed, ${failures.length} failed`,
+  );
+  for (const { scenario, error } of failures) {
+    console.error(`fail ${scenario}: ${error.message}`);
+  }
+  process.exitCode = 1;
+} else {
+  console.log(`migrations-replay-proof: ${scenarios} scenarios passed`);
+}

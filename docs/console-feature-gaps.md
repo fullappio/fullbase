@@ -252,3 +252,113 @@ Not modified by this work but relevant and verified:
 
 - `apps/console/src/routes/_public/projects.$projectId.stores.tsx` (guard)
 - `apps/console/src/routes/domains.continue.tsx` (guard)
+
+## 10. Follow-up completion (2026-11-25)
+
+This section supersedes the remaining items 2, 3, 6 (partly), 8 and 9 below.
+
+### Security tab
+
+- The Security screen is a real user-detail tab at
+  `/projects/$projectId/auth/users/$userId/security`, rendered by
+  `components/pages/projects/$projectId/auth/users/View.tsx`.
+- The old `?view=security` URL redirects to the tab, so the context-menu links
+  from the previous iteration and any bookmark keep working.
+- `Security.tsx` now exports `SecurityTab` (cards only); the standalone
+  `SecurityView` and its duplicate header are gone.
+- Recovery-code state handling:
+  - generation is disabled while the current state is loading or unreadable,
+    with the reason in the tooltip;
+  - a `409` from the create route refreshes the query and reports that codes
+    already exist instead of a generic failure;
+  - an empty create/rotate response refreshes the read state and reports a
+    failure instead of opening an empty dialog;
+  - the view/regenerate actions remain available when cached codes exist.
+- The delete and regenerate dialogs now translate their titles and confirm
+  labels.
+
+### Monitors and video profiles
+
+- Monitors render a retry state when the list request fails before any data
+  exists, instead of the first-run empty state. A stale list stays visible with
+  an inline "could not refresh" notice and a retry action.
+- Video-profile bulk delete uses `Promise.allSettled`: every profile is
+  attempted, partial success is reported, the failed ids stay selected for a
+  retry, and the list refetches in `onSettled`.
+- The create-profile dialog selects the first codec the server reports when the
+  default codec is not enabled.
+
+### Templates and VCS deployments
+
+- Both template configuration screens render an explicit error state with a
+  retry when the template read fails, instead of an endless spinner or a
+  generic "not found".
+- The site template route loader catches a failed template read so the screen
+  can render that retry state.
+- Connecting a repository during a template deployment is disabled with an
+  "Unavailable" badge and an inline explanation. The Worker returns `501` for
+  template deployments into a resource that already has
+  `providerRepositoryId`; the Console no longer creates the resource and then
+  fails.
+- The shared Git deployment dialog:
+  - shows an inline retry when the linked repository or its branches cannot be
+    loaded for a reason other than the installation itself;
+  - keeps a `501` response in an explicit "Deployment not created" state with
+    the server message, instead of a toast that disappears while the dialog is
+    still open.
+
+### Self-hosted guards
+
+- Organization-domain reads from project settings, site domains and
+  function/site domain screens are gated by `isCloudProfile()`. The query also
+  disables itself on a self-hosted profile, so no `forConsole.domains` request
+  is left to fail silently.
+- The existing `stores` and `/domains/continue` guards are covered by the new
+  static check, together with firewall, dedicated database, OAuth2 server and
+  organization Cloud-only entrances.
+
+### Regression check
+
+`apps/console/scripts/check-console-route-guards.mjs` runs on plain Node and
+asserts the guard list, the Security tab wiring and the generated route tree.
+`docs/console-route-guards.md` documents it:
+
+```sh
+cd apps/console
+node scripts/check-console-route-guards.mjs
+```
+
+### i18n
+
+36 new keys per language were added for the strings above, using the existing
+glossary. Results:
+
+```text
+he: 15527 entries, 0 duplicate keys, 0 conflicting
+ja: 15535 entries, 0 duplicate keys, 0 conflicting
+Hebrew i18n audit: no issues found.
+i18n audit (ja): no issues found
+```
+
+The changed screens have no missing `t()` keys in either language.
+
+### Validation performed
+
+No Bun build, ESLint, `tsc`, dev server or browser run was possible. The changed
+files were parsed with esbuild, the new Node check ran, the dictionary
+duplicate/conflict check and both language audits passed, and Prettier was run
+on every changed source and dictionary file. The page components were checked
+against the local component signatures by reading them, not by a full
+type-check.
+
+### Remaining
+
+- The Worker still returns `501` for template deployments into a connected
+  repository and still acknowledges a signed jobs build result without applying
+  it. The Console now explains the first case and no longer offers the broken
+  action; the second remains a backend gap.
+- There is still no admin passkey creation route; registration stays the
+  account self-service ceremony.
+- The user overview still deletes only TOTP authenticators because the Worker
+  rejects `email` and `phone`.
+- A runtime browser pass is still required, as described in section 8.

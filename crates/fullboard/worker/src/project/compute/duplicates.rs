@@ -233,10 +233,11 @@ pub(super) async fn respond(
         source_size = size;
         payload = Some(Payload::Copy(parts));
     }
-    if let Some(resolved) = &provider
-        && let remote::SourcePayload::External(reason) = &resolved.payload
-    {
-        options["external"] = reason.as_str().into();
+    if let Some(resolved) = &provider {
+        if let remote::SourcePayload::External(reason) = &resolved.payload {
+            options["external"] = reason.as_str().into();
+        }
+        remote::detect_site_adapter(kind, &resource, &mut options, &resolved.payload);
     }
     model["$id"] = deployment.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();

@@ -84,11 +84,20 @@ pub(crate) async fn respond(request: &Request, env: &Env, template: &str) -> Res
         .last()
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default();
-    let fallback = env.var("APP_LOCALE").map_or_else(|_| "en".to_owned(), |value| value.to_string());
-    let locale = if requested.is_empty() { fallback } else { requested.to_ascii_lowercase() };
-    if !LOCALE_CODES.iter().any(|code| code == &locale) {
+    // `$locale ?: System::getEnv('_APP_LOCALE', 'en')`: only the caller's value is
+    // validated, and an empty fallback becomes the built-in default.
+    let locale = if requested.is_empty() {
+        env.var("_APP_LOCALE")
+            .or_else(|_| env.var("APP_LOCALE"))
+            .ok()
+            .map(|value| value.to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "en".to_owned())
+    } else if !LOCALE_CODES.iter().any(|code| code == &requested) {
         return invalid_parameter("locale", &format!("Value must be one of ({})", LOCALE_CODES.join(", ")));
-    }
+    } else {
+        requested
+    };
 
     let (source, placeholders) = config(template);
     let mut params = BTreeMap::new();

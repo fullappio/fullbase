@@ -433,9 +433,7 @@ fn secret_assignment(word: &str) -> Option<&str> {
         let key = &before[key_start..key_end];
         let rest = word[index + 1..].trim_start();
         let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-        let value_end = rest
-            .find(['&', ',', ';', '}', '"', '\''])
-            .unwrap_or(rest.len());
+        let value_end = rest.find(['&', ',', ';', '}', '"', '\'']).unwrap_or(rest.len());
         if !rest[..value_end].trim().is_empty() && is_secret_key(key) {
             found = Some(key);
         }

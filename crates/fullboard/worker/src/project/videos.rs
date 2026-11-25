@@ -1,7 +1,7 @@
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use worker::{
-    Date, Request, Response, Result,
+    Date, Env, Request, Response, Result,
     d1::{D1Database, D1Type},
 };
 
@@ -13,12 +13,33 @@ use crate::{
     http, identifiers,
     project::list_query::{Field, Plan, bind_values, field},
 };
-use worker::Env;
 
 pub(super) const READ: &[&str] = &["project.videos.profiles.read"];
 pub(super) const WRITE: &[&str] = &["project.videos.profiles.write"];
+
+/// Codec ids known to `app/config/videos-codecs.php`, and the subset enabled on
+/// this instance. A create accepts only an enabled codec (reference
+/// `WhiteList(enabledCodecs())`); a list accepts every known id and rejects a
+/// disabled one with `video_codec_disabled` (`WhiteList(codecIds())`, then
+/// `assertCodecEnabled()`).
 const CODECS: &[&str] = &["h264", "hevc", "vp9"];
 const ENABLED: &[&str] = &["h264"];
+
+/// `Text(128)` descriptions: one for a value that is not a string or is longer
+/// than 128 characters, one for the empty name the reference accepts but the
+/// `platform_video_profiles` CHECK rejects.
+const NAME: &str = "Value must be a valid string and no longer than 128 chars";
+const NAME_EMPTY: &str = "Value must be a non-empty string of at most 128 characters";
+
+/// Bounds of the numeric profile fields, with the reference `Range`
+/// description (`number_format()` groups thousands). Create and update share
+/// them, as the reference does.
+const RANGES: &[(&str, i32, i32, &str)] = &[
+    ("videoBitRate", 32, 20_000, "Value must be a valid range between 32 and 20,000"),
+    ("audioBitRate", 32, 512, "Value must be a valid range between 32 and 512"),
+    ("width", 16, 4_320, "Value must be a valid range between 16 and 4,320"),
+    ("height", 16, 4_320, "Value must be a valid range between 16 and 4,320"),
+];
 
 #[derive(Clone, Copy)]
 pub(crate) enum Route<'a> {
@@ -97,6 +118,9 @@ const FIELDS: &[Field] = &[
 ];
 
 async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
+    if grant.read(db).await?.is_none() {
+        return grant.denied(db).await;
+    }
     let plan = match Plan::parse(request, FIELDS, 1_000) {
         Ok(plan) => plan,
         Err(_) => return http::error(400, "general_query_invalid", "Invalid query"),
@@ -108,13 +132,10 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<R
         .last()
         .map(|(_, value)| value.into_owned())
         .unwrap_or_else(|| "h264".to_owned());
-    let codec = match codec_of(&codec) {
+    let codec = match listed_codec(&codec) {
         Ok(codec) => codec,
         Err(response) => return Ok(response),
     };
-    if grant.read(db).await?.is_none() {
-        return grant.denied(db).await;
-    }
     let (filter, mut values) = plan.filter_sql();
     let count_args: Vec<D1Type> =
         [grant.project, codec].map(D1Type::Text).into_iter().chain(bind_values(&values)).collect();
@@ -132,12 +153,14 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<R
     let (field, integer) = plan.order.first().map_or(("height", true), |(field, _)| (*field, *field == "rowid"));
     let cursor_sql = match plan.cursor() {
         Some((id, after)) => {
+            // The reference resolves the cursor document on its own, without the
+            // filters of the page, so a cursor naming a profile of another codec
+            // still anchors the read.
             let row = db
                 .prepare(format!(
-                    "SELECT rowid AS seq, {field} AS value FROM platform_video_profiles
-                     WHERE project_id=?1 AND codec=?2 AND id=?3"
+                    "SELECT rowid AS seq, {field} AS value FROM platform_video_profiles WHERE project_id=?1 AND id=?2"
                 ))
-                .bind_refs([grant.project, codec, id].map(D1Type::Text).iter())?
+                .bind_refs([grant.project, id].map(D1Type::Text).iter())?
                 .first::<CursorRow>(None)
                 .await?;
             let Some(row) = row else {
@@ -148,10 +171,14 @@ async fn list(request: &Request, db: &D1Database, grant: &Grant<'_>) -> Result<R
                 );
             };
             if row.value.is_null() {
+                let attribute = FIELDS.iter().find(|candidate| candidate.sql == field).map_or(field, |f| f.name);
                 return http::error(
                     400,
                     "database_query_order_null",
-                    "Cursor pagination requires non-null order values.",
+                    &format!(
+                        "The order attribute '{attribute}' had a null value. \
+                         Cursor pagination requires all documents order attribute values are non-null."
+                    ),
                 );
             }
             let (sql, cursor_values) =
@@ -190,7 +217,7 @@ struct CursorRow {
 
 async fn get(db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
-        return not_found();
+        return invalid_parameter("profileId", "Value must be a valid UID");
     };
     let row = db
         .prepare(format!("SELECT {MODEL} AS response FROM platform_video_profiles WHERE project_id=?1 AND id=?2"))
@@ -214,20 +241,21 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Re
         Ok(input) => input,
         Err(response) => return Ok(response),
     };
-    let name = match text(request_field(&input, "name"), 128) {
-        Some(name) if !name.is_empty() => name,
-        _ => return invalid_parameter("name", "Value must be a non-empty string of at most 128 characters"),
+    let name = match profile_name(&input) {
+        Ok(name) => name,
+        Err(response) => return Ok(response),
     };
-    let (video, audio, width, height) = match ranges(&input) {
+    let (video, audio, width, height) = match profile_ranges(&input) {
         Ok(values) => values,
         Err(response) => return Ok(response),
     };
-    let codec = match input.get("codec").and_then(Value::as_str) {
-        None => "h264",
-        Some(codec) => match codec_of(codec) {
+    let codec = match input.get("codec") {
+        None | Some(Value::Null) => "h264",
+        Some(Value::String(codec)) => match creatable_codec(codec) {
             Ok(codec) => codec,
             Err(response) => return Ok(response),
         },
+        Some(_) => return Ok(codec_invalid(ENABLED)),
     };
     let id = identifiers::unique()?;
     let stamp = iso(Date::now().as_millis() as i64)?;
@@ -243,7 +271,7 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Re
             [
                 D1Type::Text(grant.project),
                 D1Type::Text(&id),
-                D1Type::Text(name),
+                D1Type::Text(&name),
                 D1Type::Text(codec),
                 D1Type::Integer(video),
                 D1Type::Integer(audio),
@@ -253,15 +281,7 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Re
             ]
             .iter(),
         )?;
-    let event = format!("projects.{}.profiles.{id}.create", grant.project);
-    let resource = format!("project.video-profile/{id}");
-    let payload = json!({"$id": id, "name": name, "codec": codec}).to_string();
-    let outbox = db
-        .prepare(
-            "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-             SELECT ?1,?2,?3,'project.video-profile.create',?4,?5,?6 WHERE changes()=1",
-        )
-        .bind_refs([grant.project, grant.actor, &event, &resource, &payload, &stamp].map(D1Type::Text).iter())?;
+    let outbox = event(db, grant, &id, "create", &stamp)?;
     let results = db.batch(vec![insert, outbox]).await?;
     match results[0].results::<Stored>()?.into_iter().next() {
         Some(row) => Ok(private_json(&view(&row.response)?)?.with_status(201)),
@@ -271,7 +291,7 @@ async fn create(request: &mut Request, db: &D1Database, grant: &Grant<'_>) -> Re
 
 async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
-        return not_found();
+        return invalid_parameter("profileId", "Value must be a valid UID");
     };
     let input = match input_named_fields(request, &["name", "videoBitRate", "audioBitRate", "width", "height"], 16_384)
         .await?
@@ -279,11 +299,11 @@ async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: 
         Ok(input) => input,
         Err(response) => return Ok(response),
     };
-    let name = match text(request_field(&input, "name"), 128) {
-        Some(name) if !name.is_empty() => name,
-        _ => return invalid_parameter("name", "Value must be a non-empty string of at most 128 characters"),
+    let name = match profile_name(&input) {
+        Ok(name) => name,
+        Err(response) => return Ok(response),
     };
-    let (video, audio, width, height) = match ranges(&input) {
+    let (video, audio, width, height) = match profile_ranges(&input) {
         Ok(values) => values,
         Err(response) => return Ok(response),
     };
@@ -299,7 +319,7 @@ async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: 
             [
                 D1Type::Text(grant.project),
                 D1Type::Text(id.as_ref()),
-                D1Type::Text(name),
+                D1Type::Text(&name),
                 D1Type::Integer(video),
                 D1Type::Integer(audio),
                 D1Type::Integer(width),
@@ -308,15 +328,7 @@ async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: 
             ]
             .iter(),
         )?;
-    let event = format!("projects.{}.profiles.{id}.update", grant.project);
-    let resource = format!("project.video-profile/{id}");
-    let payload = json!({"$id": id, "name": name}).to_string();
-    let outbox = db
-        .prepare(
-            "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-             SELECT ?1,?2,?3,'project.video-profile.update',?4,?5,?6 WHERE changes()=1",
-        )
-        .bind_refs([grant.project, grant.actor, &event, &resource, &payload, &stamp].map(D1Type::Text).iter())?;
+    let outbox = event(db, grant, &id, "update", &stamp)?;
     let results = match db.batch(vec![update, outbox]).await {
         Ok(results) => results,
         Err(error) if error.to_string().contains("UNIQUE") => return conflict(),
@@ -338,40 +350,56 @@ async fn update(request: &mut Request, db: &D1Database, grant: &Grant<'_>, raw: 
 
 async fn delete(db: &D1Database, grant: &Grant<'_>, raw: &str) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
-        return not_found();
+        return invalid_parameter("profileId", "Value must be a valid UID");
     };
     let stamp = iso(Date::now().as_millis() as i64)?;
+    // The delete event carries the profile document, as the reference does, so
+    // it is queued from the row before the row is removed.
+    let outbox = event(db, grant, &id, "delete", &stamp)?;
     let delete = db
         .prepare("DELETE FROM platform_video_profiles WHERE project_id=?1 AND id=?2 RETURNING id")
         .bind_refs([grant.project, id.as_ref()].map(D1Type::Text).iter())?;
-    let event = format!("projects.{}.profiles.{id}.delete", grant.project);
-    let resource = format!("project.video-profile/{id}");
-    let payload = json!({"$id": id}).to_string();
-    let outbox = db
-        .prepare(
-            "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-             SELECT ?1,?2,?3,'project.video-profile.delete',?4,?5,?6 WHERE changes()=1",
-        )
-        .bind_refs([grant.project, grant.actor, &event, &resource, &payload, &stamp].map(D1Type::Text).iter())?;
-    let results = db.batch(vec![delete, outbox]).await?;
-    if results[0].results::<Value>()?.is_empty() {
+    let results = db.batch(vec![outbox, delete]).await?;
+    let Some(deleted) = results.get(1) else {
+        return http::error(500, "general_server_error", "Failed to remove video profile from DB");
+    };
+    if deleted.results::<Value>()?.is_empty() {
         return not_found();
     }
     Ok(Response::empty()?.with_status(204))
+}
+
+fn event(
+    db: &D1Database,
+    grant: &Grant<'_>,
+    id: &str,
+    action: &str,
+    stamp: &str,
+) -> Result<worker::d1::D1PreparedStatement> {
+    let name = format!("projects.{}.profiles.{id}.{action}", grant.project);
+    let audit = format!("project.video-profile.{action}");
+    let resource = format!("project.video-profile/{id}");
+    db.prepare(
+        "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+         SELECT ?1,?2,?3,?4,?5,response,?6 FROM platform_video_profiles WHERE project_id=?1 AND id=?7",
+    )
+    .bind_refs([grant.project, grant.actor, &name, &audit, &resource, stamp, id].map(D1Type::Text).iter())
 }
 
 fn error_result(result: Result<Response>) -> Response {
     result.unwrap_or_else(|_| Response::error("An internal server error occurred.", 500).unwrap())
 }
 
-fn codec_of(codec: &str) -> std::result::Result<&str, Response> {
-    if !CODECS.contains(&codec) {
-        return Err(error_result(http::error(
-            400,
-            "general_argument_invalid",
-            &format!("Value must be one of ({})", CODECS.join(", ")),
-        )));
-    }
+fn missing(field: &str) -> Result<Response> {
+    http::error(400, "general_argument_invalid", &format!("Param \"{field}\" is not optional."))
+}
+
+/// A codec from the instance catalogue; a disabled one answers
+/// `video_codec_disabled`, an unknown one `general_argument_invalid`.
+fn listed_codec(codec: &str) -> std::result::Result<&'static str, Response> {
+    let Some(codec) = CODECS.iter().copied().find(|candidate| *candidate == codec) else {
+        return Err(codec_invalid(CODECS));
+    };
     if !ENABLED.contains(&codec) {
         return Err(error_result(http::error(
             400,
@@ -382,12 +410,30 @@ fn codec_of(codec: &str) -> std::result::Result<&str, Response> {
     Ok(codec)
 }
 
-fn request_field<'a>(input: &'a serde_json::Map<String, Value>, field: &str) -> &'a Value {
-    input.get(field).unwrap_or(&Value::Null)
+/// A codec a profile may be created with: the reference whitelist is the
+/// enabled set, so a known but disabled codec is a value error here.
+fn creatable_codec(codec: &str) -> std::result::Result<&'static str, Response> {
+    ENABLED.iter().copied().find(|candidate| *candidate == codec).ok_or_else(|| codec_invalid(ENABLED))
 }
 
-fn text<'a>(value: &'a Value, max: usize) -> Option<&'a str> {
-    value.as_str().filter(|text| text.chars().count() <= max)
+fn codec_invalid(codecs: &[&str]) -> Response {
+    error_result(invalid_parameter("codec", &format!("Value must be one of ({})", codecs.join(", "))))
+}
+
+fn profile_name(input: &Map<String, Value>) -> std::result::Result<String, Response> {
+    let Some(value) = input.get("name") else {
+        return Err(error_result(missing("name")));
+    };
+    let Some(name) = value.as_str() else {
+        return Err(error_result(invalid_parameter("name", NAME)));
+    };
+    if name.chars().count() > 128 {
+        return Err(error_result(invalid_parameter("name", NAME)));
+    }
+    if name.is_empty() {
+        return Err(error_result(invalid_parameter("name", NAME_EMPTY)));
+    }
+    Ok(name.to_owned())
 }
 
 fn integer(value: &Value) -> Option<i32> {
@@ -397,18 +443,19 @@ fn integer(value: &Value) -> Option<i32> {
         .and_then(|value| i32::try_from(value).ok())
 }
 
-fn ranges(input: &serde_json::Map<String, Value>) -> std::result::Result<(i32, i32, i32, i32), Response> {
-    let mut values = Vec::new();
-    for (field, min, max) in
-        [("videoBitRate", 32, 20_000), ("audioBitRate", 32, 512), ("width", 16, 4_320), ("height", 16, 4_320)]
-    {
-        let Some(value) = integer(request_field(input, field)) else {
-            return Err(error_result(invalid_parameter(field, "Value must be a valid integer")));
+fn profile_ranges(input: &Map<String, Value>) -> std::result::Result<(i32, i32, i32, i32), Response> {
+    let mut values = [0i32; 4];
+    for (index, (name, min, max, description)) in RANGES.iter().enumerate() {
+        let Some(value) = input.get(*name) else {
+            return Err(error_result(missing(name)));
         };
-        if !(min..=max).contains(&value) {
-            return Err(error_result(invalid_parameter(field, &format!("Value must be between {min} and {max}"))));
+        let Some(value) = integer(value) else {
+            return Err(error_result(invalid_parameter(name, description)));
+        };
+        if !(*min..=*max).contains(&value) {
+            return Err(error_result(invalid_parameter(name, description)));
         }
-        values.push(value);
+        values[index] = value;
     }
     Ok((values[0], values[1], values[2], values[3]))
 }

@@ -1341,4 +1341,42 @@ export const heAccountGlobalDictionary: Record<string, string> = {
     'רק בעלים של הארגון יכולים לתבוע בעלות על פרויקט לתוכו. צרו ארגון בבעלותכם כדי לקבל אותו.',
   'Until the project is claimed, the site only opens on a device that has opened its owner link. Use Visit on that device first.':
     'עד שתיתבע בעלות על הפרויקט, האתר נפתח רק במכשיר שפתח את קישור הבעלים שלו. השתמשו קודם ב-Visit באותו מכשיר.',
+
+  // User detail security tab: passkeys and MFA recovery codes
+  'Manage the passkeys and MFA recovery codes issued for this user.':
+    'ניהול מפתחות הגישה וקודי השחזור של MFA שהונפקו למשתמש הזה.',
+  'Passkeys are created by the user from your app sign-in flow. Administrators can rename or revoke them here.':
+    'מפתחות גישה נוצרים על ידי המשתמש בזרימת ההתחברות של האפליקציה. מנהלים יכולים לשנות את שמם או לבטל אותם כאן.',
+  'Passkeys are registered by the user on their device, not by an administrator.':
+    'מפתחות גישה נרשמים על ידי המשתמש במכשיר שלו, לא על ידי מנהל.',
+  'This user has not registered a passkey. They can add one from your app sign-in flow.':
+    'המשתמש הזה לא רשם מפתח גישה. אפשר להוסיף אחד מזרימת ההתחברות של האפליקציה.',
+  'The user will no longer be able to sign in with this passkey. This action cannot be undone.':
+    'המשתמש לא יוכל עוד להתחבר עם מפתח הגישה הזה. לא ניתן לבטל את הפעולה.',
+  'MFA recovery codes': 'קודי שחזור של MFA',
+  'Recovery codes let this user sign in when their second factor is unavailable. Each code works once.':
+    'קודי שחזור מאפשרים למשתמש הזה להתחבר כשהגורם השני שלו אינו זמין. כל קוד עובד פעם אחת.',
+  'View codes': 'הצגת קודים',
+  'No recovery codes have been generated for this user yet.':
+    'עדיין לא נוצרו קודי שחזור עבור המשתמש הזה.',
+  'Enable MFA for this user before generating recovery codes.':
+    'הפעילו MFA עבור המשתמש הזה לפני יצירת קודי שחזור.',
+  'MFA is disabled for this user': 'MFA מושבת עבור המשתמש הזה',
+  'Loading recovery codes...': 'טוען קודי שחזור...',
+  'Generate recovery codes': 'יצירת קודי שחזור',
+  'Recovery codes generated': 'קודי השחזור נוצרו',
+  'Recovery codes regenerated': 'קודי השחזור נוצרו מחדש',
+  'Every recovery code issued for this user stops working immediately. Share the new codes with the user after they are generated.':
+    'כל קוד שחזור שהונפק למשתמש הזה מפסיק לעבוד מיד. שתפו את הקודים החדשים עם המשתמש לאחר יצירתם.',
+  'Recovery codes are ready. Regenerating invalidates every existing code.':
+    'קודי השחזור מוכנים. יצירה מחדש מבטלת כל קוד קיים.',
+  'Recovery codes already exist for this user.':
+    'קודי שחזור כבר קיימים עבור המשתמש הזה.',
+  'Recovery code state could not be loaded.':
+    'לא ניתן היה לטעון את מצב קודי השחזור.',
+  'Save these recovery codes now.': 'שמרו את קודי השחזור האלה עכשיו.',
+  'Anyone with a code can pass this user second factor check.':
+    'כל מי שיש לו קוד יכול לעבור את בדיקת הגורם השני של המשתמש הזה.',
+  'Share these codes with the user through a secure channel. Each code can only be used once.':
+    'שתפו את הקודים עם המשתמש בערוץ מאובטח. כל קוד ניתן לשימוש פעם אחת בלבד.',
 }

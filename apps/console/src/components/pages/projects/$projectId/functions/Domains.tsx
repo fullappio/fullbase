@@ -285,7 +285,10 @@ export function View() {
                         className="cursor-pointer"
                         // The row opens its DNS records; its links and buttons keep their own action.
                         onClick={(event) => {
-                          if ((event.target as HTMLElement).closest('a, button')) return
+                          if (
+                            (event.target as HTMLElement).closest('a, button')
+                          )
+                            return
                           handleRecords(rule)
                         }}
                       >

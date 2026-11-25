@@ -303,11 +303,14 @@ async fn user_respond(route: UserRoute<'_>, request: &mut Request, env: &Env, pa
         if impersonation == Impersonation::OwnCredential {
             // The target substitution replaced the actor. `impersonation: allow`
             // routes act on the impersonator's own credential, so recover it
-            // from the session the request authenticated with.
+            // from the session the request authenticated with. A JWT-only
+            // caller has no session credential left to recover; refuse rather
+            // than act on the target.
             let db = env.d1("PLATFORM")?;
-            if let Some(actor) = session::resolve(request, &db, &user.project_id).await? {
-                return route.respond(request, env, &actor, path).await;
-            }
+            return match session::resolve(request, &db, &user.project_id).await? {
+                Some(actor) => route.respond(request, env, &actor, path).await,
+                None => Denial::Unauthorized.response(),
+            };
         }
     }
     route.respond(request, env, &user, path).await
