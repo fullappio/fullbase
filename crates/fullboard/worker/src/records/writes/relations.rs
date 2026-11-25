@@ -91,6 +91,13 @@ pub(super) fn plan(
             ids,
         });
     }
+    if supplied.contains_key("children") {
+        worker::console_log!(
+            "relation plan children: attrs={} actions={}",
+            schema.attributes.iter().filter(|attribute| attribute.key == "children").count(),
+            actions.len()
+        );
+    }
     actions
 }
 
