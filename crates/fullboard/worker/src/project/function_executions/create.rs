@@ -178,7 +178,7 @@ pub(super) async fn respond(
     let id = identifiers::unique()?;
     let caller = proof["member"].as_str().unwrap_or_default();
     let trigger = if scheduled.is_some() { "schedule" } else { "http" };
-    let request = runtime_request(method.clone(), path, body, headers, &id, trigger, caller)?;
+    let mut request = runtime_request(method.clone(), path, body, headers, &id, trigger, caller)?;
     let began = Date::now().as_millis();
     let stamp = timestamp(began)?;
     let acl = if caller.is_empty() { Vec::new() } else { vec![permissions::format("read", &format!("user:{caller}"))] };
@@ -230,7 +230,7 @@ pub(super) async fn respond(
         return Denial::Unauthorized.response();
     }
     let task = async {
-        let mut response = compute_runtime::run(env, db, &deployment, bundle, &request).await?;
+        let mut response = compute_runtime::run(env, db, &deployment, bundle, &mut request).await?;
         let body = response_text(&mut response).await?;
         Ok::<_, worker::Error>((response, body))
     };

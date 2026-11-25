@@ -1010,7 +1010,7 @@ try {
   await wait(200);
   inbound.inbox.length = 0;
 
-  await inbound.send(pack(0x32, text("presence-qos0"), [0, 77], "inbound-qos1"));
+  await inbound.send(pack(0x32, text("presence-qos0"), [0, 77, 0], "inbound-qos1"));
   const ackFrames = await inbound.until(4);
   const inboundAck = packetBody(ackFrames.at(-1));
   assert.equal(inboundAck.readUInt16BE(0), 77);

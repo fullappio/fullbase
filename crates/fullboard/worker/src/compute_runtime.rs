@@ -206,9 +206,9 @@ impl Deployment<'_> {
             Err(response) => return Ok(response),
         };
         let id = identifiers::unique()?;
-        let forwarded = forwarded_request(request, &id, "http", "")?;
+        let mut forwarded = forwarded_request(request, &id, "http", "")?;
         let started = Date::now().as_millis();
-        let mut response = run(env, db, self, bundle, &forwarded).await?;
+        let mut response = run(env, db, self, bundle, &mut forwarded).await?;
         if self.kind == "function" {
             match function_executions::append_domain(db, self, &id, &forwarded, &response, started).await {
                 Ok(true) => response.headers_mut().set("X-Appwrite-Execution-Id", &id)?,
@@ -292,7 +292,7 @@ pub(crate) async fn run(
     db: &D1Database,
     deployment: &Deployment<'_>,
     bundle: Bundle,
-    request: &Request,
+    request: &mut Request,
 ) -> Result<Response> {
     let mut variables = match compute_variables(env, db, deployment).await {
         Ok(variables) => variables,
@@ -319,14 +319,9 @@ pub(crate) async fn run(
             return Err(error);
         }
     };
-    let mut authorized = match request.clone_mut() {
-        Ok(request) => request,
-        Err(error) => {
-            worker::console_error!("compute request clone failed: {error}");
-            return Err(error);
-        }
-    };
-    if let Err(error) = authorized.headers_mut()?.set("x-appwrite-key", &key) {
+    // The caller already built a fresh forwarded request; cloning it again
+    // disturbs a body-backed Request. Mutate the one we own.
+    if let Err(error) = request.headers_mut()?.set("x-appwrite-key", &key) {
         worker::console_error!("compute request key injection failed: {error}");
         return Err(error);
     }
@@ -339,7 +334,7 @@ pub(crate) async fn run(
         return executor_unavailable();
     };
     let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
-    match invoke(env, variables, bundle, &authorized, outbound).await {
+    match invoke(env, variables, bundle, request, outbound).await {
         Ok(response) => Ok(response),
         // The reference settles a thrown guest on a 500 and keeps the failure; it never reports success.
         Err(error) => {

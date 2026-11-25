@@ -513,9 +513,19 @@ pub(crate) async fn authorize_named(
 
 async fn delete_project(db: &D1Database, grant: &Grant<'_>) -> Result<Response> {
     let names = grant.scopes()?;
-    match deletions::enqueue(db, grant.project, grant.actor, grant.proof, &names).await? {
+    let enqueued = match deletions::enqueue(db, grant.project, grant.actor, grant.proof, &names).await {
+        Ok(enqueued) => enqueued,
+        Err(error) => {
+            worker::console_error!("project deletion enqueue failed: {error}");
+            return Err(error);
+        }
+    };
+    match enqueued {
         deletions::Enqueued::New | deletions::Enqueued::Pending => {
-            deletions::advance(db, grant.project, 1).await?;
+            if let Err(error) = deletions::advance(db, grant.project, 1).await {
+                worker::console_error!("project deletion advance failed: {error}");
+                return Err(error);
+            }
             Ok(Response::empty()?.with_status(204))
         }
         deletions::Enqueued::Missing => grant.denied(db).await,

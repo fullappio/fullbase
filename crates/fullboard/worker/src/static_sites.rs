@@ -292,6 +292,13 @@ async fn read_asset(
         Lookup::File(Some(served)) => {
             let namespace = site.object_namespace.as_deref().filter(|value| !value.is_empty()).unwrap_or(asset_set);
             let banner = branded && served.asset.content_type.starts_with("text/html");
+            if branded {
+                worker::console_log!(
+                    "static preview {} branded={branded} type={} banner={banner}",
+                    served.asset.path,
+                    served.asset.content_type
+                );
+            }
             // The preview banner is appended as plain bytes, so a branded HTML
             // response always uses the identity representation.
             let encoding = if banner { None } else { preferred_encoding(request, &served) };
