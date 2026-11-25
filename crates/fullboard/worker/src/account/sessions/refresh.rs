@@ -98,7 +98,7 @@ impl Refresh {
         let sql = format!(
             r#"INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms)
                SELECT ?1,?2,?7,?8,?9 FROM platform_sessions
-               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND response=?8 AND provider_credentials IS ?9
+               WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT}) AND response=?10 AND provider_credentials IS ?11
                  AND EXISTS (SELECT 1 FROM platform_projects p WHERE p.id=?1 AND p.auth_policy=?12
                              AND {config})
                ON CONFLICT(project_id,user_id,session_id) DO UPDATE
@@ -144,7 +144,7 @@ impl Refresh {
             .prepare(format!(
                 r#"SELECT 1 AS current FROM platform_sessions
                    WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
-                     AND response=?8 AND provider_credentials IS ?9
+                     AND response=?10 AND provider_credentials IS ?11
                      AND EXISTS ({lease})
                      AND EXISTS (SELECT 1 FROM platform_projects p
                        WHERE p.id=?1 AND p.auth_policy=?11 AND {provider})"#,
