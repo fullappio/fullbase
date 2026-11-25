@@ -654,3 +654,11 @@ previously failing proofs:
 These reruns do **not** change the final5 pass/fail counts above; they are recorded so
 that the fixes already landed are not reported as still failing. The candidate is not
 parity evidence and none of the 150 registered parity manifests was executed.
+
+### Build18 follow-up (04:22Z)
+
+Build18 (`index_bg.wasm` 30,288,728 bytes, SHA-256 `fd5c2918fb28d276…`) made the
+optional attribute `required` flag default to false. Re-running the relation-join
+proof after that fix advances past attribute provisioning and fails later: the API-key
+join returns an empty list (`API key sees both joined orders`). This is a candidate
+behaviour finding, not a harness error, and remains open.
