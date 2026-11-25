@@ -320,7 +320,7 @@ prose. LIM-85 and §13 are themselves behind the 00:44Z registry, the
 | Plan and beta entitlements | Bundle ~5.76 MiB gzip exceeds the free 3 MiB; Dynamic Workers needs an allowlist; Email Sending needs a verified sender; MQTT TCP needs Spectrum |
 | Bun and network dependencies absent | `apps/console` not installed, built or browser-tested; the Worker serves redirects/APIs, not the bundle |
 | Third-party services absent | OAuth/VCS/review providers, pwned-password lookup, SMTP/SMS/FCM/APNs, screenshots, certificate edge not contacted |
-| Candidate frozen | `bf68c3984b`, bundle SHA-256 `316822148c…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
+| Candidate frozen | `e83bf3c436`, bundle SHA-256 `e67af457…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
 
 **A/B parity was not run: PHP, Composer and Docker are absent.** **Cloudflare
 deployment was not run: credentials and remote resources are absent.** **The

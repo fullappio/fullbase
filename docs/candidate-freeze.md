@@ -1,10 +1,10 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `bf68c3984b49fbfd1b6514dcdfeee2b0d504d906` — *Repair the migration tool and align account proofs*, 2026-11-25 02:57:22 UTC
-**Frozen at:** 2026-11-25 02:57 UTC
+**Frozen revision:** `e83bf3c436acea69e96efe10ecc3d7422018f117` — *Record the rebuilt bundle after the schema-job fix*, 2026-11-25 03:11:37 UTC
+**Frozen at:** 2026-11-25 03:12 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
-**Bundle:** `build/index_bg.wasm` — 30,288,526 bytes, SHA-256 `316822148ced4b7e03b1aedea04f78b0fcad0bd236b9bfaf822f6bc74dd596cd`
+**Bundle:** `build/index_bg.wasm` — 30,288,520 bytes, SHA-256 `e67af45718377cedc71ed98722639dea6b6eeb74b59537bcee1a461829986dcb`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
 **Verification:** `verify-candidate` exits `0` against the frozen manifest
 
@@ -15,7 +15,7 @@ are absent from this machine (see [External blockers](#7-external-blockers)).
 
 ## 1. What was frozen
 
-The candidate directory is `/tmp/opencode/candidate`, outside the repository. It contains the
+The candidate directory is `/tmp/opencode/candidate2`, outside the repository. It contains the
 release bundle plus the files a deployment reads around it:
 
 | Input | Source in the repository |
@@ -31,29 +31,27 @@ release bundle plus the files a deployment reads around it:
 path component ends in `.tmp`; no such file existed at freeze time. The candidate contains no
 `target/`, `node_modules/`, `.wrangler/` or `.git/` path.
 
-**Inventory:** 144 artifacts, 30,874,509 bytes total — 131 migrations, 9 bundle/build files and
+**Inventory:** 144 artifacts, 30,874,503 bytes total — 131 migrations, 9 bundle/build files and
 4 root files. The full inventory with per-file sizes and SHA-256 digests is in
 [Appendix A](#appendix-a--artifact-inventory).
 
 ## 2. Bundle freshness
 
-`build/index_bg.wasm` was written at 2026-11-25 02:44:49 UTC, after the last Worker source
-change. Immediately before the freeze, both checks printed nothing:
+`build/index_bg.wasm` was rebuilt after the schema-job fix and written at 2026-11-25 03:10:12
+UTC. Immediately before the freeze, both checks printed nothing:
 
 ```sh
 find crates/fullboard/worker/src -name '*.rs' -newer crates/fullboard/worker/build/index_bg.wasm -print
 find crates/fullboard/worker/migrations -name '*.sql' -newer crates/fullboard/worker/build/index_bg.wasm -print
 ```
 
-Commits after the bundle build (`cee5030017`, `f480557755`, `dacb206085`, `abeec9a63e`,
-`bf68c3984b`) touch documentation, proofs and migration-tool sources only; they do not touch
-`crates/fullboard/worker/src` or `crates/fullboard/worker/migrations`. The bundle therefore
-matches the frozen revision.
+The bundle is therefore newer than every `src/**/*.rs` and every `migrations/*.sql` file.
+`e83bf3c436` records the rebuilt bundle; no Worker source or migration changed after it.
 
 ## 3. Tool provenance
 
-The freeze and verify steps use the repository's `fullboard-migration` host binary, built from
-the frozen revision with the pinned toolchain:
+The freeze and verify steps use the repository's `fullboard-migration` host binary, built with
+the pinned toolchain:
 
 ```sh
 CARGO_TARGET_DIR=/tmp/opencode/freeze-target \
@@ -62,21 +60,19 @@ CARGO_TARGET_DIR=/tmp/opencode/freeze-target \
 
 | Field | Value |
 |---|---|
-| Toolchain | `1.99.1` (`wasm32-unknown-unknown` not needed for the host tool) |
-| Built from | `bf68c3984b49fbfd1b6514dcdfeee2b0d504d906` |
+| Toolchain | `1.99.1` |
+| Built from | `e83bf3c436acea69e96efe10ecc3d7422018f117` |
 | Binary | `/tmp/opencode/freeze-target/debug/fullboard-migration` |
 | Size | 122,088,672 bytes (debug build) |
 | SHA-256 | `91e3a4dba607897a9e6d3c33fde68544157bf7bb853dd9c8dd004e882e3aa27c` |
 
-Build note: the same command fails at `abeec9a63e` because that tree references two scenario
-manifests (`scenarios/realtime-parity.json`, `scenarios/realtime-mqtt-parity.json`) that were
-never committed, and because parts of the migration crate do not compile at that merge.
-`bf68c3984b` repairs the tool; the build above succeeds at the frozen revision.
+The schema-job fix touches Worker code only; the migration tool's sources are unchanged, so the
+build is a no-op and the binary keeps the digest recorded for the previous freeze.
 
 ## 4. Working tree at freeze
 
 `git status --porcelain` was empty and `HEAD` was unchanged before and after the freeze
-(`bf68c3984b` → `bf68c3984b`). The freeze used `--allow-dirty`, so the manifest still records
+(`e83bf3c436` → `e83bf3c436`). The freeze used `--allow-dirty`, so the manifest still records
 the working-tree provenance:
 
 | Manifest field | Value | Meaning |
@@ -89,44 +85,38 @@ the working-tree provenance:
 the `working_tree` block; its presence labels the manifest "dirty" in `check-candidate` output
 even though the tree was clean.
 
-The working copy is shared with other agents. A migration fixture was modified during the first
-verification attempt and then committed as `d4ff50379d` (*Accept both compute-runtime bundle
-layouts*), which changes only
-`crates/fullboard/migration/fixtures/compute-runtime-proof.mjs`. It does not touch Worker
-sources or migrations, so the frozen candidate is unaffected. Verification was therefore run
-from a pristine detached worktree of the frozen revision rather than from the moving copy.
+The working copy is shared with other agents and the branch is moving: a re-check must use a
+clean checkout of `e83bf3c436`, because a later commit or an untracked path changes the
+recorded working-tree provenance and the candidate revision.
 
 ## 5. Verification result
 
 ```sh
-git worktree add --detach /tmp/opencode/freeze-verify bf68c3984b49fbfd1b6514dcdfeee2b0d504d906
-cd /tmp/opencode/freeze-verify
+cd /home/mabza/.t3/projects/fullboard
 /tmp/opencode/freeze-target/debug/fullboard-migration \
-  verify-candidate /tmp/opencode/candidate /tmp/opencode/candidate-manifest.json
+  verify-candidate /tmp/opencode/candidate2 /tmp/opencode/candidate2-manifest.json
 ```
 
 | Check | Command | Result |
 |---|---|---|
-| Frozen artifacts | `verify-candidate /tmp/opencode/candidate <manifest>` | exit `0`, no output |
-| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30874509 bytes, revision bf68c3984b…` |
+| Frozen artifacts | `verify-candidate /tmp/opencode/candidate2 <manifest>` | exit `0`, no output |
+| Manifest audit | `check-candidate <manifest>` | exit `0`: `candidate manifest: 144 artifacts, 30874503 bytes, revision e83bf3c436…` |
 | Independent re-hash | repository's prebuilt `target/debug/fullboard-migration` | exit `0` |
 
-The manifest is `/tmp/opencode/candidate-manifest.json`:
+The manifest is `/tmp/opencode/candidate2-manifest.json`:
 
 | Field | Value |
 |---|---|
 | Manifest version | `1` |
 | Reference | `f5ceb0b92ad128b13f81110b85f63d044d426654` |
-| Candidate | `bf68c3984b49fbfd1b6514dcdfeee2b0d504d906` |
-| Artifacts | 144, 30,874,509 bytes |
+| Candidate | `e83bf3c436acea69e96efe10ecc3d7422018f117` |
+| Artifacts | 144, 30,874,503 bytes |
 | Manifest size | 18,953 bytes |
-| Manifest SHA-256 | `3d327d82499cd083100982792a9c041b05da1d3852cd9434c92a52c6dab9c681` |
+| Manifest SHA-256 | `6f9f9e4dba8c279b018067021921792adccb2fe5af28d85cc3e5b4082d289236` |
 
 `verify-candidate` compares the frozen revision, the recorded working-tree digests and every
 artifact digest. A missing, changed or extra artifact fails the check; so does a checkout at a
-different revision. Re-running it later requires a clean checkout of `bf68c3984b`, because the
-shared working copy has since moved to `d4ff50379d` and any untracked path changes the
-working-tree record.
+different revision.
 
 ## 6. Migrations
 
@@ -158,7 +148,7 @@ evidence about the candidate bundle, not a comparison with the reference and not
 
 ## Appendix A — artifact inventory
 
-Every file in `/tmp/opencode/candidate`, sorted by path. Sizes are bytes; digests are SHA-256
+Every file in `/tmp/opencode/candidate2`, sorted by path. Sizes are bytes; digests are SHA-256
 of the exact frozen bytes.
 
 | Artifact | Bytes | SHA-256 |
@@ -170,7 +160,7 @@ of the exact frozen bytes.
 | `build/console/oauth.rs` | 10047 | `9cec4f907976356450721ad880363951bf1af99567b5fd2f9dd93edf03621d82` |
 | `build/graphql.rs` | 48178 | `ae18c6113f3526daff6056bc731cd3b9afdae201f584fd18fc0015eabc71f024` |
 | `build/index.js` | 44439 | `b94f4ba0342566cfa66ca6e82ca614ee551735e21acf7578c71e8947afafd08a` |
-| `build/index_bg.wasm` | 30288526 | `316822148ced4b7e03b1aedea04f78b0fcad0bd236b9bfaf822f6bc74dd596cd` |
+| `build/index_bg.wasm` | 30288520 | `e67af45718377cedc71ed98722639dea6b6eeb74b59537bcee1a461829986dcb` |
 | `build/package.json` | 209 | `c09f5f1d3b9b460dad4dcf7a39d83b11a4ee6f4f13c6efdb6b14b10aa400f031` |
 | `build/worker/shim.mjs` | 164 | `ac99177861405a6046923cbacabbd6adfa1853a56d0c679b9f5e09097c2f4728` |
 | `entry.mjs` | 859 | `4ee819043af6670157435f64114a6faaaa9d3cea95e68409e60f82a087081325` |
