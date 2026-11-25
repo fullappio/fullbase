@@ -758,3 +758,21 @@ This run is the reference count for the candidate: 77/88 automated proofs.
 sessions family without a second `last_error`. The observed automated result is therefore
 **78 passed, 10 open** (final8's 77/11 plus this rerun). `vcs-proof` still fails on the
 failed-callback state claim. No second full campaign was run after this rerun.
+
+## Post-final8 transaction remediation
+
+The transaction proof failed at its first commit with `Expression tree is too large (maximum
+depth 100)`. The commit transition repeated the 2.3 KB granted predicate in four places; a
+single `auth AS MATERIALIZED` CTE now holds it and every branch references the CTE. A local
+SQLite harness with `SQLITE_LIMIT_EXPR_DEPTH=100` reproduced the failure and then prepared the
+modified statement.
+
+The commit now runs. The proof advanced through the committed records, the statement-budget
+refusal, project isolation and the scheduler sweep, and stops at the forward many-to-many
+relation: the parent's staged operation payload has no `children` value, so no
+`platform_transaction_relations` row is staged. The relation planner now reads the supplied
+document, but the staged-create path still drops the relationship before the journal payload;
+this is the next open defect.
+
+Bundle build54: `index_bg.wasm` 30,397,796 bytes, SHA-256
+`147a2878bb2ea25b…`, revision `f99156813c`.

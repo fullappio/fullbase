@@ -1,21 +1,21 @@
 # Candidate freeze — Rust Worker on Cloudflare
 
 **Branch:** `work/migration-rust-cloudflare`
-**Frozen revision:** `c62ca78edab1d7136de468502f43895d36e14451` — *Release only the failed callback's own VCS state keys*, 2026-11-25 13:10 UTC
-**Frozen at:** 2026-11-25 13:13 UTC
+**Frozen revision:** `f99156813c7ea851c6c09663ffc3973306d30b16` — *Stage transaction relations from the supplied document*, 2026-11-25 13:43 UTC
+**Frozen at:** 2026-11-25 13:47 UTC
 **Reference:** Appwrite `f5ceb0b92ad128b13f81110b85f63d044d426654`
-**Bundle:** `build/index_bg.wasm` — 30,397,186 bytes, SHA-256
-`473b3a92697ddc0405f8a8e9b435e9d482885d2f0bf808bb44b16d68267322a6`
+**Bundle:** `build/index_bg.wasm` — 30,397,796 bytes, SHA-256
+`147a2878bb2ea25b4ca1f059a48176df4eefd680a84b4b4b07abeda1b6cb10d5`
 **Migrations:** 131 files, `0001_platform.sql` … `0200_jobs_events.sql`
 **Verification:** `verify-candidate` and `check-candidate` exit `0`
-**Manifest:** `/tmp/opencode/manifest50.json` (144 artifacts, 30,983,244 bytes)
+**Manifest:** `/tmp/opencode/manifest54.json` (144 artifacts, 30,983,854 bytes)
 
 This is candidate-side evidence only. It does not claim Appwrite A/B parity, a Cloudflare
 deployment or a Console build; those inputs are absent from this machine.
 
 ## 1. What was frozen
 
-`/tmp/opencode/candidate-build50` contains only the release inputs a deployment reads:
+`/tmp/opencode/candidate-build54` contains only the release inputs a deployment reads:
 
 | Input | Source |
 |---|---|
@@ -30,7 +30,7 @@ No `target/`, `node_modules/`, `.wrangler/` or `.git/` path is present.
 
 ## 2. Bundle freshness
 
-`build/index_bg.wasm` was written at 2026-11-25 13:12:25Z by the pinned `worker-build`; it is
+`build/index_bg.wasm` was written at 2026-11-25 13:46Z by the pinned `worker-build`; it is
 newer than every `src/**/*.rs` and every migration in the frozen tree. The build exited 0.
 
 ## 3. Proof status at the freeze
@@ -55,12 +55,12 @@ Open automated proofs: `compute-execution`, `compute-runtime`, `database-transac
 ## 5. Verification commands
 
 ```sh
-target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build50 \
-  > /tmp/opencode/manifest50.json
-target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build50 \
-  /tmp/opencode/manifest50.json
-target/debug/fullboard-migration check-candidate /tmp/opencode/manifest50.json
+target/debug/fullboard-migration freeze-candidate /tmp/opencode/candidate-build54 \
+  > /tmp/opencode/manifest54.json
+target/debug/fullboard-migration verify-candidate /tmp/opencode/candidate-build54 \
+  /tmp/opencode/manifest54.json
+target/debug/fullboard-migration check-candidate /tmp/opencode/manifest54.json
 ```
 
 Both verification commands returned 0 (`candidate manifest: 144 artifacts, 30983244 bytes,
-revision c62ca78edab1d7136de468502f43895d36e14451`, `working tree: clean`).
+revision f99156813c7ea851c6c09663ffc3973306d30b16`, `working tree: clean`).
