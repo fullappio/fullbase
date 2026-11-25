@@ -35,7 +35,7 @@ documents this report does not own.
 | Foundation tests | **399 passed, 4 failed** of 403 across nine crates; `fullboard-migration` compiles with no tests | [`test-run.md`](test-run.md) 22:10–22:32Z — **snapshot, re-derive** (the two failing crates were edited at 23:42/23:46) |
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
 | Migrations | **131** files, `0001_platform.sql` → `0145_retention.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 224 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
-| Worker check | `cargo check` passed with 45 warnings, 0 errors at `1cfa019f8f`; not re-run on the current tree | [`migration-status.md`](migration-status.md) / [`deployment.md`](deployment.md) — **snapshot, re-derive** |
+| Worker check | `cargo check -p fullboard-worker` **exit 0** at `edc2cb675d` (145 warnings, 0 errors) | `cargo +1.99.1 check -p fullboard-worker --offline`, 2026-11-25 — **vérifié** |
 | Worker bundle | **Stale**: built 20:49Z, at least 201 `src/**/*.rs` newer; the build was not completed | [`deployment.md`](deployment.md) §16, `build/index.js` mtime — **verified from source at 00:00Z** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **candidate freeze** (no manifest; `freeze-candidate` never run on a clean revision), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
 
