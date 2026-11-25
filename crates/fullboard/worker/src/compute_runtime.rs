@@ -478,14 +478,15 @@ async fn invoke(
     let entrypoint = method(&worker, "getEntrypoint")?.call0(&worker)?;
     let pending = method(&entrypoint, "fetch")?.call1(&entrypoint, request.inner())?;
     let returned = JsFuture::from(Promise::resolve(&pending)).await?;
-    let response = Response::from(returned.dyn_into::<web_sys::Response>().map_err(worker::Error::from)?);
-    let headers = Headers::new();
-    for (name, value) in response.headers().entries() {
-        if !name.starts_with("x-appwrite-") {
-            headers.append(&name, &value)?;
-        }
+    let mut response = Response::from(returned.dyn_into::<web_sys::Response>().map_err(worker::Error::from)?);
+    // `with_headers` rebuilds the Response and can buffer a streamed body;
+    // mutate the headers in place so domain streaming stays incremental.
+    let headers = response.headers_mut();
+    let reserved = headers.keys().filter(|name| name.starts_with("x-appwrite-")).collect::<Vec<_>>();
+    for name in reserved {
+        headers.delete(&name);
     }
-    Ok(response.with_headers(headers))
+    Ok(response)
 }
 
 fn set(object: &Object, key: &str, value: &JsValue) -> Result<()> {

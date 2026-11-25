@@ -503,15 +503,10 @@ try {
     bundle: false,
     document: { buildLogs: "Queued build.\n" },
   });
-  await seedDeployment(projectA, "function", "worker-function", "2", "worker-next", "1", {
-    status: "building",
-    bundle: false,
-    document: { buildLogs: "Queued build.\n" },
-  });
   await seedRule(projectA, "rule-compute-a", "compute-proof-a.compute.example.com", "function", "worker-function", {
     deployment: "worker-next",
-    deploymentSequence: "2",
-    resourceSequence: "1",
+    deploymentSequence: "1",
+    resourceSequence: "2",
   });
   await seedRule(projectB, "rule-compute-b", "compute-proof-b.compute.example.com", "function", "worker-function", {
     deployment: "worker-active",
