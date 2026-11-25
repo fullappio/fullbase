@@ -153,19 +153,21 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 - La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
   est **verte** sur l'arbre courant (`edc2cb675d` puis correctifs de preuve) : sortie 0,
   145 avertissements, 0 erreur.
-- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 07:54,
-  `index_bg.wasm` de 30 399 245 octets (SHA-256 `9fd0cfcb…`).
+- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 20:17,
+  `index_bg.wasm` de 30 435 370 octets (SHA-256 `9a2347c2…`).
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
-- La campagne locale complète final9 (172 entrées) donne **79 preuves passées, 9 échecs, 81 manuelles et 3 seeds**. Le détail et la première assertion de chaque échec sont dans [`proof-run-final.md`](proof-run-final.md).
-- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `9fd0cfcb…`,
-  131 migrations, `verify-candidate` et `check-candidate` sortent 0. Voir
-  [`candidate-freeze.md`](candidate-freeze.md).
+- La campagne locale complète final13 (172 entrées, rafraîchie le 25 novembre à 20:35 UTC)
+  donne **88 preuves automatisées passées, 0 échec, 81 manuelles et 3 seeds**, sortie 0.
+  Détail et historique des échecs dans [`proof-run-final.md`](proof-run-final.md).
+- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `9a2347c2…`
+  (30 435 370 octets), 131 migrations, `verify-candidate` et `check-candidate` sortent 0.
+  Voir [`candidate-freeze.md`](candidate-freeze.md).
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
-  24 novembre (22:10–22:32 UTC) : **399 tests passés, 4 échecs** sur 403 cas.
-  `utopia-validators` échoue 1 test sur 38, `utopia-image` 3 sur 36 ; `utopia-auth`,
-  `utopia-locale`, `utopia-emails`, `utopia-domains`, `utopia-dsn`, `utopia-user-agent` et
-  `php-std` passent ; `fullboard-migration` compile sans test.
+  24 novembre (22:10–22:32 UTC) : **399 tests passés, 4 échecs** sur 403 cas. Ces quatre
+  échecs sont périmés : au 25 novembre, `utopia-validators` passe **46/46** et
+  `utopia-image` passe ses tests unitaires et ses doctests ; les autres crates restent au
+  relevé du 24 novembre.
 - Le dernier run enregistré de [`local-campaign.md`](local-campaign.md) donne 39 preuves
   automatisées passées, 0 échec, 68 preuves manuelles non lancées et 3 seeds ignorés. Il
   porte sur un candidat en mouvement, pas sur un candidat gelé.
