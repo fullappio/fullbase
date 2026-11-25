@@ -123,7 +123,8 @@ impl Field {
         use Catalog::*;
         use ValueKind::*;
         let (sql, kind) = match (catalog, name) {
-            (Attributes, "$id" | "$sequence") | (Indexes, "$sequence") => return Err(QueryError::Unsupported),
+            (Attributes | Indexes, "$id") => ("cursor_key", Text),
+            (Attributes | Indexes, "$sequence") => ("sequence", Integer),
             (Indexes, "$id") => ("json_extract(response, '$.\"$id\"')", Text),
             (_, "$id") => ("cursor_key", Text),
             (Projects, "$createdAt") => ("project_created_at", Text),

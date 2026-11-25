@@ -248,7 +248,9 @@ async fn apply_build(env: &Env, db: &D1Database, job: &ClaimedJob, now: i64) -> 
             "SELECT source_sequence,document FROM platform_compute_resources
              WHERE project_id=?1 AND kind=?2 AND id=?3",
         )
-        .bind_refs([job.project_id.as_str(), job.resource_type.as_str(), job.resource_id.as_str()].map(D1Type::Text).iter())?
+        .bind_refs(
+            [job.project_id.as_str(), job.resource_type.as_str(), job.resource_id.as_str()].map(D1Type::Text).iter(),
+        )?
         .first::<Resource>(None)
         .await?;
     let Some(resource) = resource else {
@@ -316,7 +318,8 @@ async fn apply_build(env: &Env, db: &D1Database, job: &ClaimedJob, now: i64) -> 
         Ok(options) => options,
         Err(message) => return Ok(Outcome::Failed(message)),
     };
-    let created = create_deployment(env, db, job, &payload, &model, &resource, &id, source, options, activate, now).await?;
+    let created =
+        create_deployment(env, db, job, &payload, &model, &resource, &id, source, options, activate, now).await?;
     match created {
         Created::Stored(sequence) => {
             let wake = BuildWake {
@@ -325,14 +328,18 @@ async fn apply_build(env: &Env, db: &D1Database, job: &ClaimedJob, now: i64) -> 
                 deployment_sequence: sequence,
             };
             if let Err(error) = crate::events::send_builds(env, vec![wake]).await {
-                worker::console_error!("Failed to enqueue the VCS deployment build; the scheduler will recover it: {error}");
+                worker::console_error!(
+                    "Failed to enqueue the VCS deployment build; the scheduler will recover it: {error}"
+                );
             }
             Ok(Outcome::Retry(
                 format!("Deployment {id} was created; waiting for its build."),
                 retry_delay(job.attempts),
             ))
         }
-        Created::Missing => Ok(Outcome::Retry("The linked resource changed while creating the deployment.".to_owned(), RETRY_MS)),
+        Created::Missing => {
+            Ok(Outcome::Retry("The linked resource changed while creating the deployment.".to_owned(), RETRY_MS))
+        }
         Created::Existing => match deployment(db, &job.project_id, &id).await? {
             Some(existing) => Ok(reconcile(existing)),
             None => Ok(Outcome::Retry("The deployment is not visible yet.".to_owned(), RETRY_MS)),
@@ -411,7 +418,11 @@ fn archive_url(
     let encoded_reference = encode(reference);
     Ok(match provider {
         Provider::GitHub => {
-            format!("https://api.github.com/repos/{}/{}/tarball/{encoded_reference}", encode(&repository.owner), encode(&repository.name))
+            format!(
+                "https://api.github.com/repos/{}/{}/tarball/{encoded_reference}",
+                encode(&repository.owner),
+                encode(&repository.name)
+            )
         }
         Provider::GitLab => {
             let project = if job.provider_repository_id.is_empty() {
@@ -419,10 +430,7 @@ fn archive_url(
             } else {
                 encode(&job.provider_repository_id)
             };
-            format!(
-                "{}/projects/{project}/repository/archive.tar.gz?sha={encoded_reference}",
-                provider.api_base(env)
-            )
+            format!("{}/projects/{project}/repository/archive.tar.gz?sha={encoded_reference}", provider.api_base(env))
         }
         Provider::Gitea => format!(
             "{}/repos/{}/{}/archive/{encoded_reference}.tar.gz",
@@ -483,10 +491,8 @@ async fn fetch_archive(
             _ => ArchiveFailure::Terminal(message),
         });
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| ArchiveFailure::Retry("The archive body could not be read.".to_owned()))?;
+    let bytes =
+        response.bytes().await.map_err(|_| ArchiveFailure::Retry("The archive body could not be read.".to_owned()))?;
     let limit = size_limit(env).min(ARCHIVE_HARD_LIMIT);
     if bytes.len() as u64 > limit {
         return Err(ArchiveFailure::Terminal("The deployment source exceeds the configured size limit.".to_owned()));
@@ -670,23 +676,14 @@ async fn create_deployment(
                     json_extract(value,'$.sha256'),json_extract(value,'$.size')
              FROM json_each(?3) WHERE changes()=1",
         )
-        .bind_refs(
-            [&D1Type::Text(&job.project_id), &D1Type::Text(deployment_id), &D1Type::Text(&manifest)].iter(),
-        )?;
+        .bind_refs([&D1Type::Text(&job.project_id), &D1Type::Text(deployment_id), &D1Type::Text(&manifest)].iter())?;
     let queue = db
         .prepare(
             "INSERT OR IGNORE INTO platform_compute_build_intents(project_id,deployment_id,created_at_ms)
              SELECT project_id,deployment_id,?3 FROM platform_compute_uploads
              WHERE (project_id,deployment_id)=(?1,?2) AND received=parts",
         )
-        .bind_refs(
-            [
-                &D1Type::Text(&job.project_id),
-                &D1Type::Text(deployment_id),
-                &D1Type::Real(now as f64),
-            ]
-            .iter(),
-        )?;
+        .bind_refs([&D1Type::Text(&job.project_id), &D1Type::Text(deployment_id), &D1Type::Real(now as f64)].iter())?;
     let event = format!("{}s.{}.deployments.{deployment_id}.create", job.resource_type, job.resource_id);
     let audit_resource = format!("{}/{}", job.resource_type, job.resource_id);
     let outbox = db
@@ -755,7 +752,9 @@ async fn create_deployment(
         Some(sequence) => Ok(Created::Stored(sequence)),
         None => {
             let exists = db
-                .prepare("SELECT 1 AS present FROM platform_compute_resources WHERE project_id=?1 AND kind=?2 AND id=?3")
+                .prepare(
+                    "SELECT 1 AS present FROM platform_compute_resources WHERE project_id=?1 AND kind=?2 AND id=?3",
+                )
                 .bind_refs(
                     [D1Type::Text(&job.project_id), D1Type::Text(&job.resource_type), D1Type::Text(&job.resource_id)]
                         .iter(),
@@ -792,7 +791,9 @@ fn text_value<'a>(model: &'a Value, field: &str) -> &'a str {
 }
 
 fn size_limit(env: &Env) -> u64 {
-    origin::variable(env, "_APP_COMPUTE_SIZE_LIMIT").and_then(|value| value.parse::<u64>().ok()).unwrap_or(DEFAULT_SIZE_LIMIT)
+    origin::variable(env, "_APP_COMPUTE_SIZE_LIMIT")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SIZE_LIMIT)
 }
 
 fn encode(value: &str) -> String {

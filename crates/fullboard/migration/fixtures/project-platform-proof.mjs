@@ -122,7 +122,7 @@ try {
   db = await runtime.getD1Database("PLATFORM");
   for (const file of readdirSync(migrations).filter((file) => file.endsWith(".sql")).sort()) {
     for (const statement of splitSql(readFileSync(resolve(migrations, file), "utf8"))) {
-      await db.exec(statement);
+      await db.exec(statement.replace(/\s+/g, " ").trim());
     }
   }
 

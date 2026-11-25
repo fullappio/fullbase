@@ -110,13 +110,15 @@ pub(crate) async fn announce(env: &Env, project: Option<&str>) -> Result<()> {
 pub(crate) async fn consume(env: &Env, db: &D1Database, wake: &Wake) -> Result<()> {
     claim(db, wake).await?;
     for _ in 0..PAGES_PER_WAKE {
-        if !recipients::advance(db, wake).await? {
-            return if mqtt::record(db, wake).await? {
-                events::send_message_plans(env, vec![(wake.clone(), 0)]).await
-            } else {
-                mqtt::finish_native(db, wake).await
-            };
+        if recipients::advance(db, wake).await? {
+            continue;
         }
+        let mqtt_pending = mqtt::record(db, wake).await?;
+        let network_pending = network::record(env, db, wake).await?;
+        if mqtt_pending || network_pending {
+            return events::send_message_plans(env, vec![(wake.clone(), 0)]).await;
+        }
+        return mqtt::finish(db, wake).await;
     }
     // A failed enqueue leaves the committed cursor available to the next Cron.
     events::send_message_plans(env, vec![(wake.clone(), 0)]).await

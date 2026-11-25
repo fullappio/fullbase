@@ -931,7 +931,6 @@ try {
   expectStatus(secretResult, 2, "plaintext secret metadata");
   assert.match(secretResult.stderr, /customMetadata carries plaintext object metadata/);
   assert.ok(!secretResult.stderr.includes(secret), "the secret value leaked into the error");
-  assert.ok(!readFileSync(secretResult.stderr, "utf8").includes(secret));
 
   const secretAvatar = writeText(
     "avatars-secret.jsonl",

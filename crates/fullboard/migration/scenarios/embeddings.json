@@ -1,0 +1,335 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "embeddings_create_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "json_body": {
+        "keyId": "embedding-writer-a",
+        "name": "Embedding writer",
+        "scopes": [
+          "embeddings.write",
+          "project.read"
+        ],
+        "description": "Embedding E2E key"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "embedding-writer-a",
+        "/scopes": [
+          "embeddings.write",
+          "project.read"
+        ]
+      },
+      "capture_json": {
+        "embedding_key": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "embeddings_empty_batch",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": []
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/embeddings": []
+      }
+    },
+    {
+      "id": "embeddings_guest_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "json_body": {
+        "texts": [
+          "guest"
+        ]
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "embeddings_scope_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-key": "standard_synthetic_keys_reader_a"
+      },
+      "json_body": {
+        "texts": [
+          "scope"
+        ]
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "embeddings_missing_texts",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {},
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "embeddings_texts_not_array",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": "not-an-array"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "embeddings_blank_text",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": [
+          "   "
+        ]
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "embeddings_unknown_model",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": [
+          "model"
+        ],
+        "model": "unknown-model"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "embeddings_batch_too_large",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19",
+          "20",
+          "21",
+          "22",
+          "23",
+          "24",
+          "25",
+          "26",
+          "27",
+          "28",
+          "29",
+          "30",
+          "31",
+          "32",
+          "33",
+          "34",
+          "35",
+          "36",
+          "37",
+          "38",
+          "39",
+          "40",
+          "41",
+          "42",
+          "43",
+          "44",
+          "45",
+          "46",
+          "47",
+          "48",
+          "49",
+          "50",
+          "51",
+          "52",
+          "53",
+          "54",
+          "55",
+          "56",
+          "57",
+          "58",
+          "59",
+          "60",
+          "61",
+          "62",
+          "63",
+          "64",
+          "65",
+          "66",
+          "67",
+          "68",
+          "69",
+          "70",
+          "71",
+          "72",
+          "73",
+          "74",
+          "75",
+          "76",
+          "77",
+          "78",
+          "79",
+          "80",
+          "81",
+          "82",
+          "83",
+          "84",
+          "85",
+          "86",
+          "87",
+          "88",
+          "89",
+          "90",
+          "91",
+          "92",
+          "93",
+          "94",
+          "95",
+          "96",
+          "97",
+          "98",
+          "99",
+          "100",
+          "101"
+        ]
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "embeddings_wrong_method",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "GET",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "general_route_not_found"
+      }
+    },
+    {
+      "id": "embeddings_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Embeddings/Http/Text/Create.php:31:POST",
+      "method": "POST",
+      "path": "/v1/embeddings/text",
+      "headers": {
+        "x-appwrite-project": "parity-keys-b"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "embedding_key"
+      },
+      "json_body": {
+        "texts": [
+          "cross"
+        ]
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    }
+  ]
+}

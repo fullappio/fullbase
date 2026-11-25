@@ -78,7 +78,7 @@ const SOURCE_PARAMS: &[&str] = &[
     "port",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Provider {
     Appwrite,
     Firebase,
@@ -273,7 +273,7 @@ async fn destination(values: &Map<String, Value>, field: &str) -> std::result::R
             Ok(url)
         }
         Err(outbound::Refusal::Unresolved(_)) => Ok(url),
-        Err(refusal) => Err(http::error(400, "general_argument_invalid", refusal.message())?),
+        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message()))),
     }
 }
 
@@ -297,7 +297,7 @@ async fn destination_host(values: &Map<String, Value>, field: &str) -> std::resu
             Ok(())
         }
         Err(outbound::Refusal::Unresolved(_)) => Ok(()),
-        Err(refusal) => Err(http::error(400, "general_argument_invalid", refusal.message())?),
+        Err(refusal) => Err(response(http::error(400, "general_argument_invalid", refusal.message()))),
     }
 }
 

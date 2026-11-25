@@ -150,11 +150,12 @@ async fn update(db: &D1Database, grant: &Grant, user: &str, mfa: bool) -> Result
             &D1Type::Text(&stamp),
         ]))?;
     let event = db
-        .prepare(
+        .prepare(format!(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
-             SELECT ?1, '', 'users.' || ?2 || '.update.mfa', 'user.update', 'user/' || ?2, account_profile, ?3
+             SELECT ?1, '', 'users.' || ?2 || '.update.mfa', 'user.update', 'user/' || ?2,
+                    {EVENT_PAYLOAD}, ?3
              FROM platform_users WHERE project_id = ?1 AND id = ?2 AND changes() = 1",
-        )
+        ))
         .bind_refs([
             &D1Type::Text(&grant.project),
             &D1Type::Text(user),
@@ -201,15 +202,15 @@ async fn delete_authenticator(db: &D1Database, grant: &Grant, user: &str) -> Res
         )
         .bind_refs(claim.iter())?;
     let event = db
-        .prepare(
+        .prepare(format!(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)
              SELECT u.project_id, '', 'users.' || u.id || '.delete.mfa', 'user.update', 'user/' || u.id,
-                    u.account_profile, ?4
+                    {EVENT_PAYLOAD}, ?4
              FROM platform_users u
              WHERE u.project_id = ?1 AND u.id = ?2
                AND EXISTS (SELECT 1 FROM platform_mfa m
                            WHERE m.project_id = ?1 AND m.user_id = ?2 AND m.mutation_id = ?3)",
-        )
+        ))
         .bind_refs([
             &D1Type::Text(&grant.project),
             &D1Type::Text(user),

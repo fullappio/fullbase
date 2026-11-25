@@ -536,6 +536,9 @@ storage and consent UI. Out of scope.
 **Current behavior on self-hosted.** `beforeLoad` checks `features.billing`
 and redirects to `/`. Correct.
 
+**Correct gate.** Keep the `features.billing` check in `beforeLoad`; there is
+no separate profile check because billing is the only reason this route exists.
+
 **Worker capability.** No. Billing flow.
 
 **Requirement.** Billing. Out of scope.
@@ -546,6 +549,9 @@ and redirects to `/`. Correct.
 
 **Current behavior on self-hosted.** `beforeLoad` checks `isCloudProfile()`
 and redirects to `/`. Correct.
+
+**Correct gate.** Keep the `isCloudProfile()` check in `beforeLoad`; this is a
+Cloud program enrollment flow, not a console screen.
 
 **Worker capability.** No education service.
 

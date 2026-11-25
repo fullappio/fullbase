@@ -1,0 +1,468 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "webhooks_create_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "json_body": {
+        "keyId": "webhook-admin-a",
+        "name": "Webhook admin",
+        "scopes": [
+          "webhooks.read",
+          "webhooks.write",
+          "project.read",
+          "project.write"
+        ],
+        "description": "Webhook E2E key"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "webhook-admin-a",
+        "/name": "Webhook admin",
+        "/description": "Webhook E2E key",
+        "/expire": "",
+        "/scopes": [
+          "webhooks.read",
+          "webhooks.write",
+          "project.read",
+          "project.write"
+        ]
+      },
+      "capture_json": {
+        "webhook_key": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "webhooks_create_read_key",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Project/Http/Project/Keys/Create.php:47:POST",
+      "method": "POST",
+      "path": "/v1/project/keys",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "json_body": {
+        "keyId": "webhook-reader-a",
+        "name": "Webhook reader",
+        "scopes": [
+          "webhooks.read",
+          "project.read"
+        ],
+        "description": "Webhook read-only E2E key"
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "webhook-reader-a",
+        "/scopes": [
+          "webhooks.read",
+          "project.read"
+        ]
+      },
+      "capture_json": {
+        "webhook_read_key": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "webhooks_list_empty",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 0,
+        "/webhooks": []
+      }
+    },
+    {
+      "id": "webhooks_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "webhookId": "webhook-a",
+        "name": "Parity hook",
+        "description": "Signed delivery",
+        "url": "https://example.com/hooks/parity",
+        "events": [
+          "users.*.create",
+          "databases.*.documents.*.create"
+        ],
+        "enabled": true,
+        "tls": false,
+        "authUsername": "",
+        "authPassword": ""
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "webhook-a",
+        "/name": "Parity hook",
+        "/description": "Signed delivery",
+        "/url": "https://example.com/hooks/parity",
+        "/events": [
+          "users.*.create",
+          "databases.*.documents.*.create"
+        ],
+        "/enabled": true,
+        "/tls": false,
+        "/authUsername": "",
+        "/authPassword": "",
+        "/logs": "",
+        "/attempts": 0
+      },
+      "expect_json_patterns": {
+        "/secret": "^[0-9a-f]{128}$"
+      },
+      "capture_json": {
+        "webhook_secret": "/secret"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt",
+        "/secret"
+      ]
+    },
+    {
+      "id": "webhooks_list_one_masks_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/webhooks/0/$id": "webhook-a",
+        "/webhooks/0/secret": "",
+        "/webhooks/0/authPassword": "",
+        "/webhooks/0/enabled": true
+      }
+    },
+    {
+      "id": "webhooks_get_masks_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/webhooks/webhook-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "webhook-a",
+        "/secret": "",
+        "/name": "Parity hook",
+        "/events/0": "users.*.create"
+      }
+    },
+    {
+      "id": "webhooks_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Update.php:48:PATCH",
+      "method": "PATCH",
+      "path": "/v1/webhooks/webhook-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "name": "Parity hook updated",
+        "url": "https://example.com/hooks/parity",
+        "events": [
+          "users.*.create"
+        ],
+        "enabled": false,
+        "tls": false,
+        "description": "Signed delivery"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "webhook-a",
+        "/name": "Parity hook updated",
+        "/events": [
+          "users.*.create"
+        ],
+        "/enabled": false,
+        "/secret": "",
+        "/attempts": 0
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "webhooks_rotate_secret",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Secret/Update.php:35:PATCH",
+      "method": "PATCH",
+      "path": "/v1/webhooks/webhook-a/secret",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "secret": "rotated-secret-123"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "webhook-a",
+        "/secret": "rotated-secret-123"
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "webhooks_duplicate_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "webhookId": "webhook-a",
+        "name": "Duplicate",
+        "url": "https://example.com/hooks/duplicate",
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "webhook_already_exists"
+      }
+    },
+    {
+      "id": "webhooks_invalid_url_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "webhookId": "webhook-invalid",
+        "name": "Invalid URL",
+        "url": "not-a-public-url",
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "webhooks_missing_events_refused",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "json_body": {
+        "webhookId": "webhook-no-events",
+        "name": "No events",
+        "url": "https://example.com/hooks/none"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "webhooks_unknown_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/webhooks/webhook-missing",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "webhook_not_found"
+      }
+    },
+    {
+      "id": "webhooks_alias_list",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-keys-a/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/webhooks/0/$id": "webhook-a"
+      }
+    },
+    {
+      "id": "webhooks_alias_foreign_project_refused",
+      "contract_id": "http_alias:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/projects/parity-keys-b/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "project_not_found"
+      }
+    },
+    {
+      "id": "webhooks_guest_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "webhooks_read_only_create_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Create.php:43:POST",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_read_key"
+      },
+      "json_body": {
+        "webhookId": "webhook-read-only",
+        "name": "Denied",
+        "url": "https://example.com/hooks/denied",
+        "events": [
+          "users.*.create"
+        ]
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "webhooks_cross_project_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "parity-keys-b"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "user_unauthorized"
+      }
+    },
+    {
+      "id": "webhooks_console_project_forbidden",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/XList.php:35:GET",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "headers": {
+        "x-appwrite-project": "console",
+        "x-appwrite-mode": "admin",
+        "cookie": "a_session_console=eyJpZCI6InBhcml0eS1rZXktY29uc29sZS1vd25lciIsInNlY3JldCI6InN5bnRoZXRpYy1jb25zb2xlLWtleS1hZG1pbi1vd25lciJ9"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_access_forbidden"
+      }
+    },
+    {
+      "id": "webhooks_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/webhooks/webhook-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "webhooks_deleted_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Webhooks/Http/Webhooks/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/webhooks/webhook-a",
+      "headers": {
+        "x-appwrite-project": "parity-keys-a"
+      },
+      "headers_from_capture": {
+        "x-appwrite-key": "webhook_key"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "webhook_not_found"
+      }
+    }
+  ]
+}

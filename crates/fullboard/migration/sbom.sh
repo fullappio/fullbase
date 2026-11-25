@@ -596,6 +596,9 @@ if metadata is not None:
             "licenseStatus": license_status,
             "relationship": relationship,
             "direct": relationship == "direct",
+            "products": sorted(
+                product for product, ids in product_ids.items() if package_id in ids
+            ),
             "class": "wasm" if package_id in wasm_ids else "host",
             "native": bool(package.get("links")),
             "links": package.get("links") or None,

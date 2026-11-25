@@ -33,6 +33,8 @@ pub(super) const TEAM_MARK: &str = "M8.25 6.75a3.75 3.75 0 1 1 7.5 0a3.75 3.75 0
 
 const CACHE_MONTH: &str = "private, max-age=2592000";
 const CACHE_SIX_WEEKS: &str = "private, max-age=3888000";
+/// The reference 501 message for a codec this build does not have.
+const HEIC_OUTPUT: &str = "HEIC output is not available";
 const FETCH_LIMIT: usize = 10 * 1024 * 1024;
 /// Pixels one decoded avatar may hold; 8 MP is 32 MiB of RGBA.
 const DECODE_PIXELS: u64 = 8_000_000;

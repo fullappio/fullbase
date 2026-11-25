@@ -6,6 +6,8 @@
 //! secret helper; webhook deliveries are verified before any D1 write and then
 //! fanned out to durable jobs.
 
+mod jobs;
+
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -237,6 +239,8 @@ enum Route<'a> {
     Installations,
     Installation(&'a str),
     Namespaces(&'a str),
+    Jobs,
+    Job(&'a str),
     Authorize(Provider),
     Callback(Provider),
     Events(Provider),
@@ -254,6 +258,12 @@ impl<'a> Route<'a> {
         let tail = path.strip_prefix("/v1/vcs/")?;
         if tail == "installations" {
             return (*method == Method::Get).then_some(Self::Installations);
+        }
+        if tail == "jobs" {
+            return (*method == Method::Get).then_some(Self::Jobs);
+        }
+        if let Some(id) = tail.strip_prefix("jobs/") {
+            return (*method == Method::Get && !id.is_empty() && !id.contains('/')).then_some(Self::Job(id));
         }
         if let Some(rest) = tail.strip_prefix("installations/") {
             let (installation, action) = rest.split_once('/').unwrap_or((rest, ""));
@@ -1008,17 +1018,15 @@ async fn installation_access_token(
 /// Open and, when needed, refresh the provider token. `None` means the caller
 /// must reinstall: the row has no sealed token, the provider is unknown, the
 /// stored token is expired with no refresh token, or the refresh failed.
-async fn valid_token(
-    env: &Env,
-    db: &D1Database,
-    project: &str,
-    installation: &Installation,
-) -> Result<Option<String>> {
+async fn valid_token(env: &Env, db: &D1Database, project: &str, installation: &Installation) -> Result<Option<String>> {
     let Some(provider) = Provider::parse(&installation.provider) else {
         return Ok(None);
     };
     if provider == Provider::GitHub && installation.personal == 0 {
-        return Ok(github_app_token(env, &installation.provider_installation_id).await.ok().filter(|token| !token.is_empty()));
+        return Ok(github_app_token(env, &installation.provider_installation_id)
+            .await
+            .ok()
+            .filter(|token| !token.is_empty()));
     }
     let mut token = open_sealed(env, project, &installation.id, &installation.access_token)?;
     if token.is_empty() {
@@ -2113,12 +2121,8 @@ async fn persist_installation(
     let resource = format!("installation/{id}");
     let payload = json!({"$id": id, "provider": provider.key()}).to_string();
     statements.push(
-        db.prepare(
-            "DELETE FROM platform_vcs_pkce WHERE project_id=?1 AND nonce=?2 AND provider=?3",
-        )
-        .bind_refs(
-            [D1Type::Text(project), D1Type::Text(&state.nonce), D1Type::Text(provider.key())].iter(),
-        )?,
+        db.prepare("DELETE FROM platform_vcs_pkce WHERE project_id=?1 AND nonce=?2 AND provider=?3")
+            .bind_refs([D1Type::Text(project), D1Type::Text(&state.nonce), D1Type::Text(provider.key())].iter())?,
     );
     statements.push(
         db.prepare(

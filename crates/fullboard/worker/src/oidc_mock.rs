@@ -177,7 +177,3 @@ async fn id_token(request: &Request, env: &Env) -> Result<Response> {
 pub(crate) fn verification_key(request: &Request, env: &Env) -> Result<Option<Value>> {
     signing::verification_key(request, env)
 }
-
-fn _unused(_: &Url) -> Error {
-    Error::RustError(String::new())
-}
