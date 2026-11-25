@@ -457,7 +457,7 @@ async fn body_bytes(request: &mut Request, limit: usize) -> Result<std::result::
 
 pub(crate) fn iso(ms: i64) -> Result<String> {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
         .ok_or_else(|| worker::Error::RustError("invalid identity timestamp".into()))
 }
 
