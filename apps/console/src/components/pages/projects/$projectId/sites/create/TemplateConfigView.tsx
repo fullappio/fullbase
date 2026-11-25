@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
@@ -24,6 +26,7 @@ import { IdInput } from '@/components/ui/id-input'
 import { WizardLayout } from '@/components/global/shared/WizardLayout'
 import { FrameworkIcon } from '@/components/global/shared/FrameworkIcon'
 import {
+  AlertTriangle,
   ExternalLink,
   Loader2,
   GitBranch,
@@ -60,6 +63,14 @@ import { AnalyticsToggle } from './AnalyticsToggle'
 import { buildVcsAuthUrl, type VcsProviderId } from '@/lib/vcs/providers'
 import { getSiteTemplateScreenshotUrl } from '@/lib/sites/site-template-wizard'
 import { validateVariables } from '@/lib/variables'
+import { getErrorMessage } from '@/lib/utils/error-formatting'
+
+/**
+ * The Worker answers 501 when a template deployment targets a site that already
+ * has `providerRepositoryId` (the open-runtimes jobs service is not available).
+ * Do not offer a path that creates the site and then fails.
+ */
+const CAN_CONNECT_REPOSITORY = false
 
 // Fade-in image component
 function FadeImage({
@@ -127,10 +138,12 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
   const templateId = decodeURIComponent(templateParam)
 
   // Fetch template details and project (for placeholder resolution)
-  const { data: template, isLoading: templateLoading } = useSiteTemplate(
-    projectId,
-    templateId,
-  )
+  const {
+    data: template,
+    isLoading: templateLoading,
+    error: templateError,
+    refetch: refetchTemplate,
+  } = useSiteTemplate(projectId, templateId)
   const { project } = useProject(projectId)
 
   // Local form state
@@ -248,6 +261,15 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
   const handleDeploy = async () => {
     if (!projectId || !template || !siteName || !framework) {
       toast.error(t('Please fill in all required fields'))
+      return
+    }
+
+    if (!CAN_CONNECT_REPOSITORY && gitConnection === 'now') {
+      toast.error(
+        t(
+          'Template deployments from a connected repository are not available in this deployment. Deploy the template first, then connect a repository in the settings.',
+        ),
+      )
       return
     }
 
@@ -587,7 +609,7 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
     )
   }
 
-  if (!template) {
+  if (!template || templateError) {
     return (
       <WizardLayout
         title={t('Create site')}
@@ -595,16 +617,37 @@ export function TemplateConfigView({ templateParam }: TemplateConfigViewProps) {
         fullscreen
         maxWidth="max-w-[1400px]"
       >
-        <div className="text-center py-16">
-          <p className="text-muted-foreground">{t('Template not found')}</p>
-          <Button variant="outline" className="mt-4" asChild>
-            <Link
-              to="/projects/$projectId/sites/create"
-              params={{ projectId: projectId! }}
-            >
-              {t('Browse templates')}
-            </Link>
-          </Button>
+        <div className="py-16 text-center">
+          <p className="text-[14px] font-medium text-foreground">
+            {templateError
+              ? t('Failed to load template')
+              : t('Template not found')}
+          </p>
+          {templateError ? (
+            <p className="mx-auto mt-2 max-w-md text-[13px] text-muted-foreground">
+              {getErrorMessage(templateError)}
+            </p>
+          ) : null}
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {templateError ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-[13px]"
+                onClick={() => void refetchTemplate()}
+              >
+                {t('Try again')}
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" className="h-8 text-[13px]" asChild>
+              <Link
+                to="/projects/$projectId/sites/create"
+                params={{ projectId: projectId! }}
+              >
+                {t('Browse templates')}
+              </Link>
+            </Button>
+          </div>
         </div>
       </WizardLayout>
     )

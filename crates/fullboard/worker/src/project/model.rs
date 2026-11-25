@@ -96,16 +96,25 @@ impl Project {
         let mut output = self.view(auth)?;
         format.shape(&mut output);
         if format.before((1, 9, 5)) {
-            let metadata = serde_json::from_str(&self.project_metadata)?;
-            legacy_project(output.as_object_mut().expect("project model is an object"), auth, &metadata, format);
-            output["keys"] = json!(keys::legacy_profiles(env, db, grant).await?);
-            output["platforms"] = json!(
-                platforms::documents(db, &self.id)
-                    .await?
-                    .iter()
-                    .map(|doc| legacy_platform(doc, format))
-                    .collect::<Vec<_>>()
-            );
+            // V26 is the single `< 1.9.5` expansion; the legacy project branch it replaced is
+            // gone. It needs the raw assets the current model no longer embeds.
+            let metadata: Value = serde_json::from_str(&self.project_metadata)?;
+            let platforms = platforms::documents(db, &self.id).await?;
+            let webhooks = crate::webhooks::documents(db, &self.id).await?;
+            let keys = keys::legacy_profiles(env, db, grant).await?;
+            let scopes: Vec<String> = serde_json::from_str(&grant.scopes()?)?;
+            let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+            let raw = compat::ProjectRaw {
+                id: &self.id,
+                metadata: Some(&metadata),
+                auths: Some(auth),
+                platforms: &platforms,
+                webhooks: &webhooks,
+                keys: &keys,
+            };
+            let context =
+                compat::Context { projects: std::slice::from_ref(&raw), scopes: &scopes, ..Default::default() };
+            compat::shape_response_selected(format.selection(), "project", &mut output, &context);
         }
         private_json(&output)
     }
@@ -219,108 +228,6 @@ pub(super) fn passkey_origins(auth: &Value, platforms: &[Value]) -> Vec<String> 
     let mut seen = std::collections::BTreeSet::new();
     origins.retain(|origin| seen.insert(origin.clone()));
     origins
-}
-
-pub(super) fn legacy_project(output: &mut Map<String, Value>, auth: &Value, metadata: &Value, format: Format) {
-    for (group, prefix) in
-        [("authMethods", "auth"), ("services", "serviceStatusFor"), ("protocols", "protocolStatusFor")]
-    {
-        let Some(Value::Array(flags)) = output.remove(group) else { continue };
-        if group == "protocols" && format.before((1, 9, 1)) {
-            continue;
-        }
-        for flag in flags {
-            let id = text(&flag["$id"]);
-            let key = if group == "authMethods" {
-                AUTH_METHODS.iter().find_map(|(name, key, _)| (*name == id).then_some(*key)).unwrap_or(id)
-            } else {
-                id
-            };
-            output.insert(format!("{prefix}{}", ucfirst(key)), flag["enabled"].clone());
-        }
-    }
-    for (key, default) in [
-        ("limit", json!(0)),
-        ("duration", json!(31_536_000)),
-        ("maxSessions", json!(0)),
-        ("passwordHistory", json!(0)),
-        ("passwordDictionary", json!(false)),
-        ("personalDataCheck", json!(false)),
-        ("disposableEmails", json!(false)),
-        ("canonicalEmails", json!(false)),
-        ("freeEmails", json!(false)),
-        ("corporateEmails", json!(false)),
-        ("mockNumbers", json!([])),
-        ("sessionAlerts", json!(false)),
-        ("membershipsUserName", json!(false)),
-        ("membershipsUserEmail", json!(false)),
-        ("membershipsMfa", json!(false)),
-        ("membershipsUserId", json!(false)),
-        ("membershipsUserPhone", json!(false)),
-        ("membershipsUserAccessedAt", json!(false)),
-        ("invalidateSessions", json!(true)),
-    ] {
-        if (format.before((1, 9, 2)) && matches!(key, "membershipsUserId" | "membershipsUserPhone"))
-            || (format.before((1, 6, 0)) && matches!(key, "mockNumbers" | "sessionAlerts"))
-        {
-            continue;
-        }
-        let label = if key == "maxSessions" { "SessionsLimit".to_owned() } else { ucfirst(key) };
-        output.insert(format!("auth{label}"), auth.get(key).cloned().unwrap_or(default));
-    }
-    for key in [
-        "description",
-        "logo",
-        "url",
-        "legalName",
-        "legalCountry",
-        "legalState",
-        "legalCity",
-        "legalAddress",
-        "legalTaxId",
-    ] {
-        output.insert(key.to_owned(), json!(text(&metadata[key])));
-    }
-    output.insert("webhooks".to_owned(), json!(metadata["webhooks"].as_array().map_or(&[][..], Vec::as_slice)));
-    let provider_key = if format.before((1, 5, 0)) { "providers" } else { "oAuthProviders" };
-    let providers: Vec<_> = super::providers::PROVIDERS.iter().map(|(id, name)| {
-        let provider = &metadata["oAuthProviders"][*id];
-        json!({"key": id, "name": name, "appId": text(&provider["appId"]), "secret": "", "enabled": provider["enabled"].as_bool().unwrap_or(false)})
-    }).collect();
-    output.insert(provider_key.to_owned(), json!(providers));
-    if format.before((1, 4, 0)) {
-        output.insert("domains".to_owned(), json!([]));
-    }
-    if format.before((1, 9, 2)) {
-        if let Some(reply_to) = output.remove("smtpReplyToEmail") {
-            output.insert("smtpReplyTo".to_owned(), reply_to);
-        }
-        output.remove("smtpReplyToName");
-    }
-}
-
-pub(super) fn legacy_platform(platform: &Value, format: Format) -> Value {
-    let kind = platforms::canonical(text(&platform["type"]));
-    let mut model = json!({"$id": text(&platform["$id"]), "$createdAt": text(&platform["$createdAt"]),
-        "$updatedAt": text(&platform["$updatedAt"]), "name": text(&platform["name"]), "type": kind});
-    let key = text(&platform["key"]);
-    let native_property = match kind {
-        "android" => Some("applicationId"),
-        "apple" => Some("bundleIdentifier"),
-        "linux" => Some("packageName"),
-        "windows" => Some("packageIdentifierName"),
-        _ => None,
-    };
-    if let Some(property) = native_property.filter(|_| !format.before((1, 9, 0))) {
-        model[property] = json!(key);
-    } else {
-        model["key"] = json!(key);
-        model["hostname"] = json!(native_property.map_or_else(|| text(&platform["hostname"]), |_| ""));
-    }
-    if format.before((1, 9, 0)) {
-        model["store"] = json!("");
-    }
-    model
 }
 
 fn ucfirst(key: &str) -> String {

@@ -243,16 +243,16 @@ try {
     key: orgApiKey,
     status: 204,
   });
-  const keyMadeProject = await request("POST", "/organization/projects", {
+  const sessionMadeProject = await request("POST", "/organization/projects", {
+    cookie: "owner-a",
     org: "org-a",
-    key: orgApiKey,
-    json: { projectId: "proj-keymade", name: "Made by key" },
+    json: { projectId: "proj-session-made", name: "Made by session" },
     status: 201,
   });
-  assert.equal(keyMadeProject.teamId, "org-a");
-  await request("DELETE", "/organization/projects/proj-keymade", {
+  assert.equal(sessionMadeProject.teamId, "org-a");
+  await request("DELETE", "/organization/projects/proj-session-made", {
+    cookie: "owner-a",
     org: "org-a",
-    key: orgApiKey,
     status: 204,
   });
   passed("organization_directory_and_cross_organization_denial");

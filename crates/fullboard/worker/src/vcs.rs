@@ -362,7 +362,7 @@ impl<'a> Route<'a> {
                 }
             }
             Self::Namespaces(id) => list_namespaces(request, env, &db, &caller, id).await,
-            Self::Jobs => jobs::list(&db, &caller.project).await,
+            Self::Jobs => private_json(&jobs::list(&db, &caller.project).await?),
             Self::Job(id) => {
                 if query_flag(request, "refresh") {
                     if let Err(error) = jobs::refresh(env).await {
@@ -2076,7 +2076,7 @@ async fn persist_installation(
     let state_index = statements.len();
     statements.push(state_statement);
 
-    let installation = if let Some(tokens) = tokens {
+    let installation = if tokens.is_some() {
         db.prepare(
             "INSERT INTO platform_vcs_installations(project_id,id,provider,provider_installation_id,organization,
                 personal,access_token,refresh_token,access_token_expiry_ms,created_at,updated_at)

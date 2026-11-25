@@ -395,7 +395,8 @@ impl<'a> Route<'a> {
             && total_valid
             && transaction.is_none()
             && relations.is_empty()
-            && encrypted.is_empty();
+            && encrypted.is_empty()
+            && !plan.post_filtered();
         let expansion = RelationExpansion {
             db: &db,
             env,
@@ -418,17 +419,26 @@ impl<'a> Route<'a> {
                 );
             }
             if plan.cursor.is_some() {
+                if plan.aggregate_mode() {
+                    // The reference refuses a cursor on an aggregation read; 7.x
+                    // read it as a plain page from the start.
+                    return http::error(
+                        400,
+                        "general_query_invalid",
+                        "Cursor pagination is not supported with aggregation queries",
+                    );
+                }
                 return http::error(
                     501,
                     "general_query_unsupported",
-                    "Cursor pagination with aggregate, distinct or vector queries has not been ported to D1.",
+                    "Cursor pagination with distinct or vector queries has not been ported to D1.",
                 );
             }
-            if !plan.relations.is_empty() {
+            if plan.post_filtered() {
                 return http::error(
                     501,
                     "general_query_unsupported",
-                    "Relationship expansion with aggregate, distinct or vector queries has not been ported to D1.",
+                    "REGEXP filters with aggregate, distinct or vector queries have no D1 form: the pattern has to run before SQL aggregates the rows.",
                 );
             }
             let touches_encrypted = plan.aggregates.iter().any(|aggregate| encrypted.contains(&aggregate.attribute))

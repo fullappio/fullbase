@@ -659,12 +659,12 @@ async fn create_deployment(
         )
         .bind_refs(
             [
-                &D1Type::Text(&job.project_id),
-                &D1Type::Text(deployment_id),
-                &D1Type::Real(source.len() as f64),
-                &D1Type::Integer(chunks.len() as i32),
-                &D1Type::Text(&options),
-                &D1Type::Real(now as f64),
+                D1Type::Text(&job.project_id),
+                D1Type::Text(deployment_id),
+                D1Type::Real(source.len() as f64),
+                D1Type::Integer(chunks.len() as i32),
+                D1Type::Text(&options),
+                D1Type::Real(now as f64),
             ]
             .iter(),
         )?;
@@ -692,11 +692,11 @@ async fn create_deployment(
         )
         .bind_refs(
             [
-                &D1Type::Text(&job.project_id),
-                &D1Type::Text(&event),
-                &D1Type::Text(&audit_resource),
-                &D1Type::Text(&document),
-                &D1Type::Text(&stamp),
+                D1Type::Text(&job.project_id),
+                D1Type::Text(&event),
+                D1Type::Text(&audit_resource),
+                D1Type::Text(&document),
+                D1Type::Text(&stamp),
             ]
             .iter(),
         )?;
@@ -709,12 +709,12 @@ async fn create_deployment(
         )
         .bind_refs(
             [
-                &D1Type::Text(&job.project_id),
-                &D1Type::Text(&job.resource_type),
-                &D1Type::Text(&job.resource_id),
-                &D1Type::Text(deployment_id),
-                &D1Type::Text(&stamp),
-                &D1Type::Text(&resource.source_sequence),
+                D1Type::Text(&job.project_id),
+                D1Type::Text(&job.resource_type),
+                D1Type::Text(&job.resource_id),
+                D1Type::Text(deployment_id),
+                D1Type::Text(&stamp),
+                D1Type::Text(&resource.source_sequence),
             ]
             .iter(),
         )?;
@@ -726,11 +726,11 @@ async fn create_deployment(
         )
         .bind_refs(
             [
-                &D1Type::Text(&job.project_id),
-                &D1Type::Text(&job.resource_type),
-                &D1Type::Text(&job.resource_id),
-                &D1Type::Text(&resource.source_sequence),
-                &D1Type::Text(deployment_id),
+                D1Type::Text(&job.project_id),
+                D1Type::Text(&job.resource_type),
+                D1Type::Text(&job.resource_id),
+                D1Type::Text(&resource.source_sequence),
+                D1Type::Text(deployment_id),
             ]
             .iter(),
         )?;
@@ -935,5 +935,3 @@ fn stamp() -> Result<String> {
     iso(now_ms())
 }
 
-// Keep the installation token purpose visible next to the consumer: the token
-// is only ever opened through `super::installation_token`, never stored here.

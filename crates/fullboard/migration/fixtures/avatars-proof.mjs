@@ -460,6 +460,14 @@ try {
     const handle = await request("GET", "/avatars/initials?name=%40ItzNotABug&width=100&height=100");
     const plain = await request("GET", "/avatars/initials?name=ItzNotABug&width=100&height=100");
     assert.ok(handle.bytes.equals(plain.bytes), "a handle renders like its name");
+    const empty = await request("GET", "/avatars/initials?name=&width=100&height=100");
+    const absent = await request("GET", "/avatars/initials?width=100&height=100");
+    assert.equal(empty.status, 200, "Text(128) accepts an empty name and falls back");
+    assert.ok(empty.bytes.equals(absent.bytes), "an empty name renders like an absent one");
+    const natural = await request("GET", "/avatars/initials?name=W%20W&width=0&height=0");
+    assert.deepEqual(pngSize(natural.bytes), { width: 500, height: 500 }, "initials default to 500 when unset");
+    assert.equal((await request("GET", "/avatars/initials?background=%23fff")).status, 400, "HexColor takes no #");
+    assert.equal((await request("GET", "/avatars/initials?background=FFF")).status, 200);
     assert.equal((await request("GET", "/avatars/initials?background=zzz")).status, 400);
     assert.equal((await request("GET", "/avatars/initials?width=2001")).status, 400);
     passed("initials");
@@ -487,6 +495,11 @@ try {
     assert.equal(image.headers.get("content-type"), "image/png");
     assert.equal(image.headers.get("cache-control"), "private, max-age=2592000");
     assert.deepEqual(pngSize(image.bytes), { width: 123, height: 77 });
+    const original = await request("GET", "/avatars/image?url=" + encodeURIComponent("https://site.example.com/image.png") + "&width=0&height=0");
+    assert.deepEqual(pngSize(original.bytes), { width: 200, height: 120 }, "0x0 keeps the source size");
+    const followed = await request("GET", "/avatars/image?url=" + encodeURIComponent("https://site.example.com/redirect-image"));
+    assert.equal(followed.status, 200, "a public redirect is followed and re-validated");
+    assert.deepEqual(pngSize(followed.bytes), { width: 400, height: 400 });
     const missing = await request("GET", "/avatars/image?url=" + encodeURIComponent("https://site.example.com/robots.txt"));
     assert.equal(missing.status, 404);
     assert.equal(JSON.parse(missing.bytes).type, "avatar_image_not_found");
@@ -496,6 +509,15 @@ try {
     const huge = await request("GET", "/avatars/image?url=" + encodeURIComponent("https://site.example.com/huge.png"));
     assert.equal(huge.status, 404, "an image past the decode budget is refused");
     assert.equal(JSON.parse(huge.bytes).type, "avatar_image_not_found");
+    for (const [path, format] of [
+      ["/heic.png", "HEIC"],
+      ["/avif.png", "AVIF"],
+    ]) {
+      const response = await request("GET", "/avatars/image?url=" + encodeURIComponent("https://site.example.com" + path));
+      assert.equal(response.status, 501, `${format} input has no decoder`);
+      assert.equal(JSON.parse(response.bytes).type, "general_service_unsupported");
+      assert.equal(JSON.parse(response.bytes).message, `${format} input is not available`);
+    }
     passed("remote_image");
   }
   {
@@ -517,6 +539,17 @@ try {
     const huge = await request("GET", "/avatars/favicon?url=" + encodeURIComponent("https://site.example.com/hugeiconpage"));
     assert.equal(huge.status, 404, "a favicon past the decode budget is refused");
     assert.equal(JSON.parse(huge.bytes).type, "avatar_icon_not_found");
+    const fallback = await request("GET", "/avatars/favicon?url=" + encodeURIComponent("https://icons.example.com/plain"));
+    assert.equal(fallback.status, 200, "a page without a link falls back to /favicon.ico");
+    assert.equal(fallback.headers.get("content-type"), "image/x-icon");
+    assert.ok(fallback.bytes.equals(icoBytes), "the ico bytes are served undecoded");
+    const evil = await request("GET", "/avatars/favicon?url=" + encodeURIComponent("https://site.example.com/evilpage"));
+    assert.equal(evil.status, 400, "a DTD is refused, not sanitized");
+    assert.equal(JSON.parse(evil.bytes).type, "avatar_svg_sanitization_failed");
+    const heicIcon = await request("GET", "/avatars/favicon?url=" + encodeURIComponent("https://site.example.com/heicpage"));
+    assert.equal(heicIcon.status, 501, "a HEIC icon is a capability error, not a missing icon");
+    assert.equal(JSON.parse(heicIcon.bytes).type, "general_service_unsupported");
+    assert.equal(JSON.parse(heicIcon.bytes).message, "HEIC input is not available");
     passed("favicon");
   }
 

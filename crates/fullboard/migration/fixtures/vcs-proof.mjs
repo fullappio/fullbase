@@ -713,19 +713,31 @@ try {
   assert.equal(await countJobs(projectA, "webhook"), 1);
   const processedWebhook = await db
     .prepare(
-      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' AND delivery_id='delivery-valid:main'",
+      "SELECT id,status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='webhook' AND delivery_id='delivery-valid:main'",
     )
     .bind(projectA)
     .first();
-  assert.deepEqual(processedWebhook, { status: "done", attempts: 1 }, "the bounded consumer processes the delivery marker");
+  assert.equal(processedWebhook.status, "done");
+  assert.equal(processedWebhook.attempts, 1);
   const queuedBuild = await db
     .prepare(
-      "SELECT status,attempts FROM platform_vcs_jobs WHERE project_id=?1 AND kind='build' AND event='push' AND resource_id='fn-a'",
+      "SELECT status,attempts,last_error FROM platform_vcs_jobs WHERE project_id=?1 AND kind='build' AND event='push' AND resource_id='fn-a'",
     )
     .bind(projectA)
     .first();
-  assert.equal(queuedBuild.status, "pending", "a build without a compute consumer is requeued, not dropped");
+  assert.equal(queuedBuild.status, "done", "the consumer settles a build whose linked resource is absent");
   assert.equal(queuedBuild.attempts, 1);
+  assert.match(queuedBuild.last_error, /removed/);
+  const jobs = await request("/vcs/jobs");
+  assert.equal(jobs.status, 200);
+  assert.ok(jobs.body.total >= 2);
+  assert.ok(jobs.body.jobs.every((job) => typeof job.status === "string"));
+  const jobStatus = await request(`/vcs/jobs/${processedWebhook.id}?refresh=1`);
+  assert.equal(jobStatus.status, 200);
+  assert.equal(jobStatus.body.status, "done");
+  const foreignJob = await request(`/vcs/jobs/${processedWebhook.id}`, { project: projectB, key: keyB });
+  assert.equal(foreignJob.status, 404);
+  assert.equal(foreignJob.body.type, "job_not_found");
   passed("webhook_delivery_is_deduplicated");
 
   // Terminal jobs and abandoned OAuth state age out; the same bounded pass

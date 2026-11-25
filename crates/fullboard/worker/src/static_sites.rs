@@ -22,7 +22,7 @@ use crate::{
 const NOT_FOUND: &str = include_str!("../../../../app/views/general/404.phtml");
 const ALLOW: &str = "GET, HEAD, OPTIONS";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Asset {
     path: String,
     directory: u8,
@@ -30,6 +30,30 @@ struct Asset {
     size: u64,
     modified_at: i64,
     content_type: String,
+}
+
+/// One published document plus the precompressed variants the build shipped
+/// next to it (`<path>.br`, `<path>.gz`). A variant is served byte-for-byte, so
+/// its `Content-Type` comes from the identity asset and its validators are its
+/// own.
+struct Served {
+    asset: Asset,
+    br: Option<Asset>,
+    gzip: Option<Asset>,
+}
+
+impl Served {
+    fn representation(&self, encoding: Option<&str>) -> &Asset {
+        match encoding {
+            Some("br") => self.br.as_ref().unwrap_or(&self.asset),
+            Some("gzip") => self.gzip.as_ref().unwrap_or(&self.asset),
+            _ => &self.asset,
+        }
+    }
+
+    fn vary(&self) -> bool {
+        self.br.is_some() || self.gzip.is_some()
+    }
 }
 
 #[derive(Deserialize)]
@@ -259,9 +283,13 @@ async fn read_asset(
     let mount = Mount { db, site, asset_set };
     match mount.lookup(&path, url).await? {
         Lookup::Directory(location) => redirect(&location, 308),
-        Lookup::File(Some(asset)) => {
+        Lookup::File(Some(served)) => {
             let namespace = site.object_namespace.as_deref().filter(|value| !value.is_empty()).unwrap_or(asset_set);
-            delivery::send(request, env, &asset, site, namespace, branded).await
+            let banner = branded && served.asset.content_type.starts_with("text/html");
+            // The preview banner is appended as plain bytes, so a branded HTML
+            // response always uses the identity representation.
+            let encoding = if banner { None } else { preferred_encoding(request, &served) };
+            delivery::send(request, env, &served, encoding, site, namespace, branded).await
         }
         Lookup::File(None) => not_found(method),
     }

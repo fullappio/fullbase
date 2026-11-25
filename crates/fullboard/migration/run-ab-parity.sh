@@ -118,6 +118,7 @@ KEEP_REFERENCE=0
 KEEP_CANDIDATE=0
 COMPOSE_PROJECT="${FULLBOARD_PARITY_COMPOSE_PROJECT:-fullboard-parity}"
 PARITY_KEY="${FULLBOARD_PARITY_OPENSSL_KEY:-}"
+REFERENCE_HTTPS_PORT=8443
 
 COMPARE_ONLY=0
 REFERENCE_DIR_ABS=""
@@ -148,6 +149,7 @@ declare -a MISSING=()
 declare -a WARNS=()
 declare -a SEED_ENTRIES=()
 declare -a PARITY_COMMANDS=()
+declare -a REPORT_ARGS=()
 
 TMP_DIR="$(mktemp -d)" || {
   printf 'error: cannot create a temporary directory\n' >&2
@@ -374,7 +376,8 @@ resolve_only() {
 
 validate_manifest_files() {
   local name path reference scenarios
-  local -a invalid=()
+  local valid=0
+  local scenarios_total=0
   for name in "${SELECTED[@]}"; do
     path="$SCENARIOS_DIR/$name"
     if [ ! -f "$path" ]; then
@@ -388,11 +391,16 @@ validate_manifest_files() {
     reference=$(jq -r '.reference' "$path")
     if [ -n "$REFERENCE_COMMIT" ] && [ "$reference" != "$REFERENCE_COMMIT" ]; then
       add_missing "manifest scenarios/$name pins reference $reference, expected $REFERENCE_COMMIT"
+      continue
     fi
     scenarios=$(jq -r '.scenarios | length' "$path")
-    finding ok "manifest scenarios/$name: $scenarios scenarios"
+    scenarios_total=$((scenarios_total + scenarios))
+    valid=$((valid + 1))
   done
-  if [ "${#invalid[@]}" -gt 0 ]; then
+  if [ "$valid" -gt 0 ]; then
+    finding ok "manifest files: $valid valid, $scenarios_total scenarios"
+  fi
+  if [ "$SELECTED_AMBIGUOUS" -gt 0 ]; then
     return 1
   fi
   return 0

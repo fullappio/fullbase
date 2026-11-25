@@ -32,6 +32,9 @@ const MAX_UPLOAD: usize = 20_000_000;
 /// fabricated payload or the router's `general_route_not_found` detail.
 const UNSUPPORTED: &str = "This feature is not supported with your current configuration.";
 
+/// The reference's `project_not_found` message for the ping route.
+const PROJECT_NOT_FOUND: &str = "Project with the requested ID could not be found. Please check the value of the X-Appwrite-Project header to ensure the correct project ID is being used.";
+
 pub fn matches(request: &Request) -> bool {
     matches!(request.method(), Method::Get | Method::Post)
         && matches!(request.path().as_str(), "/v1/graphql" | "/v1/graphql/mutation")
@@ -349,14 +352,87 @@ impl ResolverContext {
             headers.set("content-type", "application/json")?;
             init.with_body(Some(serde_json::to_string(arguments)?.into()));
         }
-        // Access to the outer GraphQL route has already selected the project and the default mode.
-        url.query_pairs_mut().append_pair("project", &self.project).append_pair("mode", "default");
+        // Access to the outer GraphQL route has already selected the project
+        // and the mode. The console's admin mode must survive into the REST
+        // handler so it authorizes the administrator against this project.
+        url.query_pairs_mut().append_pair("project", &self.project).append_pair("mode", self.mode);
         init.with_headers(headers);
         let options = web_sys::RequestInit::from(&init);
         if !self.cf.is_undefined() && !self.cf.is_null() {
             Reflect::set(options.as_ref(), &JsValue::from_str("cf"), &self.cf)?;
         }
         Ok(web_sys::Request::new_with_str_and_init(url.as_str(), &options)?.into())
+    }
+
+    /// The reference's `/v1/ping` action: the first ping stores the counter
+    /// and timestamp, emits `projects.<id>.ping`, and every call answers the
+    /// plain-text body the GraphQL resolver passes through unchanged.
+    async fn ping(&self) -> async_graphql::Result<Value> {
+        let db = self.env.d1("PLATFORM").map_err(|_| internal())?;
+        if self.project == "console" {
+            return Err(async_graphql::Error::new(PROJECT_NOT_FOUND));
+        }
+        let count = db
+            .prepare(
+                "SELECT coalesce(json_extract(project_metadata,'$.pingCount'),0) AS count
+                 FROM platform_projects WHERE id=?1",
+            )
+            .bind_refs([&D1Type::Text(&self.project)].into_iter())
+            .map_err(|_| internal())?
+            .first::<i64>(Some("count"))
+            .await
+            .map_err(|_| internal())?;
+        let Some(count) = count else { return Err(async_graphql::Error::new(PROJECT_NOT_FOUND)) };
+        if count == 0 {
+            let stamp = crate::account::iso(Date::now().as_millis() as i64).map_err(|_| internal())?;
+            let event = format!("projects.{}.ping", self.project);
+            let resource = format!("project/{}", self.project);
+            db.batch(vec![
+                db.prepare(
+                    "UPDATE platform_projects
+                     SET project_metadata=json_set(project_metadata,'$.pingCount',1,'$.pingedAt',?2)
+                     WHERE id=?1",
+                )
+                .bind_refs([&D1Type::Text(&self.project), &D1Type::Text(&stamp)].into_iter())
+                .map_err(|_| internal())?,
+                db.prepare(
+                    "INSERT INTO platform_outbox(project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+                     SELECT ?1,'',?2,'',?3,
+                            json_object('$id',id,'name',coalesce(display_name,''),'pingCount',1,'pingedAt',?4),?4
+                     FROM platform_projects WHERE id=?1",
+                )
+                .bind_refs(
+                    [
+                        &D1Type::Text(&self.project),
+                        &D1Type::Text(&event),
+                        &D1Type::Text(&resource),
+                        &D1Type::Text(&stamp),
+                    ]
+                    .into_iter(),
+                )
+                .map_err(|_| internal())?,
+            ])
+            .await
+            .map_err(|_| internal())?;
+        }
+        self.effects.lock().await.sent.get_or_insert(Sent {
+            status: 200,
+            headers: vec![("content-type".to_owned(), "text/plain; charset=utf-8".to_owned())],
+            body: b"Pong!".to_vec(),
+        });
+        Ok(Value::Null)
+    }
+}
+
+/// A path segment is textual even when the GraphQL argument is an `Int` (the
+/// video stream index) or another scalar: the reference interpolates the PHP
+/// value into the route path.
+fn path_argument(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) => Some(value.to_string()),
+        Value::Bool(value) => Some(value.to_string()),
+        _ => None,
     }
 }
 

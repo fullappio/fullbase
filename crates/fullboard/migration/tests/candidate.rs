@@ -29,6 +29,7 @@ const ARTIFACTS: &[&str] = &[
     "runtime_catalog.jsonl",
     "wrangler.toml",
     "migrations/0001_platform.sql",
+    "migrations/0002_sessions.sql",
     "build/graphql.rs",
     "build/index.js",
     "build/index_bg.wasm",
@@ -210,7 +211,11 @@ fn candidate_dirty_verify_rejects_artifact_drift() {
 
     candidate(&scratch, "repo/candidate");
     fs::remove_file(scratch.path().join("repo/candidate/build/worker/shim.mjs")).unwrap();
-    assert_rejected(&scratch, &repo, "frozen artifact is missing or changed: build/worker/shim.mjs");
+    assert_rejected(&scratch, &repo, "the candidate is missing required release artifacts: build/worker/shim.mjs");
+
+    candidate(&scratch, "repo/candidate");
+    fs::remove_file(scratch.path().join("repo/candidate/migrations/0002_sessions.sql")).unwrap();
+    assert_rejected(&scratch, &repo, "frozen artifact is missing or changed: migrations/0002_sessions.sql");
 
     candidate(&scratch, "repo/candidate");
     scratch.file("repo/candidate/build/late.js", "late\n");

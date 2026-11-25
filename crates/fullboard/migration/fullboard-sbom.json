@@ -11702,8 +11702,8 @@
     }
   },
   "migrations": {
-    "count": 127,
-    "digest": "7d313bfa44c12c44c12ab73a492cea6209c1323cf90172a9acf54f60697b392b",
+    "count": 129,
+    "digest": "0ff4d2abb6326fe178d6be32f5b5744c1c04dabeca2b053ef767501e3b19616d",
     "first": "0001",
     "gaps": [
       "0102",
@@ -11721,8 +11721,8 @@
       "0128",
       "0129"
     ],
-    "latest": "0141",
-    "numericMax": 141,
+    "latest": "0142",
+    "numericMax": 142,
     "path": "crates/fullboard/worker/migrations"
   },
   "specVersion": "1.1",

@@ -18,7 +18,12 @@ rejeu après révocation.
   la référence. Il n’y a ni empreinte à calculer ni secret à masquer après
   création : le JWT n’existe qu’en réponse et dans la colonne `response` il est
   absent (vérifié par la preuve). Les déclencheurs d’événements recopient ce
-  modèle sans JWT, conformément au RFC.
+  modèle sans JWT, conformément au RFC. Le modèle omet aussi
+  `resourceInternalId` et `$updatedAt`, et `accessedAt` vaut `""` tant
+  qu’aucun accès n’a eu lieu, comme le défaut du modèle `ResourceToken`.
+- **Ordre de liste** : `$sequence` utilise `source_sequence` (la séquence
+  d’origine d’un jeton importé) et retombe sur `rowid` pour un jeton natif,
+  casté en entier pour garder l’ordre numérique de la référence.
 - **Signature et rotation** : le JWT est signé avec
   `_APP_OPENSSL_KEY_V{_APP_OPENSSL_KEY_CURRENT}` et vérifié contre toutes les
   versions depuis `_APP_OPENSSL_KEY_OLDEST` (`Keys::accepted`). La preuve

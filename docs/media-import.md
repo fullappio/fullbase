@@ -1076,3 +1076,104 @@ Highest-risk items, in order: (1) silent avatar fallback, (2) stale bundle
 overwriting newer video bytes, (3) outbox fan-out during `videos-sql`, (4)
 non-ready renditions that can never be completed because there is no transcoder,
 (5) an export that carries rendition paths but no segment rows.
+
+---
+
+## Implementation status — 2026-11-25
+
+**Status: implemented and proven**, prepare-only as specified in §5. Both
+commands are registered in `crates/fullboard/migration/src/main.rs` and live in
+`crates/fullboard/migration/src/storage.rs`. The SQL halves (`avatars-sql`,
+`videos-sql`) are unchanged.
+
+### Command matrix
+
+| Command | Arguments | Reads | Writes | Exit |
+|---|---|---|---|---|
+| `avatars-objects` | `<avatars-jsonl> <blob-root> <output-dir>` | the `avatars-sql` stream | `objects.jsonl`, `coverage.json`, `bundle.json`, `rejected.jsonl` | `0` clean; `1` rejected object / missing required object (diagnostic bundle written, no `bundle.json`); `2` bad arguments, unreadable manifest, malformed JSON, duplicate identity, unsupported family, plaintext object metadata |
+| `videos-objects` | `<videos-jsonl> <artifacts-jsonl> <blob-root> <output-dir>` | the `videos-sql` stream + one artifact line per blob | same four files | same, plus `1` when readiness coverage is missing |
+
+`objects.jsonl` is the exact R2 upload plan: `bucket` (`AVATARS` for photos,
+`FILES` for video artifacts), `object_key`, local `path`, `sha256`, `size`,
+`mime_type`, `family`, tenant and row provenance. Applying it is a
+`r2 object put <bucket>/<object_key> --file <blob-root>/<path>
+--content-type <mime_type>` per line; an applier must re-`get` and re-hash.
+There is still no `avatars-objects-local` or `videos-objects-local` twin.
+
+### Implemented behaviour
+
+* `avatars-objects` re-reads the photo rows, enforces `1..=5 MiB`, the
+  PNG/JPEG/WebP magic bytes against the declared MIME, the exact blob size and
+  the two namespaced keys (`{project}/avatars/users/...`,
+  `{project}/avatars/teams/...`). It warns, without failing, when `photoId` is
+  not the port's 20-hex shape. Legacy `_photos/...` keys are never emitted.
+* `videos-objects` cross-checks every row-addressed artifact against the
+  `videos-sql` wrapper (video, rendition, caption, segment parent and project),
+  derives keys from the row path under `videos/{project}/`, rejects
+  `/storage/videos`, device URIs, `..`, empty segments and cross-project
+  prefixes, and fails on missing readiness coverage: ready renditions without a
+  media segment, ready captions with neither a full VTT nor segments, every
+  caption/rendition segment row, and every timeline row with a path. The
+  `manifest` family accepts only canonical `outputs/{output}/...` keys.
+  A `timeline.vtt`-only video is a warning, not a failure.
+* Only the HTTP content type is imported. A manifest carrying
+  `customMetadata`, cache-control, content-disposition or any `open-ssl-*`
+  envelope is refused before a bundle exists; the error names the field and
+  never echoes its value. Imported objects stay plaintext, and the video source
+  stays delegated to `storage-objects`/`storage-sql`.
+* Families recognised as transcoder-dependent or row-less (`rendition`,
+  `master`/`playlist`/`package`, `thumbnail`/`sprite`, `source`/`video`) fail
+  with an explicit exit-2 message that names the supported alternative.
+* Output is staged in a temporary sibling and renamed; the output directory
+  must not exist and must not be inside the blob root. Two runs over the same
+  input produce byte-identical files.
+
+### Proof
+
+`crates/fullboard/migration/fixtures/media-objects-proof.mjs` applies every D1
+migration with `node:sqlite`, builds PNG/WebP/JPEG, HLS/DASH-like segment,
+caption and timeline blobs in a temporary tree, and runs the real binary. It
+passes 15 scenarios:
+
+1. foreign keys reject an avatar before its user and a video before its project;
+2. video children reject an unknown rendition parent;
+3. avatar objects: two objects, namespaced keys, digest/size/MIME round-trip;
+4. avatar rows resolve to their owners with no orphan;
+5. `storage-objects` + `storage-sql` provide the video source and the object key
+   matches `platform_storage_files`;
+6. video objects: 8 objects across all five families, canonical master key;
+7. video rows follow the bytes, ready coverage is complete and outbox/delivery
+   tables stay empty;
+8. a second run is byte-identical and changes no table count;
+9. a checksum mismatch is rejected, writes no `bundle.json` and uploads nothing;
+10. an avatar without `photo.path` is refused;
+11. a declared MIME that disagrees with PNG magic is refused;
+12. an artifact whose `rowId` has no row is refused;
+13. a row path that names another project is refused;
+14. a missing manifest file and a `rendition` family fail with exit 2;
+15. `customMetadata`/`open-ssl-key` is refused in both commands and no valid
+    bundle contains the secret marker.
+
+Reproduce:
+
+```bash
+CARGO_TARGET_DIR=/tmp/opencode/media-import-target \
+  cargo +1.99.1 build -p fullboard-migration --offline
+node crates/fullboard/migration/fixtures/media-objects-proof.mjs \
+  /tmp/opencode/media-import-target/debug/fullboard-migration
+```
+
+### Remaining limits
+
+* The applier/verifier (§9 task 5) is not implemented: the proof simulates R2
+  in memory. The pre-GET overwrite rule, stale-key cleanup and `rendition.size`
+  diagnostics are still operator steps.
+* No HTTP acceptance run (§7.4): avatars render, segment `Range`, caption,
+  timeline and thumbnail routes are covered by the existing HTTP proofs only
+  after the objects are uploaded for real.
+* The proof applies migrations 0141's `INSERT ... SELECT ... ON CONFLICT`
+  with a tautological `WHERE 1` **in memory only**, because SQLite requires a
+  `WHERE` to parse that upsert form; the repository migration is not modified.
+  Remove the workaround once the migration carries the clause.
+* `videos-objects` validates metadata hygiene, not decode/playability; an
+  accepted segment still needs the HTTP proof before cutover.

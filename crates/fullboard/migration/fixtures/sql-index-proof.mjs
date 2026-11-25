@@ -41,10 +41,10 @@ const skip = new Set(
     .map((name) => name.trim())
     .filter(Boolean),
 );
-const files = readdirSync(migrations)
+const migrationFiles = readdirSync(migrations)
   .filter((name) => name.endsWith(".sql") && !skip.has(name))
   .sort();
-assert.ok(files.includes(migration), `${migration} is missing from ${migrations}`);
+assert.ok(migrationFiles.includes(migration), `${migration} is missing from ${migrations}`);
 
 const passed = [];
 const pass = (scenario) => {
@@ -55,7 +55,7 @@ const pass = (scenario) => {
 function openDatabase(omit = []) {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys=ON;");
-  for (const name of files) {
+  for (const name of migrationFiles) {
     if (omit.includes(name)) continue;
     try {
       db.exec(readFileSync(resolve(migrations, name), "utf8"));

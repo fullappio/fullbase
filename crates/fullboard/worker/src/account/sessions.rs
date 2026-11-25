@@ -289,22 +289,30 @@ async fn save_renewal(
     let expires = now as i64 + i64::from(settings.duration()) * 1000;
     let expiry = iso(expires)?;
     let stamp = iso(now as i64)?;
-    let provider = refresh::same_provider_config(17, 18);
-    let lease = refresh::current_lease(14);
+    let provider = refresh::same_provider_config(15, 16);
+    let rotating = i32::from(renewed.is_some());
     fn string(value: Option<&str>) -> D1Type<'_> {
         value.map_or(D1Type::Null, D1Type::Text)
     }
+    // A successful provider exchange already spent the one-use refresh token, so
+    // the rotated credentials must be persisted even when another request
+    // extended the session, rewrote an unrelated field, or let the rotation lease
+    // expire while the provider was answering. The sealed credential is the
+    // single-use guard: only the first successful exchange can still match
+    // `provider_credentials IS ?17`, so exactly one rotation wins. The lease only
+    // keeps two callers from starting the exchange against the same token.
     let update = db
         .prepare(format!(
             r#"UPDATE platform_sessions SET expires_at_ms = ?8,
-                 response = iif(?14 IS NULL, json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10),
+                 response = iif(?12 = 0, json_set(response, '$.expire', ?9, '$."$updatedAt"', ?10),
                       json_set(json_remove(response,'$.providerAccessToken','$.providerRefreshToken'),
-                          '$.expire',?9,'$."$updatedAt"',?10,'$.providerAccessTokenExpiry',?16)),
-                 provider_credentials = iif(?14 IS NULL, provider_credentials, ?15)
+                          '$.expire',?9,'$."$updatedAt"',?10,'$.providerAccessTokenExpiry',?14)),
+                 provider_credentials = iif(?12 = 0, provider_credentials, ?13)
                WHERE {SESSION_TARGET} AND EXISTS ({ACTIVE_ACCOUNT})
-                 AND response = ?11 AND provider_credentials IS ?13 AND EXISTS (
-                   SELECT 1 FROM platform_projects p WHERE p.id = ?1 AND p.auth_policy = ?12
-                      AND (?14 IS NULL OR (({provider}) AND {lease}))
+                 AND (?12 = 0 OR provider_credentials IS ?17)
+                 AND EXISTS (
+                   SELECT 1 FROM platform_projects p WHERE p.id = ?1 AND p.auth_policy = ?11
+                      AND (?12 = 0 OR ({provider}))
                )
                RETURNING id, created_at_ms, expires_at_ms, response, device_id, provider_credentials,
                  (SELECT coalesce(json_extract(account_profile, '$.name'), '') FROM platform_users
@@ -315,14 +323,13 @@ async fn save_renewal(
             &D1Type::Real(expires as f64),
             &D1Type::Text(&expiry),
             &D1Type::Text(&stamp),
-            &D1Type::Text(&snapshot.response),
             &D1Type::Text(policy),
-            &string(snapshot.provider_credentials.as_deref()),
-            &string(renewed.map(|data| data.lease.nonce())),
+            &D1Type::Integer(rotating),
             &string(renewed.map(|data| data.sealed.as_str())),
             &string(renewed.map(|data| data.expiry.as_str())),
             &string(renewed.map(|data| data.lease.config.sequence.as_str())),
             &string(renewed.and_then(|data| data.lease.config.sealed_settings.as_deref())),
+            &string(snapshot.provider_credentials.as_deref()),
         ]))?;
     let event = db
         .prepare(
@@ -360,9 +367,9 @@ async fn save_renewal(
         results.first().ok_or_else(|| worker::Error::RustError("incomplete session renewal result".into()))?;
     let record = match updated.results::<StoredSession>()?.into_iter().next() {
         Some(record) => record,
-        // A concurrent extension or unrelated session update changed the response
-        // snapshot. The session still exists: read the renewed row and return it.
-        None if renewed.is_none() => {
+        // The row was not updated. Re-read it to separate a deleted or expired
+        // session from a concurrent write that changed the rotation state.
+        None => {
             let current = db
                 .prepare(format!(
                     "SELECT id, created_at_ms, expires_at_ms, response, provider_credentials, device_id,
@@ -374,9 +381,18 @@ async fn save_renewal(
                 .first::<StoredSession>(None)
                 .await?;
             let Some(current) = current else { return missing() };
-            current
+            match renewed {
+                // A concurrent extension or unrelated session update is harmless:
+                // the reference lets the later renewal extend the session too.
+                None => current,
+                // The exact sealed credential this call produced is already in
+                // D1, so the batch committed even though the result was lost.
+                Some(data) if current.provider_credentials.as_deref() == Some(data.sealed.as_str()) => current,
+                // Another rotation replaced the credentials or the project
+                // provider configuration changed under this request.
+                Some(_) => return refresh::conflict(),
+            }
         }
-        None => return refresh::conflict(),
     };
     let locale = env.var("APP_LOCALE")?.to_string();
     let device = device.filter(|d| record.device_id.as_deref() == Some(d.id.as_str()));

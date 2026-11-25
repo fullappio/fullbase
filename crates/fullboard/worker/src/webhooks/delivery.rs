@@ -539,7 +539,7 @@ async fn failure(
     let limit = threshold(env);
     let paused = attempts >= limit;
     let now = now_ms();
-    let next = if paused { now + 24 * 60 * 60 * 1000 } else { now + backoff_ms(attempts) };
+    let next = if paused { now + 24 * 60 * 60 * 1000 } else { now + backoff_ms(env, attempts) };
     let status = if paused { "failed" } else { "pending" };
     let response_status = match outcome {
         Outcome::Failed { status: Some(status), .. } => status.to_string(),
@@ -576,8 +576,7 @@ async fn failure(
     }
     db.prepare(
         "UPDATE platform_webhooks
-         SET attempts=attempts+1, logs=?3, updated_at=?4,
-             enabled=CASE WHEN ?5=1 AND enabled=1 THEN 0 ELSE enabled END
+         SET attempts=attempts+1, logs=?3, updated_at=?4
          WHERE project_id=?1 AND id=?2",
     )
     .bind_refs(
@@ -586,17 +585,46 @@ async fn failure(
             D1Type::Text(&webhook.id),
             D1Type::Text(&log),
             D1Type::Text(&stamp),
-            D1Type::Integer(i32::from(paused)),
         ]
         .iter(),
     )?
     .run()
     .await?;
     if paused {
+        // Claim the pause exactly once. A later failure, or a concurrent one,
+        // leaves a webhook that was already disabled alone and does not emit a
+        // second update event. `attempts >= limit` also keeps a manual retry
+        // that reset the counter from being paused by a stale outcome.
+        #[derive(Deserialize)]
+        struct Paused {
+            attempts: i64,
+        }
+        let Some(disabled) = db
+            .prepare(
+                "UPDATE platform_webhooks SET enabled=0
+                 WHERE project_id=?1 AND id=?2 AND enabled=1 AND attempts>=?3
+                 RETURNING attempts",
+            )
+            .bind_refs(
+                [
+                    D1Type::Text(&delivery.project_id),
+                    D1Type::Text(&webhook.id),
+                    D1Type::Integer(i32::try_from(limit).unwrap_or(i32::MAX)),
+                ]
+                .iter(),
+            )?
+            .all()
+            .await?
+            .results::<Paused>()?
+            .into_iter()
+            .next()
+        else {
+            return Ok(());
+        };
         let payload = json!({
             "$id": webhook.id,
             "enabled": false,
-            "attempts": attempts,
+            "attempts": disabled.attempts,
             "logs": log,
         })
         .to_string();

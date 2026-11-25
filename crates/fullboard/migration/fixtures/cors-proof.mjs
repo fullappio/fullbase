@@ -364,13 +364,13 @@ try {
 
   response = await request("GET", "/v1/health/version", { origin: consoleUrl, mode: "admin" });
   assertSimpleStatus(response, response.status);
-  assert.notEqual(response.status, 403, `admin console host must pass CORS: ${response.text}`);
+  assert.notEqual(response.body?.type, "general_unknown_origin", `admin console host refused CORS: ${response.text}`);
   assertOrigin(response, consoleUrl, "admin console URL");
   passed("admin_mode_allows_console_url_host");
 
   response = await request("GET", "/v1/health/version", { origin: "http://localhost:3000", mode: "admin" });
   assertSimpleStatus(response, response.status);
-  assert.notEqual(response.status, 403, `admin console domain must pass CORS: ${response.text}`);
+  assert.notEqual(response.body?.type, "general_unknown_origin", `admin console domain refused CORS: ${response.text}`);
   assertOrigin(response, "http://localhost:3000", "admin console domain");
   passed("admin_mode_allows_console_domain_host");
 

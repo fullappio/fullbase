@@ -28,7 +28,15 @@ Commands are run from the repository root unless stated.
 | Cron work | **32** un-gated sweeps + **14** gated `platform_worker_jobs` tasks per tick | `crates/fullboard/worker/src/events.rs` `schedule()` |
 | Transactional scripts | **4** (`backup-local.sh`, `provision-cloudflare.sh`, `run-local-campaign.sh`, `sbom.sh`) | `ls crates/fullboard/migration/*.sh \| wc -l` |
 | Docs in `docs/` | **54** top-level Markdown files besides `README.md` | `ls docs/*.md \| wc -l` |
-| Environment variables | **3 declared**, **21** read by a literal `env.var`/`env.secret` call (see [§11](#11-environment-variables)) | `grep -rhoE 'env\\.(var\|secret)\\("[A-Z0-9_]+"\\)' src \| sort -u` |
+| Environment variables | **3 declared**, **21** read by a literal `env.var`/`env.secret` call (see [§11](#11-environment-variables)) | `grep -rhoE …` in the block below |
+
+```sh
+# literal env.var / env.secret names, all sources
+grep -rhoE 'env[.](var|secret)[(]"[A-Z0-9_]+"[)]' crates/fullboard/worker/src | sort -u | wc -l
+
+# D1 call sites
+grep -rho 'd1("PLATFORM")' crates/fullboard/worker/src | wc -l
+```
 
 The tree was being edited while this refresh ran; HEAD moved between `4f96c7a7e8`
 and `aaff04034b` during the session. Re-run the commands above before quoting a
@@ -110,10 +118,10 @@ unchanged cannot work.
 
 ### Runtime feature gaps (deploy succeeds, feature unavailable)
 
-- **Console UI** — the Worker only redirects console paths to `_APP_CONSOLE_URL`; it serves no console bundle (`crates/fullboard/worker/src/console/redirects.rs:28-60`). The Bun/TanStack app in `apps/console` is not built (Bun absent).
-- **Dynamic Workers / Functions & Sites execution** — requires the `worker_loaders` beta (`crates/fullboard/worker/wrangler.toml:60-61`). Without it every deployment returns 501 (`crates/fullboard/worker/src/compute_runtime.rs:334-337`, `crates/fullboard/worker/src/compute_runtime.rs:215-220`).
+- **Console UI** — the Worker only redirects console paths to `_APP_CONSOLE_URL`; it serves no console bundle (`crates/fullboard/worker/src/console/redirects.rs`). The Bun/TanStack app in `apps/console` is not built (Bun absent).
+- **Dynamic Workers / Functions & Sites execution** — requires the `worker_loaders` beta (`crates/fullboard/worker/wrangler.toml:60-61`). Without it a deployment invocation returns 501 `general_service_unavailable` (`crates/fullboard/worker/src/compute_runtime.rs:247`, loader lookup at `:365`).
 - **Email Sending** — requires Cloudflare Email Service enabled on the zone plus a verified sender on the `from` domain (`crates/fullboard/worker/wrangler.toml:66-67`).
-- **MQTT over TCP** — `#[event(connect)]` has no production ingress; TLS 8883 needs Spectrum or equivalent (`crates/fullboard/worker/src/lib.rs:65-68`, `crates/fullboard/worker/src/mqtt/tcp.rs:19-35`). WebSocket MQTT (`/v1/mqtt`) works through the normal fetch route.
+- **MQTT over TCP** — `#[event(connect)]` has no production ingress; TLS 8883 needs Spectrum or equivalent (`crates/fullboard/worker/src/lib.rs`, `crates/fullboard/worker/src/mqtt/tcp.rs`). WebSocket MQTT (`/v1/mqtt`) works through the normal fetch route.
 - **Optional integrations** — VCS, reviews, notifications tracking, screenshots, custom hostnames and SMS each need their own secrets/hosts; they fail closed with explicit errors ([§12](#12-secrets)).
 
 ### Operational gaps (not deploy-blocking)

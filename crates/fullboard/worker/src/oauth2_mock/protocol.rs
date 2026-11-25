@@ -371,7 +371,7 @@ fn verify_pkce(grant: &Grant, verifier: Option<&str>, client: &Client) -> std::r
 // Authorization endpoint
 // ---------------------------------------------------------------------------
 
-pub(crate) fn authorize(request: &Request, env: &Env, params: &Params, oidc: bool) -> Result<Response> {
+pub(crate) fn authorize(env: &Env, params: &Params, oidc: bool) -> Result<Response> {
     let client_id = match params.bounded("client_id", 256) {
         Ok(value) if !value.is_empty() => value,
         Ok(_) => return OAuthError::invalid_request("Param \"client_id\" is not optional.").response(),

@@ -91,7 +91,7 @@ impl Route {
                     return http::route_not_found();
                 }
                 let params = protocol::Params::read(request).await?;
-                protocol::authorize(request, env, &params, false)
+                protocol::authorize(env, &params, false)
             }
             Self::Token => {
                 if !local {
@@ -117,7 +117,7 @@ impl Route {
                     return http::route_not_found();
                 }
                 let params = protocol::Params::read(request).await?;
-                protocol::authorize(request, env, &params, true)
+                protocol::authorize(env, &params, true)
             }
             Self::OidcToken => {
                 if !local || signing::private_key(request, env)?.is_none() {

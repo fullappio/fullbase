@@ -1023,28 +1023,76 @@ preflight() {
     [ "${NEEDS_WRANGLER[$name]}" = "1" ] && need_wrangler=1
   done
 
+  BUNDLE_OK=0
+  BINARY_OK=0
+  WRANGLER_OK=0
+  BUNDLE_REASON=""
+  BINARY_REASON=""
+  WRANGLER_REASON=""
+
   if [ "$need_bundle" -eq 1 ]; then
-    [ -d "$BUNDLE" ] || die "Worker bundle directory not found: $BUNDLE"
-    [ -f "$BUNDLE/index.js" ] || die "Worker bundle is missing index.js: $BUNDLE"
-    [ -f "$BUNDLE/index_bg.wasm" ] || die "Worker bundle is missing index_bg.wasm: $BUNDLE"
+    if [ -z "$BUNDLE" ]; then
+      BUNDLE_REASON="no Worker bundle directory was supplied; build it with worker-build or pass the existing bundle as the first argument"
+    elif [ ! -d "$BUNDLE" ]; then
+      BUNDLE_REASON="Worker bundle directory not found: $BUNDLE"
+    elif [ ! -f "$BUNDLE/index.js" ]; then
+      BUNDLE_REASON="Worker bundle is missing index.js: $BUNDLE"
+    elif [ ! -f "$BUNDLE/index_bg.wasm" ]; then
+      BUNDLE_REASON="Worker bundle is missing index_bg.wasm: $BUNDLE"
+    else
+      BUNDLE_OK=1
+    fi
   fi
 
   if [ "$need_binary" -eq 1 ]; then
-    [ -x "$BINARY" ] || die "fullboard-migration not found or not executable: $BINARY (build it with: cargo build -p fullboard-migration --offline, or set FULLBOARD_MIGRATION_BIN)"
+    if [ ! -x "$BINARY" ]; then
+      BINARY_REASON="fullboard-migration not found or not executable: $BINARY (cargo build -p fullboard-migration --offline, or set FULLBOARD_MIGRATION_BIN)"
+    else
+      BINARY_OK=1
+    fi
   fi
 
   if [ "$need_wrangler" -eq 1 ]; then
-    [ -x "$WRANGLER" ] || die "pinned Wrangler not found: $WRANGLER (run npm ci in $WORKER_DIR)"
-    [ -f "$WRANGLER_CONFIG" ] || die "Wrangler config not found: $WRANGLER_CONFIG"
-    [ -d "$MIGRATIONS_DIR" ] || die "Worker migrations directory not found: $MIGRATIONS_DIR"
-    local pinned actual
-    pinned=$(jq -r '.devDependencies.wrangler // empty' "$WORKER_DIR/package.json")
-    actual="$WRANGLER_VERSION"
-    if [ -n "$pinned" ] && [ "$actual" != "$pinned" ] && [ "${FULLBOARD_ALLOW_WRANGLER_MISMATCH:-0}" != "1" ]; then
-      die "Wrangler version $actual does not match the pinned $pinned (set FULLBOARD_ALLOW_WRANGLER_MISMATCH=1 to override)"
+    if [ ! -x "$WRANGLER" ]; then
+      WRANGLER_REASON="pinned Wrangler not found: $WRANGLER (run npm ci in $WORKER_DIR)"
+    elif [ ! -f "$WRANGLER_CONFIG" ]; then
+      WRANGLER_REASON="Wrangler config not found: $WRANGLER_CONFIG"
+    elif [ ! -d "$MIGRATIONS_DIR" ]; then
+      WRANGLER_REASON="Worker migrations directory not found: $MIGRATIONS_DIR"
+    else
+      local pinned actual
+      pinned=$(jq -r '.devDependencies.wrangler // empty' "$WORKER_DIR/package.json")
+      actual="$WRANGLER_VERSION"
+      if [ -n "$pinned" ] && [ "$actual" != "$pinned" ] && [ "${FULLBOARD_ALLOW_WRANGLER_MISMATCH:-0}" != "1" ]; then
+        WRANGLER_REASON="Wrangler version $actual does not match the pinned $pinned (set FULLBOARD_ALLOW_WRANGLER_MISMATCH=1 to override)"
+      else
+        WRANGLER_OK=1
+      fi
     fi
   fi
+
+  [ "$BUNDLE_OK" -eq 1 ] || [ -z "$BUNDLE_REASON" ] || warn "$BUNDLE_REASON; dependent proofs will be skipped"
+  [ "$BINARY_OK" -eq 1 ] || [ -z "$BINARY_REASON" ] || warn "$BINARY_REASON; dependent proofs will be skipped"
+  [ "$WRANGLER_OK" -eq 1 ] || [ -z "$WRANGLER_REASON" ] || warn "$WRANGLER_REASON; dependent proofs will be skipped"
 }
+
+prereq_missing() {
+  local name="$1"
+  if [ "${NEEDS_BUNDLE[$name]}" = "1" ] && [ "$BUNDLE_OK" -ne 1 ]; then
+    printf '%s' "${BUNDLE_REASON:-Worker bundle is unavailable}"
+    return 0
+  fi
+  if [ "${NEEDS_BINARY[$name]}" = "1" ] && [ "$BINARY_OK" -ne 1 ]; then
+    printf '%s' "${BINARY_REASON:-fullboard-migration is unavailable}"
+    return 0
+  fi
+  if [ "${NEEDS_WRANGLER[$name]}" = "1" ] && [ "$WRANGLER_OK" -ne 1 ]; then
+    printf '%s' "${WRANGLER_REASON:-pinned Wrangler is unavailable}"
+    return 0
+  fi
+  return 1
+}
+
 
 is_selected() {
   local name="$1"
@@ -1062,6 +1110,11 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --list)
       LIST=1
+      shift
+      ;;
+    --dry-run)
+      LIST=1
+      DRY_RUN=1
       shift
       ;;
     --keep-going)
@@ -1176,24 +1229,68 @@ if [ "$LIST" -eq 1 ]; then
       "$name" "${KIND[$name]}" "${MODE[$name]}" "$state_label" "$(command_hint "$name")"
   done
 
+  manifest_counts "$HTTP_MANIFESTS" "$REALTIME_MANIFESTS"
+  printf '\n'
+  campaign_coverage
+  CAMPAIGN_STATUS=$?
+
+  # A dry run must state what would happen when no bundle is supplied: the
+  # bundle-dependent proofs are skipped with a recorded reason, never fatal.
+  missing_bundle=0 missing_binary=0 missing_wrangler=0 planned=0
+  for name in "${ORDER[@]}"; do
+    [ "${MODE[$name]}" = "auto" ] || continue
+    is_selected "$name" || continue
+    planned=$((planned + 1))
+    if [ "${NEEDS_BUNDLE[$name]}" = "1" ] && ! { [ -n "$BUNDLE" ] && [ -f "$BUNDLE/index.js" ] && [ -f "$BUNDLE/index_bg.wasm" ]; }; then
+      missing_bundle=$((missing_bundle + 1))
+    fi
+    if [ "${NEEDS_BINARY[$name]}" = "1" ] && [ ! -x "$BINARY" ]; then
+      missing_binary=$((missing_binary + 1))
+    fi
+    if [ "${NEEDS_WRANGLER[$name]}" = "1" ] && [ ! -x "$WRANGLER" ]; then
+      missing_wrangler=$((missing_wrangler + 1))
+    fi
+  done
+  printf '\nPlanned execution: %d automated proofs selected\n' "$planned"
+  if [ "$missing_bundle" -ne 0 ]; then
+    printf '  without a Worker bundle: %d would be skipped and recorded\n' "$missing_bundle"
+  fi
+  if [ "$missing_binary" -ne 0 ]; then
+    printf '  without the migration binary: %d would be skipped and recorded\n' "$missing_binary"
+  fi
+  if [ "$missing_wrangler" -ne 0 ]; then
+    printf '  without pinned Wrangler: %d would be skipped and recorded\n' "$missing_wrangler"
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '\nDry run: no D1 state, no R2 object and no proof was created or executed.\n'
+  fi
+
   print_manifests "$HTTP_MANIFESTS" "$REALTIME_MANIFESTS"
 
   ALL_MANIFESTS=$(mktemp)
   cat "$HTTP_MANIFESTS" "$REALTIME_MANIFESTS" | sort -u > "$ALL_MANIFESTS"
   CANDIDATE_ONLY=$(mktemp)
-  find "$SCENARIOS_DIR" -maxdepth 1 -type f -name '*.json' -printf '%f\n' | sort > "$CANDIDATE_ONLY.all"
+  find "$SCENARIOS_DIR" -maxdepth 1 -type f -name '*.json' ! -name 'campaign.json' -printf '%f\n' | sort > "$CANDIDATE_ONLY.all"
   candidate_only_manifests "$ALL_MANIFESTS" "$CANDIDATE_ONLY.all" > "$CANDIDATE_ONLY"
   printf '\nCandidate-only manifests (present under scenarios/, not registered): %d\n' "$(wc -l < "$CANDIDATE_ONLY")"
   while IFS= read -r name; do
     printf '  candidate-only  crates/fullboard/migration/scenarios/%s\n' "$name"
   done < "$CANDIDATE_ONLY"
   rm -f "$ALL_MANIFESTS" "$CANDIDATE_ONLY" "$CANDIDATE_ONLY.all"
-  exit 0
+  exit "$CAMPAIGN_STATUS"
 fi
 
-[ -n "$BUNDLE" ] || die "missing <worker-bundle-dir> argument (use --list to see the inventory)"
-[ -n "$WORK_DIR" ] || die "missing <work-dir> argument"
-BUNDLE="$(cd -- "$BUNDLE" 2>/dev/null && pwd)" || die "Worker bundle directory not found"
+[ -n "$WORK_DIR" ] || die "missing <work-dir> argument (use --dry-run to see the inventory)"
+if [ -n "$BUNDLE" ]; then
+  if [ -d "$BUNDLE" ]; then
+    BUNDLE="$(cd -- "$BUNDLE" && pwd)"
+  else
+    warn "Worker bundle directory not found: $BUNDLE; dependent proofs will be skipped"
+  fi
+else
+  warn "no Worker bundle directory supplied; bundle-dependent proofs will be skipped"
+fi
 mkdir -p "$WORK_DIR" || die "cannot create work directory: $WORK_DIR"
 WORK_DIR="$(cd -- "$WORK_DIR" && pwd)"
 
@@ -1234,6 +1331,13 @@ for name in "${ORDER[@]}"; do
     auto)
       if [ -n "$ABORT_NAME" ]; then
         record_result "$name" "skipped" "aborted after $ABORT_NAME failed" "-" "<not run>" "-"
+        continue
+      fi
+      missing_reason=$(prereq_missing "$name")
+      if [ -n "$missing_reason" ]; then
+        command=$(command_hint "$name")
+        record_result "$name" "skipped" "$missing_reason" "-" "$command" "-"
+        printf 'skip    %s (%s)\n' "$name" "$missing_reason"
         continue
       fi
       printf 'run     %s ... ' "$name"

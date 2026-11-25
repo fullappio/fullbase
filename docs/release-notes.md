@@ -58,7 +58,7 @@ The work is grouped into **10 domains**; each states what changed, what was veri
 
 **Verified.** Miniflare candidate proofs: upload policy 10 scenarios, compression 11, encryption 12, ACL 9, tokens 8, S3 20 (`storage-*-proof.mjs`, `s3-gateway-proof.mjs`). Decision records: [`storage-encryption-proof.md`](../crates/fullboard/migration/fixtures/storage-encryption-proof.md), [`storage-compression-proof.md`](../crates/fullboard/migration/fixtures/storage-compression-proof.md). The encryption proof verifies that a missing, empty or placeholder key fails the upload with 500 instead of writing plaintext.
 
-**Limits.** `zstd` is 501 on upload and on reading an imported zstd object. Antivirus is disabled and reported disabled; buckets accept unscanned uploads. HEIC, automatic gravity, oversized pixel budgets and historical preview cache headers are unported; orphan R2 reconciliation is incomplete. S3 multipart/tagging return 501. R2 versioning/lifecycle rules are not declared. The S3 SigV4 finding still needs runtime re-verification although the working tree now compares a hex-encoded HMAC.
+**Limits.** `zstd` is 501 on upload and on reading an imported zstd object. Antivirus is disabled and reported disabled; buckets accept unscanned uploads. HEIC, automatic gravity, oversized pixel budgets and historical preview cache headers are unported; orphan R2 reconciliation is incomplete. S3 tagging, versioning and unmodelled subresources return 501; a single S3 PUT is capped at 32 MiB and larger objects need the multipart routes. R2 versioning/lifecycle rules are not declared. The S3 SigV4 finding still needs runtime re-verification although the working tree now compares a hex-encoded HMAC.
 
 ## 3. Messaging
 
@@ -113,7 +113,7 @@ Present in the working tree; some were not committed at the snapshot and are mar
 | Reviews / Advisor | Repositories, installations, review lifecycle, findings, learnings, reports | `reviews-proof.mjs` | No `POST /v1/reviews` (VCS webhook unported); token route 501 |
 | Notifications / Usage | Console notification centre, read tracking, logo pixel, usage series | `notifications-usage-proof.mjs` | Metrics without a source return empty series; tracking secret required |
 | VCS | Installations, repositories, provider browsing, webhooks, PKCE, locks | `vcs-proof.mjs` | Critical admin-mode finding pending runtime re-verification; provider secrets required |
-| S3 | SigV4 buckets/objects, encrypted reads, unsupported-feature refusals | `s3-gateway-proof.mjs` | Multipart/tagging 501; SigV4 fix needs runtime proof |
+| S3 | SigV4 buckets/objects, encrypted reads, multipart uploads | `s3-gateway-proof.mjs` | Tagging/versioning 501; SigV4 fix needs runtime proof |
 | Alerts / Monitors | Monitor/alert CRUD, search, acknowledgement, audits, usage | `alerts-proof.mjs` | No real probe egress; SQL-level proof |
 | Mock | Local OIDC/OAuth2/SMTP/email/proxy fixtures | `mock-routes-proof.mjs` | Development only; fixture origins and `_APP_MOCK_OIDC_PRIVATE_JWK` never in production |
 | Embeddings | `POST /v1/embeddings/text`, chunking, error mapping | `embeddings-proof.mjs` | Provider stubbed; no embedding container or credentials |
@@ -189,17 +189,17 @@ Present in the working tree; some were not committed at the snapshot and are mar
 | Avatars screenshots | No `_APP_BROWSER_HOST` → 404 `avatar_remote_url_failed`; HEIC → 501 |
 | Mail queue | No central queue; inline `AUTH_EMAIL` + per-table D1 retry state; Cron retries pending rows and reports the backlog |
 | Certificates | No ACME/Cloudflare issuance from Cron; expired rules marked `expiring`, renewal not invented |
-| Search / geo filters | 501 at the committed snapshot; working-tree fulltext/geometry work unverified |
+| Search / geo filters | Compiled in `database_queries.rs`, no lot proof or A/B comparison; `regex`, `orderRandom`, `leftJoin`, `groupByTimeBucket` → 501 |
 | Encrypted values | Operators, filter updates and nested writes carrying ciphertext → 501 |
 | Deep relations | Recursion >2 levels, relation objects in the child, grouped operations → 501 |
-| GraphQL | 46 fields whose REST handler is missing are not served |
+| GraphQL | 786 operations (551 mutations, 235 queries); 69 have no Rust target and answer `general_feature_unsupported`. The older "46 fields" figure is not reproducible from the current metadata. |
 | DocumentsDB / VectorsDB | Nested projections and similarity search unported; remaining query methods → 501 |
 | Compute builds | Shell commands, non-prebundled dependencies, Linux runtimes and app logs unsupported |
 | Compute lifecycle | Git lifecycle, orphan artifact recovery, build keys, compile-time variables unported |
 | MQTT over TCP | No production ingress; TLS 8883 needs Spectrum or equivalent |
 | Videos | No encoding/timeline generation; explicit thumbnail transforms and some queries → 501 |
 | Reviews | No `POST /v1/reviews`; token route 501 until the VCS webhook is ported |
-| S3 gateway | Multipart/tagging → 501 `NotImplemented`; SigV4 runtime proof pending |
+| S3 gateway | Tagging, versioning and unmodelled subresources → 501 `NotImplemented`; multipart uploads work; SigV4 runtime proof pending |
 | SMTP / LDAP | 503 for mail without `AUTH_EMAIL_FROM`; LDAP 501 until configured |
 | Pwned passwords | External breach-check service unavailable |
 | Realtime admin | Candidate-only proof; `team:` audiences and cross-engine limits unverified |

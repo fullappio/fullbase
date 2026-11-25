@@ -190,7 +190,10 @@ async fn deliver(env: &Env, db: &D1Database, wake: &Wake, lease: &str) -> Result
     let mut statements = Vec::with_capacity(rows.len());
     for (row, result) in rows.iter().zip(results) {
         let (state, error) = match result {
-            Ok(receipt) => ("recorded", receipt.map(|id| receipt(row.provider.as_deref().unwrap_or(""), &id))),
+            Ok(receipt) => (
+                "recorded",
+                receipt.map(|id| receipt_json(row.provider.as_deref().unwrap_or(""), &id)),
+            ),
             Err(failure) => {
                 let message = truncate(failure.message());
                 worker::console_error!(
@@ -315,7 +318,7 @@ async fn identifiers(db: &D1Database, project: &str, ids: &[String]) -> Result<V
     Ok(rows.into_iter().map(|row| row.identifier).filter(|value| !value.is_empty()).collect())
 }
 
-fn receipt(provider: &str, id: &str) -> String {
+fn receipt_json(provider: &str, id: &str) -> String {
     json!({"provider": provider, "id": id}).to_string()
 }
 

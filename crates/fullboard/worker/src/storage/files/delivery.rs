@@ -1,4 +1,4 @@
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use worker::{Env, Range, Request, Response, Result};
 
@@ -11,6 +11,11 @@ use crate::http;
 const READ_BUFFER: u64 = 20_000_000;
 const DOWNLOAD_WINDOW: u64 = 10 * 1024 * 1024;
 const INLINE_MIMES: &str = include_str!("../../../../../../app/config/storage/mimes.php");
+
+/// `rawurlencode()` leaves the unreserved characters of RFC 3986 untouched.
+/// The reference builds `filename*` with it, so `.`, `-`, `_` and `~` must not
+/// be percent-encoded.
+const RAWURLENCODE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,22 +185,11 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
     let allowed = INLINE_MIMES.lines().filter_map(|line| line.split('"').nth(1)).any(|kind| kind == metadata.mime_type);
     let mime = if download || allowed { metadata.mime_type.as_str() } else { "text/plain" };
     let disposition = if download || mime == "image/svg+xml" { "attachment" } else { "inline" };
-    let safe_name = metadata
-        .name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_graphic() && !matches!(character, '\\' | '"') || character == ' ' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    let encoded = utf8_percent_encode(&metadata.name, NON_ALPHANUMERIC);
+    let (fallback, encoded) = disposition_filename(&metadata.name);
     let headers = response.headers_mut();
     headers.set("Content-Type", mime)?;
     headers
-        .set("Content-Disposition", &format!("{disposition}; filename=\"{safe_name}\"; filename*=UTF-8''{encoded}"))?;
+        .set("Content-Disposition", &format!("{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"))?;
     headers.set("Cache-Control", "private, no-store")?;
     headers.set("X-Content-Type-Options", "nosniff")?;
     headers
@@ -207,6 +201,27 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
 
 fn decryption_failed() -> Result<Response> {
     http::error(500, "general_server_error", "Failed to decrypt the stored file.")
+}
+
+/// The ASCII fallback and the encoded name exactly as
+/// `Utopia\Response::setContentDisposition()` builds them. It walks bytes, so
+/// a multi-byte UTF-8 character becomes one `_` for its leading byte and is
+/// skipped for its continuation byte, while control characters, `"`, `\` and
+/// `;` are dropped instead of replaced.
+fn disposition_filename(name: &str) -> (String, String) {
+    let mut fallback = String::with_capacity(name.len());
+    for &byte in name.as_bytes() {
+        if byte >= 0xC0 {
+            fallback.push('_');
+        } else if !(byte < 32 || byte >= 127 || matches!(byte, b'"' | b'\\' | b';')) {
+            fallback.push(char::from(byte));
+        }
+    }
+    if fallback.is_empty() {
+        fallback.push_str("download");
+    }
+    let source = if name.is_empty() { "download" } else { name };
+    (fallback, utf8_percent_encode(source, RAWURLENCODE).to_string())
 }
 
 fn parse_range(header: &str, size: u64, download: bool) -> Option<(u64, u64)> {

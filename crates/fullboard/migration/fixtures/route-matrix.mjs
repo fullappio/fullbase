@@ -517,25 +517,38 @@ function familyRules() {
   ];
   for (const f of families) {
     const base = `/v1/${f.ns}`;
-    rules.push(R("Databases", base, "databases.rs", { GET: { anchor: '"/v1/"' }, POST: { anchor: "catalog_writes" }, file2: true }));
+    rules.push(R("Databases", base, "databases.rs", { GET: { anchor: '"/v1/"' } }));
+    rules.push(R("Databases", base, "catalog_writes.rs", { POST: { anchor: "Operation::Create" } }));
     rules.push(
       R("Databases", `${base}/:databaseId`, "databases.rs", {
         GET: { anchor: "Family::from_namespace" },
-        PUT: { anchor: "catalog_writes::Route::lookup" },
-        DELETE: { anchor: "catalog_writes::Route::lookup" },
+      }),
+    );
+    rules.push(
+      R("Databases", `${base}/:databaseId`, "catalog_writes.rs", {
+        PUT: { anchor: "Operation::Update" },
+        DELETE: { anchor: "Operation::Delete" },
       }),
     );
     rules.push(
       R("Databases", `${base}/:databaseId/${f.parent}`, "collections.rs", {
         GET: { anchor: "collection_segment" },
-        POST: { anchor: "catalog_writes::Route::lookup" },
+      }),
+    );
+    rules.push(
+      R("Databases", `${base}/:databaseId/${f.parent}`, "catalog_writes.rs", {
+        POST: { anchor: "Operation::Create" },
       }),
     );
     rules.push(
       R("Databases", `${base}/:databaseId/${f.parent}/:collectionId`, "collections.rs", {
         GET: { anchor: "collection_segment" },
-        PUT: { anchor: "catalog_writes::Route::lookup" },
-        DELETE: { anchor: "catalog_writes::Route::lookup" },
+      }),
+    );
+    rules.push(
+      R("Databases", `${base}/:databaseId/${f.parent}/:collectionId`, "catalog_writes.rs", {
+        PUT: { anchor: "Operation::Update" },
+        DELETE: { anchor: "Operation::Delete" },
       }),
     );
     if (f.attr) {
@@ -592,12 +605,16 @@ function familyRules() {
     }
     const indexes = `${base}/:databaseId/${f.parent}/:collectionId/indexes`;
     rules.push(
+      R("Databases", indexes, "collections.rs", {
+        GET: { anchor: "collection_segment" },
+      }),
       R("Databases", indexes, "catalog_writes/indexes.rs", {
-        GET: { anchor: "Kind::Index" },
         POST: { anchor: "(true, false, None) => Action::Create" },
       }),
+      R("Databases", `${indexes}/:key`, "collections.rs", {
+        GET: { anchor: "collection_segment" },
+      }),
       R("Databases", `${indexes}/:key`, "catalog_writes/indexes.rs", {
-        GET: { anchor: "Kind::Index" },
         DELETE: { anchor: "(false, true, Some(_)) => Action::Delete" },
       }),
     );

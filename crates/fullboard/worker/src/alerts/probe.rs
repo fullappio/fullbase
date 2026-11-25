@@ -245,9 +245,10 @@ async fn smtp(monitor: &MonitorRow, started: i64, timeout: u64) -> Probe {
         }
     }
     // `starttls` still greets in plaintext; only `implicit` wraps the greeting.
+    let remaining = timeout.saturating_sub(elapsed(started) as u64).max(1);
     let banner = match select(
         Box::pin(banner(&mut socket)),
-        Box::pin(Delay::from(Duration::from_millis(timeout))),
+        Box::pin(Delay::from(Duration::from_millis(remaining))),
     )
     .await
     {
@@ -411,4 +412,21 @@ fn answer_matches(expected: &str, actual: &str, record: &str) -> bool {
 
 fn normalize(value: &str) -> String {
     value.trim().trim_end_matches('.').trim_matches('"').to_ascii_lowercase()
+}
+
+/// Reads at most `limit` bytes, so a hostile resolver cannot exhaust memory.
+async fn read_body(response: &mut worker::Response, limit: usize) -> Option<Vec<u8>> {
+    let Ok(mut stream) = response.stream() else {
+        let body = response.bytes().await.ok()?;
+        return (body.len() <= limit).then_some(body);
+    };
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { return None };
+        if body.len() + chunk.len() > limit {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }

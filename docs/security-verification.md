@@ -28,9 +28,9 @@ Status legend:
 | 7 | Medium | VCS session `$permissions` | **Fixed** | `vcs.rs:481-510`; `vcs-proof.mjs` limited-developer scenario |
 | 8 | Medium | Webhook log redaction | **Fixed** | `webhooks/delivery.rs:99-110`, `139-157`, `408-412` |
 | 9 | Medium | VCS provider redirects / receipt `exp` | **Fixed** (receipt untested) | `vcs.rs:1013-1016`, `2476-2481`; `vcs-proof.mjs` provider-redirect scenario |
-| 10 | Medium (conditional) | Outbound destination DNS pinning | **Partially fixed** | `outbound.rs:76-244`; `migrations/providers.rs:259-301`; webhooks/avatars call sites not wired |
+| 10 | Medium (conditional) | Outbound destination DNS pinning | **Partially fixed** | `outbound.rs:76-242`; `migrations/providers.rs:259-301`; webhooks/avatars call sites not wired |
 | 11 | Low | S3 signed-header rules | **Fixed** | `s3/auth.rs:133-145`, `287-302`; `s3-gateway-proof.mjs:558-605` |
-| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `migrations/providers.rs` via `outbound.rs:116-170`; `migrations-api-proof.mjs:886-944` |
+| 12 | Low | Migration IPv4-mapped IPv6 | **Fixed** | `outbound.rs:145-170`; `migrations-api-proof.mjs:907-944` |
 | 13 | Low | VCS OAuth state/redirect/PKCE | **Fixed** (Bitbucket note) | `vcs.rs:1401-1410`, `1175/1203/1533-1539`, `1342-1382`; `vcs-proof.mjs:794-832` |
 | 14 | Low | VCS webhook body buffering | **Fixed** | `vcs.rs:4374-4395`, call at `:4336`; `vcs-proof.mjs:874-879` |
 | 15 | Low | Webhook 3xx marked delivered | **Fixed** | `webhooks/delivery.rs:384-403`; `webhooks-proof.mjs:518-531` |
@@ -268,11 +268,11 @@ The session itself was already resolved and checked by `session::resolve` (`vcs.
 
 **Status: Fixed.**
 
-**Code path.** `migrations/providers.rs:336-356` now strips `[`/`]`, trims the trailing dot, lowercases, and then parses the result as `IpAddr` before the label fallback. `public_address` (`:358-388`) handles IPv4 and IPv6 separately; the IPv6 branch rejects loopback/unspecified/multicast/unique-local/link-local and then recurses through `to_ipv4_mapped()` (`:382-384`), so `::ffff:127.0.0.1`, `::ffff:7f00:1`, `::ffff:a00:1` and `::ffff:10.0.0.1` are judged as their IPv4 addresses. The deprecated IPv4-compatible `::/96` range is rejected by the final segment check (`:385`).
+**Code path.** The literal/address checks moved to the shared `crates/fullboard/worker/src/outbound.rs` in the second pass. `public_host` (`:89-114`) strips `[`/`]`, trims the trailing dot, lowercases, and parses the result as `IpAddr` before the label fallback. `public_address` (`:116-170`) handles IPv4 and IPv6 separately; the IPv6 branch refuses loopback, unspecified, multicast, unique-local, link-local and site-local, and refuses the whole IPv4-mapped `::ffff:0:0/96` range outright (`:159-161`), so `::ffff:127.0.0.1`, `::ffff:7f00:1`, `::ffff:a00:1` and `::ffff:10.0.0.1` can never pass as IPv6. The deprecated IPv4-compatible `::/96` range is refused by the following check (`:162-164`). This is stricter than the first pass, which recursed through `to_ipv4_mapped()` and admitted a mapped *public* IPv4; the reference `PublicInternet` refuses the mapped range entirely.
 
-**Proof.** `migrations-api-proof.mjs:882-914` submits `https://[::ffff:127.0.0.1]/v1`, `https://[::ffff:7f00:1]/v1`, `https://[::ffff:a00:1]/v1` and a Supabase `databaseHost` of `::ffff:10.0.0.1`; all return `400 general_argument_invalid`. Scenario: `mapped_address_rejected`.
+**Proof.** `migrations-api-proof.mjs:907-944` submits `https://[::ffff:127.0.0.1]/v1`, `https://[::ffff:7f00:1]/v1`, `https://[::ffff:a00:1]/v1` and a Supabase `databaseHost` of `::ffff:10.0.0.1`; all return `400 general_argument_invalid`. The report case now sends its credentials in the header so the address refusal is the one being asserted. Scenario: `mapped_address_rejected`.
 
-**Residual / new issue.** Provider outbound is still disabled, so this path remains dormant in production (`providers.rs:288-291`).
+**Residual / new issue.** Provider outbound is still disabled, so this path remains dormant in production (`providers.rs:199-204` returns 501).
 
 ---
 

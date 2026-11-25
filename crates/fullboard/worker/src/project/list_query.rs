@@ -132,7 +132,7 @@ impl Plan {
                     let Some(field) = fields.iter().find(|field| field.name == "search") else {
                         return Err(());
                     };
-                    plan.push_search(field, &value)?;
+                    plan.push_search(field, &value, false)?;
                 }
                 name if name == "queries" || (name.starts_with("queries[") && name.ends_with(']')) => {
                     queries += 1;
@@ -252,7 +252,7 @@ impl Plan {
                 if query.values.len() != 1 {
                     return Err(());
                 }
-                self.push_search(field, term)?;
+                self.push_search(field, term, query.method == "notSearch")?;
             }
             "equal" | "notEqual" | "lessThan" | "lessThanEqual" | "greaterThan" | "greaterThanEqual"
             | "contains" | "containsAny" | "containsAll" | "notContains" | "startsWith" | "notStartsWith"
@@ -265,20 +265,12 @@ impl Plan {
         Ok(())
     }
 
-    fn push_search(&mut self, field: &Field, term: &str) -> std::result::Result<(), ()> {
+    fn push_search(&mut self, field: &Field, term: &str, negate: bool) -> std::result::Result<(), ()> {
         let term = term.trim();
         if term.is_empty() || term.chars().count() > SEARCH_MAX {
             return Err(());
         }
-        let mut term = term.to_owned();
-        let mut negate = false;
-        if let Some(rest) = term.strip_prefix('-') {
-            if !rest.is_empty() {
-                term = rest.to_owned();
-                negate = true;
-            }
-        }
-        self.searches.push(Search { sql: field.sql, term, negate });
+        self.searches.push(Search { sql: field.sql, term: term.to_owned(), negate });
         Ok(())
     }
 
@@ -295,11 +287,7 @@ impl Plan {
             values.extend(condition.values.iter().cloned());
         }
         for search in &self.searches {
-            sql.push_str(if search.negate {
-                " AND instr(lower("
-            } else {
-                " AND instr(lower("
-            });
+            sql.push_str(" AND instr(lower(");
             sql.push_str(search.sql);
             sql.push_str("),lower(?))");
             sql.push_str(if search.negate { "=0" } else { ">0" });
@@ -351,7 +339,7 @@ impl Plan {
             // cursor but the adapter adds no condition for it.
             return Some(("1".to_owned(), Vec::new()));
         }
-        if self.order.len() <= 1 && self.order.first().is_none_or(|(sql, _)| *sql == field) {
+        if self.order.len() == 1 && self.order[0].0 == field {
             return self.keyset_sql(&[value.clone()], &Value::Number(sequence.into()), after, tie);
         }
         let ascending = self.order.first().map_or(true, |(_, ascending)| *ascending);
@@ -389,7 +377,7 @@ impl Plan {
         if values.len() != self.order.len() || values.iter().any(Value::is_null) {
             return None;
         }
-        let mut values = values
+        let values = values
             .iter()
             .enumerate()
             .map(|(index, value)| coerce_integer_if(self.order_integer.get(index).copied().unwrap_or(false), value))
@@ -405,9 +393,9 @@ impl Plan {
             let forward = *ascending == after;
             let operator = if forward { ">" } else { "<" };
             let mut parts = Vec::with_capacity(index + 1);
-            for (previous, _) in self.order.iter().take(index) {
-                parts.push(format!("({previous} = ?)"));
-                condition_values.push(values[previous_index(&self.order, previous)].clone());
+            for previous in 0..index {
+                parts.push(format!("({} = ?)", self.order[previous].0));
+                condition_values.push(values[previous].clone());
             }
             parts.push(format!("({field} {operator} ?)"));
             condition_values.push(values[index].clone());
@@ -419,7 +407,6 @@ impl Plan {
         parts.push(format!("({tie} {operator} ?)"));
         condition_values.push(tie_value.clone());
         clauses.push(parts.join(" AND "));
-        let _ = &mut values;
         Some((format!("({})", clauses.join(" OR ")), condition_values))
     }
 
@@ -448,10 +435,6 @@ impl Plan {
             object.retain(|key, _| key.starts_with('$') || self.selections.iter().any(|name| name == key));
         }
     }
-}
-
-fn previous_index(order: &[(&'static str, bool)], field: &str) -> usize {
-    order.iter().position(|(candidate, _)| *candidate == field).unwrap_or(0)
 }
 
 fn find<'a>(query: &Wire, fields: &'a [Field]) -> Option<&'a Field> {

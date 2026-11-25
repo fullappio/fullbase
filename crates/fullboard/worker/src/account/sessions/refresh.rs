@@ -197,10 +197,6 @@ impl Refresh {
         )
         .bind_refs([user.project_id.as_str(), user.user_id.as_str(), id, &self.lease].map(D1Type::Text).iter())
     }
-
-    pub(super) fn lease_digest(&self) -> &str {
-        &self.lease
-    }
 }
 
 pub(super) fn same_provider_config(sequence: usize, sealed: usize) -> String {

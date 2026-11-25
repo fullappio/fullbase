@@ -245,10 +245,11 @@ pub(super) async fn template(
             Err(response) => return Ok(response),
         };
         let deployment = deployment_model(kind, resource, &model, &source);
-        let options = match uploads::options(None, &model, kind) {
+        let mut options = match uploads::options(None, &model, kind) {
             Ok(options) => options,
             Err(response) => return response,
         };
+        options["activate"] = activate.into();
         return store(
             env,
             db,
@@ -430,6 +431,369 @@ fn truncate_message(message: &str) -> String {
     let mut truncated = message.chars().take(252).collect::<String>();
     truncated.push_str("...");
     truncated
+}
+
+/// Resolves a VCS deployment's source: installation, provider, repository
+/// metadata, commit details and (when the provider serves archives) the
+/// normalized tarball. Providers that only serve content over Git produce an
+/// `External` payload instead.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn vcs_source(
+    env: &Env,
+    db: &D1Database,
+    project: &str,
+    kind: Kind,
+    model: &Value,
+    resource: &str,
+    reference_type: &str,
+    reference: &str,
+    root: &str,
+    fetch_archive: bool,
+) -> Result<std::result::Result<DeploymentSource, Response>> {
+    let installation_id = text_value(model, "installationId").to_owned();
+    if installation_id.is_empty() {
+        return Ok(Err(installation_not_found()?));
+    }
+    let Some(installation) = installation(db, project, &installation_id).await? else {
+        return Ok(Err(installation_not_found()?));
+    };
+    if installation.provider_installation_id.is_empty() {
+        return Ok(Err(installation_not_found()?));
+    }
+    let Some(provider) = Provider::parse(&installation.provider) else {
+        return Ok(Err(http::error(
+            500,
+            "general_server_error",
+            &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
+        )?));
+    };
+    if provider.web(env).is_empty() && fixture_origin(env).is_none() {
+        return Ok(Err(provider_unconfigured(provider)?));
+    }
+    let token = match installation_token(env, project, &installation_id, &installation, provider)? {
+        Ok(token) => token,
+        Err(response) => return Ok(Err(response)),
+    };
+    let Some(repository_id) = repository_id(db, project, kind, model, resource).await? else {
+        return Ok(Err(provider_repository_not_found()?));
+    };
+    let repository = if provider.supports_archive() {
+        match repository(env, provider, &repository_id, &token).await? {
+            Ok(repository) => repository,
+            Err(response) => return Ok(Err(response)),
+        }
+    } else {
+        repository_from_id(&repository_id)
+    };
+    let repository_url = if provider.web(env).is_empty() {
+        String::new()
+    } else {
+        format!("{}/{}", provider.web(env), repository.path)
+    };
+    let branch = if reference_type == "commit" { String::new() } else { reference.to_owned() };
+    let commit = commit_details(env, provider, &repository, reference, &token).await?;
+    let branch_url = branch_url(provider, &repository_url, reference_type, reference);
+    let payload = if !fetch_archive {
+        SourcePayload::External(EXTERNAL_TEMPLATE.to_owned())
+    } else if provider.supports_archive() {
+        let archive = archive(provider, env, &repository, reference, &token);
+        let bytes = match fetch(env, &archive.url, archive.authorization.as_deref()).await? {
+            Ok(bytes) => bytes,
+            Err(response) => return Ok(Err(response)),
+        };
+        match compute_builds::normalize_remote_source(&bytes, root) {
+            Ok(source) => SourcePayload::Bytes(source),
+            Err(error) => return Ok(Err(invalid_parameter("reference", &error)?)),
+        }
+    } else {
+        SourcePayload::External(EXTERNAL_CLONE.to_owned())
+    };
+    Ok(Ok(DeploymentSource {
+        payload,
+        installation: installation_id,
+        owner: repository.owner,
+        repository: repository.name,
+        repository_url,
+        branch,
+        branch_url,
+        commit,
+    }))
+}
+
+/// A template deployment into a repository the resource is connected to. The
+/// Builds worker owns the clone/merge/push, so the route creates the deployment
+/// with the resource's repository coordinates and the native build reports that
+/// the Git write is external.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn connected_template_source(
+    env: &Env,
+    db: &D1Database,
+    project: &str,
+    kind: Kind,
+    model: &Value,
+    resource: &str,
+    reference_type: &str,
+    reference: &str,
+) -> Result<std::result::Result<DeploymentSource, Response>> {
+    let root = text_value(model, "providerRootDirectory");
+    let mut source =
+        match vcs_source(env, db, project, kind, model, resource, reference_type, reference, root, false).await? {
+            Ok(source) => source,
+            Err(response) => return Ok(Err(response)),
+        };
+    source.payload = SourcePayload::External(EXTERNAL_TEMPLATE.to_owned());
+    Ok(Ok(source))
+}
+
+fn repository_from_id(id: &str) -> Repository {
+    match id.split_once('/') {
+        Some((owner, name)) if !owner.is_empty() && !name.is_empty() => {
+            Repository { owner: owner.to_owned(), name: name.to_owned(), path: id.to_owned() }
+        }
+        _ => Repository { owner: String::new(), name: id.to_owned(), path: id.to_owned() },
+    }
+}
+
+/// Fetches and normalizes a public template repository tarball.
+pub(super) async fn public_template_source(
+    env: &Env,
+    url: &str,
+    root: &str,
+) -> Result<std::result::Result<Vec<u8>, Response>> {
+    let bytes = match fetch(env, url, None).await? {
+        Ok(bytes) => bytes,
+        Err(response) => return Ok(Err(response)),
+    };
+    match compute_builds::normalize_remote_source(&bytes, root) {
+        Ok(source) => Ok(Ok(source)),
+        Err(error) => Ok(Err(invalid_parameter("reference", &error)?)),
+    }
+}
+
+async fn commit_details(
+    env: &Env,
+    provider: Provider,
+    repository: &Repository,
+    reference: &str,
+    token: &str,
+) -> Result<Option<Commit>> {
+    let encoded_ref = urlencode(reference);
+    let (url, authorization) = match provider {
+        Provider::GitHub => (
+            format!("{}/repos/{}/{}/commits/{encoded_ref}", provider.api(env), repository.owner, repository.name),
+            format!("Bearer {token}"),
+        ),
+        Provider::GitLab => (
+            format!(
+                "{}/projects/{}/repository/commits/{encoded_ref}",
+                provider.api(env),
+                urlencode(&repository.path)
+            ),
+            format!("Bearer {token}"),
+        ),
+        Provider::Gitea => (
+            format!(
+                "{}/repos/{}/{}/commits?sha={encoded_ref}&limit=1",
+                provider.api(env),
+                repository.owner,
+                repository.name
+            ),
+            format!("token {token}"),
+        ),
+        Provider::Bitbucket => (
+            format!(
+                "{}/repositories/{}/{}/commits/{encoded_ref}?pagelen=1",
+                provider.api(env),
+                repository.owner,
+                repository.name
+            ),
+            bitbucket_authorization(token),
+        ),
+        Provider::Entire | Provider::Origin => return Ok(None),
+    };
+    let Ok(bytes) = fetch(env, &url, Some(&authorization)).await? else {
+        // Commit metadata is decorative: the reference logs and continues when
+        // the provider cannot answer, and the deployment still builds.
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return Ok(None) };
+    let commit = match provider {
+        Provider::GitHub | Provider::Gitea => {
+            let value = value.get(0).unwrap_or(&value);
+            Commit {
+                hash: value["sha"].as_str().unwrap_or_default().to_owned(),
+                author: value["commit"]["author"]["name"].as_str().unwrap_or("Unknown").to_owned(),
+                author_url: value["author"]["html_url"].as_str().unwrap_or_default().to_owned(),
+                message: value["commit"]["message"].as_str().unwrap_or("No message").to_owned(),
+                url: value["html_url"].as_str().unwrap_or_default().to_owned(),
+            }
+        }
+        Provider::GitLab => Commit {
+            hash: value["id"].as_str().unwrap_or_default().to_owned(),
+            author: value["author_name"].as_str().unwrap_or("Unknown").to_owned(),
+            author_url: String::new(),
+            message: value["message"].as_str().unwrap_or("No message").to_owned(),
+            url: value["web_url"].as_str().unwrap_or_default().to_owned(),
+        },
+        Provider::Bitbucket => {
+            let value = value["values"].get(0).unwrap_or(&value);
+            let author = &value["author"];
+            let name = author["user"]["display_name"]
+                .as_str()
+                .or_else(|| author["raw"].as_str().and_then(|raw| raw.split('<').next()).map(str::trim))
+                .unwrap_or("Unknown");
+            Commit {
+                hash: value["hash"].as_str().unwrap_or_default().to_owned(),
+                author: name.to_owned(),
+                author_url: author["user"]["links"]["html"]["href"].as_str().unwrap_or_default().to_owned(),
+                message: value["message"].as_str().unwrap_or("No message").to_owned(),
+                url: value["links"]["html"]["href"].as_str().unwrap_or_default().to_owned(),
+            }
+        }
+        Provider::Entire | Provider::Origin => unreachable!(),
+    };
+    Ok((!commit.hash.is_empty()).then_some(commit))
+}
+
+fn provider_unconfigured(provider: Provider) -> Result<Response> {
+    http::error(
+        500,
+        "general_server_error",
+        &format!(
+            "{} provider is not configured. Please configure VCS (Version Control System) variables in .env file.",
+            provider.name()
+        ),
+    )
+}
+
+/// Deployment and branch/commit preview rules for a site. The deployment rule
+/// is the one the console lists; the branch and commit rules make a VCS build
+/// reachable at its deterministic preview hostname, matching
+/// `Compute\Base::{branchDomain,commitDomain}`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn preview_rules(
+    env: &Env,
+    db: &D1Database,
+    project: &str,
+    kind: Kind,
+    resource: &str,
+    deployment: &str,
+    deployment_sequence: &str,
+    resource_sequence: &str,
+    stamp: &str,
+    branch: &str,
+    commit: Option<&Commit>,
+) -> Result<Vec<worker::d1::D1PreparedStatement>> {
+    if kind != Kind::Site {
+        return Ok(Vec::new());
+    }
+    let Some(sites_domain) = origin::variable(env, "_APP_DOMAIN_SITES").filter(|domain| !domain.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let metadata = json!({
+        "deploymentInternalId": deployment_sequence,
+        "deploymentResourceInternalId": resource_sequence,
+    })
+    .to_string();
+    let mut rules = vec![
+        (identifiers::unique()?, format!("{}.{}", identifiers::unique()?, sites_domain), String::new()),
+    ];
+    if !branch.is_empty() {
+        if let Some(domain) = branch_domain(project, resource, branch, &sites_domain) {
+            let id = md5_id(&domain);
+            rules.push((id.clone(), domain, format!("{id} {sites_domain}")));
+        }
+    }
+    if let Some(commit) = commit
+        && !commit.hash.is_empty()
+    {
+        let domain = commit_domain(project, resource, &commit.hash, &sites_domain);
+        let id = md5_id(&domain);
+        rules.push((id.clone(), domain, format!("{id} {sites_domain}")));
+    }
+    let mut statements = Vec::with_capacity(rules.len());
+    for (id, domain, search) in rules {
+        let document = json!({
+            "$id":id,"$createdAt":stamp,"$updatedAt":stamp,"domain":domain,"type":"deployment","trigger":"deployment",
+            "status":"verified","deploymentId":deployment,"deploymentVcsProviderBranch":branch,
+            "deploymentResourceType":"site","deploymentResourceId":resource,
+            "certificateId":"","search":search,"owner":"Appwrite","region":""
+        })
+        .to_string();
+        statements.push(
+            db.prepare(
+                "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document)
+                 VALUES (?1,?2,?3,1,?4,?5) ON CONFLICT(project_id,id) DO NOTHING",
+            )
+            .bind_refs(
+                [
+                    D1Type::Text(project),
+                    D1Type::Text(&id),
+                    D1Type::Text(&domain),
+                    D1Type::Text(&metadata),
+                    D1Type::Text(&document),
+                ]
+                .iter(),
+            )?,
+        );
+    }
+    Ok(statements)
+}
+
+fn md5_id(value: &str) -> String {
+    use md5::{Digest as _, Md5};
+    format!("{:x}", Md5::digest(value.as_bytes()))
+}
+
+fn branch_domain(project: &str, resource: &str, branch: &str, sites_domain: &str) -> Option<String> {
+    const MAX_PREFIX: usize = 16;
+    const HASH_SUFFIX: usize = 7;
+    let prefix = branch.chars().take(MAX_PREFIX).collect::<String>();
+    let prefix = sanitize_branch(&prefix);
+    if branch.chars().count() > MAX_PREFIX {
+        let rest = branch.chars().skip(MAX_PREFIX).collect::<String>();
+        let suffix = format!("{:x}", Sha256::digest(rest.as_bytes()));
+        return host(&format!("branch-{prefix}-{}.{sites_domain}", &suffix[..HASH_SUFFIX]));
+    }
+    let hash = resource_hash(project, resource);
+    host(&format!("branch-{prefix}-{hash}.{sites_domain}"))
+}
+
+fn commit_domain(project: &str, resource: &str, commit: &str, sites_domain: &str) -> String {
+    let hash = resource_hash(project, resource);
+    let commit = commit.chars().take(16).collect::<String>().to_lowercase();
+    format!("commit-{commit}-{hash}.{sites_domain}").to_lowercase()
+}
+
+fn resource_hash(project: &str, resource: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{project}:{resource}").as_bytes()))[..16].to_owned()
+}
+
+fn sanitize_branch(branch: &str) -> String {
+    let mut sanitized = String::new();
+    for character in branch.chars() {
+        if character.is_ascii_alphanumeric() || character == '-' {
+            sanitized.push(character);
+        } else if !sanitized.is_empty() && !sanitized.ends_with('-') {
+            sanitized.push('-');
+        }
+    }
+    sanitized.trim_matches('-').to_owned()
+}
+
+fn host(domain: &str) -> Option<String> {
+    let domain = domain.to_lowercase();
+    if domain.len() > 253 {
+        return None;
+    }
+    let valid = domain.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    (valid && domain.contains('.')).then_some(domain)
 }
 
 async fn load(

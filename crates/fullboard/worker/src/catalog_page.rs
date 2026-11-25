@@ -91,7 +91,7 @@ pub async fn read_mapped(
         Err(error) => return rejected(error),
     };
     if plan.post_filtered() {
-        return read_filtered(db, plan, source, fixed_args, model).await;
+        return read_filtered(db, plan, source, fixed_args, entity, model).await;
     }
     let mut where_clause = conditions(&plan);
 
@@ -209,6 +209,7 @@ async fn read_filtered(
     plan: QueryPlan<'_>,
     source: &str,
     fixed_args: &[D1Type<'_>],
+    entity: &'static str,
     model: impl Fn(&str) -> Result<Map<String, Value>>,
 ) -> Result<Page> {
     let where_clause = conditions(&plan);
@@ -243,7 +244,7 @@ async fn read_filtered(
             return Ok(Page::Rejected(http::error(
                 400,
                 "general_cursor_not_found",
-                "Cursor not found.",
+                &format!("{entity} '{}' for the 'cursor' value not found.", cursor.id),
             )?));
         };
         let value: Vec<Value> = serde_json::from_str(&values)?;

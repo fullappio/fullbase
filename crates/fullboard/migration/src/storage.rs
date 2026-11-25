@@ -1880,7 +1880,6 @@ struct ObjectIdentity {
 
 fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle: &mut MediaBundle) {
     let mut rows = BTreeSet::new();
-    let mut media_streams = BTreeSet::new();
     let mut init_renditions = BTreeSet::new();
     let mut caption_children = BTreeSet::new();
     let mut segment_bytes: BTreeMap<(String, String), u64> = BTreeMap::new();
@@ -1891,8 +1890,6 @@ fn video_coverage(catalog: &VideoCatalog, accepted: &[AcceptedArtifact], bundle:
                 if let Some(owner) = &artifact.owner {
                     if artifact.is_init {
                         init_renditions.insert((artifact.project.clone(), owner.clone()));
-                    } else {
-                        media_streams.insert((artifact.project.clone(), owner.clone(), artifact.stream.unwrap_or(0)));
                     }
                     *segment_bytes.entry((artifact.project.clone(), owner.clone())).or_insert(0) += artifact.size;
                 }

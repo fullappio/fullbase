@@ -1,65 +1,66 @@
 # Data-import coverage of `fullboard-migration`
 
-**Status: read-only audit, re-derived 2026-11-24T23:50Z.** This report inventories
-what the Rust SQL importers under `crates/fullboard/migration/src` can load into
-D1, what the 126 worker migrations under `crates/fullboard/worker/migrations`
-created, and what is still missing. It cites the CLI usage printed by the built
-binary (`./target/debug/fullboard-migration` with no argument) and the replayed
-schema. No Rust file, migration, fixture or RFC was modified to produce this
-report.
+**Status: read-only audit, re-derived 2026-11-25T00:24Z (HEAD `2c30e55b20` plus the working tree).**
+This report inventories what the Rust SQL importers under
+`crates/fullboard/migration/src` can load into D1, what the 129 worker
+migrations under `crates/fullboard/worker/migrations` created, and what is still
+missing. It cites the CLI usage printed by the migration source (`main.rs`
+`USAGE`) and the replayed schema. No Rust file, migration, fixture or RFC was
+modified to produce this report.
 
 Reference pinned by the migration tool itself:
 `f5ceb0b92ad128b13f81110b85f63d044d426654` (`REFERENCE` in
 `crates/fullboard/migration/src/main.rs`).
 
 The earlier 116-file / 15-importer revision of this document is superseded: every
-service importer it proposed now exists, and two of its internal gaps
-(`platform_record_relations`, `alertsUnsubscribed`) are closed. What remains is
-**object bytes** (avatar photos, video artifacts) and **review chats**, tracked in
-[`media-import.md`](media-import.md) and §6 below.
+service importer it proposed now exists, `platform_record_relations` and
+`alertsUnsubscribed` are imported, and the avatar/video object modes are
+implemented as prepare-only emitters. What remains is the R2 applier step for
+those manifests and the review-chat model; see §6 and §7.
 
 ## Headline counts
 
 | Metric | Value |
 |---|---:|
-| `*-sql` importer families registered in `main.rs` | **28** |
-| …accepted command names (2 aliases: `migrations-sql`/`migration-jobs-sql`, `alerts-sql`/`monitors-sql`) | 30 |
-| Artifact-mode families (`storage-objects`, `site-assets`, `worker-bundle`, `compute-archive`) | **4** |
-| …accepted names (each of the last three has a `-local` twin) | 7 |
+| `*-sql` importer families registered in `main.rs` | **29** |
+| …accepted command names (2 aliases: `migrations-sql`/`migration-jobs-sql`, `alerts-sql`/`monitors-sql`) | 31 |
+| Artifact-mode families (`storage-objects`, `site-assets`, `worker-bundle`, `compute-archive`, `avatars-objects`, `videos-objects`) | **6** |
+| …accepted names (`site-assets`/`worker-bundle`/`compute-archive` each have a `-local` twin) | 9 |
+| Manifest modes (`import-manifest`, `verify-import`) | 2 |
 | Operator/evidence modes (not data importers, Appendix B) | 22 |
-| Total CLI modes in the usage string | 59 |
-| D1 migration files | **126** |
-| Application tables at rest | **151** (all `STRICT`) |
+| Total CLI modes in the usage string | 64 |
+| D1 migration files | **129** |
+| Application tables at rest | **152** (all `STRICT`) |
 | FTS5 virtual tables | 13 |
 | FTS5 shadow tables | 65 |
-| `sqlite_master` tables (151 + 13 + 65 + `sqlite_sequence`) | 230 |
-| Views | 21 |
-| Explicit indexes | 198 |
-| Triggers | 178 |
-| Tables written by a data mode | **78** (51.7 %) |
+| `sqlite_master` tables (152 + 13 + 65 + `sqlite_sequence`) | 231 |
+| Views | 22 |
+| Explicit indexes | 218 |
+| Triggers | 182 |
+| Tables written by a data mode | **78** (51.3 %) |
 | …of which by a `*-sql` mode | 72 |
 | …of which by an artifact mode | 6 |
-| Tables derived by trigger/view (no importer needed) | **14** |
+| Tables derived by trigger/view (no importer needed) | **15** |
 | Runtime-only tables | **59** |
 | Tables with no importer, derivation or runtime owner | **0** |
 
 The 78 imported tables are no longer concentrated in Phase 1: webhooks, videos,
 migration jobs, reviews, reports, notifications, usage, monitors/alerts,
 schedules, project transfers, avatars, VCS and record relations all have an
-importer now. What no importer writes is **media bytes** — an avatar photo row
-without its object, and a video row whose renditions/captions/timelines point at
-R2 keys that were never uploaded. See [`media-import.md`](media-import.md).
+importer now. `project-secrets-sql` seals SMTP/LDAP passwords that predate the
+at-rest envelope. The only workspace rows with no data path left are
+`reviewChats` (no table) and the R2 upload of the two media manifests.
 
 ## 1. What the importer set actually is
 
 `main.rs` dispatches on a single positional argument and reads JSONL on stdin:
 
 ```text
-crates/fullboard/migration/src/main.rs:1364   USAGE (59 modes)
-crates/fullboard/migration/src/main.rs:1371   importer table
+crates/fullboard/migration/src/main.rs:1430   USAGE (64 modes)
+crates/fullboard/migration/src/main.rs:1437   importer table
 ```
 
-Two data families, and they are not the same contract:
+Three data families, and they are not the same contract:
 
 1. **`*-sql`** — read JSONL, emit a plain SQL script on stdout. No `BEGIN`, no
    transaction wrapper, no DDL. The operator/applier executes the whole file (the
@@ -72,6 +73,12 @@ Two data families, and they are not the same contract:
    - `crates/fullboard/migration/src/site_assets.rs`
    - `crates/fullboard/migration/src/compute_archives.rs`
    - `crates/fullboard/migration/src/compute_bundles.rs`
+   `avatars-objects` and `videos-objects` are **prepare-only** media emitters:
+   they open every blob once and write `objects.jsonl` plus coverage, but they
+   have no `-local` twin that uploads to R2. See §6.2/§6.3.
+3. **Manifest modes** — `import-manifest` freezes `{table, projectId}` checksums
+   from a live D1 and `verify-import` compares a dump against them. They read or
+   compare rows; they do not import.
 
 **The input is not the public migration API payload.** The JSONL is a dump of the
 reference *collections*, not the resource JSON produced by
