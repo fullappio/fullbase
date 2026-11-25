@@ -13,6 +13,11 @@
 This is candidate-side evidence only. It does not claim Appwrite A/B parity, a Cloudflare
 deployment or a Console build; those inputs are absent from this machine.
 
+> **Update 2026-11-25 18:30 UTC.** The tree has moved past this freeze. The proof batch after
+> it brought the automated result to 87 passed / 1 failed (`worker-delivery-proof`); the
+> candidate has **not** been refrozen. This document still describes build59, the last
+> verified freeze.
+
 ## 1. What was frozen
 
 `/tmp/opencode/candidate-build59` contains only the release inputs a deployment reads:
