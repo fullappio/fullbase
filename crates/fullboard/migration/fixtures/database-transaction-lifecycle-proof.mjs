@@ -752,7 +752,8 @@ try {
     secret: otherKey,
   });
   assert.equal(foreignDelete.status, 404);
-  const crossRecord = await request("/v1/databases/transactions/" + bounded + "/operations", {
+  const crossTxn = await request("/v1/databases/transactions", { method: "POST", body: { ttl: 3600 } });
+  const crossRecord = await request("/v1/databases/transactions/" + crossTxn.body.$id + "/operations", {
     method: "POST",
     body: {
       operations: [
@@ -762,7 +763,7 @@ try {
   });
   assert.equal(crossRecord.status, 404, "a record of another project cannot be targeted");
   assert.equal(crossRecord.body.type, "document_not_found");
-  const foreignRecord = await request("/v1/databases/txn-db/collections/txn-items/documents/foreign-only", {
+  const foreignRecord = await request("/v1/databases/txn-db/collections/txn-items/documents/seed-a", {
     projectId: other,
     secret: otherKey,
   });

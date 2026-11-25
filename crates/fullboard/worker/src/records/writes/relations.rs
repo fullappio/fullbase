@@ -48,7 +48,9 @@ pub(super) fn plan(
             continue;
         }
         let Some(related) = &attribute.related_collection else { continue };
-        let Some(value) = data.get(&attribute.key) else { continue };
+        // `prepare_staged_create` strips relationship fields from the stored
+        // document before the plan runs, so the supplied value is authoritative.
+        let Some(value) = supplied.get(&attribute.key).or_else(|| data.get(&attribute.key)) else { continue };
         let ids = relationship_ids(Some(value)).into_iter().collect::<Vec<_>>();
         if attribute.relation_type.as_deref() == Some("manyToMany") {
             // A junction row is the whole storage of a `manyToMany`, and it needs no
