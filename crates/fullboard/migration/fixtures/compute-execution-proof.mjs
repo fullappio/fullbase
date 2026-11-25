@@ -238,7 +238,7 @@ async function api(project, method, path, { body, json, status = 200, headers = 
 }
 
 async function siteGet(host, path) {
-  return runtime.dispatchFetch(`http://${host}${path}`);
+  return runtime.dispatchFetch(`http://${host}${path}`, { redirect: "manual" });
 }
 
 async function seedSchema() {

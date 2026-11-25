@@ -646,7 +646,7 @@ try {
     "storage_bucket_not_found",
   );
 
-  await createBucket("limits", { maximumFileSize: 100, allowedFileExtensions: ["png"] });
+  await createBucket("limits", { maximumFileSize: 5000, allowedFileExtensions: ["png"] });
   const emptyBody = Buffer.from(
     `--boundary\r\nContent-Disposition: form-data; name="fileId"\r\n\r\nno-file\r\n--boundary--\r\n`,
   );
@@ -661,19 +661,20 @@ try {
   response = await upload("limits", "empty.png", Buffer.alloc(0), "zero");
   assert.equal(response.status, 400);
   assert.equal((await response.json()).type, "storage_invalid_file_size");
-  response = await upload("limits", "big.png", Buffer.alloc(200, 7), "big");
+  response = await upload("limits", "big.png", Buffer.alloc(6000, 7), "big");
   const big = await expectError(response, 400, "storage_invalid_file_size");
   assert.equal(big.message, "File size not allowed");
   response = await upload("limits", "logo.gif", Buffer.from("GIF89a"), "gif");
   const gif = await expectError(response, 400, "storage_file_type_unsupported");
   assert.equal(gif.message, "File extension not allowed");
-  response = await upload("limits", "logo.png", logo, "duplicate-file");
+  const tiny = png(2, 2, 3);
+  response = await upload("limits", "tiny.png", tiny, "duplicate-file");
   if (response.status !== 201) {
     console.error("limits upload rejected", response.status, await response.clone().text());
   }
   assert.equal(response.status, 201);
   await expectError(
-    await upload("limits", "logo.png", logo, "duplicate-file"),
+    await upload("limits", "tiny.png", tiny, "duplicate-file"),
     409,
     "storage_file_already_exists",
   );

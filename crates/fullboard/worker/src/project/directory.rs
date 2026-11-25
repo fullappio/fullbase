@@ -541,7 +541,8 @@ fn organization_visible() -> String {
          JOIN platform_teams t ON {TEAM_BINDING}
          JOIN platform_memberships m ON {CONFIRMED_MEMBER}
          WHERE p.id<>'console' AND coalesce(json_extract(p.project_metadata,'$.status'),'active')<>'deleting'
-           AND (?7='' OR t.id=?7) AND EXISTS ({ACTIVE_ACCOUNT})"
+           AND (?7='' OR t.id=?7) AND EXISTS ({ACTIVE_ACCOUNT})
+           AND ({CAN_READ})"
     )
 }
 

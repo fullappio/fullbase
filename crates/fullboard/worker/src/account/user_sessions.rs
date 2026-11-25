@@ -156,7 +156,7 @@ async fn create(request: &Request, env: &Env, db: &D1Database, grant: &Grant<'_>
         return Denial::Unauthorized.response();
     }
     let mut model = model;
-    model["secret"] = json!(session::encode(grant.user, secret)?);
+    model["secret"] = json!(secret);
     sessions::private_json(&model, 201)
 }
 

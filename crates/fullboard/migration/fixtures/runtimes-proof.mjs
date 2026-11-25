@@ -446,7 +446,7 @@ await withRuntime({ APP_RUNTIME_ARCH: "armv7", _APP_FUNCTIONS_RUNTIMES: "node-22
   const execution = await request("/v1/functions/runtime-arch/executions", { method: "POST", json: {} });
   assert.equal(execution.status, 404);
   assert.equal(execution.body.type, "function_runtime_unsupported");
-  const domain = await runtime.dispatchFetch("http://runtime-arch.example.com/");
+  const domain = await runtime.dispatchFetch("http://runtime-arch.example.com/", { redirect: "manual" });
   assert.equal(domain.status, 404);
   assert.equal((await domain.json()).type, "function_runtime_unsupported");
   passed("execution_rejects_unsupported_runtime");

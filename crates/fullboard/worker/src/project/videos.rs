@@ -419,7 +419,17 @@ fn listed_codec(codec: &str) -> std::result::Result<&'static str, Response> {
 /// A codec a profile may be created with: the reference whitelist is the
 /// enabled set, so a known but disabled codec is a value error here.
 fn creatable_codec(codec: &str) -> std::result::Result<&'static str, Response> {
-    ENABLED.iter().copied().find(|candidate| *candidate == codec).ok_or_else(|| codec_invalid(ENABLED))
+    if let Some(found) = ENABLED.iter().copied().find(|candidate| *candidate == codec) {
+        return Ok(found);
+    }
+    if CODECS.iter().any(|candidate| *candidate == codec) {
+        return Err(error_result(http::error(
+            400,
+            "video_codec_disabled",
+            "The requested video codec is not enabled on this instance.",
+        )));
+    }
+    Err(codec_invalid(ENABLED))
 }
 
 fn codec_invalid(codecs: &[&str]) -> Response {

@@ -240,6 +240,11 @@ pub(super) async fn respond(
     };
     let now = Date::now().as_millis();
     let stamp = timestamp(now)?;
+    if let Some((response, _)) = &outcome {
+        worker::console_log!("compute execution response status {}", response.status_code());
+    } else {
+        worker::console_log!("compute execution produced no response (timeout={timeout})");
+    }
     let status = outcome.as_ref().map_or(500, |(response, _)| response.status_code());
     document["status"] = if status >= 500 { "failed" } else { "completed" }.into();
     document["responseStatusCode"] = status.into();

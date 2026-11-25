@@ -406,7 +406,7 @@ async function api(project, method, path, { body, json, status = 200, headers = 
 }
 
 function domain(host, path = "/", init = {}) {
-  return runtime.dispatchFetch(`http://${host}${path}`, init);
+  return runtime.dispatchFetch(`http://${host}${path}`, { redirect: "manual", ...init });
 }
 
 async function waitFor(label, operation, accept, timeout = 20_000) {

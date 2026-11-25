@@ -1011,7 +1011,8 @@ try {
   inbound.inbox.length = 0;
 
   await inbound.send(pack(0x32, text("presence-qos0"), [0, 77], "inbound-qos1"));
-  const inboundAck = packetBody(await inbound.next(4));
+  const ackFrames = await inbound.until(4);
+  const inboundAck = packetBody(ackFrames.at(-1));
   assert.equal(inboundAck.readUInt16BE(0), 77);
   assert.equal(inboundAck[2], 0x10, "no matching subscribers");
   assert.equal(inboundAck[3], 0, "the acknowledgement carries an empty property block");

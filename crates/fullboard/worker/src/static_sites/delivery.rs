@@ -18,6 +18,9 @@ pub(super) async fn send(
     branded: bool,
 ) -> Result<Response> {
     let original = &served.asset;
+    // A preview banner is appended as plain bytes, so the response switches to
+    // the identity representation even when the client accepts a compressed one.
+    let encoding = if branding(branded, original, encoding) { None } else { encoding };
     let asset = served.representation(encoding);
     let banner = branding(branded, original, encoding);
     let etag = match (banner, encoding) {
