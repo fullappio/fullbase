@@ -30,14 +30,14 @@ documents this report does not own.
 | E2E | **163 manifests / 3,197 scenarios** (excluding `campaign.json`); **149 registered** (124 HTTP / 25 realtime) / 3,063 scenarios; **14 candidate / 134**; 29 services covered, 7 proof-only, 0 uncovered | [`e2e-coverage.md`](e2e-coverage.md) refreshed 00:44Z, cross-checked against the registries — **verified from source at that date** |
 | Proof artifacts | Runner inventory **172** (101 `.mjs`, 71 `.sql`): **88 automated, 81 manual, 3 seeds** | `run-local-campaign.sh --list` at 04:07Z — **vérifié** |
 | Recorded proof batches | **22** rows in the RFC "lots" table, up from 17; counts are last-run values, not re-executions | RFC §2 table at 00:00Z — **snapshot** |
-| Local campaign | **49 passed, 39 failed, 81 manual, 3 skipped** on 172 entries (04:53–05:28Z, bundle build20); failures and first assertions in [`proof-run-final.md`](proof-run-final.md) | exécution réelle — **échecs ouverts, pas de parité** |
+| Local campaign | **49 passed, 39 failed, 81 manual, 3 skipped** on 172 entries (04:53–05:28Z, bundle build20) ; reruns ciblés : account-router, compute-models, aggregate/vector et query-operators passent aussi; failures and first assertions in [`proof-run-final.md`](proof-run-final.md) | exécution réelle — **échecs ouverts, pas de parité** |
 | Harness validation | 14 bundle-independent proofs executed: **11 pass, 3 fail**; 4 non-inventory harnesses pass; 118 pending; 1 blocked | [`harness-validation.md`](harness-validation.md) at 23:33Z — **verified execution at that date** |
 | Foundation tests | **399 passed, 4 failed** of 403 across nine crates; `fullboard-migration` compiles with no tests | [`test-run.md`](test-run.md) 22:10–22:32Z — **snapshot, re-derive** (the two failing crates were edited at 23:42/23:46) |
 | Security verification | **16 fixed, 4 partial, 0 open** of 20 | [`security-verification.md`](security-verification.md) refreshed during this pass, 00:44Z — **verified from source at that date** |
 | Migrations | **131** files, `0001_platform.sql` → `0200_jobs_events.sql`, numbering unique; replay **22/22** with 233 tables, 183 triggers, 22 views, 224 indexes | `migrations-replay-proof.mjs`, exécuté le 2026-11-25 — **vérifié** |
 | Worker check | `cargo check -p fullboard-worker` **exit 0** at `edc2cb675d` (145 warnings, 0 errors) | `cargo +1.99.1 check -p fullboard-worker --offline`, 2026-11-25 — **vérifié** |
 | Candidate frozen | `bdd339f6`, 144 artifacts, bundle `fd5c2918…`, `verify-candidate` and `check-candidate` exit 0 | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
-| Worker bundle | **Frais** : `worker-build` sortie 0 à 04:44Z, `index_bg.wasm` 30 289 510 octets (SHA-256 `3e93ac1c…`), `index.js` 44 439 octets ; aucun fichier `src/**/*.rs` ou migration plus récent | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
+| Worker bundle | **Frais** : `worker-build` sortie 0 à 07:54Z, `index_bg.wasm` 30 289 658 octets (SHA-256 `5a68382e…`), `index.js` 44 439 octets ; aucun fichier `src/**/*.rs` ou migration plus récent | [`candidate-freeze.md`](candidate-freeze.md) — **vérifié** |
 | Not run | **A/B parity** (no PHP/Composer/Docker), **Cloudflare deployment** (no credentials/resources/ingress), **Console build** (no Bun/node_modules) | [`known-limitations.md`](known-limitations.md), [`deployment.md`](deployment.md) §16 — **verified** |
 
 The migration is **implemented and locally proven on its candidate side**, not
@@ -321,7 +321,7 @@ prose. LIM-85 and §13 are themselves behind the 00:44Z registry, the
 | Plan and beta entitlements | Bundle ~5.76 MiB gzip exceeds the free 3 MiB; Dynamic Workers needs an allowlist; Email Sending needs a verified sender; MQTT TCP needs Spectrum |
 | Bun and network dependencies absent | `apps/console` not installed, built or browser-tested; the Worker serves redirects/APIs, not the bundle |
 | Third-party services absent | OAuth/VCS/review providers, pwned-password lookup, SMTP/SMS/FCM/APNs, screenshots, certificate edge not contacted |
-| Candidate frozen | `bdd339f6`, bundle SHA-256 `3e93ac1c…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
+| Candidate frozen | `bdd339f6`, bundle SHA-256 `5a68382e…`, 131 migrations, 144 artifacts; `verify-candidate` and `check-candidate` exit 0 |
 
 **A/B parity was not run: PHP, Composer and Docker are absent.** **Cloudflare
 deployment was not run: credentials and remote resources are absent.** **The
