@@ -285,7 +285,8 @@ try {
     assert.equal(envelope.version, 1, "provider credentials use the current envelope");
     assert.equal(typeof envelope.data, "string", "provider credentials are sealed, not clear");
     assert.ok(!row.provider_credentials.includes("tuvwxyz"), "the provider refresh token is not stored in clear");
-    assert.ok(!row.response.includes("providerAccessToken"), "the session response does not carry provider tokens");
+    assert.ok(!row.response.includes('"providerAccessToken"'), "the session response omits the access token");
+    assert.ok(!row.response.includes('"providerRefreshToken"'), "the session response omits the refresh token");
   }
   assert.equal((await sessionRow(projectA)).secret_digest, sha256(secretA));
   assert.equal((await sessionRow(projectB)).secret_digest, sha256(secretB));

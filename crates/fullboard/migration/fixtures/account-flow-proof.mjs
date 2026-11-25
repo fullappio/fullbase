@@ -374,7 +374,14 @@ async function oauth(provider, { cookie: sessionCookie } = {}) {
     `/account/sessions/oauth2/${provider}?project=${project}&success=${encodeURIComponent(success)}&failure=${encodeURIComponent(failure)}&state=proof`,
     { cookie: sessionCookie, status: 301 },
   );
-  let jar = cookiesOf(start);
+  // A real browser sends its existing session cookie to every same-origin hop,
+  // including the provider callback. Seed the jar so linking can see the caller.
+  const jar = {};
+  if (sessionCookie) {
+    const index = sessionCookie.indexOf("=");
+    if (index > 0) jar[sessionCookie.slice(0, index)] = sessionCookie.slice(index + 1);
+  }
+  Object.assign(jar, cookiesOf(start));
   const authorize = await runtime.dispatchFetch(start.headers.get("location"), {
     headers: { cookie: cookieHeader(jar) },
     redirect: "manual",

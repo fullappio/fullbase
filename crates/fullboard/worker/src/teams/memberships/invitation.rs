@@ -476,7 +476,13 @@ pub(super) async fn accept(
         &D1Type::Text(&id),
         &D1Type::Text(&nonce),
     ])?);
-    let results = db.batch(writes).await?;
+    let results = match db.batch(writes).await {
+        Ok(results) => results,
+        Err(error) => {
+            worker::console_error!("team invitation accept batch failed: {error}");
+            return Err(error);
+        }
+    };
     if results[0].results::<Value>()?.is_empty() {
         let currently_confirmed = db
             .prepare(
