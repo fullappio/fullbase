@@ -324,7 +324,9 @@ async fn finish(db: &D1Database, project: &str, id: &str, outcome: Option<&Outco
             "UPDATE platform_function_executions AS e SET response=(
          SELECT json_set(e.response,
              '$.status',json_extract(?3,'$.status'),'$.responseStatusCode',json_extract(?3,'$.responseStatusCode'),
-             '$.responseHeaders',json_extract(?3,'$.responseHeaders'),'$.responseBody',json_extract(?3,'$.responseBody'),
+             '$.responseHeaders',json_extract(?3,'$.responseHeaders'),
+             '$.responseBody',CASE WHEN json_extract(e.response,'$.trigger')='schedule'
+                 THEN json_extract(?3,'$.responseBody') ELSE '' END,
              '$.errors',json_extract(?3,'$.errors'),
              '$.deploymentId',coalesce(json_extract(?3,'$.deploymentId'),json_extract(e.response,'$.deploymentId')),
              '$.duration',max((unixepoch('subsec')*1000-j.started_at_ms)/1000,0),

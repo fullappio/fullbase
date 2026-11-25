@@ -503,6 +503,11 @@ try {
     bundle: false,
     document: { buildLogs: "Queued build.\n" },
   });
+  await seedDeployment(projectA, "function", "worker-function", "2", "worker-next", "1", {
+    status: "building",
+    bundle: false,
+    document: { buildLogs: "Queued build.\n" },
+  });
   await seedRule(projectA, "rule-compute-a", "compute-proof-a.compute.example.com", "function", "worker-function", {
     deployment: "worker-next",
     deploymentSequence: "2",
@@ -702,6 +707,9 @@ try {
 
   // --- Domain execution through the runtime gateway ---------------------------------------
   const domain = await siteGet("compute-proof-a.compute.example.com", "/gateway-call?q=1");
+  if (domain.status !== 200) {
+    console.error("compute domain", domain.status, await domain.clone().text());
+  }
   assert.equal(domain.status, 200);
   const domainExecution = domain.headers.get("x-appwrite-execution-id");
   assert.ok(domainExecution);

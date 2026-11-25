@@ -956,6 +956,15 @@ try {
     assert.equal(alias.status, 200);
     assert.equal(alias.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(pngSize(alias.bytes), { width: 64, height: 64 });
+    if (!alias.bytes.equals(canonical.bytes)) {
+      console.error(
+        "avatar alias mismatch",
+        alias.bytes.length,
+        canonical.bytes.length,
+        require("node:crypto").createHash("sha256").update(alias.bytes).digest("hex").slice(0, 12),
+        require("node:crypto").createHash("sha256").update(canonical.bytes).digest("hex").slice(0, 12),
+      );
+    }
     assert.ok(alias.bytes.equals(canonical.bytes), "the alias answers like the canonical route");
 
     // Team membership, not the project: a member of another team is refused,

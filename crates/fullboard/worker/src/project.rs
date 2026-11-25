@@ -574,6 +574,15 @@ impl Grant<'_> {
     }
 
     async fn denied(&self, db: &D1Database) -> Result<Response> {
+        let exists = db
+            .prepare("SELECT 1 AS present FROM platform_projects WHERE id=?1")
+            .bind_refs([&D1Type::Text(self.project)])?
+            .first::<u8>(Some("present"))
+            .await?
+            .is_some();
+        if !exists {
+            return Denial::ProjectNotFound.response();
+        }
         if !self.actor.is_empty()
             && db
                 .prepare(

@@ -190,7 +190,8 @@ async function seedCompute(db, { runtime, domain }) {
           owner: "Appwrite",
           region: "",
         }),
-      );
+      )
+      .run();
   }
 }
 

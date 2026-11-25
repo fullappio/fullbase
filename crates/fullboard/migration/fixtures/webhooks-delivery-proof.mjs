@@ -113,7 +113,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     _APP_OPENSSL_KEY_V1: signingKey,
     APP_ENV: "development",
     _APP_WEBHOOK_MAX_FAILED_ATTEMPTS: "3",
-    _APP_WEBHOOK_RETRY_BASE_MS: "40",
+    _APP_WEBHOOK_RETRY_BASE_MS: "400",
     _APP_WEBHOOK_TIMEOUT_MS: "150",
     _APP_EMAIL_SECURITY: "security@example.test",
   },
