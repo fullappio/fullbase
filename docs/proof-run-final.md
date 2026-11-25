@@ -870,3 +870,46 @@ The local queue also delivers no batch for the settled third wake (recorded as t
 retry, so the stall is tied to this Worker's queue traffic and the local runtime's batch
 scheduling, not to a durable Worker decision. The proof's durable assertions still run; the
 delivery observation stays open.
+
+## Campaign final13 — all automated proofs green
+
+**88 passed, 0 failed, 81 manual, 3 skipped** on 172 entries, exit 0. Bundle
+30,435,370 bytes, SHA-256 `9a2347c21caeb8746669febc4556fb3769efedcefea85d8cda6e36534a469b94`,
+built after the last `src/**/*.rs` edit. This is candidate-side evidence only: no PHP
+reference and no Cloudflare deployment were involved.
+
+### The last two failures were two different bugs
+
+`worker-delivery-proof` was not blocked by a queue scheduler defect. The queue consumer
+typed the batch as `MessageBatch<Delivery>`; a body that was valid JSON but not a `Delivery`
+could not produce a `Message` handle and was left **unacknowledged**. The runtime therefore
+retried it forever, and every message behind it waited. The consumer now takes
+`MessageBatch<serde_json::Value>`, parses each body into `Delivery`, and acknowledges a body
+that fails to parse before logging and skipping it. The DLQ branch parses the body the same
+way for its kind label.
+
+The proof itself had a second bug: it read its `queue_batch` lines from Miniflare's `Log`
+object, which only receives Miniflare's own events; the Worker's console output goes to
+stdout and stderr. It captures both streams now, so the batch counter, the malformed-body
+acknowledgement and the DLQ redaction assertions read the real lines. The malformed-body and
+bounded-batch scenarios also run before the deliberately failing function job exists, on an
+idle queue.
+
+`s3-gateway-proof` failed once in final12 (the injected `platform_storage_buckets` abort
+did not fire and the PUT committed) and passed in isolation and in final13. It does not use
+the queue or any code touched by this batch; the single failure is recorded here as an
+observed flake, not as a passing scenario.
+
+### Final counts
+
+| Entry class | Count |
+|---|---:|
+| Automated, passed | 88 |
+| Automated, failed | 0 |
+| Manual | 81 |
+| Seeds | 3 |
+| Total | 172 |
+
+The foundation slice was re-run during the batch: `utopia-validators` 46/46 and
+`utopia-image` (unit tests and doctests) pass; the four failures recorded in
+`test-run.md` described an older tree.
