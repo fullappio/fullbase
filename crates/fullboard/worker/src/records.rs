@@ -654,12 +654,24 @@ async fn shaped_read(
     });
     let count = count.transpose()?;
     let (rows, total) = if let Some(count) = count {
-        let mut result = db.batch(vec![page, count]).await?;
+        let mut result = match db.batch(vec![page, count]).await {
+            Ok(result) => result,
+            Err(error) => {
+                worker::console_error!("shaped page batch failed: {error}");
+                return Err(error);
+            }
+        };
         let count = result.pop().map_or(Ok(Vec::new()), |rows| rows.results::<ShapedTotal>())?;
         let rows = result.pop().map_or(Ok(Vec::new()), |rows| rows.results::<serde_json::Map<String, Value>>())?;
         (rows, count.first().map_or(0, |row| row.total))
     } else {
-        (page.all().await?.results::<serde_json::Map<String, Value>>()?, 0)
+        match page.all().await {
+            Ok(rows) => (rows.results::<serde_json::Map<String, Value>>()?, 0),
+            Err(error) => {
+                worker::console_error!("shaped page failed: {error}");
+                return Err(error);
+            }
+        }
     };
     let mut documents = Vec::with_capacity(rows.len());
     if shaped {
