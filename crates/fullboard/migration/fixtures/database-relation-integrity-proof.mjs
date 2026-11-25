@@ -88,6 +88,7 @@ async function seed(tenant, database, childId) {
     status: 202,
     json: {
       key: "links",
+      type: "relationship",
       relatedCollectionId: "children",
       relationType: "manyToMany",
       twoWay: true,

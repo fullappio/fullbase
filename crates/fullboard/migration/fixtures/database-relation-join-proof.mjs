@@ -52,11 +52,11 @@ let database;
 let orders;
 let payments;
 
-async function request(method, path, { json, cookie, status = 200 } = {}) {
+async function request(method, path, { json, cookie, status = 200, guest = false } = {}) {
   const headers = { "x-appwrite-project": project };
   if (cookie) {
     headers.cookie = cookie;
-  } else {
+  } else if (!guest) {
     headers["x-appwrite-key"] = key;
   }
   let body;
@@ -140,6 +140,7 @@ try {
   const userId = user.body.$id;
   const session = await request("POST", "/account/sessions/email", {
     json: { email, password },
+    guest: true,
   });
   const cookie = session.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie, "a session cookie is required for the client half");

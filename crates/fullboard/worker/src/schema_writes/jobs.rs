@@ -96,7 +96,7 @@ pub(super) async fn apply(db: &D1Database, id: &str) -> Result<bool> {
         format!("NOT EXISTS (SELECT 1 FROM platform_data_records WHERE {ADDRESS} AND {remaining})")
     } else if is_fulltext && !deleting {
         format!(
-            "NOT EXISTS ({}) AND NOT EXISTS (
+            "?7 IS NOT NULL AND NOT EXISTS ({}) AND NOT EXISTS (
                SELECT 1 FROM platform_record_search_index
                WHERE project_id=?2 AND database_id=?3 AND collection_id=?4 AND indexed=0 LIMIT 1)",
             fulltext_missing()
