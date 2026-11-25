@@ -459,6 +459,13 @@ pub(super) async fn vcs_source(
             &format!("VCS provider \"{}\" is unavailable in the Worker build pipeline.", installation.provider),
         )?));
     };
+    if matches!(provider, Provider::Entire | Provider::Origin) {
+        return Ok(Err(http::error(
+            500,
+            "general_server_error",
+            &format!("Deployments are not supported by {}", provider.name()),
+        )?));
+    }
     if provider.web(env).is_empty() && fixture_origin(env).is_none() {
         return Ok(Err(provider_unconfigured(provider)?));
     }
