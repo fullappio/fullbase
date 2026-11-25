@@ -340,204 +340,603 @@ assert.equal(db.prepare("SELECT id FROM platform_monitors WHERE id='monitor-http
 assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE audit_event='monitor.delete'").get().total, 2);
 pass("probe monitor delete");
 
-// 18. The scheduled evaluator: a reading above the threshold opens one alert and
-//     fires one event; a rerun over the same reading changes nothing.
-const evalEnd = 1_772_100_000_000;
-const evalStamp = (ms) => new Date(ms).toISOString();
-insertMonitor.run(project, "monitor-eval", "Evaluated requests", "project", project, "network.requests", "greaterThan", 100, 3600, 3600, '["owner"]', "warning", 1, "[]", stamp, stamp);
-const evalSequence = db.prepare("SELECT sequence FROM platform_monitors WHERE id='monitor-eval'").get().sequence;
-metric(project, "network.requests", "", "", "counter", evalEnd - 600_000, 150);
-metric(project, "network.requests", "", "", "counter", evalEnd - 300_000, 50);
+// 18. A scheduled run claims only due monitors, oldest-evaluated first, and a
+//     check with no reading is not a breach.
+const scheduleBase = Date.parse("2026-03-05T00:00:00.000Z");
+const isoMs = (ms) => new Date(ms).toISOString();
+const EVALUATE_BATCH = 8;
+const EVALUATE_CANDIDATES = 32;
+const USAGE_INTERVAL_MS = 60_000;
+const MIN_INTERVAL_MS = 30_000;
+const MAX_INTERVAL_MS = 86_400_000;
+const USAGE_LAG_MS = 120_000;
+const GAUGE_MAX_AGE_MS = 86_400_000;
 
-const alertPayload = (alertId) => db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(project, alertId);
-function ensureFiringAlert(monitor, value, result = null, evaluatedAt) {
-  let open = db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND monitor_id=? AND status='firing' ORDER BY sequence DESC LIMIT 1").get(project, monitor.id);
-  let opened = false;
-  if (!open) {
-    const seed = monitor.evaluated_at ?? monitor.created_at;
-    const base = createHash("md5").update(`${monitor.sequence}:${seed}`).digest("hex");
-    for (const id of [base, base + "-2"]) {
-      const inserted = db.prepare(`
-        INSERT INTO platform_monitor_alerts
-          (project_id,id,monitor_id,name,status,type,resource_type,resource_id,metric,comparator,
-           threshold,value,peak,notifications,rules,severity,result,resolved_at,acknowledged_at,
-           acknowledged_by,acknowledged_by_name,created_at,updated_at)
-        VALUES (?1,?2,?3,?4,'firing',?5,?6,?7,?8,?9,?10,?11,?11,0,?12,?13,?14,NULL,NULL,'','',?15,?15)
-        ON CONFLICT (project_id,id) DO NOTHING RETURNING id
-      `).get(project, id, monitor.id, monitor.name, monitor.type, monitor.resource_type, monitor.resource_id,
-        monitor.metric, monitor.comparator, monitor.threshold, value, monitor.rules, monitor.severity, result, evaluatedAt);
-      if (inserted) {
-        open = alertPayload(id);
-        opened = true;
-        break;
-      }
-      open = alertPayload(id);
-      if (open?.status === "firing") break;
-    }
+const pauseAll = () => db.prepare("UPDATE platform_monitors SET enabled=0").run();
+
+// Mirrors `MonitorDraft::insert`: every column the evaluator reads, with the
+// reference defaults for the ones a scenario does not name.
+const insertScheduled = (overrides = {}) => {
+  const row = {
+    project_id: project,
+    id: "monitor-sched",
+    name: "Scheduled check",
+    team_id: "",
+    type: "http",
+    resource_type: "project",
+    resource_id: project,
+    metric: "",
+    comparator: "",
+    threshold: 0,
+    window_seconds: 0,
+    interval_seconds: 60,
+    timeout_seconds: 10,
+    cooldown_seconds: 300,
+    notify: '["owner"]',
+    severity: "warning",
+    enabled: 1,
+    status: "ok",
+    value: null,
+    alert_id: "",
+    evaluated_at: null,
+    triggered_at: null,
+    rules: "[]",
+    url: "https://example.test/health",
+    http_method: "GET",
+    headers: "{}",
+    body: "",
+    status_codes: "[200]",
+    certificate_days: 14,
+    domain: "",
+    record: "A",
+    resolver: "",
+    answer: "",
+    host: "",
+    port: 0,
+    tls_mode: "",
+    result: null,
+    latency: null,
+    code: null,
+    certificate_expires_at: null,
+    created_at: stamp,
+    updated_at: stamp,
+    ...overrides,
+  };
+  const columns = Object.keys(row);
+  db.prepare(`INSERT INTO platform_monitors (${columns.join(",")}) VALUES (${columns.map((_, index) => `?${index + 1}`).join(",")})`)
+    .run(...columns.map((column) => row[column]));
+  return db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(row.project_id, row.id);
+};
+
+const dueInterval = (monitor) => monitor.type === "usage"
+  ? USAGE_INTERVAL_MS
+  : Math.min(Math.max(monitor.interval_seconds * 1000, MIN_INTERVAL_MS), MAX_INTERVAL_MS);
+
+const isDue = (monitor, now) => {
+  const at = monitor.evaluated_at == null ? null : Date.parse(monitor.evaluated_at);
+  return at === null || Number.isNaN(at) || now - at >= dueInterval(monitor);
+};
+
+const dueCandidates = (now) => db.prepare(`
+  SELECT * FROM platform_monitors
+  WHERE enabled=1 AND (evaluated_at IS NULL OR evaluated_at <= ?)
+  ORDER BY coalesce(evaluated_at,''), sequence, project_id, id LIMIT ?
+`).all(isoMs(now - MIN_INTERVAL_MS), EVALUATE_CANDIDATES);
+
+const claimMonitor = (candidate, claim) => db.prepare(`
+  UPDATE platform_monitors SET evaluated_at=?
+  WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at IS ?
+  RETURNING *
+`).get(claim, candidate.project_id, candidate.id, candidate.evaluated_at) ?? null;
+
+const compare = (comparator, value, threshold) => ({
+  greaterThan: value > threshold,
+  greaterThanEqual: value >= threshold,
+  lessThan: value < threshold,
+  lessThanEqual: value <= threshold,
+})[comparator] ?? false;
+
+const worse = (comparator, value, peak) => comparator === "lessThan" || comparator === "lessThanEqual"
+  ? value < peak
+  : value > peak;
+
+const metricKind = (metric) =>
+  ["realtime.connections", "users.mau", "databases.storage", "storage", "files.storage"].includes(metric)
+    ? "gauge"
+    : metric === "users" ? "growth" : "counter";
+
+const latestGauge = (monitor, at, floor) => monitor.resource_type === "project"
+  ? db.prepare(`
+      SELECT value,time_ms FROM platform_monitor_usage_metrics
+      WHERE project_id=? AND metric=? AND resource_type IN ('','project')
+        AND kind='gauge' AND time_ms<=? AND time_ms>=? ORDER BY time_ms DESC LIMIT 1
+    `).get(monitor.project_id, monitor.metric, at, floor)
+  : db.prepare(`
+      SELECT value,time_ms FROM platform_monitor_usage_metrics
+      WHERE project_id=? AND metric=? AND resource_type=? AND resource_id=?
+        AND kind='gauge' AND time_ms<=? AND time_ms>=? ORDER BY time_ms DESC LIMIT 1
+    `).get(monitor.project_id, monitor.metric, monitor.resource_type, monitor.resource_id, at, floor);
+
+function measureUsage(monitor, end) {
+  const projectScope = monitor.resource_type === "project";
+  const since = end - monitor.window_seconds * 1000;
+  const kind = metricKind(monitor.metric);
+  if (kind === "counter") {
+    const row = projectScope
+      ? db.prepare(`
+          SELECT sum(value) AS total,count(*) AS samples FROM platform_monitor_usage_metrics
+          WHERE project_id=? AND metric=? AND resource_type IN ('','project')
+            AND kind='counter' AND time_ms>=? AND time_ms<?
+        `).get(monitor.project_id, monitor.metric, since, end)
+      : db.prepare(`
+          SELECT sum(value) AS total,count(*) AS samples FROM platform_monitor_usage_metrics
+          WHERE project_id=? AND metric=? AND resource_type=? AND resource_id=?
+            AND kind='counter' AND time_ms>=? AND time_ms<?
+        `).get(monitor.project_id, monitor.metric, monitor.resource_type, monitor.resource_id, since, end);
+    return row.samples > 0 ? Math.max(0, row.total) : null;
   }
-  if (opened) {
-    db.prepare(`
-      INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-      SELECT project_id,'','monitors.'||monitor_id||'.alerts.'||id||'.firing','','',
-             json_object('$id',id,'status',status,'monitorId',monitor_id),?2
-      FROM platform_monitor_alerts WHERE project_id=?1 AND id=?3 AND changes()=1
-    `).run(project, evaluatedAt, open.id);
-  } else {
-    const peak = monitor.comparator === "lessThan" || monitor.comparator === "lessThanEqual"
-      ? Math.min(open.peak, value) : Math.max(open.peak, value);
-    db.prepare("UPDATE platform_monitor_alerts SET value=?,peak=?,result=coalesce(?,result),updated_at=? WHERE project_id=? AND id=?")
-      .run(value, peak, result, evaluatedAt, project, open.id);
+  if (kind === "gauge") {
+    const latest = latestGauge(monitor, end, end - GAUGE_MAX_AGE_MS);
+    return latest ? Math.max(0, latest.value) : null;
   }
+  const latest = latestGauge(monitor, end, end - GAUGE_MAX_AGE_MS);
+  if (!latest) return null;
+  const before = latestGauge(monitor, since, Number.MIN_SAFE_INTEGER);
+  return Math.max(0, latest.value - (before?.value ?? 0));
+}
+
+const outboxEvent = (projectId, event, payload, at) => db.prepare(`
+  INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
+  VALUES (?,'',?,'','',?,?)
+`).run(projectId, event, payload, at);
+
+const findOpenAlert = (monitor) => {
+  if (monitor.alert_id) {
+    const alert = db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND id=?")
+      .get(monitor.project_id, monitor.alert_id);
+    if (alert?.status === "firing") return alert;
+  }
+  return db.prepare(`
+    SELECT * FROM platform_monitor_alerts
+    WHERE project_id=? AND monitor_id=? AND status='firing'
+    ORDER BY sequence DESC LIMIT 1
+  `).get(monitor.project_id, monitor.id) ?? null;
+};
+
+const updateState = (monitor, claim, status, value, alertId, triggeredAt, check, evaluatedAt) => Boolean(db.prepare(`
+  UPDATE platform_monitors
+  SET status=?, value=?, evaluated_at=?, alert_id=?, triggered_at=?, result=?, latency=?, code=?
+  WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at=?
+  RETURNING id
+`).get(
+  status, value, evaluatedAt, alertId, triggeredAt,
+  check?.result ?? null, check?.latency ?? null, check?.code ?? null,
+  monitor.project_id, monitor.id, claim,
+));
+
+const claimLive = (monitor, claim) => Boolean(db.prepare(`
+  SELECT 1 AS present FROM platform_monitors
+  WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at=?
+`).get(monitor.project_id, monitor.id, claim));
+
+function recordSignal(monitor, now, claim, check) {
   db.prepare(`
-    UPDATE platform_monitors SET status='firing',value=?,evaluated_at=?,alert_id=?,
-      triggered_at=coalesce(triggered_at,?),result=coalesce(?,result)
-    WHERE project_id=? AND id=?
-  `).run(value, evaluatedAt, open.id, evaluatedAt, result, project, monitor.id);
-  return { opened, alertId: open.id };
+    INSERT INTO platform_monitor_probe_signals
+      (project_id,monitor_id,checked_at_ms,result,latency_ms,code,certificate_expires_at)
+    SELECT ?1,?2,?3,?4,?5,?6,?7
+    WHERE EXISTS (SELECT 1 FROM platform_monitors m
+                  WHERE m.project_id=?1 AND m.id=?2 AND m.enabled=1 AND m.evaluated_at=?8)
+    ON CONFLICT (project_id,monitor_id,checked_at_ms) DO UPDATE SET
+      result=excluded.result, latency_ms=excluded.latency_ms, code=excluded.code,
+      certificate_expires_at=excluded.certificate_expires_at
+  `).run(monitor.project_id, monitor.id, now, check.result, check.latency ?? null, check.code ?? null,
+    check.certificateExpiresAt ?? null, claim);
+  const retention = Math.max(Math.max(monitor.interval_seconds, 60) * 3_000, 300_000);
+  db.prepare(`
+    DELETE FROM platform_monitor_probe_signals
+    WHERE project_id=? AND monitor_id=? AND checked_at_ms<?
+      AND EXISTS (SELECT 1 FROM platform_monitors m
+                  WHERE m.project_id=? AND m.id=? AND m.enabled=1 AND m.evaluated_at=?)
+  `).run(monitor.project_id, monitor.id, now - retention, monitor.project_id, monitor.id, claim);
 }
-function evaluateUsage(monitorId, end, evaluatedAt) {
-  const monitor = db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(project, monitorId);
-  const total = db.prepare(`
-    SELECT sum(value) AS total,count(*) AS samples FROM platform_monitor_usage_metrics
-    WHERE project_id=?1 AND metric=?2 AND resource_type IN ('','project')
-      AND kind='counter' AND time_ms>=?3 AND time_ms<?4
-  `).get(project, monitor.metric, end - monitor.window_seconds * 1000, end);
-  if (!total.samples) {
-    db.prepare("UPDATE platform_monitors SET value=NULL,evaluated_at=? WHERE project_id=? AND id=?").run(evaluatedAt, project, monitorId);
-    return { opened: false, resolved: false, value: null };
-  }
-  const value = Math.max(0, total.total);
-  const status = monitor.comparator === "greaterThan" ? value > monitor.threshold : value < monitor.threshold;
-  if (status) return { ...ensureFiringAlert(monitor, value, null, evaluatedAt), resolved: false, value };
-  let resolved = false;
-  if (monitor.status === "firing" || monitor.alert_id) {
-    const open = db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND monitor_id=? AND status='firing' ORDER BY sequence DESC LIMIT 1").get(project, monitorId);
-    if (open) {
-      const update = db.prepare("UPDATE platform_monitor_alerts SET status='resolved',resolved_at=?,updated_at=? WHERE project_id=? AND id=? AND status='firing'").run(evaluatedAt, evaluatedAt, project, open.id);
-      if (update.changes) {
-        db.prepare(`
-          INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-          SELECT project_id,'','monitors.'||monitor_id||'.alerts.'||id||'.resolved','','',
-                 json_object('$id',id,'status',status),?2
-          FROM platform_monitor_alerts WHERE project_id=?1 AND id=?3 AND changes()=1
-        `).run(project, evaluatedAt, open.id);
-        resolved = true;
-      }
+
+const continueAlert = (monitor, claim, evaluatedAt, alert, value, check) => {
+  const peak = value !== null && worse(monitor.comparator, value, alert.peak) ? value : alert.peak;
+  const nextValue = value ?? alert.value;
+  const updated = db.prepare(`
+    UPDATE platform_monitor_alerts
+    SET value=?, peak=?, result=coalesce(?,result), updated_at=?
+    WHERE project_id=? AND id=? AND status='firing'
+      AND EXISTS (SELECT 1 FROM platform_monitors m
+                  WHERE m.project_id=? AND m.id=? AND m.enabled=1 AND m.evaluated_at=?)
+    RETURNING id
+  `).get(nextValue, peak, check?.result ?? null, evaluatedAt,
+    monitor.project_id, alert.id, monitor.project_id, monitor.id, claim);
+  const state = updateState(monitor, claim, "firing", value, alert.id,
+    monitor.triggered_at ?? evaluatedAt, check, evaluatedAt);
+  return {
+    projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: false, failed: false,
+    alertId: alert.id, value: nextValue, peak, fenced: Boolean(updated), state,
+  };
+};
+
+function openAlert(monitor, claim, evaluatedAt, value, check) {
+  const base = createHash("md5").update(`${monitor.sequence}:${monitor.evaluated_at ?? monitor.created_at}`).digest("hex");
+  const triggered = monitor.triggered_at ?? evaluatedAt;
+  for (const id of [base, `${base}-2`]) {
+    const inserted = db.prepare(`
+      INSERT INTO platform_monitor_alerts
+        (project_id,id,monitor_id,name,status,type,resource_type,resource_id,metric,comparator,
+         threshold,value,peak,notifications,rules,severity,result,resolved_at,acknowledged_at,
+         acknowledged_by,acknowledged_by_name,created_at,updated_at)
+      SELECT ?1,?2,?3,?4,'firing',?5,?6,?7,?8,?9,?10,?11,?11,0,?12,?13,?14,
+             NULL,NULL,'','',?15,?15
+      WHERE EXISTS (SELECT 1 FROM platform_monitors m
+                    WHERE m.project_id=?1 AND m.id=?3 AND m.enabled=1 AND m.evaluated_at=?16)
+        AND NOT EXISTS (SELECT 1 FROM platform_monitor_alerts a
+                        WHERE a.project_id=?1 AND a.monitor_id=?3 AND a.status='firing')
+      ON CONFLICT (project_id,id) DO NOTHING
+      RETURNING *
+    `).get(monitor.project_id, id, monitor.id, monitor.name, monitor.type, monitor.resource_type, monitor.resource_id,
+      monitor.metric, monitor.comparator, monitor.threshold, value ?? 0, monitor.rules, monitor.severity,
+      check?.result ?? null, evaluatedAt, claim);
+    const state = updateState(monitor, claim, "firing", value, id, triggered, check, evaluatedAt);
+    if (inserted) {
+      outboxEvent(monitor.project_id, `monitors.${monitor.id}.alerts.${id}.firing`,
+        JSON.stringify({ $id: id, status: "firing", monitorId: monitor.id }), evaluatedAt);
+      return { kind: "opened", alert: inserted, state };
     }
+    const existing = findOpenAlert(monitor);
+    if (existing) return { kind: "existing", alert: existing, state };
   }
-  db.prepare("UPDATE platform_monitors SET status='ok',value=?,evaluated_at=?,alert_id='' WHERE project_id=? AND id=?")
-    .run(value, evaluatedAt, project, monitorId);
-  return { opened: false, resolved, value };
+  return { kind: "none" };
 }
 
-const openedFirst = evaluateUsage("monitor-eval", evalEnd, evalStamp(evalEnd));
-assert.equal(openedFirst.opened, true);
-assert.equal(openedFirst.value, 200);
-let evalMonitor = db.prepare("SELECT status,value,alert_id FROM platform_monitors WHERE id='monitor-eval'").get();
-assert.equal(evalMonitor.status, "firing");
-assert.equal(evalMonitor.value, 200);
-assert.ok(evalMonitor.alert_id);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-eval'").get().total, 1);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-eval.%firing'").get().total, 1);
-pass("evaluator opens one alert and fires one event");
-
-const rerun = evaluateUsage("monitor-eval", evalEnd, evalStamp(evalEnd + 60_000));
-assert.equal(rerun.opened, false);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-eval'").get().total, 1);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-eval.%firing'").get().total, 1);
-assert.equal(db.prepare("SELECT alert_id FROM platform_monitors WHERE id='monitor-eval'").get().alert_id, openedFirst.alertId);
-pass("evaluator rerun is idempotent while firing");
-
-// 19. Raising the threshold resolves the open alert; a rerun fires no second event.
-db.prepare("UPDATE platform_monitors SET threshold=1000 WHERE id='monitor-eval'").run();
-const resolvedFirst = evaluateUsage("monitor-eval", evalEnd, evalStamp(evalEnd + 120_000));
-assert.equal(resolvedFirst.resolved, true);
-assert.deepEqual(
-  { ...db.prepare("SELECT status,resolved_at FROM platform_monitor_alerts WHERE id=?").get(openedFirst.alertId) },
-  { status: "resolved", resolved_at: evalStamp(evalEnd + 120_000) },
-);
-evalMonitor = db.prepare("SELECT status,alert_id FROM platform_monitors WHERE id='monitor-eval'").get();
-assert.equal(evalMonitor.status, "ok");
-assert.equal(evalMonitor.alert_id, "");
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-eval.%resolved'").get().total, 1);
-evaluateUsage("monitor-eval", evalEnd, evalStamp(evalEnd + 180_000));
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-eval.%resolved'").get().total, 1);
-pass("evaluator resolve and idempotent rerun");
-
-// 20. Probe monitors evaluate the recorded D1 signal, not an invented one.
-db.prepare(`
-  INSERT INTO platform_monitors(project_id,id,name,type,resource_type,resource_id,url,http_method,
-    interval_seconds,timeout_seconds,cooldown_seconds,created_at,updated_at)
-  VALUES (?,'monitor-probe','Probe','http','project',?,'https://example.test','GET',60,10,3600,?,?)
-`).run(project, project, stamp, stamp);
-db.prepare(`
-  INSERT INTO platform_monitor_probe_signals(project_id,monitor_id,checked_at_ms,result,latency_ms,code)
-  VALUES (?,?,?,?,?,?)
-`).run(project, "monitor-probe", evalEnd, "status_mismatch", 42, 503);
-const probeSignal = db.prepare(`
-  SELECT result,latency_ms,code FROM platform_monitor_probe_signals
-  WHERE project_id=? AND monitor_id=? AND checked_at_ms>=? ORDER BY checked_at_ms DESC LIMIT 1
-`).get(project, "monitor-probe", evalEnd - 300_000);
-assert.equal(probeSignal.result, "status_mismatch");
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_probe_signals WHERE project_id=? AND result<>'ok'").get(project).total, 1);
-pass("probe signal records a failing check");
-
-function evaluateProbe(monitorId, nowMs) {
-  const evaluatedAt = evalStamp(nowMs);
-  const monitor = db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(project, monitorId);
-  const signal = db.prepare(`
-    SELECT * FROM platform_monitor_probe_signals
-    WHERE project_id=? AND monitor_id=? AND checked_at_ms>=?
-    ORDER BY checked_at_ms DESC LIMIT 1
-  `).get(project, monitorId, nowMs - Math.max(monitor.interval_seconds * 3_000, 300_000));
-  if (!signal) {
-    db.prepare("UPDATE platform_monitors SET value=NULL,evaluated_at=? WHERE project_id=? AND id=?").run(evaluatedAt, project, monitorId);
-    return { opened: false, resolved: false };
+function resolveAlert(monitor, claim, evaluatedAt, value, check) {
+  const alert = findOpenAlert(monitor);
+  if (!alert) {
+    const state = updateState(monitor, claim, "ok", value, "", monitor.triggered_at, check, evaluatedAt);
+    return { projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: false, failed: false, state };
   }
-  if (signal.result !== "ok") {
-    return { ...ensureFiringAlert(monitor, 0, signal.result, evaluatedAt), resolved: false };
+  const resolved = db.prepare(`
+    UPDATE platform_monitor_alerts SET status='resolved', resolved_at=?, updated_at=?
+    WHERE project_id=? AND id=? AND status='firing'
+      AND EXISTS (SELECT 1 FROM platform_monitors m
+                  WHERE m.project_id=? AND m.id=? AND m.enabled=1 AND m.evaluated_at=?)
+    RETURNING id
+  `).get(evaluatedAt, evaluatedAt, monitor.project_id, alert.id, monitor.project_id, monitor.id, claim);
+  if (resolved) {
+    outboxEvent(monitor.project_id, `monitors.${monitor.id}.alerts.${alert.id}.resolved`,
+      JSON.stringify({ $id: alert.id, status: "resolved" }), evaluatedAt);
   }
-  let resolved = false;
-  const open = db.prepare("SELECT * FROM platform_monitor_alerts WHERE project_id=? AND monitor_id=? AND status='firing' ORDER BY sequence DESC LIMIT 1").get(project, monitorId);
-  if (open) {
-    const update = db.prepare("UPDATE platform_monitor_alerts SET status='resolved',resolved_at=?,updated_at=? WHERE project_id=? AND id=? AND status='firing'").run(evaluatedAt, evaluatedAt, project, open.id);
-    if (update.changes) {
+  const state = updateState(monitor, claim, "ok", value, "", monitor.triggered_at, check, evaluatedAt);
+  return {
+    projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: Boolean(resolved), failed: false, state,
+  };
+}
+
+function transition(monitor, claim, evaluatedAt, matches, value, check) {
+  if (matches) {
+    const open = findOpenAlert(monitor);
+    if (open) return continueAlert(monitor, claim, evaluatedAt, open, value, check);
+    const opening = openAlert(monitor, claim, evaluatedAt, value, check);
+    if (opening.kind === "opened") {
+      return {
+        projectId: monitor.project_id, monitorId: monitor.id, opened: true, resolved: false, failed: false,
+        alertId: opening.alert.id, state: opening.state,
+      };
+    }
+    if (opening.kind === "existing") return continueAlert(monitor, claim, evaluatedAt, opening.alert, value, check);
+    return {
+      projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: false,
+      failed: claimLive(monitor, claim), dropped: !claimLive(monitor, claim),
+    };
+  }
+  if (monitor.status === "firing" || monitor.alert_id) return resolveAlert(monitor, claim, evaluatedAt, value, check);
+  const state = updateState(monitor, claim, "ok", value, "", monitor.triggered_at, check, evaluatedAt);
+  return { projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: false, failed: false, state };
+}
+
+function evaluateMonitor(monitor, now, claim, check) {
+  const evaluatedAt = isoMs(now);
+  if (monitor.type === "usage") {
+    const value = measureUsage(monitor, now - USAGE_LAG_MS);
+    if (value === null) {
       db.prepare(`
-        INSERT INTO platform_outbox (project_id,actor_id,event,audit_event,audit_resource,payload,created_at)
-        SELECT project_id,'','monitors.'||monitor_id||'.alerts.'||id||'.resolved','','',
-               json_object('$id',id,'status',status),?2
-        FROM platform_monitor_alerts WHERE project_id=?1 AND id=?3 AND changes()=1
-      `).run(project, evaluatedAt, open.id);
-      resolved = true;
+        UPDATE platform_monitors SET value=NULL
+        WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at=?
+      `).run(monitor.project_id, monitor.id, claim);
+      return {
+        projectId: monitor.project_id, monitorId: monitor.id, opened: false, resolved: false, failed: false, value: null,
+      };
     }
+    return { ...transition(monitor, claim, evaluatedAt, compare(monitor.comparator, value, monitor.threshold), value, null), value };
   }
-  db.prepare("UPDATE platform_monitors SET status='ok',evaluated_at=?,alert_id='',result=?,latency=?,code=? WHERE project_id=? AND id=?")
-    .run(evaluatedAt, signal.result, signal.latency_ms, signal.code, project, monitorId);
-  return { opened: false, resolved };
+  const probe = check ?? { result: "ok", latency: 0, code: null };
+  recordSignal(monitor, now, claim, probe);
+  return transition(monitor, claim, evaluatedAt, probe.result !== "ok", null, probe);
 }
 
-const probeOpened = evaluateProbe("monitor-probe", evalEnd);
-assert.equal(probeOpened.opened, true);
-assert.deepEqual(
-  { ...db.prepare("SELECT status,result,metric,comparator FROM platform_monitor_alerts WHERE id=?").get(probeOpened.alertId) },
-  { status: "firing", result: "status_mismatch", metric: "", comparator: "" },
-);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%firing'").get().total, 1);
-evaluateProbe("monitor-probe", evalEnd + 30_000);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-probe'").get().total, 1);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%firing'").get().total, 1);
-pass("probe evaluator opens once and is idempotent");
+function scheduledRun(now, { budget = EVALUATE_BATCH, probes = {} } = {}) {
+  const claim = isoMs(now);
+  const outcomes = [];
+  let evaluated = 0;
+  for (const candidate of dueCandidates(now)) {
+    if (evaluated >= budget) break;
+    if (!isDue(candidate, now)) continue;
+    const monitor = claimMonitor(candidate, claim);
+    if (!monitor) continue;
+    evaluated += 1;
+    outcomes.push(evaluateMonitor(monitor, now, claim, probes[monitor.id]));
+  }
+  return outcomes;
+}
 
+pauseAll();
+insertScheduled({ id: "monitor-fresh", evaluated_at: isoMs(scheduleBase - 1_000) });
+insertScheduled({ id: "monitor-old", evaluated_at: isoMs(scheduleBase - 3_600_000) });
+insertScheduled({ id: "monitor-never" });
+assert.deepEqual(dueCandidates(scheduleBase).map((row) => row.id), ["monitor-never", "monitor-old"]);
+const dueRun = scheduledRun(scheduleBase);
+assert.deepEqual(dueRun.map((outcome) => outcome.monitorId), ["monitor-never", "monitor-old"]);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result FROM platform_monitors WHERE id='monitor-old'").get() },
+  { status: "ok", result: "ok" },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id IN ('monitor-old','monitor-never')").get().total, 0);
+assert.deepEqual(
+  db.prepare("SELECT monitor_id,result FROM platform_monitor_probe_signals ORDER BY monitor_id").all()
+    .map((row) => [row.monitor_id, row.result]),
+  [["monitor-never", "ok"], ["monitor-old", "ok"]],
+);
+assert.equal(db.prepare("SELECT evaluated_at FROM platform_monitors WHERE id='monitor-fresh'").get().evaluated_at, isoMs(scheduleBase - 1_000));
+pass("scheduled evaluator claims only due monitors, oldest first");
+
+// 19. The per-run batch resumes with the monitors it did not reach.
+pauseAll();
+insertScheduled({ id: "monitor-limit-a", evaluated_at: isoMs(scheduleBase - 130_000) });
+insertScheduled({ id: "monitor-limit-b", evaluated_at: isoMs(scheduleBase - 125_000) });
+insertScheduled({ id: "monitor-limit-c", evaluated_at: isoMs(scheduleBase - 120_000) });
+assert.deepEqual(scheduledRun(scheduleBase, { budget: 1 }).map((outcome) => outcome.monitorId), ["monitor-limit-a"]);
+assert.deepEqual(scheduledRun(scheduleBase, { budget: 1 }).map((outcome) => outcome.monitorId), ["monitor-limit-b"]);
+assert.deepEqual(scheduledRun(scheduleBase, { budget: 1 }).map((outcome) => outcome.monitorId), ["monitor-limit-c"]);
+assert.deepEqual(scheduledRun(scheduleBase, { budget: 1 }), []);
+pass("scheduled evaluator resumes with the next due monitor");
+
+// 20. A paused monitor is never claimed, and a pause that lands while its
+//     check runs fences every write the evaluation would make.
+pauseAll();
+insertScheduled({ id: "monitor-paused", enabled: 0, evaluated_at: isoMs(scheduleBase - 3_600_000) });
+assert.deepEqual(dueCandidates(scheduleBase), []);
+assert.deepEqual(scheduledRun(scheduleBase), []);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result,evaluated_at FROM platform_monitors WHERE id='monitor-paused'").get() },
+  { status: "ok", result: null, evaluated_at: isoMs(scheduleBase - 3_600_000) },
+);
+
+const midflight = insertScheduled({ id: "monitor-paused-midflight", evaluated_at: isoMs(scheduleBase - 3_600_000) });
+const midflightClaim = isoMs(scheduleBase);
+const claimedMidflight = claimMonitor(midflight, midflightClaim);
+assert.equal(claimedMidflight.evaluated_at, midflightClaim);
+db.prepare("UPDATE platform_monitors SET enabled=0 WHERE project_id=? AND id=?").run(project, "monitor-paused-midflight");
+const dropped = evaluateMonitor(claimedMidflight, scheduleBase, midflightClaim,
+  { result: "status_mismatch", latency: 12, code: 503 });
+assert.equal(dropped.failed, false);
+assert.equal(dropped.opened, false);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-paused-midflight'").get().total, 0);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_probe_signals WHERE monitor_id='monitor-paused-midflight'").get().total, 0);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result FROM platform_monitors WHERE id='monitor-paused-midflight'").get() },
+  { status: "ok", result: null },
+);
+pass("paused monitors are not claimed and a mid-check pause drops every write");
+
+// 21. The claim is a lease: a second run cannot take it before the cadence,
+//     it expires exactly when the monitor is due again, and a write fenced on
+//     the expired lease is refused.
+pauseAll();
+const leased = insertScheduled({ id: "monitor-lease", evaluated_at: isoMs(scheduleBase - 3_600_000) });
+const lease = isoMs(scheduleBase);
+const claimedLease = claimMonitor(leased, lease);
+assert.equal(claimedLease.evaluated_at, lease);
+assert.equal(isDue(claimedLease, scheduleBase + 1_000), false);
+assert.equal(claimMonitor(claimedLease, isoMs(scheduleBase + 1_000)), null);
+assert.equal(isDue(claimedLease, scheduleBase + 60_000), true);
+const reclaimable = db.prepare("SELECT * FROM platform_monitors WHERE project_id=? AND id=?").get(project, "monitor-lease");
+const reclaimed = claimMonitor(reclaimable, isoMs(scheduleBase + 60_000));
+assert.equal(reclaimed.evaluated_at, isoMs(scheduleBase + 60_000));
+assert.equal(db.prepare(`
+  UPDATE platform_monitors SET status='firing'
+  WHERE project_id=? AND id=? AND enabled=1 AND evaluated_at=? RETURNING id
+`).get(project, "monitor-lease", lease), undefined);
+assert.equal(db.prepare("SELECT status FROM platform_monitors WHERE id='monitor-lease'").get().status, "ok");
+pass("claim is a lease: a second run waits for the cadence and a stale write is refused");
+
+// 22. A failing probe opens one alert and fires one event; replaying the same
+//     lease folds the reading into that alert without a second open.
+pauseAll();
+const httpMonitor = insertScheduled({ id: "monitor-http-sched", evaluated_at: isoMs(scheduleBase - 3_600_000) });
+const failureRun = scheduledRun(scheduleBase, {
+  probes: { "monitor-http-sched": { result: "status_mismatch", latency: 42, code: 503 } },
+});
+assert.equal(failureRun.length, 1);
+assert.equal(failureRun[0].opened, true);
+const httpAlert = failureRun[0].alertId;
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result,value,peak FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(project, httpAlert) },
+  { status: "firing", result: "status_mismatch", value: 0, peak: 0 },
+);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,result,latency,code FROM platform_monitors WHERE id='monitor-http-sched'").get() },
+  { status: "firing", result: "status_mismatch", latency: 42, code: 503 },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitors WHERE id='monitor-http-sched'").get().total, 1);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-http-sched.%firing'").get().total, 1);
+assert.deepEqual(
+  { ...db.prepare("SELECT result,latency_ms,code FROM platform_monitor_probe_signals WHERE monitor_id='monitor-http-sched'").get() },
+  { result: "status_mismatch", latency_ms: 42, code: 503 },
+);
+const replayMonitor = db.prepare("SELECT * FROM platform_monitors WHERE id='monitor-http-sched'").get();
+const replay = evaluateMonitor(replayMonitor, scheduleBase, isoMs(scheduleBase),
+  { result: "status_mismatch", latency: 50, code: 503 });
+assert.equal(replay.opened, false);
+assert.equal(replay.alertId, httpAlert);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-http-sched'").get().total, 1);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-http-sched.%firing'").get().total, 1);
+pass("a failing probe opens one alert and a replay opens none");
+
+// 23. A derived alert ID that already belongs to a resolved alert falls back
+//     to the reference's suffixed ID instead of losing the firing.
+pauseAll();
+const colliding = insertScheduled({ id: "monitor-collision", evaluated_at: isoMs(scheduleBase - 3_600_000) });
+const collisionClaim = isoMs(scheduleBase);
+const collisionId = createHash("md5").update(`${colliding.sequence}:${collisionClaim}`).digest("hex");
+insertAlert.run(project, collisionId, "monitor-collision", "Scheduled check", "resolved", "project", project,
+  "", "", 0, 1, 1, 0, "[]", "warning", later, stamp, later);
+const collisionRun = scheduledRun(scheduleBase, {
+  probes: { "monitor-collision": { result: "status_mismatch", latency: 7, code: 500 } },
+});
+assert.equal(collisionRun.length, 1);
+assert.equal(collisionRun[0].alertId, `${collisionId}-2`);
+assert.equal(db.prepare("SELECT status FROM platform_monitor_alerts WHERE id=?").get(collisionId).status, "resolved");
+assert.equal(db.prepare("SELECT status FROM platform_monitor_alerts WHERE id=?").get(`${collisionId}-2`).status, "firing");
+pass("an alert ID collision falls back to the suffixed ID");
+
+// 24. Recovery resolves the open alert, fires one event, and keeps the history.
+const recoveryRun = scheduledRun(scheduleBase + 60_000, {
+  probes: { "monitor-http-sched": { result: "ok", latency: 12, code: 200 } },
+});
+const recovered = recoveryRun.find((outcome) => outcome.monitorId === "monitor-http-sched");
+assert.equal(recovered.resolved, true);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,resolved_at FROM platform_monitor_alerts WHERE id=?").get(httpAlert) },
+  { status: "resolved", resolved_at: isoMs(scheduleBase + 60_000) },
+);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,alert_id,result,latency,code FROM platform_monitors WHERE id='monitor-http-sched'").get() },
+  { status: "ok", alert_id: "", result: "ok", latency: 12, code: 200 },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-http-sched.%resolved'").get().total, 1);
+assert.deepEqual(
+  scheduledRun(scheduleBase + 120_000, {
+    probes: { "monitor-http-sched": { result: "ok", latency: 11, code: 200 } },
+  }).filter((outcome) => outcome.monitorId === "monitor-http-sched" && outcome.resolved),
+  [],
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-http-sched.%resolved'").get().total, 1);
+pass("recovery resolves the alert once and keeps the history");
+
+// 25. A usage monitor compares the readings in its window: a counter is summed,
+//     a window with no rows is not a recovery, and raising the threshold resolves.
+pauseAll();
+const usageEnd = scheduleBase + 1_200_000;
+insertScheduled({
+  id: "monitor-usage-sched",
+  type: "usage",
+  metric: "network.requests",
+  comparator: "greaterThan",
+  threshold: 100,
+  window_seconds: 3_600,
+  interval_seconds: 0,
+  timeout_seconds: 0,
+  url: "",
+  http_method: "",
+  status_codes: "[]",
+  evaluated_at: isoMs(usageEnd - 3_600_000),
+});
+metric(project, "network.requests", "", "", "counter", usageEnd - USAGE_LAG_MS - 600_000, 150);
+metric(project, "network.requests", "", "", "counter", usageEnd - USAGE_LAG_MS - 300_000, 50);
+metric(project, "network.requests", "", "", "counter", usageEnd - 7_200_000, 999);
+const usageOpen = scheduledRun(usageEnd);
+assert.equal(usageOpen.length, 1);
+assert.equal(usageOpen[0].value, 200);
+assert.equal(usageOpen[0].opened, true);
+const usageAlert = usageOpen[0].alertId;
+assert.deepEqual(
+  { ...db.prepare("SELECT status,value FROM platform_monitors WHERE id='monitor-usage-sched'").get() },
+  { status: "firing", value: 200 },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-usage-sched'").get().total, 1);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-usage-sched.%firing'").get().total, 1);
+
+const usageRerun = scheduledRun(usageEnd + 60_000);
+assert.equal(usageRerun[0].opened, false);
+assert.equal(usageRerun[0].alertId, usageAlert);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE monitor_id='monitor-usage-sched'").get().total, 1);
+
+db.prepare("DELETE FROM platform_monitor_usage_metrics WHERE project_id=? AND metric='network.requests'").run(project);
+const noReading = scheduledRun(usageEnd + 120_000);
+assert.equal(noReading[0].value, null);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,value FROM platform_monitors WHERE id='monitor-usage-sched'").get() },
+  { status: "firing", value: null },
+);
+assert.equal(db.prepare("SELECT status FROM platform_monitor_alerts WHERE id=?").get(usageAlert).status, "firing");
+
+metric(project, "network.requests", "", "", "counter", usageEnd + 180_000 - USAGE_LAG_MS - 60_000, 200);
+db.prepare("UPDATE platform_monitors SET threshold=1000 WHERE project_id=? AND id=?").run(project, "monitor-usage-sched");
+const usageResolved = scheduledRun(usageEnd + 180_000);
+assert.equal(usageResolved[0].resolved, true);
+assert.deepEqual(
+  { ...db.prepare("SELECT status,resolved_at FROM platform_monitor_alerts WHERE id=?").get(usageAlert) },
+  { status: "resolved", resolved_at: isoMs(usageEnd + 180_000) },
+);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-usage-sched.%resolved'").get().total, 1);
+pass("usage threshold opens, ignores an empty window, and resolves");
+
+// 26. A run is global but every read and write is project-scoped: two projects
+//     may use the same monitor ID and even derive the same alert ID.
+pauseAll();
+const sharedEnd = scheduleBase + 2_400_000;
+const sharedOptions = {
+  id: "monitor-shared",
+  sequence: 7,
+  type: "usage",
+  metric: "network.requests",
+  comparator: "greaterThan",
+  threshold: 1000,
+  window_seconds: 3_600,
+  interval_seconds: 0,
+  timeout_seconds: 0,
+  url: "",
+  http_method: "",
+  status_codes: "[]",
+  evaluated_at: isoMs(sharedEnd - 3_600_000),
+};
+insertScheduled({ ...sharedOptions, project_id: project, resource_id: project });
+insertScheduled({ ...sharedOptions, project_id: other, resource_id: other });
+metric(project, "network.requests", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 500);
+metric(other, "network.requests", "", "", "counter", sharedEnd - USAGE_LAG_MS - 60_000, 9_000);
+const sharedRun = scheduledRun(sharedEnd);
+assert.equal(sharedRun.length, 2);
+const mine = sharedRun.find((outcome) => outcome.projectId === project);
+const theirs = sharedRun.find((outcome) => outcome.projectId === other);
+assert.equal(mine.value, 500);
+assert.equal(theirs.value, 9_000);
+assert.equal(mine.alertId, theirs.alertId);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(project, mine.alertId).total, 1);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(other, theirs.alertId).total, 1);
+assert.equal(db.prepare("SELECT value FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(project, mine.alertId).value, 500);
+assert.equal(db.prepare("SELECT value FROM platform_monitor_alerts WHERE project_id=? AND id=?").get(other, theirs.alertId).value, 9_000);
+assert.equal(db.prepare("SELECT count(*) AS total FROM platform_monitor_usage_metrics WHERE project_id=? AND metric='network.requests'").get(project).total, 2);
+pass("evaluation is project-scoped even with colliding monitor and alert IDs");
+
+// 27. Recording a check prunes the monitor's older readings, so the signal
+//     table grows with the monitors rather than with time.
+pauseAll();
+const retained = insertScheduled({ id: "monitor-retention", evaluated_at: isoMs(scheduleBase - 3_600_000) });
 db.prepare(`
   INSERT INTO platform_monitor_probe_signals(project_id,monitor_id,checked_at_ms,result,latency_ms,code)
   VALUES (?,?,?,?,?,?)
-`).run(project, "monitor-probe", evalEnd + 60_000, "ok", 12, 200);
-const probeResolved = evaluateProbe("monitor-probe", evalEnd + 60_000);
-assert.equal(probeResolved.resolved, true);
-assert.equal(db.prepare("SELECT status FROM platform_monitor_alerts WHERE id=?").get(probeOpened.alertId).status, "resolved");
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%resolved'").get().total, 1);
-evaluateProbe("monitor-probe", evalEnd + 90_000);
-assert.equal(db.prepare("SELECT count(*) AS total FROM platform_outbox WHERE event LIKE 'monitors.monitor-probe.%resolved'").get().total, 1);
-pass("probe evaluator resolves once and is idempotent");
+`).run(project, "monitor-retention", scheduleBase - 3_600_000, "ok", 5, 200);
+scheduledRun(scheduleBase, {
+  probes: { "monitor-retention": { result: "ok", latency: 4, code: 200 } },
+});
+assert.deepEqual(
+  db.prepare("SELECT checked_at_ms FROM platform_monitor_probe_signals WHERE monitor_id='monitor-retention' ORDER BY checked_at_ms").all()
+    .map((row) => row.checked_at_ms),
+  [scheduleBase],
+);
+pass("probe readings are pruned to the monitor's retention window");
 
 console.log(`alerts-proof: ${passed.length} scenarios passed`);

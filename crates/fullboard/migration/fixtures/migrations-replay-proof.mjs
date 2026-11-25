@@ -31,13 +31,24 @@
 //   * the migrations that are safe to re-apply (0093, 0094, 0095, 0098, 0135)
 //     run a second time on the populated database without a duplicate object
 //     error and keep the rows. 0130 and 0131 are drop-and-rebuild migrations
-//     and are one-shot: a second run would drop the index 0137 adds to the
-//     outbox and the triggers 0134 adds to the relation table.
+//     and are one-shot: a second run drops the indexes 0137/0141 add to the
+//     outbox and the triggers 0134 adds to the relation table, and 0130 resets
+//     a webhook delivery's claim token;
+//   * an upgrade database stopped before 0130 and then finished with 0130-0142
+//     produces the same schema as a fresh apply, keeps outbox ids and ledgers,
+//     and shows the two documented data losses (0130 clears `claim_token`,
+//     0131 drops an orphan edge);
+//   * the `d1_migrations` ledger applies each filename once, treats a renamed
+//     file as pending, ignores edited contents, and records nothing for a
+//     failed file;
+//   * every direct project foreign key cascades, and a fully seeded project
+//     leaves no tenant row behind after `DELETE FROM platform_projects`.
 //
-// Counts re-measured on 2026-11-24 after 0139-0140 (the project-scoped IDs
-// rebuild and the compute deployment lookup index): 126 migrations, 152
-// logical tables, 13 FTS5 tables with 64 shadow tables, 21 views, 178 triggers
-// and 198 explicit indexes.
+// Counts re-measured on 2026-11-25 after 0141-0142: 129 migrations, 153
+// logical tables, 13 FTS5 tables with 64 shadow tables, 22 views, 182 triggers
+// and 218 explicit indexes. The tree currently ships two files numbered 0141
+// (`0141_project_metadata_secrets.sql`, `0141_retention.sql`); both apply in
+// filename order, and the filename-numbering scenario reports the collision.
 //
 // The proof needs no Worker bundle, Wrangler or Cloudflare account.
 
@@ -52,28 +63,29 @@ const migrations = resolve(here, "../../worker/migrations");
 const migrationFiles = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 const sources = migrationFiles.map((file) => ({ file, sql: readFileSync(resolve(migrations, file), "utf8") }));
 
-// Measured on 2026-11-24 over the 126 migrations in the tree. `platform_record_search`
+// Measured on 2026-11-25 over the 129 migrations in the tree. `platform_record_search`
 // is external-content since 0132, so it creates four shadow tables and the other
 // twelve FTS5 tables five each (64 in total). Update these numbers with the
 // migration that changes the schema; a mismatch means the replay no longer
 // produces the schema the rest of the repository expects.
 const EXPECTED = {
-  migrations: 126,
-  plainTables: 152,
+  migrations: 129,
+  plainTables: 153,
   ftsTables: 13,
   shadowTables: 64,
-  views: 21,
-  triggers: 178,
-  indexes: 198,
+  views: 22,
+  triggers: 182,
+  indexes: 218,
 };
 
 // Migrations whose statements are written to survive a second application:
 // `IF NOT EXISTS` guards for 0093/0094/0095/0098/0135. 0130 and 0131 are
 // deliberately not in this list: they drop and rebuild their table, so a second
-// run would drop the objects later migrations added to it (0137's
-// `platform_outbox_delivered` index, 0134's relation validation triggers). The
-// other migrations are one-shot schema changes that Wrangler records and never
-// replays.
+// run drops the objects later migrations added to it (0137's
+// `platform_outbox_delivered` and 0141's `platform_outbox_audit` index, 0134's
+// relation validation triggers) and 0130 restores a webhook delivery without
+// its `claim_token`. The other migrations are one-shot schema changes that
+// Wrangler records and never replays.
 const replayable = [
   "0093_record_relations.sql",
   "0094_transaction_relations.sql",
@@ -88,9 +100,23 @@ const COLLECTION = "replay-collection";
 const STAMP = "2026-11-24T00:00:00.000Z";
 
 let scenarios = 0;
+const failures = [];
 const pass = (scenario) => {
   scenarios += 1;
   console.log("pass", scenario);
+};
+// New scenarios report independently so one product defect (for example a
+// duplicate migration number) still lets the replay and the other scenarios
+// produce a result. An existing top-level `assert` remains fatal.
+const check = (scenario, body) => {
+  try {
+    body();
+    pass(scenario);
+  } catch (error) {
+    scenarios += 1;
+    failures.push({ scenario, error });
+    console.log("fail", scenario, "-", error.message);
+  }
 };
 
 // ---------------------------------------------------------------------------
@@ -174,10 +200,32 @@ function scanDefinitions() {
 
 assert.equal(migrationFiles.length, EXPECTED.migrations, "the replay set has the expected number of migrations");
 const migrationNumbers = migrationFiles.map((file) => Number.parseInt(file.slice(0, 4), 10));
-assert.equal(new Set(migrationNumbers).size, migrationNumbers.length, "migration numbers are unique");
 assert.deepEqual(migrationNumbers, [...migrationNumbers].sort((left, right) => left - right), "migrations are ordered");
 assert.deepEqual(scanDefinitions().duplicates, [], "no migration duplicates an object another migration created");
 pass(`all ${migrationFiles.length} migrations are ordered and define each object once`);
+
+// Wrangler records a migration by filename, so two files may share a numeric
+// prefix without breaking the apply order; the numbering convention still
+// promises one file per number, and a collision hides an easy renumbering
+// mistake. This scenario reports independently because it is about delivery
+// hygiene, not about whether the SQL replays.
+check("migration filenames and numeric prefixes are unique", () => {
+  const lower = migrationFiles.map((file) => file.toLowerCase());
+  assert.equal(new Set(lower).size, lower.length, "migration filenames are unique (case-insensitive)");
+  const malformed = migrationFiles.filter((file) => !/^\d{4}_[a-z0-9_]+\.sql$/.test(file));
+  assert.deepEqual(malformed, [], "migration filenames follow NNNN_snake_case.sql");
+  const byNumber = new Map();
+  for (const file of migrationFiles) {
+    const number = file.slice(0, 4);
+    byNumber.set(number, [...(byNumber.get(number) ?? []), file]);
+  }
+  const collisions = [...byNumber].filter(([, files]) => files.length > 1);
+  assert.deepEqual(
+    collisions,
+    [],
+    `migration numbers are used once: ${collisions.map(([number, files]) => `${number} -> ${files.join(", ")}`).join("; ")}`,
+  );
+});
 
 const videoProfiles = sources.filter(({ sql }) => /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?platform_video_profiles\b/i.test(sql));
 assert.deepEqual(

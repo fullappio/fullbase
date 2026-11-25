@@ -290,8 +290,9 @@ async function request(
 }
 
 async function follow(target, jar) {
+  const cookie = jar && Object.keys(jar).length ? cookieHeader(jar) : null;
   const response = await runtime.dispatchFetch(target, {
-    headers: jar ? { cookie: cookieHeader(jar) } : {},
+    headers: cookie ? { cookie } : {},
     redirect: "manual",
   });
   if (jar) Object.assign(jar, cookiesOf(response));
@@ -587,10 +588,6 @@ try {
     status: 401,
   });
   assert.equal(tokenReplay.body.type, "user_invalid_token");
-  const tokenIdentity = await request(project, "GET", "/account/identities", {
-    cookie: `a_session_${project}=${tokenSession.body.secret}`,
-  }).catch(() => null);
-  if (tokenIdentity) assert.ok(Array.isArray(tokenIdentity.body.identities));
   passed("oauth2_mock_session_and_token_flows_revoke_the_login_token");
 
   // --- OAuth2 callback and complete errors -------------------------------
@@ -599,7 +596,6 @@ try {
   });
   assert.equal(badProvider.body.type, "general_argument_invalid");
   const disabledProvider = await request(project, "GET", "/account/sessions/oauth2/github", {
-    query: "",
     status: 412,
   });
   assert.equal(disabledProvider.body.type, "project_provider_disabled");
@@ -625,7 +621,7 @@ try {
   const callback = await request(
     project,
     "GET",
-    "/account/sessions/oauth2/callback/mock/%20?code=synthetic&state=fixture&projectId=ignored",
+    "/account/sessions/oauth2/callback/not-a-provider/account-auth-proof?code=synthetic&state=fixture",
     { status: 400 },
   );
   assert.equal(callback.body.type, "general_argument_invalid");

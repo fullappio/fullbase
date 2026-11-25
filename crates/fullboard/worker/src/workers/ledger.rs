@@ -41,12 +41,18 @@ pub(super) async fn load(env: &Env) -> BTreeMap<String, i64> {
         Ok(rows) => match rows.results::<Started>() {
             Ok(rows) => rows.into_iter().map(|row| (row.name, row.last_started_ms)).collect(),
             Err(error) => {
-                worker::console_error!("Could not decode the scheduled-task ledger: {error}");
+                worker::console_error!(
+                    "Could not decode the scheduled-task ledger: {}",
+                    crate::observability::redact_text(&error.to_string())
+                );
                 BTreeMap::new()
             }
         },
         Err(error) => {
-            worker::console_error!("Could not load the scheduled-task ledger: {error}");
+            worker::console_error!(
+                "Could not load the scheduled-task ledger: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             BTreeMap::new()
         }
     }
@@ -189,14 +195,20 @@ pub(super) async fn acquire(env: &Env) -> Option<Lease> {
     let db = match env.d1("PLATFORM") {
         Ok(db) => db,
         Err(error) => {
-            worker::console_error!("Cron matrix lease unavailable: {error}");
+            worker::console_error!(
+                "Cron matrix lease unavailable: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             return None;
         }
     };
     let token = match identifiers::mutation_token() {
         Ok(token) => token,
         Err(error) => {
-            worker::console_error!("Could not mint the Cron matrix token: {error}");
+            worker::console_error!(
+                "Could not mint the Cron matrix token: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             return None;
         }
     };
@@ -219,7 +231,10 @@ pub(super) async fn acquire(env: &Env) -> Option<Lease> {
     ]) {
         Ok(bound) => bound,
         Err(error) => {
-            worker::console_error!("Could not bind the Cron matrix lease: {error}");
+            worker::console_error!(
+                "Could not bind the Cron matrix lease: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             return None;
         }
     };
@@ -230,7 +245,10 @@ pub(super) async fn acquire(env: &Env) -> Option<Lease> {
             None
         }
         Err(error) => {
-            worker::console_error!("Could not acquire the Cron matrix lease: {error}");
+            worker::console_error!(
+                "Could not acquire the Cron matrix lease: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             None
         }
     }

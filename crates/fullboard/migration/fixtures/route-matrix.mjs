@@ -740,6 +740,13 @@ RULES.push(
     POST: { anchor: "action.strip_prefix(\"builds/\")" },
   }),
 );
+RULES.push(
+  R("Sites", "/v1/sites/:siteId/logs", "project/site_logs.rs", { GET: { anchor: 'suffix == "logs"' } }),
+  R("Sites", "/v1/sites/:siteId/logs/:logId", "project/site_logs.rs", {
+    GET: { anchor: "Self::Get(site, log)" },
+    DELETE: { anchor: "Self::Delete(site, log)" },
+  }),
+);
 RULES.push(R("Functions", "/v1/jobs/event", "project/compute.rs", { POST: { anchor: 'path == "/v1/jobs/event"' } }));
 
 // -- GraphQL ---------------------------------------------------------------
@@ -988,38 +995,13 @@ RULES.push(
     POST: { anchor: '"/v1/projects"' },
   }),
   R("Projects", "/v1/projects/:projectId", "project/directory.rs", {
-    GET: { anchor: "(Method::Get, false, None)" },
     PATCH: { anchor: "Self::Update { organization, id }" },
-    DELETE: { anchor: "Self::Delete(id)" },
   }),
-  R("Projects", "/v1/projects/:projectId/labels", "project.rs", { PUT: { anchor: '"/v1/projects/"' } }),
   R("Projects", "/v1/projects/:projectId/team", "project/directory.rs", { PATCH: { anchor: 'Some("team")' } }),
-  R("Projects", "/v1/projects/:projectId/auth/:policy", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
   R("Projects", "/v1/projects/:projectId/auth/mock-numbers", "project/directory.rs", {
     PATCH: { anchor: '"auth/mock-numbers"' },
   }),
-  R("Projects", "/v1/projects/:projectId/api", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/service", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/account-devices", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/duration", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/limit", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/max-sessions", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/memberships-privacy", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/password-dictionary", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/password-history", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/personal-data", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/session-alerts", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/auth/session-invalidation", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
-  R("Projects", "/v1/projects/:projectId/platforms", "project.rs", {
-    GET: { anchor: "Self::Platform(route, Some(project))" },
-    POST: { anchor: "Self::Platform(route, Some(project))" },
-  }),
-  R("Projects", "/v1/projects/:projectId/platforms/:platformId", "project.rs", {
-    GET: { anchor: "Self::Platform(route, Some(project))" },
-    PUT: { anchor: "Self::Platform(route, Some(project))" },
-    DELETE: { anchor: "Self::Platform(route, Some(project))" },
-  }),
-  R("Projects", "/v1/projects/:projectId/jwts", "project.rs", { POST: { anchor: "Self::Key(route, Some(project))" } }),
+  R("Projects", "/v1/projects/:projectId/oauth2", "project.rs", { PATCH: { anchor: "Self::OAuth2Legacy(project)" } }),
   R("Projects", "/v1/projects/:projectId/schedules", "project/directory.rs", {
     GET: { anchor: 'Some("schedules")' },
     POST: { anchor: 'Some("schedules")' },
@@ -1031,50 +1013,85 @@ RULES.push(
   R("Projects", "/v1/projects/:projectId/stages/:stageId", "project/directory.rs", {
     PATCH: { anchor: 'strip_prefix("stages/")' },
   }),
-  R("Projects", "/v1/projects/:projectId/smtp", "project.rs", { PATCH: { anchor: "Self::Smtp(route, Some(project))" } }),
-  R("Projects", "/v1/projects/:projectId/smtp/tests", "project.rs", {
+  R("Projects", "/v1/projects/:projectId/templates/email", "project.rs", {
+    DELETE: { anchor: "Self::EmailTemplate(route, Some(project))" },
+  }),
+  R("Projects", "/v1/projects/:projectId/templates/email/:templateId/:locale", "project.rs", {
+    DELETE: { anchor: "Self::EmailTemplate(route, Some(project))" },
+  }),
+
+  // The `Project` module also owns `/v1/projects/:projectId/...` aliases.
+  R("Project", "/v1/projects/:projectId", "project.rs", {
+    GET: { anchor: "Self::Get(Some(tail))" },
+    DELETE: { anchor: "Self::DeleteProject(Some(tail))" },
+  }),
+  R("Project", "/v1/projects/:projectId/labels", "project.rs", { PUT: { anchor: '"/v1/projects/"' } }),
+  R("Project", "/v1/projects/:projectId/api", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
+  R("Project", "/v1/projects/:projectId/service", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
+  R("Project", "/v1/projects/:projectId/auth/:methodId", "project.rs", { PATCH: { anchor: "controls::Control::legacy" } }),
+  R("Project", "/v1/projects/:projectId/auth/:policy", "project.rs", { PATCH: { anchor: "policies::legacy" } }),
+  R("Project", "/v1/projects/:projectId/keys", "project.rs", {
+    GET: { anchor: "Self::Key(route, Some(project))" },
+    POST: { anchor: "Self::Key(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/keys/:keyId", "project.rs", {
+    GET: { anchor: "Self::Key(route, Some(project))" },
+    PUT: { anchor: "Self::Key(route, Some(project))" },
+    DELETE: { anchor: "Self::Key(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/jwts", "project.rs", { POST: { anchor: "Self::Key(route, Some(project))" } }),
+  R("Project", "/v1/projects/:projectId/platforms", "project.rs", {
+    GET: { anchor: "Self::Platform(route, Some(project))" },
+    POST: { anchor: "Self::Platform(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/platforms/:platformId", "project.rs", {
+    GET: { anchor: "Self::Platform(route, Some(project))" },
+    PUT: { anchor: "Self::Platform(route, Some(project))" },
+    DELETE: { anchor: "Self::Platform(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/templates/email", "project.rs", {
+    PATCH: { anchor: "Self::EmailTemplate(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/templates/email/:templateId/:locale", "project.rs", {
+    GET: { anchor: "Self::EmailTemplate(route, Some(project))" },
+    PATCH: { anchor: "Self::EmailTemplate(route, Some(project))" },
+  }),
+  R("Project", "/v1/projects/:projectId/smtp", "project.rs", { PATCH: { anchor: "Self::Smtp(route, Some(project))" } }),
+  R("Project", "/v1/projects/:projectId/smtp/tests", "project.rs", {
     POST: {
       anchor: "Self::Smtp(route, Some(project))",
       status: "partial",
       note: "handler exists; always 501 (no SMTP transport)",
     },
   }),
-  R("Projects", "/v1/projects/:projectId/ldap", "project.rs", { PATCH: { anchor: "Self::Ldap(route, Some(project))" } }),
-  R("Projects", "/v1/projects/:projectId/ldap/tests", "project.rs", {
+  R("Project", "/v1/projects/:projectId/ldap", "project.rs", { PATCH: { anchor: "Self::Ldap(route, Some(project))" } }),
+  R("Project", "/v1/projects/:projectId/ldap/tests", "project.rs", {
     POST: {
       anchor: "Self::Ldap(route, Some(project))",
       status: "partial",
       note: "handler exists; always 501 (no LDAP transport)",
     },
   }),
-  R("Projects", "/v1/projects/:projectId/templates/email", "project.rs", {
-    PATCH: { anchor: "Self::EmailTemplate(route, Some(project))" },
-    DELETE: { anchor: "Self::EmailTemplate(route, Some(project))" },
-  }),
-  R("Projects", "/v1/projects/:projectId/templates/email/:templateId/:locale", "project.rs", {
-    GET: { anchor: "Self::EmailTemplate(route, Some(project))" },
-    PATCH: { anchor: "Self::EmailTemplate(route, Some(project))" },
-    DELETE: { anchor: "Self::EmailTemplate(route, Some(project))" },
-  }),
-  R("Projects", "/v1/projects/:projectId/videos/profiles", "project.rs", {
+  R("Project", "/v1/projects/:projectId/videos/profiles", "project.rs", {
     GET: { anchor: "Self::VideoProfile(route, Some(project))" },
     POST: { anchor: "Self::VideoProfile(route, Some(project))" },
   }),
-  R("Projects", "/v1/projects/:projectId/videos/profiles/:profileId", "project.rs", {
+  R("Project", "/v1/projects/:projectId/videos/profiles/:profileId", "project.rs", {
     GET: { anchor: "Self::VideoProfile(route, Some(project))" },
     PATCH: { anchor: "Self::VideoProfile(route, Some(project))" },
     DELETE: { anchor: "Self::VideoProfile(route, Some(project))" },
   }),
-  R("Projects", "/v1/projects/:projectId/webhooks", "webhooks.rs", {
-    GET: { anchor: "tail == \"webhooks\"" },
-    POST: { anchor: "tail == \"webhooks\"" },
+
+  R("Webhooks", "/v1/projects/:projectId/webhooks", "webhooks.rs", {
+    GET: { anchor: 'tail == "webhooks"' },
+    POST: { anchor: 'tail == "webhooks"' },
   }),
-  R("Projects", "/v1/projects/:projectId/webhooks/:webhookId", "webhooks.rs", {
-    GET: { anchor: "strip_prefix(\"webhooks/\")" },
-    PUT: { anchor: "strip_prefix(\"webhooks/\")" },
-    DELETE: { anchor: "strip_prefix(\"webhooks/\")" },
+  R("Webhooks", "/v1/projects/:projectId/webhooks/:webhookId", "webhooks.rs", {
+    GET: { anchor: 'strip_prefix("webhooks/")' },
+    PUT: { anchor: 'strip_prefix("webhooks/")' },
+    DELETE: { anchor: 'strip_prefix("webhooks/")' },
   }),
-  R("Projects", "/v1/projects/:projectId/webhooks/:webhookId/signature", "webhooks.rs", {
+  R("Webhooks", "/v1/projects/:projectId/webhooks/:webhookId/signature", "webhooks.rs", {
     PATCH: { anchor: 'strip_suffix("/signature")' },
   }),
 );
@@ -1133,6 +1150,12 @@ RULES.push(
   }),
   R("Project", "/v1/project/keys/ephemeral", "project.rs", { POST: { anchor: "Self::Key(route, None)" } }),
   R("Project", "/v1/project/platforms", "project.rs", { GET: { anchor: "Self::Platform(route, None)" } }),
+  R("Project", "/v1/project/platforms/:kind", "project.rs", {
+    POST: { anchor: "(Method::Post, Some(kind), None) if !legacy" },
+  }),
+  R("Project", "/v1/project/platforms/:kind/:platformId", "project.rs", {
+    PUT: { anchor: "(Method::Put, Some(kind), Some(id)) if !legacy" },
+  }),
   R("Project", "/v1/project/platforms/:platformId", "project.rs", {
     GET: { anchor: "Self::Platform(route, None)" },
     DELETE: { anchor: "Self::Platform(route, None)" },
@@ -1189,6 +1212,9 @@ RULES.push(
   }),
   R("Project", "/v1/project/policies/:policyId", "project/policies.rs", { PATCH: { anchor: "http_alias" } }),
 );
+for (const alias of ["canonical-emails", "corporate-emails", "disposable-emails", "free-emails"]) {
+  RULES.push(R("Project", `/v1/project/auth/${alias}`, "project.rs", { PATCH: { anchor: "policies::http_alias(path)" } }));
+}
 for (const policy of [
   "account-devices",
   "deny-aliased-email",
@@ -1405,6 +1431,7 @@ RULES.push(
     PATCH: { anchor: "Self::Update(user, id)" },
     DELETE: { anchor: "Self::Delete(user, id)" },
   }),
+  R("Users", "/v1/users/:userId/jwts", "account/jwts.rs", { POST: { anchor: 'strip_suffix("/jwts")' } }),
   R("Users", "/v1/users/:userId/tokens", "account/users.rs", { POST: { anchor: 'property == "tokens"' } }),
   R("Users", "/v1/users/:userId/memberships", "teams/memberships.rs", { GET: { anchor: 'strip_suffix("/memberships")' } }),
   R("Users", "/v1/users/identities", "account/identities.rs", { GET: { anchor: 'strip_prefix("/v1/users/identities")' } }),

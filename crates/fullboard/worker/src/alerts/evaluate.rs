@@ -478,8 +478,34 @@ async fn open_or_continue(
         Opening::Existing(alert) => {
             continue_alert(db, monitor, claim, alert, evaluated_at, value, result, latency, code, certificate).await
         }
-        Opening::None => Err(worker::Error::RustError("could not open a unique alert".into())),
+        Opening::None => {
+            // The insert and its state write are fenced on the lease. No alert
+            // and no monitor update means the monitor was paused or reclaimed
+            // while the check ran: the run that owns it now decides, so this
+            // evaluation is dropped rather than reported as a failure.
+            if claim_live(db, monitor, claim).await? {
+                Err(worker::Error::RustError("could not open a unique alert".into()))
+            } else {
+                Ok(Outcome::default())
+            }
+        }
     }
+}
+
+async fn claim_live(db: &D1Database, monitor: &MonitorRow, claim: &str) -> Result<bool> {
+    Ok(db
+        .prepare(
+            "SELECT 1 AS present FROM platform_monitors
+             WHERE project_id=?1 AND id=?2 AND enabled=1 AND evaluated_at=?3",
+        )
+        .bind_refs([
+            &D1Type::Text(&monitor.project_id),
+            &D1Type::Text(&monitor.id),
+            &D1Type::Text(claim),
+        ])?
+        .first::<u8>(Some("present"))
+        .await?
+        .is_some())
 }
 
 /// Folds a reading into the monitor's open alert and keeps the monitor firing.

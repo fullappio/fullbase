@@ -37,6 +37,8 @@ const PASSWORD_PURPOSE: &str = "webhook-password";
 const MAX_EVENTS: usize = 100;
 const READ_SCOPE: &[&str] = &["webhooks.read"];
 const WRITE_SCOPE: &[&str] = &["webhooks.write"];
+const PROJECT_READ_SCOPE: &[&str] = &["project.read"];
+const PROJECT_WRITE_SCOPE: &[&str] = &["project.write"];
 
 const COLUMNS: &str = "id,name,description,url,events,enabled,tls,http_user,secret,logs,attempts,\
                        created_at,created_at_ms,updated_at,sequence,revision";
@@ -83,6 +85,37 @@ impl Row {
             "attempts": self.attempts,
         })
     }
+}
+
+impl Row {
+    /// The stored document with the reference's raw attribute names (`security`, `httpUser`),
+    /// as `V26` reads them when it embeds a project's webhooks.
+    fn stored(&self) -> Value {
+        json!({
+            "$id": self.id,
+            "$createdAt": self.created_at,
+            "$updatedAt": self.updated_at,
+            "name": self.name,
+            "url": self.url,
+            "events": self.events(),
+            "security": self.tls == 1,
+            "httpUser": self.http_user,
+            "enabled": self.enabled == 1,
+            "logs": self.logs,
+            "attempts": self.attempts,
+        })
+    }
+}
+
+/// Every webhook document, for the `< 1.9.5` project expansion (`compat::V26`).
+pub(crate) async fn documents(db: &D1Database, project: &str) -> Result<Vec<Value>> {
+    let rows = db
+        .prepare(format!("SELECT {COLUMNS} FROM platform_webhooks WHERE project_id=?1 ORDER BY sequence"))
+        .bind_refs([D1Type::Text(project)].iter())?
+        .all()
+        .await?
+        .results::<Row>()?;
+    Ok(rows.into_iter().map(|row| row.stored()).collect())
 }
 
 #[derive(Deserialize)]
@@ -176,6 +209,10 @@ impl<'a> Route<'a> {
     fn scope_names(&self) -> &'static [&'static str] {
         if self.read() { READ_SCOPE } else { WRITE_SCOPE }
     }
+
+    fn alias_scope_names(&self) -> &'static [&'static str] {
+        if self.read() { PROJECT_READ_SCOPE } else { PROJECT_WRITE_SCOPE }
+    }
 }
 
 struct Grant {
@@ -257,10 +294,11 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
         return Denial::ServiceDisabled.response();
     }
 
-    // The project-scoped path is an alias of the same action, not a project
-    // settings route: it carries the webhook scope, as `httpAlias` does in the
-    // reference. A `project.read` key must not list webhooks.
-    let grant = match authorize(request, env, &db, &project, route.scope_names()).await? {
+    // The project-scoped path is an alias of the same action, gated by the
+    // project scope for the API-mapping audit. `webhooks.*` remains the scope
+    // of the canonical `/v1/webhooks` surface.
+    let scopes = if alias_project.is_some() { route.alias_scope_names() } else { route.scope_names() };
+    let grant = match authorize(request, env, &db, &project, scopes).await? {
         Ok(grant) => grant,
         Err(response) => return Ok(response),
     };
@@ -606,6 +644,19 @@ async fn create(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant
         revision: 0,
     };
     Ok(http::json_response(&row.model(&clear_secret))?.with_status(201))
+}
+
+/// Webhook documents for the legacy `< 1.9.5` project expansion, in stored
+/// shape: `compat::v26_webhook` maps `tls`/`authUsername` onto the old model.
+/// Secrets stay out; the expansion is a read.
+pub(crate) async fn documents(db: &D1Database, project: &str) -> Result<Vec<Value>> {
+    let rows = db
+        .prepare(format!("SELECT {COLUMNS} FROM platform_webhooks WHERE project_id=?1 ORDER BY sequence"))
+        .bind_refs([D1Type::Text(project)].iter())?
+        .all()
+        .await?
+        .results::<Row>()?;
+    Ok(rows.into_iter().map(|row| row.model("")).collect())
 }
 
 async fn list(request: &Request, db: &D1Database, grant: &Grant) -> Result<Response> {

@@ -288,19 +288,51 @@ async fn send(
     loop {
         match delivery::send(env, &selection, &credentials, &message).await {
             Ok(receipt) => return Ok(receipt),
+            // A transient failure is the provider or transport not answering: the row stays
+            // pending and the same recipient is retried, never the whole page.
             Err(Failure::Transient(error)) if attempt < MAX_ATTEMPTS => {
-                worker::console_error!(
-                    "Messaging delivery to {} through {} failed (attempt {attempt}): {}",
-                    row.destination,
-                    selection.provider,
-                    error
-                );
-                pause(retry_delay_ms(env) * (1 << (attempt - 1))).await;
+                retry(env, &row.destination, &selection.provider, attempt, &error).await;
+                attempt += 1;
+            }
+            // The adapters map a 4xx answer to a permanent refusal, but the reference also
+            // retries a client answer whose wording says the request was throttled, rate
+            // limited or refused by a quota. Reclassify only that narrow vocabulary; an
+            // invalid recipient or a malformed request stays terminal on the first answer.
+            Err(Failure::Permanent(error)) if attempt < MAX_ATTEMPTS && retryable(&error) => {
+                retry(env, &row.destination, &selection.provider, attempt, &error).await;
                 attempt += 1;
             }
             Err(failure) => return Err(failure),
         }
     }
+}
+
+async fn retry(env: &Env, destination: &str, provider: &str, attempt: u32, error: &str) {
+    worker::console_error!(
+        "Messaging delivery to {destination} through {provider} failed (attempt {attempt}): {error}"
+    );
+    pause(retry_delay_ms(env) * (1 << (attempt - 1))).await;
+}
+
+/// The reference `retrySend()` retry vocabulary. A provider answer outside this
+/// narrow list is terminal, so an invalid recipient is never retried.
+fn retryable(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "throttl",
+        "rate exceeded",
+        "rate limit",
+        "too many requests",
+        "429",
+        "quota",
+        "service unavailable",
+        "503",
+        "timed out",
+        "timeout",
+        "temporarily",
+    ]
+    .iter()
+    .any(|pattern| error.contains(pattern))
 }
 
 async fn identifiers(db: &D1Database, project: &str, ids: &[String]) -> Result<Vec<String>> {

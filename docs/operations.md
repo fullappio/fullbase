@@ -103,7 +103,7 @@ not visible on the health route; avatar reads fall back to `FILES`.
 | Storage ownership and file metadata | D1 `platform_storage_files` | No | D1 |
 | Realtime sockets and subscriptions | `REALTIME` DO | Yes, clients reconnect | No export; not required |
 | MQTT sockets, filters, in-flight state | `MQTT` DO | Yes, clients reconnect; cursors are in D1 | No export; D1 covers cursors |
-| Queue messages | Cloudflare Queues | Yes, from the D1 outbox / scheduled recovery | No queue archive |
+| Queue messages | Cloudflare Queues | Yes, from the D1 outbox / scheduled recovery | No queue archive; Cloudflare retention is 4 days (platform doc, not measured) |
 | Cron task history | `platform_worker_jobs` | No | D1 |
 | Usage events/gauges | D1 | No | D1, subject to retention |
 
@@ -143,8 +143,8 @@ an implemented one.
 | Object storage | 99.9% / 30 d | `GET /v1/health/storage` | 500 if any of `FILES`, `FUNCTIONS`, `SITES`, `BUILDS` fails write/read/delete (`src/health.rs:119-152`) | 2 consecutive failures |
 | List cache | 99.9% / 30 d | `GET /v1/health/cache` | 500 on a failed D1 list-cache round trip | 2 consecutive failures |
 | Realtime fan-out | 99.9% / 30 d | `GET /v1/health/pubsub` | 500 when the `REALTIME` pulse is refused | 2 consecutive failures |
-| Event delivery | 99% within 5 min, 99.9% within 30 min | `platform_outbox` pending count | No code threshold; cron publishes at most 100 rows per minute (`src/events.rs:251-258`) | pending > 100 for 10 min, or any pending row older than 30 min |
-| Cron execution | 99% of ticks | `platform_worker_jobs.last_success_ms` | `failures` increments on task error, capped at 1000 (`src/workers/ledger.rs:48-70`) | any `failures >= 3`, or stale > 2× interval |
+| Event delivery | 99% within 5 min, 99.9% within 30 min | `platform_outbox` pending count | No code threshold; each tick publishes at most 100 `dispatched_at IS NULL` rows (`src/events.rs` `publish_pending`) | pending > 100 for 10 min, or any pending row older than 30 min |
+| Cron execution | 99% of ticks | `platform_worker_jobs.last_success_ms` | `failures` increments on a task error and **decrements by one on every success**, capped at 1000 (`src/workers/ledger.rs`); the `cron.matrix` lease records which invocation owns the matrix | any `failures >= 3`, or stale > 2× interval |
 | Messaging delivery | 99% accepted | `GET /v1/health/queue/failed/v1-messaging` | 503 `health_queue_size_exceeded` at `HEALTH_QUEUE_THRESHOLD`, default 5000 (`src/health.rs:12,382-404`) | any 503 |
 | Transactional mail | 95% attempted within 15 min | `platform_worker_jobs` row `mail.backlog` and producer `delivery_state` | `mail.backlog` census every 24 h (`src/workers/mail.rs`) | backlog > 100 for 1 h, or any `failed` state |
 | Webhooks | 99% delivered within 1 h or marked failed | `platform_webhook_deliveries.status` | Failed at `_APP_WEBHOOK_MAX_FAILED_ATTEMPTS`, default 10; webhook auto-disabled (`src/webhooks/delivery.rs:434-470`) | `failed > 0` for 1 h |
@@ -174,36 +174,52 @@ an implemented one.
 probe `/v1/health/db`, `/v1/health/storage`, `/v1/health/cache` and
 `/v1/health/pubsub` separately, at 1–5 minute intervals.
 
+Every response also carries an `x-request-id` header (the caller's id when it is
+a bounded, log-safe token, otherwise a generated `req_…`). The same id appears in
+the single structured line a 5xx emits ([§10.1](#101-logs)), so a probe failure
+can be tied to a log entry without application-level tracing.
+
 ### 2.3 Cron task signals and stale thresholds
 
 `platform_worker_jobs` has one row per gated task, with `last_started_ms`,
 `last_finished_ms`, `last_success_ms`, `runs`, `failures`, `observed`,
-`cursor` and `last_error` (`crates/fullboard/worker/migrations/0119_worker_jobs.sql`).
-Intervals come from `src/events.rs:133-184`.
+`cursor` and `last_error` (`crates/fullboard/worker/migrations/0119_worker_jobs.sql`),
+plus the lease columns `lease_token`, `lease_until_ms` and `revision`
+(`migrations/0137_worker_cron.sql`). Intervals come from the `workers::run(...)`
+calls in `src/events.rs` `schedule()`.
 
 | Task | Interval | Stale threshold (2×) |
 |---|---:|---:|
+| `schedules.run` | 1 min | 2 min |
+| `maintenance.outbox` | 1 min | 2 min |
 | `deletes.sessions` | 10 min | 20 min |
 | `deletes.file_tokens` | 10 min | 20 min |
+| `database.transactions` | 10 min | 20 min |
+| `maintenance.refresh_nonces` | 10 min | 20 min |
+| `stats.resources` | 10 min | 20 min |
 | `deletes.exports` | 1 h | 2 h |
 | `deletes.deployments` | 1 h | 2 h |
 | `deletes.canceled_uploads` | 1 h | 2 h |
-| `database.transactions` | 10 min | 20 min |
-| `maintenance.outbox` | 10 min | 20 min |
-| `maintenance.refresh_nonces` | 10 min | 20 min |
 | `maintenance.delivery_plans` | 1 h | 2 h |
 | `maintenance.usage_events` | 1 h | 2 h |
 | `certificates.hostnames` | 1 h | 2 h |
-| `stats.resources` | 10 min | 20 min |
 | `mail.backlog` | 24 h | 48 h |
 
-The other cron work is **not** in the ledger: presence/transaction/operator/list
-cache pruning, outbox publication, messaging announce, MQTT pruning, schema
-publication, storage and build GC, target/attempt/device/passkey/OAuth2 pruning,
-project session/key pruning, pending MFA/account/team mail, proxy
-reconciliation, site/function log pruning, recurring discovery, function job
-dispatch and native build recovery (`src/events.rs:34-128`). Those only log on
-failure. If the ledger has no row for a failure, inspect `wrangler tail`.
+The reserved `cron.matrix` row is the lease, not a task: `lease_token` names the
+invocation that owns the matrix and `lease_until_ms` bounds the claim, so an
+overlapping Cron invocation skips the whole matrix instead of repeating the work.
+A stale holder's `release` updates nothing. `revision` fences cursor writes so a
+delayed run cannot move a newer cursor backwards.
+
+The other cron work is **not** in the ledger: presence, transaction-operation and
+filtered-operator pruning, list-cache pruning, outbox publication, **webhook
+drain**, messaging announce, push-ledger pruning, MQTT pruning, schema
+publication, storage and build GC, messaging-target expiry, auth counters,
+devices, passkeys, OAuth2 flows and proofs, project sessions, ephemeral project
+keys, pending MFA/account/team mail, MFA pruning, proxy reconciliation, site-log
+and function-execution pruning, function-event pruning, recurring discovery,
+function-job dispatch, native build recovery and migration jobs. Those only log
+on failure. If the ledger has no row for a failure, inspect `wrangler tail`.
 
 ### 2.4 Account-level alarms for D1, R2 and Queues
 
@@ -312,10 +328,12 @@ PY
 
 Acceptance: `integrity_check` returns `ok`, the table count is non-zero, the
 `console` project exists, and the `d1_migrations` count matches the migration
-file count in `crates/fullboard/worker/migrations` (126 at this snapshot). If the
-local SQLite build lacks FTS5, the `platform_record_search` virtual table will
-fail; treat that as a verification-tool limitation, not a backup failure, and
-verify the same dump by importing it into a scratch D1 database instead.
+file count in `crates/fullboard/worker/migrations` (129 at this snapshot; count
+the files — two are numbered `0141`, so the count and the highest number do not
+agree either). If the local SQLite build lacks FTS5, the `platform_record_search`
+virtual table will fail; treat that as a verification-tool limitation, not a
+backup failure, and verify the same dump by importing it into a scratch D1
+database instead.
 
 ### 3.4 Restore into a scratch D1 database
 
@@ -375,7 +393,7 @@ the independent export in §3.2.
 | Constraint | Consequence | Rule |
 |---|---|---|
 | Files are tracked by filename in `d1_migrations` | Renaming or renumbering an applied file makes Wrangler run it again | Never rename an applied migration |
-| Gaps are harmless | Current tree has 126 files and gaps at `0102`, `0115`, `0116`, `0117`, `0120`–`0129` | Do not fill gaps by renumbering; add the next number |
+| Gaps are harmless | Current tree has 129 files, 14 gaps (`0102`, `0115`, `0116`, `0117`, `0120`–`0129`) and two files numbered `0141` | Do not fill gaps by renumbering; add the next number. Resolve the duplicate `0141` before a remote apply |
 | No down migrations | A bad schema change cannot be reverted by Wrangler | Prefer expand/contract: additive migration → deploy compatible code → destructive cleanup later |
 | Historical files already `DROP TABLE` | `0027_account_tokens.sql:35` drops `platform_email_tokens`; `0049_project_variables.sql:38` drops `platform_compute_variables`; `0026_email_login_tokens.sql:32` drops a previous table | A code rollback across these migrations can query a table that no longer exists |
 | Time travel is whole-database | Restoring schema also restores every tenant's data to that point | Use only with an accepted, platform-wide RPO |

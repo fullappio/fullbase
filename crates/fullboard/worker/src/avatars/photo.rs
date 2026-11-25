@@ -697,19 +697,27 @@ async fn user_photo(request: &Request, env: &Env, db: &D1Database, grant: &Grant
     }
 
     // A project user is named explicitly, or the caller's own account answers
-    // `current()`. A console admin acts as the signed-in console user.
-    let (photo_user, profile) = if !current && user_id != "current()" {
+    // `current()`. Without either, an `emailHash` or `name` resolves the avatar
+    // from those values alone, keeping the session user (and their photo) out
+    // of the chain. A console admin acts as the signed-in console user.
+    let explicit = !user_id.is_empty() && user_id != "current()";
+    let current_user = user_id == "current()" || current;
+    let (photo_user, profile) = if explicit {
         let profile = user_profile(db, &grant.project, user_id).await?;
         match profile {
             Some(profile) => (user_id.to_owned(), profile),
             None => return Ok(user_missing()?),
         }
-    } else if let Some(session) = grant.session.as_ref() {
-        (session.user_id.clone(), session.account_profile.clone())
-    } else if grant.admin {
-        match user_profile(db, "console", &grant.actor).await? {
-            Some(profile) => (grant.actor.clone(), profile),
-            None => (String::new(), "{}".to_owned()),
+    } else if current_user {
+        if let Some(session) = grant.session.as_ref() {
+            (session.user_id.clone(), session.account_profile.clone())
+        } else if grant.admin {
+            match user_profile(db, "console", &grant.actor).await? {
+                Some(profile) => (grant.actor.clone(), profile),
+                None => (String::new(), "{}".to_owned()),
+            }
+        } else {
+            (String::new(), "{}".to_owned())
         }
     } else {
         (String::new(), "{}".to_owned())

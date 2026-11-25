@@ -657,6 +657,8 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.phone, "+16175551215");
   assert.equal(response.body.phoneVerification, false);
+  redactedUser(response.body, "phone update");
+  sensitive(response, "phone update");
   const updatedPhoneTarget = response.body.targets.find((target) => target.$id === contactPhoneTarget.$id);
   assert.equal(updatedPhoneTarget.identifier, "+16175551215");
   assert.equal(await count("platform_account_tokens", "proof-contact"), 0);
@@ -781,6 +783,7 @@ try {
   assert.equal(response.status, 200);
   assert.ok(response.body.users.some((user) => user.$id === "proof-target"));
   assert.ok(response.body.users.every((user) => user.password === "" && user.hash === ""));
+  assert.ok(response.body.users.every((user) => Array.isArray(user.hashOptions) && user.hashOptions.length === 0));
 
   response = await request(project, undefined, "/v1/users/proof-target", { headers: actorHeaders });
   assert.equal(response.status, 200);
@@ -790,7 +793,8 @@ try {
 
   response = await request(project, writeKey, "/v1/users/proof-target");
   assert.equal(response.status, 200);
-  assert.notEqual(response.body.password, "");
+  redactedUser(response.body, "write key get");
+  noVerifierMaterial(response, "write key get");
 
   response = await request(project, undefined, "/v1/users/proof-target/name", {
     method: "PATCH",
@@ -882,9 +886,15 @@ try {
   ]);
   const resourceSession = await request(project, writeKey, "/v1/users/proof-resources/sessions", { method: "POST" });
   assert.equal(resourceSession.status, 201);
+  sensitive(resourceSession, "admin session create");
   response = await request(project, writeKey, "/v1/users/proof-resources/sessions");
   assert.equal(response.status, 200);
   assert.ok(response.body.total >= 1);
+  for (const item of response.body.sessions) {
+    assert.equal(item.providerAccessToken, "");
+    assert.equal(item.providerRefreshToken, "");
+  }
+  sensitive(response, "admin session list");
   response = await request(project, writeKey, "/v1/users/proof-resources/memberships");
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
@@ -916,8 +926,13 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.total, 1);
   assert.equal(response.body.identities[0].provider, "github");
+  assert.equal(response.body.identities[0].providerAccessToken, "");
+  assert.equal(response.body.identities[0].providerRefreshToken, "");
+  assert.equal(response.body.identities[0].providerIdToken, "");
+  sensitive(response, "admin identity list");
   response = await request(project, writeKey, "/v1/users/identities/proof-resource-identity", { method: "DELETE" });
   assert.equal(response.status, 204);
+  sensitive(response, "admin identity delete");
   response = await request(project, writeKey, "/v1/users/identities/proof-resource-identity", { method: "DELETE" });
   assert.equal(response.status, 404);
   assert.equal(response.body.type, "user_identity_not_found");
@@ -929,18 +944,27 @@ try {
     body: {
       userId: "proof-mfa",
       email: "proof-mfa@example.com",
+      phone: "+16175551218",
       password: "Synthetic-pass-1234",
       name: "Proof MFA",
     },
   });
   assert.equal(response.status, 201);
+  redactedUser(response.body, "mfa user create");
+  sensitive(response, "mfa user create");
   await request(project, writeKey, "/v1/users/proof-mfa/verification", {
     method: "PATCH",
     body: { emailVerification: true },
   });
+  await request(project, writeKey, "/v1/users/proof-mfa/verification/phone", {
+    method: "PATCH",
+    body: { phoneVerification: true },
+  });
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa", { method: "PATCH", body: { mfa: true } });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.mfa, true);
+  redactedUser(response.body, "mfa update");
+  sensitive(response, "mfa update");
   const mfaSession = await request(project, writeKey, "/v1/users/proof-mfa/sessions", { method: "POST" });
   assert.equal(mfaSession.status, 201);
   response = await request(project, undefined, "/v1/account", {
@@ -951,9 +975,13 @@ try {
 
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/factors");
   assert.equal(response.status, 200);
+  assert.deepEqual(Object.keys(response.body).sort(), ["custom", "email", "phone", "recoveryCode", "totp"]);
   assert.equal(response.body.email, true);
+  assert.equal(response.body.phone, true);
   assert.equal(response.body.totp, false);
+  assert.equal(response.body.custom, false);
   assert.equal(response.body.recoveryCode, false);
+  sensitive(response, "mfa factors");
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/recovery-codes");
   assert.equal(response.status, 404);
   assert.equal(response.body.type, "user_recovery_codes_not_found");
@@ -961,10 +989,12 @@ try {
   assert.equal(response.status, 201, JSON.stringify(response.body));
   assert.equal(response.body.recoveryCodes.length, 6);
   assert.ok(response.body.recoveryCodes.every((code) => /^[0-9a-f]{10}$/.test(code)));
+  sensitive(response, "mfa recovery create");
   const recoveryCodes = response.body.recoveryCodes;
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/recovery-codes");
   assert.equal(response.status, 200);
   assert.deepEqual(response.body.recoveryCodes, recoveryCodes);
+  sensitive(response, "mfa recovery read");
   response = await request(project, writeKey, "/v1/users/proof-mfa/mfa/recovery-codes", { method: "PATCH" });
   assert.equal(response.status, 409);
   assert.equal(response.body.type, "user_recovery_codes_already_exists");

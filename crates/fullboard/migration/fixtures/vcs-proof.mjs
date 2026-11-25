@@ -999,7 +999,6 @@ try {
     `/vcs/gitlab/installations/${gitlabInstallation.id}/providerRepositories?type=runtime&queries%5B%5D=` +
       encodeURIComponent(JSON.stringify({ method: "limit", values: [2] })),
   );
-  console.error("gitlab repos", gitlabRepositories.status, gitlabRepositories.body);
   assert.equal(gitlabRepositories.status, 200);
   assert.equal(gitlabRepositories.body.total, 3, "the total counts every matching namespace project");
   assert.deepEqual(

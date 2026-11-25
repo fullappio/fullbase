@@ -1023,7 +1023,7 @@ fn limit(env: &Env) -> u64 {
         .unwrap_or(DEFAULT_LIMIT)
 }
 
-fn template_origin(env: &Env) -> String {
+pub(super) fn template_origin(env: &Env) -> String {
     origin::variable(env, "_APP_TEMPLATE_FIXTURE_ORIGIN")
         .or_else(|| origin::variable(env, "_APP_TEMPLATE_SOURCE_ORIGIN"))
         .map(|value| value.trim_end_matches('/').to_owned())
@@ -1243,7 +1243,7 @@ async fn store(
 /// A tiny archive staged for a deployment whose source only the external jobs
 /// service can fetch. The native build reports `options.external` before it
 /// reads the archive, so these bytes never reach a build.
-fn external_placeholder() -> Vec<u8> {
+pub(super) fn external_placeholder() -> Vec<u8> {
     b"fullboard:external-source".to_vec()
 }
 

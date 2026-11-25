@@ -162,6 +162,7 @@ try {
       tenant, digest(key), '["presences.read","presences.write"]'),
     user(tenant, "owner"),
     user(tenant, "neighbor"),
+    user(tenant, "deviceowner"),
     user(other, "owner"),
     user(other, "owner-b"),
     stmt("INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?,?,?,?,?,?,1)",
@@ -172,14 +173,18 @@ try {
       tenant, "owner", "presence-proof-revoke-session", digest(revokeSecret), Date.now(), Date.now() + 3_600_000),
     stmt("INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?,?,?,?,?,?,1)",
       other, "owner-b", "presence-proof-other-session", digest(otherSessionSecret), Date.now(), Date.now() + 3_600_000),
+    stmt("INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?,?,?,?,?,?,1)",
+      tenant, "deviceowner", "presence-proof-device-session", digest(deviceSessionSecret), Date.now(), Date.now() + 3_600_000),
     topic(tenant, "presence-qos0", "QoS zero", 0),
     topic(tenant, "presence-qos1", "QoS one", 1),
+    topic(tenant, "presence-nack", "Negative acknowledgement target", 1),
     topic(tenant, "presence-neighbor", "Neighbor only", null),
     topic(tenant, "presence-wildcard", "Wildcard target", 1),
     topic(other, "presence-qos1", "Other project QoS one", 1),
     topic(other, "presence-other", "Other project topic", 1),
     subscriber(tenant, "sub-owner-qos0", "presence-qos0", "owner"),
     subscriber(tenant, "sub-owner-qos1", "presence-qos1", "owner"),
+    subscriber(tenant, "sub-owner-nack", "presence-nack", "owner"),
     subscriber(tenant, "sub-owner-wildcard", "presence-wildcard", "owner"),
     subscriber(tenant, "sub-neighbor", "presence-neighbor", "neighbor"),
     subscriber(other, "sub-owner-qos1-b", "presence-qos1", "owner-b"),
@@ -204,6 +209,8 @@ try {
     api(tenant, method, path, body, status, { cookie: encodedCookie });
   const neighbor = (method, path, body, status) =>
     api(tenant, method, path, body, status, { cookie: neighborCookie });
+  const otherClient = (method, path, body, status) =>
+    api(other, method, path, body, status, { cookie: otherSessionCookie });
   const listFor = (userId) => "/v1/presences?queries%5B%5D=" + encodeURIComponent(
     JSON.stringify({ method: "equal", attribute: "userId", values: [userId] }),
   );
@@ -512,6 +519,61 @@ try {
     await peer.send(connectFrame(project, clientId, clean, keepAlive, version, credential));
     return peer;
   }
+
+  async function connectRealtime(cookie, project = tenant) {
+    const response = await runtime.dispatchFetch("http://127.0.0.1/v1/realtime?project=" + project, {
+      headers: { Upgrade: "websocket", cookie },
+    });
+    assert.equal(response.status, 101, "realtime upgrade was refused");
+    const ws = response.webSocket;
+    assert.ok(ws);
+    const inbox = [];
+    const state = { closed: false };
+    ws.addEventListener("message", (event) => inbox.push(JSON.parse(event.data)));
+    ws.addEventListener("close", () => { state.closed = true; });
+    ws.accept();
+    return {
+      ws,
+      state,
+      inbox,
+      send: (data) => ws.send(JSON.stringify(data)),
+      async receive(predicate, timeout = 15_000) {
+        const deadline = Date.now() + timeout;
+        do {
+          const index = inbox.findIndex(predicate);
+          if (index >= 0) return inbox.splice(index, 1)[0];
+          assert.equal(state.closed, false, "realtime socket closed before the expected frame");
+          await wait(25);
+        } while (Date.now() < deadline);
+        throw new Error("realtime frame was not received");
+      },
+      async waitClosed(timeout = 10_000) {
+        const deadline = Date.now() + timeout;
+        while (!state.closed && Date.now() < deadline) await wait(25);
+        assert.equal(state.closed, true, "realtime socket did not close");
+      },
+    };
+  }
+
+  async function waitFor(check, timeout = 5_000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      if (await check()) return true;
+      await wait(25);
+    }
+    return false;
+  }
+
+  const presenceRow = (project, id) =>
+    get("SELECT 1 AS present FROM platform_presences WHERE (project_id,id)=(?,?)", project, id);
+  const holdCount = (project, id) =>
+    get("SELECT count(*) AS total FROM platform_presence_holds WHERE (project_id,presence_id)=(?,?)", project, id);
+  const internalPresenceFields = ["hostname", "permissionsHash", "userInternalId", "connections", "secret"];
+  const assertPublicPresence = (presence) => {
+    for (const field of internalPresenceFields) {
+      assert.equal(field in presence, false, "presence payload leaked " + field);
+    }
+  };
 
   function connack(reason) {
     const properties = [Buffer.from([0x15]), text("appwrite-session")];
@@ -824,6 +886,341 @@ try {
   assert.deepEqual(await refused.next(2), connack(0x87));
   await refused.waitClosed();
   passed("mqtt_session_revocation");
+
+  // ---------------------------------------------------------------------------------------
+  // Presence join, state update and leave across two sockets of one user. The row is keyed by
+  // user: a second socket joins it without changing its id or creation date, a state update
+  // rewrites it in place, and it disappears only when the last socket leaves. Every payload
+  // that leaves the broker is the realtime event shape, without the row's bookkeeping fields.
+  // ---------------------------------------------------------------------------------------
+  const socketA = await connectRealtime(encodedCookie);
+  socketA.send({
+    type: "presence",
+    data: { presenceId: "presence-join", status: "online", metadata: { device: "web" } },
+  });
+  const joined = (await socketA.receive((frame) => frame.type === "response" && frame.data.to === "presence"))
+    .data.presence;
+  assert.equal(joined.$id, "presence-join");
+  assert.equal(joined.userId, "owner");
+  assert.equal(joined.source, "realtime");
+  assert.equal(joined.status, "online");
+  assert.deepEqual(joined.metadata, { device: "web" });
+  assert.deepEqual(Object.keys(joined).sort(), [
+    "$createdAt", "$id", "$permissions", "$updatedAt", "expiresAt", "metadata", "source", "status", "userId",
+  ]);
+  assertPublicPresence(joined);
+  // A realtime presence keeps the reference's 30-day life, not the REST 15-minute default.
+  assert.ok(Date.parse(joined.expiresAt) - Date.now() > 29 * 86_400_000);
+  assert.deepEqual(joined.$permissions, ['delete("user:owner")', 'read("user:owner")', 'update("user:owner")', 'write("user:owner")']);
+
+  const socketB = await connectRealtime(encodedCookie);
+  socketB.send({
+    type: "presence",
+    data: { presenceId: "presence-join-b", status: "online", metadata: { device: "mobile" } },
+  });
+  const secondJoin = (await socketB.receive((frame) => frame.type === "response" && frame.data.to === "presence"))
+    .data.presence;
+  assert.equal(secondJoin.$id, "presence-join", "a second socket joins the user's existing row");
+  assert.equal(secondJoin.$createdAt, joined.$createdAt);
+  assert.deepEqual(secondJoin.metadata, { device: "mobile" });
+  assertPublicPresence(secondJoin);
+  assert.equal(
+    (await get("SELECT count(*) AS total FROM platform_presences WHERE (project_id,user_id)=(?,?)", tenant, "owner")).total,
+    1,
+    "one presence row per user",
+  );
+  assert.equal((await holdCount(tenant, "presence-join")).total, 2, "both sockets hold the row");
+
+  socketA.send({
+    type: "presence",
+    data: { presenceId: "presence-join", status: "away", metadata: { device: "web", step: 2 } },
+  });
+  const updatedJoin = (
+    await socketA.receive(
+      (frame) => frame.type === "response" && frame.data.to === "presence" && frame.data.presence.status === "away",
+    )
+  ).data.presence;
+  assert.equal(updatedJoin.$id, "presence-join", "a state update keeps the row id");
+  assert.equal(updatedJoin.$createdAt, joined.$createdAt, "a state update keeps the creation date");
+  assert.deepEqual(updatedJoin.metadata, { device: "web", step: 2 });
+  assertPublicPresence(updatedJoin);
+
+  // Join and update events are the same payload, and the audience is captured beside each one.
+  const upserts = await all(
+    "SELECT payload FROM platform_outbox WHERE (project_id,event)=(?,?) ORDER BY id",
+    tenant,
+    "presences.presence-join.upsert",
+  );
+  assert.equal(upserts.length, 3, "a join, a second socket and a state update each publish an upsert");
+  for (const row of upserts) assertPublicPresence(JSON.parse(row.payload));
+  assert.equal(JSON.parse(upserts[2].payload).status, "away");
+
+  // Presence rows are project-scoped: another project's session cannot read or list them.
+  assert.equal((await otherClient("GET", "/v1/presences/presence-join", undefined, 404)).code, 404);
+  assert.equal((await otherClient("GET", listFor("owner"), undefined, 200)).total, 0);
+
+  // Leaving: the first socket releases its hold, the row survives; the last one takes it away
+  // and publishes exactly one delete event carrying the last state.
+  socketB.ws.close(1000);
+  assert.ok(
+    await waitFor(async () => (await holdCount(tenant, "presence-join")).total === 1),
+    "a closed socket releases only its own hold",
+  );
+  assert.ok(await presenceRow(tenant, "presence-join"), "the row survives while another socket holds it");
+  assert.equal((await server("GET", "/v1/presences/presence-join", undefined, 200)).status, "away");
+
+  socketA.ws.close(1000);
+  assert.ok(
+    await waitFor(async () => (await presenceRow(tenant, "presence-join")) === null),
+    "the last socket leaving deletes the row",
+  );
+  assert.equal((await holdCount(tenant, "presence-join")).total, 0);
+  const deletedEvent = await get(
+    "SELECT payload FROM platform_outbox WHERE (project_id,event)=(?,?)",
+    tenant,
+    "presences.presence-join.delete",
+  );
+  assert.ok(deletedEvent, "leaving publishes a delete event");
+  const deletedPresence = JSON.parse(deletedEvent.payload);
+  assert.equal(deletedPresence.$id, "presence-join");
+  assert.equal(deletedPresence.status, "away");
+  assertPublicPresence(deletedPresence);
+  assert.equal((await server("GET", "/v1/presences/presence-join", undefined, 404)).code, 404);
+  passed("presence_join_leave_and_state_updates");
+
+  // ---------------------------------------------------------------------------------------
+  // Inbound publish policy: the broker is push-only. QoS 0 is discarded, QoS 1 is acknowledged
+  // as having no subscribers so the client stops retrying, and QoS 2 is refused with a
+  // DISCONNECT because the broker grants at most QoS 1. Nothing is stored and nothing fans out.
+  // ---------------------------------------------------------------------------------------
+  const publicationCount = () =>
+    get("SELECT count(*) AS total FROM platform_messaging_mqtt_publications WHERE project_id=?", tenant);
+  const publicationsBefore = await publicationCount();
+  const inbound = await connectMqtt(tenant, "presence-proof-inbound", true);
+  assert.deepEqual(await inbound.next(2), connack(0));
+  await subscribe(inbound, [["presence-qos0", 1]], 30);
+  assert.deepEqual([...packetBody(await inbound.next(9)).subarray(3)], [1]);
+
+  await inbound.send(pack(0x32, text("presence-qos1"), [0, 77], "inbound-qos1"));
+  const inboundAck = packetBody(await inbound.next(4));
+  assert.equal(inboundAck.readUInt16BE(0), 77);
+  assert.equal(inboundAck[2], 0x10, "no matching subscribers");
+  assert.equal(inboundAck[3], 0, "the acknowledgement carries an empty property block");
+  await ping(inbound);
+  await wait(300);
+  assert.equal(inbound.inbox.length, 0, "an inbound QoS 1 publish is not routed");
+  assert.equal((await publicationCount()).total, publicationsBefore.total, "an inbound publish stores nothing");
+
+  await inbound.send(pack(0x34, text("presence-qos1"), [0, 78, 0], "inbound-qos2"));
+  const qos2Frames = [];
+  const qos2Deadline = Date.now() + 10_000;
+  while (Date.now() < qos2Deadline) {
+    const frame = inbound.inbox.shift();
+    if (frame) {
+      qos2Frames.push(frame);
+    } else if (inbound.state.closed) {
+      break;
+    } else {
+      await wait(25);
+    }
+  }
+  assert.equal(inbound.state.closed, true, "a QoS 2 publish closes the connection");
+  assert.equal(qos2Frames.some((frame) => frame[0] >> 4 === 4), false, "QoS 2 is not acknowledged as delivered");
+  const qos2Close = qos2Frames.find((frame) => frame[0] >> 4 === 14);
+  assert.ok(qos2Close, "QoS 2 receives a DISCONNECT");
+  assert.equal(packetBody(qos2Close)[0], 0x9b);
+  assert.match(packetBody(qos2Close).toString("utf8"), /at most QoS 1/);
+  passed("mqtt_inbound_publish_acknowledgement");
+
+  // ---------------------------------------------------------------------------------------
+  // A QoS 1 PUBACK carrying a failure reason is a negative acknowledgement: the cursor stays
+  // below the refused message so the next session replays it (DUP) instead of losing it.
+  // ---------------------------------------------------------------------------------------
+  const nackCursor = () =>
+    get(
+      "SELECT delivery_sequence FROM platform_mqtt_cursors WHERE (project_id,user_id,client_id,topic)=(?,?,?,?)",
+      tenant,
+      "owner",
+      "presence-proof-nack",
+      "presence-nack",
+    );
+  const nack = await connectMqtt(tenant, "presence-proof-nack", true);
+  assert.deepEqual(await nack.next(2), connack(0));
+  await subscribe(nack, [["presence-nack", 1]], 31);
+  assert.deepEqual([...packetBody(await nack.next(9)).subarray(3)], [1]);
+
+  await publish({ topicId: "presence-nack", messageId: "nack-1", qos: 1, payload: JSON.stringify({ messageId: "nack-1" }) });
+  const refusedDelivery = await delivered(nack, await ping(nack));
+  assert.equal(refusedDelivery.qos, 1);
+  await nack.send(pack(0x40, [refusedDelivery.id >>> 8, refusedDelivery.id & 255, 0x80, 0]));
+  await ping(nack);
+  assert.equal((await nackCursor()).delivery_sequence, 0, "a refused delivery does not advance the cursor");
+  await nack.send(pack(0xe0));
+  await nack.waitClosed();
+
+  await publish({ topicId: "presence-nack", messageId: "nack-2", qos: 1, payload: JSON.stringify({ messageId: "nack-2" }) });
+  const nackResumed = await connectMqtt(tenant, "presence-proof-nack", false);
+  assert.deepEqual(await nackResumed.next(2), connack(0));
+  await subscribe(nackResumed, [["presence-nack", 1]], 32);
+  const nackFrames = [];
+  const nackDeadline = Date.now() + 10_000;
+  while (
+    (nackFrames.filter((frame) => frame[0] >> 4 === 3).length < 2
+      || !nackFrames.some((frame) => frame[0] >> 4 === 9))
+    && Date.now() < nackDeadline
+  ) {
+    nackFrames.push(await nackResumed.next());
+  }
+  const replayedNack = nackFrames.filter((frame) => frame[0] >> 4 === 3).map(decodePublish);
+  assert.deepEqual(
+    replayedNack.map((frame) => frame.value.messageId),
+    ["nack-1", "nack-2"],
+    "the refused message is replayed before the one that followed it",
+  );
+  assert.equal(replayedNack[0].dup, true, "a replayed delivery is marked DUP");
+  for (const frame of replayedNack) await nackResumed.send(pack(0x40, [frame.id >>> 8, frame.id & 255]));
+  await ping(nackResumed);
+  assert.equal((await nackCursor()).delivery_sequence, 2, "an accepted replay advances the cursor");
+  await nackResumed.send(pack(0xe0));
+  await nackResumed.waitClosed();
+  passed("mqtt_puback_failure_keeps_message");
+
+  // ---------------------------------------------------------------------------------------
+  // A frame whose declared remaining length exceeds the 64,000-byte server maximum is
+  // PKT_TOO_LARGE (0x95), not a malformed packet (0x81).
+  // ---------------------------------------------------------------------------------------
+  const oversize = await connectMqtt(tenant, "presence-proof-oversize", true);
+  assert.deepEqual(await oversize.next(2), connack(0));
+  await oversize.send(Buffer.from([0x30, 0xe9, 0xfb, 0x03]));
+  const oversizeFrames = [];
+  const oversizeDeadline = Date.now() + 10_000;
+  while (Date.now() < oversizeDeadline) {
+    const frame = oversize.inbox.shift();
+    if (frame) {
+      oversizeFrames.push(frame);
+    } else if (oversize.state.closed) {
+      break;
+    } else {
+      await wait(25);
+    }
+  }
+  assert.equal(oversize.state.closed, true);
+  const oversizeClose = oversizeFrames.find((frame) => frame[0] >> 4 === 14);
+  assert.ok(oversizeClose, "the oversize frame receives a DISCONNECT");
+  assert.equal(packetBody(oversizeClose)[0], 0x95, "packet too large, not malformed");
+  passed("mqtt_oversize_packet_close");
+
+  // ---------------------------------------------------------------------------------------
+  // Device revocation. Deleting the account device deletes the sessions it holds; a live MQTT
+  // connection on that session is closed at its next PINGREQ, a reconnect is refused, and the
+  // realtime socket on the same session closes and releases its presence row.
+  // ---------------------------------------------------------------------------------------
+  const deviceResponse = await runtime.dispatchFetch("http://127.0.0.1/v1/account/devices", {
+    method: "POST",
+    headers: { "x-appwrite-project": tenant, cookie: deviceSessionCookie },
+  });
+  const deviceText = await deviceResponse.text();
+  assert.equal(deviceResponse.status, 201, "POST /v1/account/devices -> " + deviceResponse.status + " " + deviceText);
+  const device = JSON.parse(deviceText);
+  const deviceCredential = JSON.parse(deviceResponse.headers.get("x-fallback-cookies"))["a_device_" + tenant];
+  assert.ok(deviceCredential, "the device credential was issued");
+  assert.equal(
+    (await get(
+      "SELECT device_id FROM platform_sessions WHERE (project_id,user_id,id)=(?,?,?)",
+      tenant,
+      "deviceowner",
+      "presence-proof-device-session",
+    )).device_id,
+    device.$id,
+    "the device adopts the session it was created with",
+  );
+
+  const deviceSocket = await connectRealtime(deviceSessionCookie);
+  deviceSocket.send({ type: "presence", data: { presenceId: "presence-device", status: "online" } });
+  const devicePresence = (
+    await deviceSocket.receive((frame) => frame.type === "response" && frame.data.to === "presence")
+  ).data.presence;
+  assert.equal(devicePresence.userId, "deviceowner");
+  assert.equal((await holdCount(tenant, "presence-device")).total, 1);
+
+  const deviceMqtt = await connectMqtt(tenant, "presence-proof-device-revoked", true, {
+    credential: deviceSessionCredential,
+  });
+  assert.deepEqual(await deviceMqtt.next(2), connack(0));
+  await subscribe(deviceMqtt, [["users/deviceowner", 1]], 33);
+  assert.deepEqual([...packetBody(await deviceMqtt.next(9)).subarray(3)], [1]);
+  await ping(deviceMqtt);
+
+  const deletedDevice = await runtime.dispatchFetch(
+    "http://127.0.0.1/v1/account/devices/" + device.$id,
+    { method: "DELETE", headers: { "x-appwrite-project": tenant, cookie: "a_device_" + tenant + "=" + deviceCredential } },
+  );
+  assert.equal(deletedDevice.status, 204, "DELETE /v1/account/devices -> " + deletedDevice.status);
+  await deletedDevice.text();
+  assert.equal(
+    await get(
+      "SELECT 1 AS present FROM platform_sessions WHERE (project_id,user_id,id)=(?,?,?)",
+      tenant,
+      "deviceowner",
+      "presence-proof-device-session",
+    ),
+    null,
+    "revoking the device deletes its session",
+  );
+
+  // The PINGREQ is refused instead of answered: a revoked credential never gets a PINGRESP.
+  try {
+    await ping(deviceMqtt);
+  } catch {
+    // The revocation pass may have closed the socket before the ping was answered.
+  }
+  const deviceFrames = [];
+  const deviceDeadline = Date.now() + 10_000;
+  while (Date.now() < deviceDeadline) {
+    const frame = deviceMqtt.inbox.shift();
+    if (frame) {
+      deviceFrames.push(frame);
+    } else if (deviceMqtt.state.closed) {
+      break;
+    } else {
+      await wait(25);
+    }
+  }
+  assert.equal(deviceMqtt.state.closed, true, "the revoked device's MQTT connection was closed");
+  assert.equal(
+    deviceFrames.some((frame) => frame[0] >> 4 === 13),
+    false,
+    "a revoked credential receives no PINGRESP",
+  );
+  const deviceClose = deviceFrames.find((frame) => frame[0] >> 4 === 14);
+  assert.ok(deviceClose, "the revoked device receives a DISCONNECT");
+  assert.equal(packetBody(deviceClose)[0], 0x87);
+
+  const refusedDevice = await connectMqtt(tenant, "presence-proof-device-refused", false, {
+    credential: deviceSessionCredential,
+  });
+  assert.deepEqual(await refusedDevice.next(2), connack(0x87));
+  await refusedDevice.waitClosed();
+
+  // The realtime socket on the revoked session is closed by the broker on its next pass, and
+  // closing it releases the presence hold and publishes the offline delete event.
+  const deviceError = await deviceSocket.receive((frame) => frame.type === "error", 25_000);
+  assert.equal(deviceError.data.code, 401);
+  await deviceSocket.waitClosed();
+  assert.ok(
+    await waitFor(async () => (await presenceRow(tenant, "presence-device")) === null, 10_000),
+    "the revoked session's presence row was released",
+  );
+  assert.equal((await holdCount(tenant, "presence-device")).total, 0);
+  const deviceDeleteEvent = await get(
+    "SELECT payload FROM platform_outbox WHERE (project_id,event)=(?,?)",
+    tenant,
+    "presences.presence-device.delete",
+  );
+  assert.ok(deviceDeleteEvent, "the revoked session's presence delete event was published");
+  assertPublicPresence(JSON.parse(deviceDeleteEvent.payload));
+  assert.equal((await server("GET", "/v1/presences/presence-device", undefined, 404)).code, 404);
+  passed("device_revocation_closes_sessions");
 
   process.stdout.write(JSON.stringify({
     suite: "presences-mqtt-proof",

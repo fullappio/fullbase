@@ -1307,6 +1307,7 @@ report_metadata_args() {
   fi
   REPORT_ARGS=(
     --arg generated_at "${FINISHED_AT:-$(now_iso)}"
+    --arg started_at "$STARTED_AT"
     --arg reference_url "$REFERENCE_URL"
     --arg reference_commit "$REFERENCE_COMMIT"
     --arg reference_dir "$REFERENCE_DIR_ABS"
@@ -1343,6 +1344,7 @@ write_report() {
     {
       schema: "fullboard.ab-parity/1",
       generated_at: $generated_at,
+      started_at: $started_at,
       status: $status,
       executed: true,
       reference: {
@@ -1464,6 +1466,7 @@ write_blocked_report() {
     '{
       schema: "fullboard.ab-parity/1",
       generated_at: $generated_at,
+      started_at: $started_at,
       status: $status,
       executed: false,
       stage: $stage,

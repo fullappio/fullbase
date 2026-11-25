@@ -73,9 +73,28 @@ const runtime = new Miniflare(
   }),
 );
 
+function sqliteFile(root) {
+  const found = [];
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = resolve(directory, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (entry.isFile() && entry.name.endsWith(".sqlite")) found.push(path);
+    }
+  };
+  visit(root);
+  return (
+    found.find((path) => path.includes("/d1/") && !path.endsWith("metadata.sqlite")) ||
+    found.find((path) => path.includes("/d1/")) ||
+    found[0] ||
+    null
+  );
+}
+
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const digest = sha256(key);
 const stamp = "2026-01-01T00:00:00.000Z";
+const legacyHash = phpassHash("phpass-pass", 21);
 
 let db;
 
@@ -503,7 +522,6 @@ try {
 
   // A legacy phpass setting with a count character above the old 20 cap still signs in.
   await addUser("phpass-user", { email: "phpass@proof.test" });
-  const legacyHash = phpassHash("phpass-pass", 21);
   assert.equal(legacyHash.length, 34);
   await db
     .prepare(

@@ -51,11 +51,7 @@ const EMAIL_CONFLICT_DELETE: &str = include_str!("cleanup/email_conflict_delete.
 /// credential. A device that still holds another user's session keeps the row,
 /// but loses the active user, the active session and the `client_metadata`
 /// that named the deleted user.
-pub(crate) fn account_deleted(
-    db: &D1Database,
-    project: &str,
-    user: &str,
-) -> Result<Vec<D1PreparedStatement>> {
+pub(crate) fn account_deleted(db: &D1Database, project: &str, user: &str) -> Result<Vec<D1PreparedStatement>> {
     let bindings = [D1Type::Text(project), D1Type::Text(user)];
     Ok(vec![
         db.prepare(ACCOUNT_DEVICES_DELETE).bind_refs(bindings.iter())?,

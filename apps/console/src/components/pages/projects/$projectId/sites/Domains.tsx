@@ -55,6 +55,7 @@ import type { Models } from '@appwrite.io/console'
 import { queryParamToMap } from '@/lib/table-filters'
 import { DOMAINS_DEFAULT_PAGE_SIZE } from '@/lib/react-query/hooks/constants'
 import { useT } from '@/lib/i18n/translate'
+import { isCloudProfile } from '@/lib/console-profiles'
 import { getErrorMessage } from '@/lib/utils/error-formatting'
 import { openDialogAfterOverlayCloses } from '@/lib/utils/overlay-lock'
 import { useVisitUrl } from '@/hooks/use-visit-url'
@@ -127,7 +128,7 @@ export function View() {
       : rulesFromApi
 
   const { domains: orgDomains } = useOrganizationDomains(
-    project?.teamId,
+    isCloudProfile() ? project?.teamId : undefined,
     0,
     500,
   )

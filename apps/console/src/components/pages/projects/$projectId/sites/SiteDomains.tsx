@@ -48,6 +48,7 @@ import { toast } from 'sonner'
 import type { Models } from '@appwrite.io/console'
 import { DOMAINS_DEFAULT_PAGE_SIZE } from '@/lib/react-query/hooks/constants'
 import { useT } from '@/lib/i18n/translate'
+import { isCloudProfile } from '@/lib/console-profiles'
 import { openDialogAfterOverlayCloses } from '@/lib/utils/overlay-lock'
 import { useVisitUrl } from '@/hooks/use-visit-url'
 
@@ -81,7 +82,7 @@ export function SiteDomainsView() {
   )
 
   const { domains: orgDomains } = useOrganizationDomains(
-    project?.teamId,
+    isCloudProfile() ? project?.teamId : undefined,
     0,
     500,
   )

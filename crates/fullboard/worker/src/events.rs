@@ -15,7 +15,7 @@ use crate::project::function_executions::{
 use crate::{
     compute_builds::BuildWake,
     messaging::dispatch::{self, Wake as MessageWake},
-    observability::{ErrorCategory, LogConfig, QueueOutcome, queue_log, redact_text},
+    observability::{ErrorCategory, LogConfig, QueueOutcome, queue_log, redact_text, safe_label},
 };
 
 #[path = "workers/mod.rs"]
@@ -474,7 +474,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
     if is_dead_letter(&queue) {
         for raw in batch.raw_iter() {
             messages += 1;
-            let message = redact_text(&raw.id());
+            let message = safe_label(&raw.id());
             let kind = match worker::Message::<Delivery>::try_from(raw) {
                 Ok(message) => message.body().kind(),
                 Err(_) => "invalid",
@@ -492,12 +492,12 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
     let mut signaled = BTreeSet::new();
     for raw in batch.raw_iter() {
         messages += 1;
-        let message_id = raw.id();
+        let message_id = safe_label(&raw.id());
         let Ok(message) = worker::Message::<Delivery>::try_from(raw) else {
             dropped = true;
             worker::console_error!(
                 "Dropped malformed platform delivery {} from queue {queue}: body is not a Delivery; replay from the D1 outbox or owning job table",
-                redact_text(&message_id)
+                &message_id
             );
             continue;
         };
@@ -507,7 +507,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                 Ok(()) => message.ack(),
                 Err(error) => {
                     retried = true;
-                    failed("a messaging delivery", &redact_text(&message_id), &error);
+                    failed("a messaging delivery", &message_id, &error);
                     message.retry();
                 }
             }
@@ -518,7 +518,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                 Ok(()) => message.ack(),
                 Err(error) => {
                     retried = true;
-                    failed("a deployment build", &redact_text(&message_id), &error);
+                    failed("a deployment build", &message_id, &error);
                     message.retry();
                 }
             }
@@ -529,7 +529,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                 Ok(()) => message.ack(),
                 Err(error) => {
                     retried = true;
-                    failed("a function schedule", &redact_text(&message_id), &error);
+                    failed("a function schedule", &message_id, &error);
                     message.retry();
                 }
             }
@@ -541,7 +541,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                 Ok(()) => message.ack(),
                 Err(error) => {
                     retried = true;
-                    failed("a function execution", &redact_text(&message_id), &error);
+                    failed("a function execution", &message_id, &error);
                     message.retry();
                 }
             }
@@ -557,7 +557,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
                 }
                 Err(error) => {
                     retried = true;
-                    failed("a schema change", &redact_text(&message_id), &error);
+                    failed("a schema change", &message_id, &error);
                     message.retry();
                 }
             }
@@ -575,7 +575,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             Ok(Some(state)) if state.logged != 0 => {
                 if let Err(error) = settle_outbox(&db, id).await {
                     retried = true;
-                    failed("a platform event confirmation", &redact_text(&message_id), &error);
+                    failed("a platform event confirmation", &message_id, &error);
                     message.retry();
                     continue;
                 }
@@ -591,7 +591,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             Ok(Some(_)) => (),
             Err(error) => {
                 retried = true;
-                failed("the platform outbox state", &redact_text(&message_id), &error);
+                failed("the platform outbox state", &message_id, &error);
                 message.retry();
                 continue;
             }
@@ -599,7 +599,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
 
         if let Err(error) = event_dispatch::schedule(&env, &db, id).await {
             retried = true;
-            failed("function event deliveries", &redact_text(&message_id), &error);
+            failed("function event deliveries", &message_id, &error);
             message.retry();
             continue;
         }
@@ -614,7 +614,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
         {
             if let Err(error) = crate::realtime::pulse(&env, &project).await {
                 retried = true;
-                failed("the realtime notification", &redact_text(&message_id), &error);
+                failed("the realtime notification", &message_id, &error);
                 message.retry();
                 continue;
             }
@@ -639,7 +639,7 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             Ok(_) => message.ack(),
             Err(error) => {
                 retried = true;
-                failed("a platform event confirmation", &redact_text(&message_id), &error);
+                failed("a platform event confirmation", &message_id, &error);
                 message.retry();
             }
         }

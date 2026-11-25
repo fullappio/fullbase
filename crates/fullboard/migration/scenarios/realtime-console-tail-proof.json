@@ -367,7 +367,8 @@
             "/data/payload/0/event": "users.tail-created.create",
             "/data/payload/0/type": "users",
             "/data/payload/0/action": "create",
-            "/data/payload/0/resourceId": "tail-created"
+            "/data/payload/0/resourceId": "tail-created",
+            "/data/payload/0/userId": null
           }
         },
         {

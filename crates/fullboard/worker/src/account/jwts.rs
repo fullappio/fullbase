@@ -1,3 +1,16 @@
+//! `POST /v1/account/jwts` and `POST /v1/users/:userId/jwts`.
+//!
+//! Both minters write the reference payload: `projectId`, `userId`,
+//! `sessionId` and `exp`. The dependency appends only `exp` when the caller
+//! supplies no `iat`/`exp`, so the claim set is exactly those four fields. A
+//! user JWT may be sessionless (`sessionId: ""`); the account route always
+//! binds the session that authenticated the request.
+//!
+//! A JWT cannot mint another JWT: that would let a token outlive its own
+//! expiry by chaining a fresh one. The project's `auths.JWT` policy gates the
+//! account route, and `X-Appwrite-JWT` is refused on both minters before any
+//! credential is resolved.
+
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -96,14 +109,26 @@ pub(super) async fn account_create(
 }
 
 pub(crate) async fn user_create(request: &mut Request, env: &Env, raw_user: &str) -> Result<Response> {
-    let (project, key) = match access::require(request, env, Scope::UsersWrite).await? {
-        Access::Granted { project, key_digest: Some(key), .. } => (project, key),
-        Access::Granted { .. } => return access::Denial::Unauthorized.response(),
-        Access::Denied(denial) => return denial.response(),
-    };
+    // Checked before the credential resolution so a JWT caller is refused with
+    // the creation error in every mode, including admin mode where the request
+    // also carries an operator session.
     if has_jwt(request)? {
         return mint_denied();
     }
+    let (project, key) = match access::require(request, env, Scope::UsersWrite).await? {
+        Access::Granted { project, key_digest: Some(key), .. } => (project, Some(key)),
+        // The reference also authorizes this route with an admin session
+        // (`auth: [ADMIN, KEY]`). `admin_access` resolves the operator's console
+        // session; a project session never reaches `users.write`, and an
+        // organization key has no session.
+        Access::Granted { project, key_digest: None, session: Some(session) }
+            if session.project_id == "console" && session.has_session() =>
+        {
+            (project, None)
+        }
+        Access::Granted { .. } => return access::Denial::Unauthorized.response(),
+        Access::Denied(denial) => return denial.response(),
+    };
     let Some(user_id) = decode_id(raw_user) else {
         return invalid_parameter("userId", "Value is not a valid identifier");
     };
@@ -121,6 +146,7 @@ pub(crate) async fn user_create(request: &mut Request, env: &Env, raw_user: &str
         _ => return invalid_parameter("sessionId", "Value is not a valid identifier"),
     };
     let newest = session_id == "recent()" || (session_id == "recent" && legacy_recent(request, env)?);
+    let authority = key.as_deref().map_or(D1Type::Null, D1Type::Text);
     let result = env
         .d1("PLATFORM")?
         .prepare(
@@ -130,16 +156,16 @@ pub(crate) async fn user_create(request: &mut Request, env: &Env, raw_user: &str
                 ORDER BY s.created_at_ms DESC, s.rowid DESC LIMIT 1
              ), '') AS session_id
              FROM platform_users u WHERE u.project_id = ?1 AND u.id = ?2
-               AND EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
+               AND (?5 IS NULL OR EXISTS (SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
                    WHERE k.project_id = ?1 AND k.secret_digest = ?5 AND s.value = 'users.write'
-                     AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= ?6))",
+                     AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= ?6)))",
         )
         .bind_refs([
             &D1Type::Text(&project),
             &D1Type::Text(&user_id),
             &D1Type::Integer(i32::from(newest)),
             &D1Type::Text(session_id),
-            &D1Type::Text(&key),
+            &authority,
             &D1Type::Real(Date::now().as_millis() as f64),
         ])?
         .first::<String>(Some("session_id"))
@@ -210,6 +236,9 @@ fn mint_denied() -> Result<Response> {
 }
 
 fn mint(env: &Env, project: &str, user: &str, session: &str, duration: u64) -> Result<Response> {
+    // `Range(0, 3600)` lets the reference validator pass 0 and its JWT
+    // constructor then rejects a non-positive max age, so the reference fails
+    // the request rather than minting an already-expired token. Do the same.
     if duration == 0 {
         return Err(worker::Error::RustError("JWT maximum age must be positive".into()));
     }

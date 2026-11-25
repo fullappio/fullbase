@@ -211,7 +211,7 @@ try {
   function expect(response, status, type, label) {
     assert.equal(response.status, status, `${label}: expected ${status}, got ${response.status}: ${response.text}`);
     if (type) {
-      assert.equal(response.json?.type ?? response.body?.type, type, `${label}: expected ${type}: ${response.text}`);
+      assert.equal(response.body?.type, type, `${label}: expected ${type}: ${response.text}`);
     }
     passed(label);
     return response;
@@ -243,9 +243,9 @@ try {
   await addUser(projectA, "target", { email: "target@router.test" });
   await addUser(projectA, "blocked-target", { enabled: 0 });
   await addUser(projectA, "plain-actor");
-  await addUser(projectA, "shared", { email: "shared-a@router.test" });
+  await addUser(projectA, "shared", { email: "shared-a@router.test", prefs: { tenant: "a" } });
   await addUser(projectA, "isolation", { email: "isolation-a@router.test" });
-  await addUser(projectB, "shared", { email: "shared-b@router.test" });
+  await addUser(projectB, "shared", { email: "shared-b@router.test", prefs: { tenant: "a" } });
   await addUser(projectB, "isolation", { email: "isolation-b@router.test" });
   await addUser(projectB, "cross-target");
 

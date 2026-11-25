@@ -342,7 +342,7 @@ fn match_impl(
             warning: None,
         });
     }
-    let mut error = set_last_error(PregError::None);
+    let error = set_last_error(PregError::None);
     let mut sets: Option<Vec<Array>> = if global && subpats_order == PREG_PATTERN_ORDER {
         Some(vec![Array::new(); re.capture_count as usize + 1])
     } else {

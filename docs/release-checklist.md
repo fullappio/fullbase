@@ -45,8 +45,9 @@ Assign a named person to every role in the release ticket before P0.1.
 
 ## Shell variables
 
-Set these once in the release shell. Every command below assumes them; none
-contains a secret value.
+Set these once in the release shell, from the repository root (`FB` must be the
+absolute repository path). Every command below assumes them; none contains a
+secret value.
 
 ```sh
 export FB="$PWD"                              # repository root
@@ -59,7 +60,7 @@ export MAN=/tmp/opencode/candidate-manifest.json
 export DEPLOY=/tmp/opencode/candidate-deploy   # C2: deploy candidate (outside the repo)
 export MAN2=/tmp/opencode/candidate-deploy-manifest.json
 export CAMP=/tmp/opencode/final-campaign
-export SECRETS=/secure/fullboard-secrets.json
+export SECRETS="$HOME/.config/fullboard/secrets.json"
 export API_HOST=api.example.com                # the promoted API host
 export CONSOLE_URL=https://console.example.com
 export REF_PORT=8080                           # PHP reference loopback port
@@ -207,10 +208,10 @@ accepted in the ticket. Attach the full test output.
 
 ```sh
 CARGO_TARGET_DIR="$TGT" cargo +1.99.1 build --locked --offline -p fullboard-migration
-"$BIN" 2>&1 | head -1
+"$BIN" 2>&1 | grep -q freeze-candidate && echo BINARY-OK
 ```
 
-**Expected:** exit 0; the usage line lists
+**Expected:** the build exits 0 and prints `BINARY-OK`; the usage line lists
 `files|contracts|…|freeze-candidate|verify-candidate|…`.
 
 **If it fails:** stop; every later phase depends on this binary.

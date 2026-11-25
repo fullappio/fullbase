@@ -45,6 +45,30 @@ const other = "proof-delivery-b";
 const stamp = "2026-01-01T00:00:00.000+00:00";
 const scenarios = [];
 const passed = (scenario) => scenarios.push({ id: "messaging-delivery-hardening-proof:" + scenario, status: "passed" });
+const networkAttempts = new Map();
+let outboundRequests = 0;
+
+const providerAnswer = async (request) => {
+  outboundRequests += 1;
+  const url = new URL(request.url);
+  if (url.pathname !== "/mock") {
+    return new Response("Outbound traffic disabled", { status: 503 });
+  }
+  const body = await request.json().catch(() => ({}));
+  const to = typeof body.to === "string" ? body.to : Array.isArray(body.to) ? String(body.to[0] ?? "") : "";
+  const attempt = (networkAttempts.get(to) ?? 0) + 1;
+  networkAttempts.set(to, attempt);
+  if (to === "quota@example.test" && attempt === 1) {
+    return Response.json({ message: "quota exceeded for this provider" }, { status: 400 });
+  }
+  if (to === "quota-terminal@example.test") {
+    return Response.json({ message: "quota exceeded for this provider" }, { status: 400 });
+  }
+  if (to === "bad@example.test") {
+    return Response.json({ message: "invalid recipient" }, { status: 400 });
+  }
+  return Response.json({ id: "receipt-" + to.replace(/[^a-z0-9]+/gi, "-") });
+};
 
 const runtime = new Miniflare(
   convertV4MiniflareOptions({
@@ -65,12 +89,12 @@ const runtime = new Miniflare(
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS"],
     bindings: {
       _APP_OPENSSL_KEY_V1: "synthetic-messaging-hardening-fixture-key",
+      _APP_ENV: "development",
+      _APP_MESSAGING_DELIVERY_RETRY_MS: "0",
       _APP_LIMIT_MQTT_CONNECTIONS: "2",
       _APP_LIMIT_MQTT_FILTERS: "1",
     },
-    outboundService() {
-      return new Response("Outbound traffic disabled", { status: 503 });
-    },
+    outboundService: providerAnswer,
   }),
 );
 
@@ -131,6 +155,13 @@ try {
     providerType: "push",
     providerId,
     identifier: "synthetic-" + id,
+    expired: false,
+  });
+  const emailTarget = (id, identifier, providerId = "mock-email") => ({
+    $id: id,
+    providerType: "email",
+    providerId,
+    identifier,
     expired: false,
   });
   const provider = (id, name, channel, sequence, project = tenant, options = {}) =>

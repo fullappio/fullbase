@@ -205,11 +205,10 @@ impl Selection {
 
     /// Reply-to precedence matches the reference: the message wins, then the provider option.
     pub(super) fn reply_to(&self, email: Option<&str>, name: Option<&str>) -> Option<String> {
-        let text = |value: Option<&str>| value.filter(|value| !value.is_empty() && *value != "0");
-        let email = text(email).or_else(|| {
+        let email = nonempty(email).or_else(|| {
             self.options.get("replyToEmail").and_then(Value::as_str).filter(|value| !value.is_empty() && *value != "0")
         })?;
-        let name = text(name).or_else(|| {
+        let name = nonempty(name).or_else(|| {
             self.options.get("replyToName").and_then(Value::as_str).filter(|value| !value.is_empty() && *value != "0")
         });
         Some(match name {
@@ -217,6 +216,10 @@ impl Selection {
             None => email.to_owned(),
         })
     }
+}
+
+fn nonempty(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty() && *value != "0")
 }
 
 fn credentials(env: &Env, project: &str, id: &str, sealed: Option<&str>) -> Result<Map<String, Value>> {

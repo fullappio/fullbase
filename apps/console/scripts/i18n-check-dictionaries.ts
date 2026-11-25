@@ -137,75 +137,142 @@ function parseDictionary(source: string, file: string): Entry[] {
   return entries
 }
 
-let errors = 0
-let warnings = 0
+export type DictionaryCheckOptions = {
+  strict?: boolean
+  quiet?: boolean
+  /** Receives one summary line per language. */
+  log?: (line: string) => void
+  /** Receives error lines. */
+  error?: (line: string) => void
+  /** Receives warning lines. */
+  warn?: (line: string) => void
+}
 
-for (const language of LANGUAGES) {
-  const directory = join(DICTIONARIES, language)
-  const files = readdirSync(directory)
-    .filter((file) => file.endsWith('.ts') && file !== 'index.ts')
-    .sort()
+export type DictionaryLanguageCounts = {
+  language: string
+  files: number
+  entries: number
+  duplicateKeys: number
+  conflictingKeys: number
+}
 
-  const byKey = new Map<string, Hit[]>()
-  let keyCount = 0
+export type DictionaryCheckResult = {
+  languages: DictionaryLanguageCounts[]
+  errors: number
+  warnings: number
+  strict: boolean
+  ok: boolean
+}
 
-  for (const file of files) {
-    const entries = parseDictionary(
-      readFileSync(join(directory, file), 'utf8'),
-      `${language}/${file}`,
-    )
-    const seen = new Set<string>()
+/**
+ * Parse every dictionary file per language and report duplicate keys and
+ * conflicting values. Importable by the unified Console checker; running the
+ * module directly keeps the command-line behaviour.
+ */
+export function checkDictionaries(
+  options: DictionaryCheckOptions = {},
+): DictionaryCheckResult {
+  const strict = options.strict ?? false
+  const quiet = options.quiet ?? false
+  const log = options.log ?? ((line: string) => console.log(line))
+  const error = options.error ?? ((line: string) => console.error(line))
+  const warn = options.warn ?? ((line: string) => console.warn(line))
 
-    for (const entry of entries) {
-      keyCount += 1
-      if (seen.has(entry.key)) {
+  let errors = 0
+  let warnings = 0
+  const languages: DictionaryLanguageCounts[] = []
+
+  for (const language of LANGUAGES) {
+    const directory = join(DICTIONARIES, language)
+    const files = readdirSync(directory)
+      .filter((file) => file.endsWith('.ts') && file !== 'index.ts')
+      .sort()
+
+    const byKey = new Map<string, Hit[]>()
+    let keyCount = 0
+
+    for (const file of files) {
+      const entries = parseDictionary(
+        readFileSync(join(directory, file), 'utf8'),
+        `${language}/${file}`,
+      )
+      const seen = new Set<string>()
+
+      for (const entry of entries) {
+        keyCount += 1
+        if (seen.has(entry.key)) {
+          errors += 1
+          error(
+            `error  ${language}/${file}:${entry.line}  duplicate key in one file: ${JSON.stringify(entry.key)}`,
+          )
+        }
+        seen.add(entry.key)
+
+        // Empty values are allowed: fragments such as `prompt` intentionally
+        // render nothing when a sentence is assembled around a provider name.
+        const hits = byKey.get(entry.key)
+        if (hits) hits.push({ ...entry, file })
+        else byKey.set(entry.key, [{ ...entry, file }])
+      }
+    }
+
+    let duplicates = 0
+    let conflicts = 0
+
+    for (const [key, hits] of byKey) {
+      if (hits.length < 2) continue
+      duplicates += 1
+      const values = new Set(hits.map((hit) => hit.value))
+      const places = hits.map((hit) => `${hit.file}:${hit.line}`).join(', ')
+
+      if (values.size > 1) {
+        conflicts += 1
         errors += 1
-        console.error(
-          `error  ${language}/${file}:${entry.line}  duplicate key in one file: ${JSON.stringify(entry.key)}`,
+        error(`error  ${language}  conflicting duplicate: ${JSON.stringify(key)}`)
+        for (const hit of hits) {
+          error(`         ${hit.file}:${hit.line}  ${JSON.stringify(hit.value)}`)
+        }
+      } else {
+        warnings += 1
+        if (strict) errors += 1
+        const emit = strict ? error : warn
+        emit(
+          `warn   ${language}  duplicate key with identical value: ${JSON.stringify(key)} (${places})`,
         )
       }
-      seen.add(entry.key)
+    }
 
-      // Empty values are allowed: fragments such as `prompt` intentionally
-      // render nothing when a sentence is assembled around a provider name.
-      const hits = byKey.get(entry.key)
-      if (hits) hits.push({ ...entry, file })
-      else byKey.set(entry.key, [{ ...entry, file }])
+    languages.push({
+      language,
+      files: files.length,
+      entries: keyCount,
+      duplicateKeys: duplicates,
+      conflictingKeys: conflicts,
+    })
+
+    if (!quiet) {
+      log(
+        `${language}: ${files.length} files, ${keyCount} entries, ${duplicates} duplicate keys, ${conflicts} conflicting`,
+      )
     }
   }
 
-  let duplicates = 0
-  let conflicts = 0
+  return { languages, errors, warnings, strict, ok: errors === 0 }
+}
 
-  for (const [key, hits] of byKey) {
-    if (hits.length < 2) continue
-    duplicates += 1
-    const values = new Set(hits.map((hit) => hit.value))
-    const places = hits.map((hit) => `${hit.file}:${hit.line}`).join(', ')
+function main() {
+  const result = checkDictionaries({ strict })
 
-    if (values.size > 1) {
-      conflicts += 1
-      errors += 1
-      console.error(`error  ${language}  conflicting duplicate: ${JSON.stringify(key)}`)
-      for (const hit of hits) {
-        console.error(`         ${hit.file}:${hit.line}  ${JSON.stringify(hit.value)}`)
-      }
-    } else {
-      warnings += 1
-      if (strict) errors += 1
-      const log = strict ? console.error : console.warn
-      log(`warn   ${language}  duplicate key with identical value: ${JSON.stringify(key)} (${places})`)
-    }
+  if (!result.ok) {
+    console.error(
+      `\ni18n dictionary check failed: ${result.errors} error(s), ${result.warnings} warning(s).`,
+    )
+    process.exit(1)
   }
 
   console.log(
-    `${language}: ${files.length} files, ${keyCount} entries, ${duplicates} duplicate keys, ${conflicts} conflicting`,
+    `\ni18n dictionary check passed (${result.warnings} warning(s)${result.strict ? ', strict' : ''}).`,
   )
 }
 
-if (errors > 0) {
-  console.error(`\ni18n dictionary check failed: ${errors} error(s), ${warnings} warning(s).`)
-  process.exit(1)
-}
-
-console.log(`\ni18n dictionary check passed (${warnings} warning(s)${strict ? ', strict' : ''}).`)
+if (import.meta.main) main()

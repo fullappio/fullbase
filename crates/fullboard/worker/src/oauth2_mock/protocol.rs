@@ -583,8 +583,7 @@ pub(crate) struct Tokens {
 
 pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::result::Result<Tokens, OAuthError> {
     let grant_type = params.text("grant_type");
-    let mut refresh_grant = false;
-    let grant = match grant_type {
+    let (grant, refresh_grant) = match grant_type {
         "authorization_code" => {
             let code = params.text("code");
             let redirect = params.text("redirect_uri");
@@ -596,10 +595,9 @@ pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::r
                 return Err(OAuthError::invalid_grant("The `redirect_uri` does not match the authorization request"));
             }
             verify_pkce(&grant, params.get("code_verifier"), client)?;
-            grant
+            (grant, false)
         }
         "refresh_token" => {
-            refresh_grant = true;
             let mut grant = verify(env, params.text("refresh_token"), "refresh").map_err(code_error)?;
             if grant.client != client.id {
                 return Err(OAuthError::invalid_grant("The refresh token belongs to another client"));

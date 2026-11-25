@@ -6,7 +6,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{GRANTED, Grant, downloads, private_json, resource_missing, sequence, uploads};
+use super::{GRANTED, Grant, downloads, private_json, remote, resource_missing, sequence, uploads};
 use crate::{
     account::{input, invalid_parameter, iso},
     collections::decode_id,
@@ -29,6 +29,83 @@ struct CopyPart {
 #[derive(Deserialize)]
 struct Created {
     source_sequence: String,
+}
+
+enum Payload {
+    Copy(Vec<downloads::Part>),
+    Bytes(Vec<u8>),
+}
+
+const PART_BYTES: usize = 5 * 1024 * 1024;
+const STAGING_LIFETIME_MS: i64 = 15 * 60 * 1000;
+
+/// Stages the duplicate's source under fresh object keys and reports both the
+/// copied parts and the byte size the upload manifest records.
+async fn stage(
+    env: &Env,
+    db: &D1Database,
+    project: &str,
+    payload: Option<Payload>,
+    provider: Option<&remote::DeploymentSource>,
+) -> Result<(Vec<CopyPart>, u64)> {
+    let bucket = env.bucket("FILES")?;
+    if let Some(Payload::Copy(parts)) = payload {
+        let mut copied = Vec::with_capacity(parts.len());
+        for part in parts {
+            let Some(object) =
+                bucket.get(&part.object_key).execute().await?.filter(|object| object.size() == part.size)
+            else {
+                return Err("The source deployment part is unavailable.".into());
+            };
+            let Some(body) = object.body() else {
+                return Err("The source deployment part has no body.".into());
+            };
+            let bytes = body.bytes().await?;
+            if bytes.len() as u64 != part.size || format!("{:x}", Sha256::digest(&bytes)) != part.sha256 {
+                return Err("The source deployment part failed digest verification.".into());
+            }
+            copied.push(stage_part(db, &bucket, project, copied.len() + 1, bytes).await?);
+        }
+        let size = copied.iter().map(|part| part.size).sum();
+        return Ok((copied, size));
+    }
+    let bytes = match payload {
+        Some(Payload::Bytes(bytes)) => bytes,
+        Some(Payload::Copy(_)) => unreachable!(),
+        // A Git-only provider stages a placeholder: the native build reports
+        // the external reason before it reads the archive.
+        None => {
+            assert!(provider.is_some());
+            remote::external_placeholder()
+        }
+    };
+    let mut copied = Vec::new();
+    for chunk in bytes.chunks(PART_BYTES) {
+        copied.push(stage_part(db, &bucket, project, copied.len() + 1, chunk.to_vec()).await?);
+    }
+    let size = copied.iter().map(|part| part.size).sum();
+    Ok((copied, size))
+}
+
+async fn stage_part(
+    db: &D1Database,
+    bucket: &worker::Bucket,
+    project: &str,
+    number: usize,
+    bytes: Vec<u8>,
+) -> Result<CopyPart> {
+    let id = identifiers::unique()?;
+    let object_key = keys::object(project, "compute-source", &[&id])
+        .ok_or_else(|| worker::Error::RustError("the compute source key is invalid".to_owned()))?;
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let size = bytes.len() as u64;
+    let expires = Date::now().as_millis() as i64 + STAGING_LIFETIME_MS;
+    db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
+        .bind_refs([&D1Type::Text(&object_key), &D1Type::Real(expires as f64)])?
+        .run()
+        .await?;
+    bucket.put(&object_key, bytes).execute().await?;
+    Ok(CopyPart { number, object_key, sha256, size })
 }
 
 pub(super) async fn respond(
@@ -163,7 +240,9 @@ pub(super) async fn respond(
     }
     model["$id"] = deployment.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();
-    model["sourceSize"] = if provider.as_ref().is_some_and(|source| matches!(source.payload, remote::SourcePayload::External(_)))
+    model["sourceSize"] = if provider
+        .as_ref()
+        .is_some_and(|source| matches!(&source.payload, remote::SourcePayload::External(_)))
     {
         0.into()
     } else {
@@ -183,7 +262,7 @@ pub(super) async fn respond(
         model["screenshotLight"] = "".into();
         model["screenshotDark"] = "".into();
     }
-    let (copied, upload_size) = stage(env, db, grant.project, payload, provider.as_ref())?;
+    let (copied, upload_size) = stage(env, db, grant.project, payload, provider.as_ref()).await?;
 
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
@@ -235,7 +314,7 @@ pub(super) async fn respond(
          SELECT ?1,?2,?3,?4,?5,?6 WHERE changes()=1",
         )
         .bind_refs(common.iter().chain([
-            &D1Type::Real(size as f64),
+            &D1Type::Real(upload_size as f64),
             &D1Type::Integer(copied.len() as i32),
             &D1Type::Text(&options),
             &D1Type::Real(now as f64),
@@ -284,7 +363,25 @@ pub(super) async fn respond(
            AND EXISTS (SELECT 1 FROM platform_compute_upload_parts WHERE object_key=platform_storage_gc.object_key)",
         )
         .bind_refs([&D1Type::Text(&parts)])?;
-    let results = db.batch(vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release]).await?;
+    let mut statements = vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release];
+    if kind == Kind::Site {
+        // The reference gives every duplicated site deployment its own preview
+        // rule; VCS branch/commit rules belong to the deployment that created
+        // them, not to a later rebuild.
+        statements.extend(remote::preview_rules(
+            env,
+            db,
+            grant.project,
+            kind,
+            id,
+            &deployment,
+            &source.resource_generation,
+            &stamp,
+            "",
+            None,
+        )?);
+    }
+    let results = db.batch(statements).await?;
     let Some(Created { source_sequence }) = results[1].results::<Created>()?.into_iter().next() else {
         return if grant.read(db).await?.is_some() {
             http::error(409, "general_conflict", "Deployment or resource changed while copying the source archive.")

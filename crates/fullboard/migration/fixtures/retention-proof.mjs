@@ -36,7 +36,7 @@ const migration = "0141_retention.sql";
 const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
 assert.ok(files.includes(migration), `${migration} is missing from ${migrations}`);
 
-const source = readFileSync(resolve(here, "../../worker/src/retention.rs"), "utf8").replace(/\s+/g, " ");
+const source = readFileSync(resolve(here, "../../worker/src/retention.rs"), "utf8").replace(/\s+/g, "");
 const NOW = Date.now();
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -66,8 +66,8 @@ const present = (table, where, ...args) => count(table, where, ...args) > 0;
 
 // The source check catches a proof statement that drifted from the Worker.
 const documented = (fragment) => {
-  const compact = fragment.replace(/\s+/g, " ").trim();
-  assert.ok(source.includes(compact), `retention.rs no longer contains: ${compact}`);
+  const compact = fragment.replace(/\s+/g, "").trim();
+  assert.ok(source.includes(compact), `retention.rs no longer contains: ${fragment}`);
 };
 
 // ---------------------------------------------------------------------------
@@ -268,46 +268,25 @@ device("device-anon-new", false, NOW - HOUR, '{"ip":"1.2.3.4","userAgent":"proof
 device("device-active-old", true, NOW - days(2), '{"ip":"1.2.3.4","userAgent":"proof"}');
 
 const AUTH_SWEEPS = [
-  ["session", `DELETE FROM platform_sessions WHERE rowid IN (SELECT rowid FROM platform_sessions WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "session-old", "session-new"],
-  ["refresh", `DELETE FROM platform_session_refresh WHERE rowid IN (SELECT rowid FROM platform_session_refresh WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "refresh-old", "refresh-new"],
-  ["file token", `DELETE FROM platform_file_tokens WHERE rowid IN (SELECT rowid FROM platform_file_tokens WHERE expires_at_ms IS NOT NULL AND expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "token-old", "token-new"],
-  ["account token", `DELETE FROM platform_account_tokens WHERE rowid IN (SELECT rowid FROM platform_account_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "recovery-old", "recovery-new"],
-  ["MFA challenge", `DELETE FROM platform_mfa_challenges WHERE rowid IN (SELECT rowid FROM platform_mfa_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "mfa-old", "mfa-new"],
-  ["passkey challenge", `DELETE FROM platform_passkey_challenges WHERE rowid IN (SELECT rowid FROM platform_passkey_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "passkey-challenge-old", "passkey-challenge-new"],
-  ["passkey token", `DELETE FROM platform_passkey_tokens WHERE rowid IN (SELECT rowid FROM platform_passkey_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "passkey-token-old", "passkey-token-new"],
-  ["OAuth2 flow", `DELETE FROM platform_oauth2_flows WHERE rowid IN (SELECT rowid FROM platform_oauth2_flows WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "flow-old", "flow-new"],
-  ["OAuth2 proof", `DELETE FROM platform_oauth2_login_proofs WHERE rowid IN (SELECT rowid FROM platform_oauth2_login_proofs WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "proof-old", "proof-new"],
-  ["VCS PKCE", `DELETE FROM platform_vcs_pkce WHERE rowid IN (SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "pkce-old", "pkce-new"],
-  ["VCS state lock", `DELETE FROM platform_vcs_state_locks WHERE rowid IN (SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, "lock-old", "lock-new"],
+  { label: "session", sql: `DELETE FROM platform_sessions WHERE rowid IN (SELECT rowid FROM platform_sessions WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_sessions", column: "id", oldId: "session-old", newId: "session-new" },
+  { label: "refresh", sql: `DELETE FROM platform_session_refresh WHERE rowid IN (SELECT rowid FROM platform_session_refresh WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_session_refresh", column: "session_id", oldId: "session-refresh-old", newId: "session-refresh-new" },
+  { label: "file token", sql: `DELETE FROM platform_file_tokens WHERE rowid IN (SELECT rowid FROM platform_file_tokens WHERE expires_at_ms IS NOT NULL AND expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_file_tokens", column: "id", oldId: "token-old", newId: "token-new" },
+  { label: "account token", sql: `DELETE FROM platform_account_tokens WHERE rowid IN (SELECT rowid FROM platform_account_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_account_tokens", column: "id", oldId: "recovery-old", newId: "recovery-new" },
+  { label: "MFA challenge", sql: `DELETE FROM platform_mfa_challenges WHERE rowid IN (SELECT rowid FROM platform_mfa_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_mfa_challenges", column: "id", oldId: "mfa-old", newId: "mfa-new" },
+  { label: "passkey challenge", sql: `DELETE FROM platform_passkey_challenges WHERE rowid IN (SELECT rowid FROM platform_passkey_challenges WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_passkey_challenges", column: "id", oldId: "passkey-challenge-old", newId: "passkey-challenge-new" },
+  { label: "passkey token", sql: `DELETE FROM platform_passkey_tokens WHERE rowid IN (SELECT rowid FROM platform_passkey_tokens WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_passkey_tokens", column: "id", oldId: "passkey-token-old", newId: "passkey-token-new" },
+  { label: "OAuth2 flow", sql: `DELETE FROM platform_oauth2_flows WHERE rowid IN (SELECT rowid FROM platform_oauth2_flows WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_oauth2_flows", column: "nonce", oldId: "flow-old", newId: "flow-new" },
+  { label: "OAuth2 proof", sql: `DELETE FROM platform_oauth2_login_proofs WHERE rowid IN (SELECT rowid FROM platform_oauth2_login_proofs WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_oauth2_login_proofs", column: "id", oldId: "proof-old", newId: "proof-new" },
+  { label: "VCS PKCE", sql: `DELETE FROM platform_vcs_pkce WHERE rowid IN (SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_vcs_pkce", column: "nonce", oldId: "pkce-old", newId: "pkce-new" },
+  { label: "VCS state lock", sql: `DELETE FROM platform_vcs_state_locks WHERE rowid IN (SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms<?1 ORDER BY expires_at_ms LIMIT ?2)`, table: "platform_vcs_state_locks", column: "lock_key", oldId: "lock-old", newId: "lock-new" },
 ];
-for (const [label, sql, oldId, newId] of AUTH_SWEEPS) {
-  documented(sql);
-  assert.match(sql, /LIMIT \?2$/, `${label} is not bounded`);
-  assert.equal(run(sql, NOW, 500), 1, `${label} did not delete exactly the expired row`);
-  assert.equal(present("platform_sessions", "id=?", oldId), label === "session" ? false : present("platform_sessions", "id=?", oldId));
-  assert.equal(
-    present(
-      label === "session" ? "platform_sessions"
-        : label === "refresh" ? "platform_session_refresh"
-        : label === "file token" ? "platform_file_tokens"
-        : label === "account token" ? "platform_account_tokens"
-        : label === "MFA challenge" ? "platform_mfa_challenges"
-        : label === "passkey challenge" ? "platform_passkey_challenges"
-        : label === "passkey token" ? "platform_passkey_tokens"
-        : label === "OAuth2 flow" ? "platform_oauth2_flows"
-        : label === "OAuth2 proof" ? "platform_oauth2_login_proofs"
-        : label === "VCS PKCE" ? "platform_vcs_pkce"
-        : "platform_vcs_state_locks",
-      label === "session" || label === "account token" || label === "MFA challenge" || label === "passkey token" || label === "OAuth2 proof"
-        ? "id=?" : label === "VCS state lock" ? "lock_key=?" : "id=?",
-      newId,
-    ) || present("platform_file_tokens", "id=?", newId),
-    true,
-    `${label} deleted the live row`,
-  );
+for (const entry of AUTH_SWEEPS) {
+  documented(entry.sql);
+  assert.match(entry.sql, /LIMIT \?2\)$/, `${entry.label} is not bounded`);
+  assert.equal(run(entry.sql, NOW, 500), 1, `${entry.label} did not delete exactly the expired row`);
+  assert.equal(present(entry.table, `${entry.column}=?`, entry.oldId), false, `${entry.label} kept the expired row`);
+  assert.equal(present(entry.table, `${entry.column}=?`, entry.newId), true, `${entry.label} deleted the live row`);
 }
-assert.equal(present("platform_sessions", "id=?", "session-old"), false);
-assert.equal(present("platform_session_refresh", "session_id=?", "session-refresh-old"), false);
 assert.equal(present("platform_file_tokens", "id=?", "token-null"), true, "a token without an expiry is never selected");
 assert.equal(present("platform_account_tokens", "id=?", "verify-old"), false);
 
@@ -325,7 +304,7 @@ pass("auth state families: expiry boundary, live rows, device metadata");
 
 // Batch bound and replay on sessions.
 for (let index = 0; index < 3; index += 1) session(`session-batch-${index}`, NOW - HOUR);
-const SESSION_SWEEP = AUTH_SWEEPS[0][1];
+const SESSION_SWEEP = AUTH_SWEEPS[0].sql;
 assert.equal(run(SESSION_SWEEP, NOW, 2), 2);
 assert.equal(run(SESSION_SWEEP, NOW, 2), 1);
 assert.equal(run(SESSION_SWEEP, NOW, 2), 0);

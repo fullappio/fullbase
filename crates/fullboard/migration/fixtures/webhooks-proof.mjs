@@ -17,6 +17,7 @@ const tenant = "parity-webhooks-a";
 const other = "parity-webhooks-b";
 const key = "standard_synthetic_parity_webhooks";
 const readOnlyKey = "standard_synthetic_parity_webhooks_read";
+const projectKey = "standard_synthetic_parity_webhooks_project";
 const stamp = "2026-01-01T00:00:00.000+00:00";
 const signingKey = "synthetic-webhook-encryption-key";
 const scenarioResults = [];
@@ -82,10 +83,11 @@ try {
   await db.batch([
     stmt("INSERT INTO platform_projects(id) VALUES (?), (?)", tenant, other),
     stmt(
-      "INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES (?,?,?),(?,?,?),(?,?,?)",
+      "INSERT INTO platform_project_keys(project_id,secret_digest,scopes) VALUES (?,?,?),(?,?,?),(?,?,?),(?,?,?)",
       tenant, digest(key), scopes,
       other, digest(key), scopes,
       tenant, digest(readOnlyKey), '["webhooks.read"]',
+      tenant, digest(projectKey), '["project.read","project.write"]',
     ),
   ]);
 
@@ -321,13 +323,17 @@ try {
   const aliasBase = "/v1/projects/" + tenant + "/webhooks";
   const aliasCreated = await raw(tenant, "POST", aliasBase, webhook(
     "hook-alias", "Alias", ["users.*.update"], "http://request-catcher-webhook:5000/alias", "alias-secret-key",
-  ), 201);
+  ), 201, projectKey);
   assert.equal(aliasCreated.$id, "hook-alias");
   assert.equal(aliasCreated.secret, "alias-secret-key");
-  const aliasList = await raw(tenant, "GET", aliasBase, undefined, 200);
+  const aliasList = await raw(tenant, "GET", aliasBase, undefined, 200, projectKey);
+  const canonicalDenied = await raw(tenant, "GET", "/v1/webhooks", undefined, 401, projectKey);
+  assert.equal(canonicalDenied.type, "general_unauthorized_scope");
+  const aliasDenied = await raw(tenant, "GET", aliasBase, undefined, 401, readOnlyKey);
+  assert.equal(aliasDenied.type, "general_unauthorized_scope");
   assert.ok(aliasList.webhooks.some((item) => item.$id === "hook-alias"));
-  assert.equal((await raw(tenant, "GET", aliasBase + "/hook-alias", undefined, 200)).name, "Alias");
-  const aliasRotated = await raw(tenant, "PATCH", aliasBase + "/hook-alias/secret", { secret: "alias-rotated-key" }, 200);
+  assert.equal((await raw(tenant, "GET", aliasBase + "/hook-alias", undefined, 200, projectKey)).name, "Alias");
+  const aliasRotated = await raw(tenant, "PATCH", aliasBase + "/hook-alias/secret", { secret: "alias-rotated-key" }, 200, projectKey);
   assert.equal(aliasRotated.secret, "alias-rotated-key");
   assert.equal(await get(
     "SELECT count(*) AS total FROM platform_webhooks WHERE project_id=? AND id='hook-alias'",
@@ -339,9 +345,9 @@ try {
   ).then((row) => row.total), 0);
   assert.equal((await raw(tenant, "GET", aliasBase + "?queries%5B%5D=" + encodeURIComponent(JSON.stringify({
     method: "equal", attribute: "name", values: ["Alias"],
-  })), undefined, 200)).total, 1);
-  assert.equal(await raw(tenant, "DELETE", aliasBase + "/hook-alias", undefined, 204), null);
-  assert.equal((await raw(tenant, "GET", aliasBase + "/hook-alias", undefined, 404)).type, "webhook_not_found");
+  })), undefined, 200, projectKey)).total, 1);
+  assert.equal(await raw(tenant, "DELETE", aliasBase + "/hook-alias", undefined, 204, projectKey), null);
+  assert.equal((await raw(tenant, "GET", aliasBase + "/hook-alias", undefined, 404, projectKey)).type, "webhook_not_found");
   passed("project_scoped_alias");
 
   // ── Cross-project alias denial ──────────────────────────────────────────

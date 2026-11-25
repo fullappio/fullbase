@@ -413,9 +413,9 @@ matching the pinned `worker` crate (0.8.7 in this environment).
 | Deterministic guard | With `cargo` absent, `--deterministic` exits 1 with a clear error instead of writing an unlicensed/unknown SBOM |
 | Whitespace | `git diff --check -- crates/fullboard/migration/sbom.sh` — exit 0 |
 
-The artifact hash changed between early and final runs only because the
-migration directory gained files while other work continued; with the
-lockfiles and migration set fixed, the output is stable. The snapshot records
+The artifact hash changed between early and final runs because the migration set
+and `Cargo.lock` changed while other work continued; with the lockfiles and
+migration set fixed, the output is stable. The snapshot records
 **129** migration files (`0001`–`0142`, 14 gaps) with set digest
 `0ff4d2abb6326fe178d6be32f5b5744c1c04dabeca2b053ef767501e3b19616d`.
 The migration count is input data, not dependency data; regenerate after any

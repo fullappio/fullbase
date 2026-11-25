@@ -53,6 +53,7 @@ import { CheckDomain } from './domains/CheckDomain'
 import { useVisitUrl } from '@/hooks/use-visit-url'
 import { DOMAINS_DEFAULT_PAGE_SIZE } from '@/lib/react-query/hooks/constants'
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue'
+import { isCloudProfile } from '@/lib/console-profiles'
 
 interface DomainsProps {
   projectId: string
@@ -103,7 +104,7 @@ export function Domains({
     }
   }, [isFetching, rules.length, total, currentPage, pageSize])
   const { domains: orgDomains } = useOrganizationDomains(
-    project?.teamId,
+    isCloudProfile() ? project?.teamId : undefined,
     0,
     500,
   )

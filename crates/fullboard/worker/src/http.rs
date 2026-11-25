@@ -1,7 +1,8 @@
 use serde::Serialize;
 use serde_json::json;
-use worker::{Headers, Response, Result, Url};
+use worker::{Env, Headers, Request, Response, Result, Url};
 
+use crate::compat;
 use crate::observability::{ErrorCategory, REQUEST_ID_HEADER, Timer, error_log};
 
 pub const API_VERSION: &str = "2.7.2";
@@ -45,6 +46,42 @@ pub fn json_response(data: &impl Serialize) -> Result<Response> {
     let mut response = Response::from_json(data)?;
     response.headers_mut().set("Content-Type", "application/json; charset=UTF-8")?;
     Ok(response)
+}
+
+/// Negotiates `X-Appwrite-Response-Format` for a route handler.
+///
+/// `handle_request` negotiates the same value for the `X-Appwrite-Warning` header; a handler
+/// re-reads it because Cloudflare's `Request` carries no extensions.
+pub fn format_plan(request: &Request, env: &Env) -> Result<compat::Plan> {
+    let header = request.headers().get("x-appwrite-response-format")?;
+    let default = env.var("_APP_SYSTEM_RESPONSE_FORMAT").ok().map(|value| value.to_string());
+    Ok(compat::Plan::negotiate(header.as_deref(), default.as_deref(), API_VERSION))
+}
+
+/// Serializes `data` after applying the response filters `selection` carries.
+///
+/// `model` is the reference model name (`project`, `userList`, `migration`, …). With no
+/// requested format the selection is empty and the body is serialized exactly as
+/// [`json_response`] does.
+pub fn json_response_shaped(
+    selection: compat::Selection,
+    model: &str,
+    context: &compat::Context<'_>,
+    data: &impl Serialize,
+) -> Result<Response> {
+    if !selection.shapes_response() {
+        return json_response(data);
+    }
+    let mut value = serde_json::to_value(data)?;
+    compat::shape_response_selected(selection, model, &mut value, context);
+    json_response(&value)
+}
+
+/// The `general_query_invalid` response a request-filter rejection maps to.
+pub fn request_error(error: compat::RequestError) -> Result<Response> {
+    match error {
+        compat::RequestError::InvalidQuery(message) => error(400, "general_query_invalid", &message),
+    }
 }
 
 pub fn route_not_found() -> Result<Response> {

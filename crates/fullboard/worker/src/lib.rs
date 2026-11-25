@@ -6,6 +6,7 @@ mod avatars;
 mod catalog_page;
 mod catalog_writes;
 mod collections;
+mod compat;
 mod compute_builds;
 mod compute_catalog;
 #[path = "../../compute_models.rs"]
@@ -110,16 +111,24 @@ async fn handle_request(mut request: Request, env: Env, context: Context) -> Res
     }
     let (mut response, cors) = match cors::Cors::inspect(&request, &env).await {
         Ok(cors) => {
+            let format = compat::Plan::negotiate(
+                request.headers().get("x-appwrite-response-format")?.as_deref(),
+                env.var("_APP_SYSTEM_RESPONSE_FORMAT").ok().map(|value| value.to_string()).as_deref(),
+                http::API_VERSION,
+            );
             let response = if let Some(message) = &cors.denial {
                 error(403, "general_unknown_origin", message)?
             } else {
                 dispatch(&mut request, &env).await.or_else(|_| internal_error())?
             };
-            (response, cors)
+            (response, cors, format)
         }
-        Err(_) => (internal_error()?, cors::Cors::default()),
+        Err(_) => (internal_error()?, cors::Cors::default(), compat::Plan::default()),
     };
     cors.apply(&mut response, &request, false)?;
+    if let Some(warning) = &format.warning {
+        response.headers_mut().set("X-Appwrite-Warning", warning)?;
+    }
     if (200..300).contains(&response.status_code())
         && matches!(request.method(), Method::Post | Method::Put | Method::Patch | Method::Delete)
         && let Ok(project) = project::event_project(&request)

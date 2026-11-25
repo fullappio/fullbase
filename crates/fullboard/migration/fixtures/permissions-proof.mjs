@@ -296,7 +296,7 @@ try {
     ["label_too_long", `read("label:${"a".repeat(37)}")`],
     ["member_dimension", 'read("member:perm-membership/admin")'],
     ["team_dimension_too_long", `read("team:perm-team/${"d".repeat(82)}")`],
-    ["two_dimensions", 'read("team:perm-team/editor/extra")`'.replace("`", "")],
+    ["two_dimensions", 'read("team:perm-team/editor/extra")'],
     ["bad_permission_type", 'fetch("any")'],
     ["bad_permission_format", "read"],
   ];
@@ -436,7 +436,12 @@ try {
     request("PUT", "/v1/teams/perm-team/memberships/perm-membership", { key, body: { roles } });
 
   expect(await membership(teamRoles(100, 3)), 200, null, "hundred_team_roles_accepted");
-  expect(await membership(teamRoles(81, 1).map((role) => role.padEnd(81, "x"))), 200, null, "eighty_one_char_team_role_accepted");
+  expect(
+    await membership(teamRoles(81, 1).map((role) => role.padEnd(81, "x"))),
+    200,
+    null,
+    "eighty_one_char_team_role_accepted",
+  );
   expect(
     await membership(["a".repeat(82)]),
     400,
@@ -445,8 +450,9 @@ try {
   );
   expect(await membership(teamRoles(101, 3)), 400, "general_argument_invalid", "hundred_one_team_roles_refused");
 
-  // `team:{id}/{role}` grants follow the stored membership roles, including the
-  // roles just written above.
+  // Restore the role the record names, then re-read it: `team:{id}/{role}`
+  // grants follow the membership roles stored at request time.
+  expect(await membership(["editor"]), 200, null, "editor_role_restored");
   expect(
     await request("GET", "/v1/databases/perm-db/collections/perm-collection/documents/doc-team-role", {
       session: member,

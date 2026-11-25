@@ -581,6 +581,58 @@ try {
   assert.equal(discordProfile.json.verified, true);
   ok("discord-json-token-and-profile");
 
+  const gitlabVerifier = verifier();
+  const gitlabAuthorization = authorize(main, {
+    oidc: false,
+    provider: "gitlab",
+    verifier: gitlabVerifier,
+    state: "gitlab-state",
+  });
+  const gitlabToken = await exchange(main, {
+    oidc: false,
+    provider: "gitlab",
+    code: codeFrom(gitlabAuthorization).code,
+    verifier: gitlabVerifier,
+  });
+  assert.equal(gitlabToken.status, 200, gitlabToken.body);
+  assert.match(gitlabToken.headers.get("content-type") ?? "", /application\/json/);
+  const gitlabProfile = await userinfo(main, { oidc: false, access: gitlabToken.json.access_token });
+  assert.equal(gitlabProfile.status, 200);
+  assert.equal(gitlabProfile.json.sub, "1");
+  assert.equal(gitlabProfile.json.name, "User Name");
+  assert.equal(gitlabProfile.json.email, "useroauth@localhost.test");
+  ok("gitlab-json-token-and-profile");
+
+  const githubJsonVerifier = verifier();
+  const githubJsonAuthorizationOk = authorize(main, {
+    oidc: false,
+    provider: "github",
+    verifier: githubJsonVerifier,
+    state: "github-json-ok-state",
+  });
+  const githubJsonCode = codeFrom(githubJsonAuthorizationOk).code;
+  const githubJsonOk = await call(main, `${prefix}/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "application/json",
+    },
+    body: query({
+      grant_type: "authorization_code",
+      client_id: "mock",
+      client_secret: "123456",
+      redirect_uri: callback,
+      code: githubJsonCode,
+      code_verifier: githubJsonVerifier,
+      provider: "github",
+    }),
+  });
+  assert.equal(githubJsonOk.status, 200, githubJsonOk.body);
+  assert.match(githubJsonOk.headers.get("content-type") ?? "", /application\/json/);
+  assert.ok(githubJsonOk.json.access_token);
+  assert.equal(githubJsonOk.json.id_token, undefined);
+  ok("github-json-negotiation");
+
   const appleAuthorization = await call(
     main,
     `${prefix}/authorize?${query({

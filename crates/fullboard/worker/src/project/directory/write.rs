@@ -4,13 +4,13 @@ use worker::{
     d1::{D1Database, D1PreparedStatement, D1Type},
 };
 
-use super::{CONFIRMED_MEMBER, TEAM_BINDING, project_model, team_access, team_missing};
+use super::{CONFIRMED_MEMBER, TEAM_BINDING, is_organization_key, project_response, team_access, team_missing};
 use crate::{
     access::Denial,
     account::{input, invalid_parameter, iso},
     collections::decode_id,
     databases::valid_id,
-    http, identifiers, origin,
+    compat, http, identifiers, origin,
     project::{
         COLUMNS, Project,
         model::{AUTH_METHODS, Format},
@@ -42,9 +42,17 @@ pub(super) async fn create(
     format: Format,
 ) -> Result<Response> {
     let body = match input::<Value>(request).await? {
-        Ok(body) => body,
+        Ok(Value::Object(body)) => body,
+        Ok(_) => return invalid_parameter("name", "Value must be a non-empty string of at most 128 characters"),
         Err(response) => return Ok(response),
     };
+    let mut body = body;
+    if let Err(error) =
+        compat::shape_request_selected(format.selection(), "projects.create", &mut body, &compat::Context::default())
+    {
+        return http::request_error(error);
+    }
+    let body = Value::Object(body);
     let Some(name) = text(&body, "name", 128).filter(|name| !name.is_empty()) else {
         return invalid_parameter("name", "Value must be a non-empty string of at most 128 characters");
     };
@@ -121,8 +129,7 @@ pub(super) async fn create(
     let audit = audit(db, user, &id, "create", &json!({"$id":id,"name":name,"teamId":team,"region":region}), &stamp)?;
     let reached = db.batch(vec![mutation, audit]).await?;
     if let Some(project) = reached[0].results::<Project>()?.into_iter().next() {
-        let mut model = project_model(&project, format)?;
-        super::legacy_assets(env, db, user, &mut model, format).await?;
+        let model = project_response(env, db, user, &project, format, !is_organization_key(user)).await?;
         return Ok(private_json(&Value::Object(model))?.with_status(201));
     }
 
@@ -214,8 +221,7 @@ pub(super) async fn update(
     let results = db.batch(vec![update, audit]).await?;
     match results[0].results::<Project>()?.into_iter().next() {
         Some(project) => {
-            let mut model = project_model(&project, format)?;
-            super::legacy_assets(env, db, user, &mut model, format).await?;
+            let model = project_response(env, db, user, &project, format, !is_organization_key(user)).await?;
             private_json(&Value::Object(model))
         }
         None => target_denial(db, user, team, &id).await,

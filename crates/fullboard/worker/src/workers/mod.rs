@@ -66,7 +66,10 @@ pub(crate) async fn acquire(env: &Env) -> Option<Lease> {
 /// was taken over) updates nothing.
 pub(crate) async fn release(env: &Env, lease: &Lease) {
     if let Err(error) = lease.release(env).await {
-        worker::console_error!("Could not release the Cron matrix lease: {error}");
+        worker::console_error!(
+            "Could not release the Cron matrix lease: {}",
+            crate::observability::redact_text(&error.to_string())
+        );
     }
 }
 
@@ -99,7 +102,10 @@ pub(crate) async fn run<F>(
             return;
         }
         Err(error) => {
-            worker::console_error!("Could not renew the Cron matrix lease before task {name}: {error}");
+            worker::console_error!(
+                "Could not renew the Cron matrix lease before task {name}: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             return;
         }
     }
@@ -108,12 +114,18 @@ pub(crate) async fn run<F>(
     let (observed, error) = match outcome {
         Ok(observed) => (observed, None),
         Err(error) => {
-            worker::console_error!("Scheduled task {name} failed: {error}");
+            worker::console_error!(
+                "Scheduled task {name} failed: {}",
+                crate::observability::redact_text(&error.to_string())
+            );
             (0, Some(error.to_string()))
         }
     };
     if let Err(record) = ledger::finish(env, name, started, observed, error.as_deref()).await {
-        worker::console_error!("Could not record scheduled task {name}: {record}");
+        worker::console_error!(
+            "Could not record scheduled task {name}: {}",
+            crate::observability::redact_text(&record.to_string())
+        );
     }
 }
 

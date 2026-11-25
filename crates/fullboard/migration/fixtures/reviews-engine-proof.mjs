@@ -67,7 +67,7 @@ const expectedFindings = [
   },
   {
     severity: "critical",
-    path: "databases/main/tables/profiles/attributes/token",
+    path: "databases/tables/tables/profiles/attributes/token",
     line: 2,
     endLine: 2,
     category: "security",
@@ -107,7 +107,7 @@ const expectedFindings = [
   },
   {
     severity: "minor",
-    path: "databases/main/tables/profiles/attributes/owner",
+    path: "databases/tables/tables/profiles/attributes/owner",
     line: 1,
     endLine: 1,
     category: "performance",
@@ -213,7 +213,7 @@ const schemaA = {
     records: 1,
   },
   profiles: {
-    database: "main",
+    database: "tables",
     type: "tablesdb",
     permissions: [],
     documentSecurity: true,
@@ -256,10 +256,13 @@ async function key(project, secret, scopes) {
 async function seedProject(project, definitions) {
   await db.prepare("INSERT INTO platform_projects(id) VALUES(?)").bind(project).run();
   await key(project, project === projectA ? keyA : keyB, fullScopes);
-  await db
-    .prepare("INSERT INTO platform_database_catalog(project_id, id, type, response, source_sequence) VALUES(?, ?, ?, ?, 1)")
-    .bind(project, "main", "legacy", JSON.stringify({ $id: "main", name: "Main", type: "legacy" }))
-    .run();
+  const databases = new Map(Object.values(definitions).map((definition) => [definition.database, definition.type]));
+  for (const [database, type] of databases) {
+    await db
+      .prepare("INSERT INTO platform_database_catalog(project_id, id, type, response, source_sequence) VALUES(?, ?, ?, ?, 1)")
+      .bind(project, database, type, JSON.stringify({ $id: database, name: database, type }))
+      .run();
+  }
   for (const [collection, definition] of Object.entries(definitions)) {
     await db
       .prepare(
@@ -417,8 +420,11 @@ try {
   assert.equal(review.repositoryId, "");
   assert.equal(review.verdict, "request_changes");
   assert.equal(review.tier, "F");
-  assert.equal(review.tierReason, "4 critical, 2 major, 3 minor and 1 info finding are open.");
-  assert.match(review.summary, /^Analyzed 3 collections, 8 attributes and 2 indexes: 4 critical, 2 major, 3 minor and 1 info finding\./);
+  assert.equal(review.tierReason, "10 findings are open: 4 critical, 2 major, 3 minor and 1 info.");
+  assert.match(
+    review.summary,
+    /^Analyzed 3 collections, 8 attributes and 2 indexes: 4 critical, 2 major, 3 minor and 1 info across 10 findings\./,
+  );
   assert.ok(review.startedAt);
   assert.ok(review.completedAt);
   assert.equal(review.findings.length, 10);
@@ -554,7 +560,7 @@ try {
     },
   ]);
   const tableInsight = report.insights.find((insight) => insight.type === "tablesDBIndex");
-  assert.deepEqual(tableInsight.ctas[0].params, { databaseId: "main", tableId: "profiles" });
+  assert.deepEqual(tableInsight.ctas[0].params, { databaseId: "tables", tableId: "profiles" });
   assert.equal(report.insights[0].ctas.length, 0, "a permission finding has no index CTA");
   assert.equal(report.insights[0].parentResourceType, "databases");
   assert.equal(report.insights[0].parentResourceId, "main");

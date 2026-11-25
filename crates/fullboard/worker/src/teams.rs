@@ -20,31 +20,15 @@ use crate::{
     session::SessionUser,
 };
 
-const AUTHORIZED: &str = "((?2 = '' AND ?4 <> '' AND EXISTS (
-    SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) sc
-    WHERE k.project_id = ?1 AND k.secret_digest = ?4 AND sc.value = ?7
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?5 AS INTEGER))
-)) OR (?2 <> '' AND EXISTS (
-    SELECT 1 FROM platform_users u JOIN platform_projects p ON p.id = u.project_id
-    WHERE u.project_id = ?1 AND u.id = ?2 AND u.enabled = 1 AND u.password_reset_required = 0
-      AND p.rest_enabled = 1 AND (?7 <> 'account' OR p.account_enabled = 1)
-      AND (?7 NOT IN ('teams.read', 'teams.write') OR coalesce(json_extract(p.services, '$.teams'), 1))
-      AND (?6 = '' OR CAST(?5 AS INTEGER) < CAST(?6 AS INTEGER))
-      AND ((?3 = '' AND ?6 <> '') OR EXISTS (
-          SELECT 1 FROM platform_sessions s
-          WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?3 AND s.secret_digest = ?4
-            AND s.expires_at_ms >= CAST(?5 AS INTEGER) AND s.factors >= u.minimum_factors
-            AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)
-      ))
-)))";
-
 /// A console session in `mode=admin` acts on another project through its
 /// confirmed membership of the organization that owns it. The reference turns
 /// those organization roles into bare privileged roles: `owner`, `developer`
 /// and `admin` all manage every team of the project, while any other role only
 /// receives the base read scope. `access::admin_access` already admits exactly
 /// these three roles, so the team routes reuse the same predicate.
-const ADMIN: &str = "EXISTS (
+macro_rules! admin_predicate {
+    () => {
+        r#"EXISTS (
     SELECT 1 FROM platform_sessions s
     JOIN platform_users u ON (u.project_id, u.id) = (s.project_id, s.user_id)
     JOIN platform_projects console ON console.id = s.project_id
@@ -59,34 +43,72 @@ const ADMIN: &str = "EXISTS (
       AND u.enabled = 1 AND u.password_reset_required = 0 AND s.factors >= u.minimum_factors
       AND g.confirmed = 1 AND r.value IN ('owner', 'developer', 'admin')
       AND (?6 = '' OR CAST(?5 AS INTEGER) < CAST(?6 AS INTEGER))
-)";
+)"#
+    };
+}
 
-const MEMBER: &str = "(?2 = '' OR EXISTS (
-    SELECT 1 FROM platform_memberships g
-     WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
-) OR {ADMIN})";
+const ADMIN: &str = admin_predicate!();
 
-const OWNER: &str = "(?2 = '' OR EXISTS (
-    SELECT 1 FROM platform_memberships g JOIN json_each(g.roles) r
-     WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
-       AND r.value = 'owner'
-) OR {ADMIN})";
+const AUTHORIZED: &str = concat!(
+    "((?2 = '' AND ?4 <> '' AND EXISTS (
+        SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) sc
+        WHERE k.project_id = ?1 AND k.secret_digest = ?4 AND sc.value = ?7
+          AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?5 AS INTEGER))
+    )) OR (?2 <> '' AND EXISTS (
+        SELECT 1 FROM platform_users u JOIN platform_projects p ON p.id = u.project_id
+        WHERE u.project_id = ?1 AND u.id = ?2 AND u.enabled = 1 AND u.password_reset_required = 0
+          AND p.rest_enabled = 1 AND (?7 <> 'account' OR p.account_enabled = 1)
+          AND (?7 NOT IN ('teams.read', 'teams.write') OR coalesce(json_extract(p.services, '$.teams'), 1))
+          AND (?6 = '' OR CAST(?5 AS INTEGER) < CAST(?6 AS INTEGER))
+          AND ((?3 = '' AND ?6 <> '') OR EXISTS (
+              SELECT 1 FROM platform_sessions s
+              WHERE s.project_id = ?1 AND s.user_id = ?2 AND s.id = ?3 AND s.secret_digest = ?4
+                AND s.expires_at_ms >= CAST(?5 AS INTEGER) AND s.factors >= u.minimum_factors
+                AND (p.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > p.sessions_invalidated_at_ms)
+          ))
+    )) OR ",
+    admin_predicate!(),
+    ")"
+);
+
+const MEMBER: &str = concat!(
+    "(?2 = '' OR EXISTS (
+        SELECT 1 FROM platform_memberships g
+         WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
+    ) OR ",
+    admin_predicate!(),
+    ")"
+);
+
+const OWNER: &str = concat!(
+    "(?2 = '' OR EXISTS (
+        SELECT 1 FROM platform_memberships g JOIN json_each(g.roles) r
+         WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
+           AND r.value = 'owner'
+    ) OR ",
+    admin_predicate!(),
+    ")"
+);
 
 /// The organization projects a deleted team owns. Only the console project
 /// keeps projects, so the predicate is inert for every other project. A project
 /// is owned when its metadata names the team and, when it records the internal
 /// id, that id still matches the team's sequence (the same rule the project
 /// directory uses).
-const TEAM_PROJECTS: &str = "p.id <> 'console' AND ?1 = 'console'
-    AND coalesce(json_extract(p.project_metadata, '$.status'), 'active') <> 'deleting'
-    AND EXISTS (
-        SELECT 1 FROM platform_teams t
-        WHERE t.project_id = ?1 AND t.id = ?8 AND {AUTHORIZED} AND {OWNER}
-          AND json_extract(p.project_metadata, '$.teamId') = t.id
-          AND (coalesce(json_extract(p.project_metadata, '$.teamInternalId'), '') = ''
-               OR CAST(json_extract(p.project_metadata, '$.teamInternalId') AS TEXT) =
-                  CAST(t.source_sequence AS TEXT))
-    )";
+fn team_projects() -> String {
+    format!(
+        "p.id <> 'console' AND ?1 = 'console'
+        AND coalesce(json_extract(p.project_metadata, '$.status'), 'active') <> 'deleting'
+        AND EXISTS (
+            SELECT 1 FROM platform_teams t
+            WHERE t.project_id = ?1 AND t.id = ?8 AND {AUTHORIZED} AND {OWNER}
+              AND json_extract(p.project_metadata, '$.teamId') = t.id
+              AND (coalesce(json_extract(p.project_metadata, '$.teamInternalId'), '') = ''
+                   OR CAST(json_extract(p.project_metadata, '$.teamInternalId') AS TEXT) =
+                      CAST(t.source_sequence AS TEXT))
+        )"
+    )
+}
 
 const TEAM_MODELS: &str = r#"SELECT t.id AS cursor_key, coalesce(t.source_sequence, t.rowid) AS sequence,
     t.billing_plan, t.rowid AS team_rowid, 1 AS eligible,
@@ -115,6 +137,10 @@ struct Grant {
     digest: String,
     now: String,
     expiry: String,
+    /// A console session in `mode=admin` acting through its organization
+    /// membership. Those callers are privileged like an API key: they create no
+    /// creator membership and pass every team role check in the project.
+    admin: bool,
 }
 
 impl Grant {
@@ -136,6 +162,7 @@ impl Grant {
             digest,
             now: Date::now().as_millis().to_string(),
             expiry,
+            admin: false,
         }
     }
 
@@ -149,6 +176,28 @@ impl Grant {
 
     fn key(&self) -> bool {
         self.actor.is_empty() && !self.digest.is_empty()
+    }
+
+    fn privileged(&self) -> bool {
+        self.key() || self.admin
+    }
+
+    /// A console session reaches a non-console project in `mode=admin`; its
+    /// organization roles are the project's privileged roles. The session was
+    /// already verified by `access::admin_access`, so this only classifies the
+    /// grant for the team routes.
+    async fn resolve_admin(&mut self, db: &D1Database) -> Result<()> {
+        if self.project == "console" || self.key() || self.actor.is_empty() {
+            return Ok(());
+        }
+        let admin = db
+            .prepare(format!("SELECT 1 AS present WHERE {ADMIN}"))
+            .bind_refs(self.args()[..6].iter().map(|value| D1Type::Text(value)))?
+            .first::<u8>(Some("present"))
+            .await?
+            .is_some();
+        self.admin = admin;
+        Ok(())
     }
 }
 
@@ -185,11 +234,12 @@ impl<'a> Route<'a> {
             Self::Memberships(ref route) => route.scope(),
             _ => Scope::TeamsWrite,
         };
-        let grant = match access::require(request, env, scope).await? {
+        let mut grant = match access::require(request, env, scope).await? {
             Access::Granted { project, session, key_digest } => Grant::new(scope, project, session, key_digest),
             Access::Denied(denial) => return denial.response(),
         };
         let db = env.d1("PLATFORM")?;
+        grant.resolve_admin(&db).await?;
         match self {
             Self::List => list(request, &db, &grant).await,
             Self::Create => create(request, &db, &grant).await,

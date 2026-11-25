@@ -2,9 +2,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use worker::{Date, Env, Method, Request, Response, Result, d1::D1Type};
 
-use super::php_query;
+use super::{php_query, require_console};
 use crate::{
-    access::{self, Access, Scope},
+    access::{Access, Scope},
     account::{
         abuse::{Kind, Reservation},
         invalid_parameter,
@@ -39,7 +39,7 @@ impl Route {
     }
 
     pub(crate) async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
-        if let Access::Denied(denial) = access::require(request, env, Scope::Public).await? {
+        if let Access::Denied(denial) = require_console(request, env, Scope::Public).await? {
             return denial.response();
         }
         let db = env.d1("PLATFORM")?;

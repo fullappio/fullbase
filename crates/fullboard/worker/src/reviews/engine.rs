@@ -473,13 +473,14 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
     let attributes = attributes_total;
     let indexes = indexes_total;
 
+    let total = critical + major + minor + info;
     let mut summary = format!(
         "Analyzed {collections} {collection_noun}, {attributes} {attribute_noun} and {indexes} {index_noun}: \
-         {critical} critical, {major} major, {minor} minor and {info} info {finding_noun}.",
+         {critical} critical, {major} major, {minor} minor and {info} info across {total} {finding_noun}.",
         collection_noun = plural(collections, "collection"),
         attribute_noun = plural(attributes, "attribute"),
         index_noun = plural(indexes, "index"),
-        finding_noun = plural(critical + major + minor + info, "finding"),
+        finding_noun = plural(total, "finding"),
     );
     if !findings.is_empty() {
         summary.push_str("\n\n");
@@ -504,12 +505,13 @@ pub(crate) async fn analyze(db: &D1Database, project: &str) -> Result<Analysis> 
     } else {
         "S"
     };
-    let tier_reason = if critical + major + minor + info == 0 {
+    let tier_reason = if total == 0 {
         "No schema findings.".to_owned()
     } else {
         format!(
-            "{critical} critical, {major} major, {minor} minor and {info} info {finding_noun} are open.",
-            finding_noun = plural(critical + major + minor + info, "finding")
+            "{total} {finding_noun} {verb} open: {critical} critical, {major} major, {minor} minor and {info} info.",
+            finding_noun = plural(total, "finding"),
+            verb = if total == 1 { "is" } else { "are" },
         )
     };
     let verdict = if critical + major > 0 {

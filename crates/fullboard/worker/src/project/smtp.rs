@@ -439,7 +439,10 @@ impl Settings {
             transport: if host.is_empty() {
                 Transport::Platform
             } else {
-                Transport::Custom { host: host.to_owned(), port: port(smtp.get("port")).unwrap_or(0) }
+                Transport::Custom {
+                    host: host.to_owned(),
+                    port: port(smtp.get("port")).and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
+                }
             },
         }))
     }
@@ -581,7 +584,7 @@ fn inline_settings(input: &Map<String, Value>) -> std::result::Result<Settings, 
         return Err("Param \"host\" must be a valid hostname".to_owned());
     }
     let port = port(input.get("port")).unwrap_or(0);
-    if port == 0 {
+    if !(1..=65535).contains(&port) {
         return Err("SMTP port must be configured on the project to send a test email.".to_owned());
     }
     let sender_email = input.get("senderEmail").and_then(Value::as_str).unwrap_or_default();

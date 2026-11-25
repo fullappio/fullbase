@@ -1,22 +1,20 @@
 # E2E reference coverage → Rust migration parity
 
-**Status: read-only audit, refreshed 2026-11-24T23:34Z at `HEAD 2c71ca4376`; tree in flux.**
+**Status: read-only audit, refreshed 2026-11-25T00:40Z at `HEAD afde8ac100`; tree in flux.**
 This report maps the reference E2E suites under `tests/e2e/` to the Rust migration parity
 artifacts under `crates/fullboard/migration/`. It still does **not** claim measured parity:
 the final A/B campaign described in `rfc/migration-rust-cloudflare.md` §3 has not run
 (PHP/Docker are absent from the reference machine). Registered scenarios are candidate-side
-comparison inputs, not results. No Rust file, scenario, fixture, configuration, or RFC text
-was modified to produce this report.
+comparison inputs, not results. No Rust file, fixture, configuration, or RFC text was
+modified to produce this report; the five new service manifests described below were added
+alongside it and are candidate-only until the registry list is extended.
 
-The refresh replaces the 2026-11-24T21:23Z snapshot. Between the two snapshots the tree
-gained 24 scenario manifests (248 scenarios), a large proof batch (avatars, webhooks,
-videos, migrations, reviews/reports, notifications, usage, VCS, S3, alerts, mock, health,
-HTTP core, presences/MQTT, worker scheduler, storage ACL/encryption/compression/tokens,
-services importers, record relations, outbox and relation integrity, CORS/origin, static
-sites and compatibility), and the Users, Organization, Storage-ACL, MFA, session and
-impersonation scenarios. The previous 13-service "not covered" list is now empty: those
-services have proof or registered-scenario evidence, and the genuinely open items are
-behavioural (see §5).
+The refresh replaces the 2026-11-24T23:34Z snapshot. Between the two snapshots the tree
+gained five candidate service manifests (74 scenarios: health, mock routes, webhooks,
+embeddings and storage buckets) and the local-campaign proof index
+`scenarios/campaign.json` (79 proof entries, 75 automated). The previous 13-service
+"not covered" list remains empty: those services have proof or registered-scenario evidence,
+and the genuinely open items are behavioural (see §5).
 
 ## How coverage is defined here
 
@@ -70,14 +68,16 @@ neither; at this snapshot that set is empty.
 | Test files carrying those methods | 215 |
 | General suites under `tests/e2e/General/` | 9 classes / 66 methods |
 | Security suite (`tests/e2e/Security/`) | 1 class / 10 probes / 8 attack classes |
-| Rust scenario manifests under `crates/fullboard/migration/scenarios/` | 158 |
-| Scenarios in those manifests | 3,118 |
+| Rust scenario manifests under `crates/fullboard/migration/scenarios/` | 163 (excluding `campaign.json`, which is the proof index) |
+| Scenarios in those manifests | 3,197 |
 | Manifests registered for test-ID attribution | 149 (124 HTTP + 25 realtime) |
 | Registered scenarios | 3,063 (3,017 HTTP + 46 realtime) |
-| Candidate-only manifests | 9 |
-| Candidate-only scenarios | 55 |
-| Proof-named artifacts under `fixtures/` | 153 at snapshot (20 `.md`, 65 `.mjs`, 65 `.sql`, 1 `.rs`, 1 `.sh`); directory still growing |
-| Substantive proof artifacts | 153 at snapshot |
+| Candidate-only manifests | 14 |
+| Candidate-only scenarios | 134 |
+| Campaign proof index entries (`scenarios/campaign.json`) | 79 (75 automated, 3 manual, 1 library) |
+| Expected labelled checks recorded by the proof index | 974 (not a measured pass count) |
+| Proof-named artifacts under `fixtures/` | 176 at snapshot (20 `.md`, 82 `.mjs`, 71 `.sql`, 1 `.rs`, 2 `.sh`); directory still growing |
+| Substantive proof artifacts | 176 at snapshot |
 | Services with at least one registered scenario | 29 |
 | Services with proof artifacts and/or candidate manifests but no registered scenario | 7 |
 | Services with neither a scenario nor a proof | **0** |
@@ -91,27 +91,35 @@ Service status distribution:
 | Proof only | Health, Mqtt, ProjectWebhooks, VCSEntire, VCSGitea, VCSOrigin, Webhooks | 7 |
 | Not covered | — | 0 |
 
-### Delta from the 21:23Z snapshot
+### Delta from the 23:34Z snapshot
 
 | Metric | Previous | Current | Delta |
 |---|---:|---:|---:|
-| Scenario manifests | 134 | 158 | +24 |
-| Scenarios | 2,870 | 3,118 | +248 |
-| Registered manifests | 130 (108 HTTP + 22 realtime) | 149 (124 HTTP + 25 realtime) | +19 |
-| Registered scenarios | 2,835 | 3,063 | +228 |
-| Candidate-only manifests | 4 | 9 | +5 |
-| Candidate-only scenarios | 35 | 55 | +20 |
-| Proof artifacts | 81 | 153 at snapshot | +72 |
-| Services with no scenario and no proof | 13 | 0 | −13 |
+| Scenario manifests | 158 | 163 | +5 |
+| Scenarios | 3,118 | 3,197 | +79 |
+| Registered manifests | 149 (124 HTTP + 25 realtime) | 149 (124 HTTP + 25 realtime) | 0 |
+| Registered scenarios | 3,063 | 3,063 | 0 |
+| Candidate-only manifests | 9 | 14 | +5 |
+| Candidate-only scenarios | 55 | 134 | +79 |
+| Proof artifacts | 153 at snapshot | 176 at snapshot | +23 |
+| Campaign proof index entries | — | 79 (75 automated) | new |
+| Services with no scenario and no proof | 0 | 0 | 0 |
 
-The 24 new manifests are the fifteen MFA/session/ACL/organization/realtime manifests
-(`account-mfa`, `account-session-invalidation`, `database-relation-permissions`,
-`organization-keys`, `organization-transfers`, `storage-acl`, `users-impersonation`,
-`realtime-connection-limits`, `realtime-guest-policy`, `realtime-limits`, and the five
-candidate realtime proof manifests) plus nine service suites that are now registered: `alerts-monitors` (12), `avatars` (11), `migrations-jobs` (11), `notifications`
-(10), `reviews-reports` (13), `storage-file-tokens` (10), `usage` (7), `vcs-installations`
-(8) and `videos` (11). The first ten of the original fifteen are registered; the last five
-of that group remain candidate-only.
+The five new manifests are candidate-only service suites: `health` (18), `mock-routes`
+(10), `webhooks` (20), `embeddings` (11) and `storage-buckets` (15). They exercise the
+real HTTP surface with success responses, expected error shapes, scope/guest refusals and
+cross-project isolation; their seed sets are recorded in `scenarios/campaign.json`:
+
+| Manifest | Scenarios | Seeds | Complementary proof |
+|---|---:|---|---|
+| `health.json` | 18 | `project-keys-{projects,teams,users}.jsonl` for the two console-owner aggregates | `health-proof.mjs` |
+| `mock-routes.json` | 10 | none | `mock-routes-proof.mjs`, `oauth2-mock.json` |
+| `webhooks.json` | 20 | `project-keys-{projects,teams,users}.jsonl` for the admin key bootstrap | `webhooks-proof.mjs` |
+| `embeddings.json` | 11 | `project-keys-{projects,teams,users}.jsonl` for the admin key bootstrap | `embeddings-proof.mjs` |
+| `storage-buckets.json` | 15 | `storage-acl-{projects,buckets}.jsonl` | `storage-acl-proof.mjs`, `storage-pagination-proof.mjs` |
+
+The remaining 5 scenarios in that delta came from scenario refreshes already present in the
+tree when this snapshot was taken.
 
 ## 1. Reference suite inventory
 

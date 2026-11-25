@@ -83,7 +83,8 @@ pub(super) async fn send(
         response = response.with_status(206);
         response.headers_mut().set("Content-Range", &format!("bytes {start}-{end}/{}", asset.size))?;
     }
-    let content_type = if original.content_type.is_empty() { "application/octet-stream" } else { &original.content_type };
+    let content_type =
+        if original.content_type.is_empty() { "application/octet-stream" } else { &original.content_type };
     response.headers_mut().set("Content-Type", content_type)?;
     response.headers_mut().set("X-Content-Type-Options", "nosniff")?;
     let size = asset.size + if banner { PREVIEW_BANNER.len() as u64 } else { 0 };
