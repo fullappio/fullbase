@@ -302,7 +302,7 @@ async function seedProject(id, metadata = {}) {
     .bind(
       id,
       digest(key),
-      JSON.stringify(["functions.read", "functions.write", "sites.read", "sites.write"]),
+      JSON.stringify(["functions.read", "functions.write", "sites.read", "sites.write", "users.read"]),
     )
     .run();
 }

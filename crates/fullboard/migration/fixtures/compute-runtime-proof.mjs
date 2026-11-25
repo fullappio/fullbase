@@ -199,8 +199,18 @@ function siteProgram() {
 function sqlStatements(sql) {
   const statements = [];
   let current = "";
-  let depth = 0;
   let quote = null;
+  let trigger = false;
+  let begin = 0;
+  let word = "";
+  const flushWord = () => {
+    if (!word) return;
+    const upper = word.toUpperCase();
+    if (upper === "TRIGGER" && /CREATE\s+TRIGGER\s*$/i.test(current)) trigger = true;
+    if (upper === "BEGIN") begin += 1;
+    if (upper === "END" && trigger && begin > 0) begin -= 1;
+    word = "";
+  };
   for (let index = 0; index < sql.length; index += 1) {
     const character = sql[index];
     if (quote) {
@@ -222,30 +232,40 @@ function sqlStatements(sql) {
     }
     if (sql.startsWith("--", index)) {
       const end = sql.indexOf("\n", index);
-      index = end < 0 ? sql.length : end;
+      const stop = end < 0 ? sql.length : end + 1;
+      current += sql.slice(index, stop);
+      index = stop - 1;
       continue;
     }
-    if (character === "(") depth += 1;
-    if (character === ")") depth -= 1;
+    if (sql.startsWith("/*", index)) {
+      const end = sql.indexOf("*/", index + 2);
+      const stop = end < 0 ? sql.length : end + 2;
+      current += sql.slice(index, stop);
+      index = stop - 1;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(character)) {
+      word += character;
+      current += character;
+      continue;
+    }
+    flushWord();
     if (character === ";") {
-      // Trigger bodies keep their inner semicolons until END; closes.
-      if (/\bEND\s*$/i.test(current.trim())) {
+      if (trigger && begin > 0) {
         current += character;
+      } else {
         statements.push(current.trim());
         current = "";
-        continue;
+        trigger = false;
+        begin = 0;
       }
-      if (depth === 0) {
-        current += character;
-        statements.push(current.trim());
-        current = "";
-        continue;
-      }
+      continue;
     }
     current += character;
   }
+  flushWord();
   if (current.trim()) statements.push(current.trim());
-  return statements;
+  return statements.filter((statement) => statement && !statement.startsWith("--"));
 }
 
 let runtime;
