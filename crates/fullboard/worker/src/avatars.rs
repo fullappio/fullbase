@@ -44,7 +44,7 @@ fn alias(path: &str) -> Option<&str> {
 pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     let path = request.path();
     if let Some(team) = alias(&path) {
-        let Some(route) = photo::Route::team(&request.method(), team) else {
+        let Some(route) = photo::Route::team_alias(&request.method(), team) else {
             return http::route_not_found();
         };
         return settle(photo::respond(request, env, route).await);

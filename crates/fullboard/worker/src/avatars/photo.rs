@@ -59,6 +59,7 @@ const TEAMS_WRITE: &[&str] = &["teams.write"];
 pub(super) enum Route<'a> {
     User(Action),
     Team(&'a str, Action),
+    TeamAlias(&'a str, Action),
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +90,13 @@ impl<'a> Route<'a> {
         }
         action(method).map(|action| Self::Team(team, action))
     }
+
+    pub(super) fn team_alias(method: &Method, team: &'a str) -> Option<Self> {
+        if team.is_empty() || team.contains('/') {
+            return None;
+        }
+        action(method).map(|action| Self::TeamAlias(team, action))
+    }
 }
 
 fn action(method: &Method) -> Option<Action> {
@@ -103,7 +111,8 @@ fn action(method: &Method) -> Option<Action> {
 pub(super) async fn respond(request: &mut Request, env: &Env, route: Route<'_>) -> Fallible {
     match route {
         Route::User(action) => user(request, env, action).await,
-        Route::Team(team_id, action) => team(request, env, team_id, action).await,
+        Route::Team(team_id, action) => team(request, env, team_id, action, false).await,
+        Route::TeamAlias(team_id, action) => team(request, env, team_id, action, true).await,
     }
 }
 
@@ -240,7 +249,7 @@ async fn user(request: &mut Request, env: &Env, action: Action) -> Fallible {
     }
 }
 
-async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fallible {
+async fn team(request: &mut Request, env: &Env, raw: &str, action: Action, alias: bool) -> Fallible {
     let db = env.d1("PLATFORM")?;
     let names = if matches!(action, Action::Get) { TEAMS_READ } else { TEAMS_WRITE };
     let grant = match authorize(request, env, &db, names).await? {
@@ -256,7 +265,12 @@ async fn team(request: &mut Request, env: &Env, raw: &str, action: Action) -> Fa
                 || request.headers().get("x-appwrite-session")?.is_some_and(|value| !value.is_empty());
             let project = access::request_project(request)?;
             let admin = access::admin_mode(request, &project)?;
-            if matches!(action, Action::Get) && response.status_code() == 401 && carries_session && !admin {
+            if !alias
+                && matches!(action, Action::Get)
+                && response.status_code() == 401
+                && carries_session
+                && !admin
+            {
                 return Ok(team_missing()?);
             }
             return Ok(response);
