@@ -171,10 +171,10 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
   porte sur un candidat en mouvement, pas sur un candidat gelé.
 - Le replay des **131 migrations** passe (`migrations-replay-proof.mjs`, 22 scénarios) :
   131/131 appliquées, 233 tables, 183 triggers, 22 vues, 224 index. Les anciens doublons
-  `0141` ont été renumérotés en `0141_jobs_events`, `0144_project_metadata_secrets` et
-  `0145_retention` ; le dernier fichier est `0145_retention.sql`.
+  `0141` ont été renumérotés en `0144_project_metadata_secrets`, `0145_retention` et
+  `0200_jobs_events` ; le dernier fichier est `0200_jobs_events.sql`.
 - [`sbom.md`](sbom.md) recense 569 composants (436 crates Cargo, 133 paquets npm) et
-  **123 migrations** ; la fixture de replay et le répertoire en comptent 129. Le bundle
+  **123 migrations** ; la fixture de replay et le répertoire en comptent 131. Le bundle
   qu'il décrit a été construit à 20:49 UTC et les fichiers sur disque n'ont pas changé
   depuis : il est marqué **STALE** et ses hashs ne sont pas une preuve de release.
 - La construction finale (`worker-build`) et la campagne sur candidat gelé ne sont pas
