@@ -2192,9 +2192,16 @@ async fn persist_installation(
             if let Ok(statement) = db
                 .prepare(
                     "DELETE FROM platform_vcs_state_locks
-                     WHERE project_id=?1 AND (lock_key LIKE 'state-%' OR lock_key LIKE 'receipt-%')",
+                     WHERE project_id=?1 AND (lock_key=?2 OR (?3<>'' AND lock_key=?3))",
                 )
-                .bind_refs([D1Type::Text(project)].iter())
+                .bind_refs(
+                    [
+                        D1Type::Text(project),
+                        D1Type::Text(&state_key),
+                        D1Type::Text(receipt_key_value),
+                    ]
+                    .iter(),
+                )
             {
                 let _ = statement.run().await;
             }
