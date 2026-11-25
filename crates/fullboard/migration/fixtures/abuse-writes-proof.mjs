@@ -227,6 +227,25 @@ try {
       null,
       `collection_created_${project}`,
     );
+    expect(
+      await request("POST", `/v1/databases/${database}/collections/${collection}/attributes/string`, {
+        project,
+        key: keySecret,
+        body: { key: "n", size: 128, required: true },
+      }),
+      202,
+      null,
+      `attribute_created_${project}`,
+    );
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const attribute = await request("GET", `/v1/databases/${database}/collections/${collection}/attributes/n`, {
+        project,
+        key: keySecret,
+      });
+      if (attribute.json?.status === "available") break;
+      if (attribute.json?.status === "failed") throw new Error(`attribute failed: ${attribute.json?.error}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
 
   const documentPath = `/v1/databases/${database}/collections/${collection}/documents`;
