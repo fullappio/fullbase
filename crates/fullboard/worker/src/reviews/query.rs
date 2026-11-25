@@ -62,6 +62,8 @@ struct Cursor {
 }
 
 struct Plan {
+    /// Parameters the fixed WHERE clause binds before the plan's own.
+    fixed_parameters: usize,
     predicates: Vec<String>,
     values: Vec<String>,
     order: Vec<Order>,
@@ -126,9 +128,11 @@ impl Plan {
         source: &Source,
         default_order: (&str, bool),
         default_limit: i32,
+        fixed_parameters: usize,
     ) -> Result<Self, QueryError> {
         let url = request.url().map_err(|_| QueryError::Invalid)?;
         let mut plan = Self {
+            fixed_parameters,
             predicates: Vec::new(),
             values: Vec::new(),
             order: Vec::new(),
@@ -315,11 +319,11 @@ impl Plan {
     }
 
     fn bind(&mut self, values: &[Value]) -> Result<usize, QueryError> {
-        if self.values.len() >= 90 {
+        if self.fixed_parameters + self.values.len() >= 90 {
             return Err(QueryError::Unsupported);
         }
         self.values.push(serde_json::to_string(values).map_err(|_| QueryError::Invalid)?);
-        Ok(self.values.len())
+        Ok(self.fixed_parameters + self.values.len())
     }
 }
 
@@ -365,7 +369,7 @@ pub(crate) async fn page(
     fixed_args: &[D1Type<'_>],
     default_order: (&str, bool),
 ) -> Result<std::result::Result<Page, Response>> {
-    let plan = match Plan::parse(request, source, default_order, 25) {
+    let plan = match Plan::parse(request, source, default_order, 25, fixed_args.len()) {
         Ok(plan) => plan,
         Err(error) => return Ok(Err(error.response()?)),
     };

@@ -285,6 +285,14 @@ impl<'a> Route<'a> {
     }
 
     pub async fn respond(self, request: &mut Request, env: &Env) -> Result<Response> {
+        // `/v1/jobs/event` is a `public` route in the reference: the jobs
+        // service authenticates with `x-signature-256` and `_APP_JOBS_SECRET`,
+        // never with a project key. The grant below admits only a key digest
+        // (or a console admin), so this route owns the request first; the
+        // signed event names its own project and the inbox verifies it.
+        if matches!(self, Self::Compute(compute::Route::JobEvent)) {
+            return crate::jobs::respond(request, env).await;
+        }
         let (scope, target) = match self {
             Self::Get(target) => (Scope::ProjectRead, target),
             Self::DeleteProject(target) => (Scope::ProjectWrite, target),
@@ -565,6 +573,27 @@ impl Grant<'_> {
             return Denial::ProjectNotFound.response();
         }
         Denial::Unauthorized.response()
+    }
+
+    /// The reference's `project` group resolves its project with authorization
+    /// skipped and then checks the caller's scope: an existing project the
+    /// caller cannot manage is 401. Only the `/v1/projects/:projectId` document
+    /// read filters on the grant, so it keeps `denied`'s 404 when the directory
+    /// hides the project.
+    async fn scope_denied(&self, db: &D1Database) -> Result<Response> {
+        let present = db
+            .prepare(
+                "SELECT 1 AS present FROM platform_projects
+                 WHERE id=?1 AND coalesce(json_extract(project_metadata,'$.status'),'active')<>'deleting'",
+            )
+            .bind_refs([&D1Type::Text(self.project)])?
+            .first::<u8>(Some("present"))
+            .await?
+            .is_some();
+        if present {
+            return Denial::Scope { names: self.names.unwrap_or(self.scope.names()), role: "users" }.response();
+        }
+        Denial::ProjectNotFound.response()
     }
 }
 

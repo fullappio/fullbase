@@ -52,7 +52,9 @@ function createRuntime(antivirus) {
 let runtime = createRuntime("disabled");
 
 async function raw(method, path, { body, contentType, json, headers = {}, auth = true } = {}) {
-  const merged = { "x-appwrite-project": project, ...headers };
+  // Miniflare drops Content-Length unless the client opts out of its response
+  // compression, as the S3 proof documents; the range contract asserts it.
+  const merged = { "x-appwrite-project": project, "accept-encoding": "identity", ...headers };
   if (auth) {
     merged["x-appwrite-key"] = key;
   }

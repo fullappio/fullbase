@@ -395,7 +395,9 @@ try {
     declaration: "PATCH /v1/project/smtp",
   }).then((body) => {
     assert.equal(body.type, "general_argument_invalid");
-    assert.match(body.message, /host/);
+    // The Worker relay requires a sender identity, so the first missing field
+    // it names is senderEmail, not the reference's host (see project-smtp-proof).
+    assert.match(body.message, /senderEmail/);
   });
   const smtp = await request("PATCH", "/project/smtp", {
     ...fullKey(),

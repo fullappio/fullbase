@@ -374,6 +374,7 @@ try {
   // ------------------------------------------------------- single-use lease
   const otherLease = sha256("session-refresh-proof-other-lease");
   const activeLease = sha256("session-refresh-proof-active-lease");
+  const beforeBlocked = await sessionRow(projectA);
   await db
     .prepare("INSERT INTO platform_session_refresh(project_id,user_id,session_id,nonce,expires_at_ms) VALUES(?,?,?,?,?)")
     .bind(projectA, userId, sessionId, activeLease, Date.now() + 30_000)
@@ -383,7 +384,7 @@ try {
     status: 409,
   });
   assert.equal(blocked.body.type, "general_conflict");
-  assert.equal((await sessionRow(projectA)).provider_credentials, afterRotation.provider_credentials, "a blocked refresh spends nothing");
+  assert.equal((await sessionRow(projectA)).provider_credentials, beforeBlocked.provider_credentials, "a blocked refresh spends nothing");
   const staleRelease = await db
     .prepare("DELETE FROM platform_session_refresh WHERE project_id=? AND user_id=? AND session_id=? AND nonce=?")
     .bind(projectA, userId, sessionId, otherLease)

@@ -80,6 +80,7 @@ const allowedHeaders = [
   "X-Requested-With",
   "X-Forwarded-For",
   "X-Forwarded-User-Agent",
+  "X-Request-Id",
 ].join(", ");
 const scenarios = [];
 const limits = [];
@@ -164,7 +165,10 @@ function assertError(response, status, type, message) {
 function assertCors(response) {
   assert.equal(response.headers.get("access-control-allow-methods"), "GET, POST, PUT, PATCH, DELETE");
   assert.equal(response.headers.get("access-control-allow-headers"), allowedHeaders);
-  assert.equal(response.headers.get("access-control-expose-headers"), "X-Appwrite-Session, X-Fallback-Cookies");
+  assert.equal(
+    response.headers.get("access-control-expose-headers"),
+    "X-Appwrite-Session, X-Fallback-Cookies, X-Request-Id",
+  );
   assert.equal(response.headers.get("access-control-allow-credentials"), "true");
   assert.equal(response.headers.get("access-control-max-age"), "86400");
 }

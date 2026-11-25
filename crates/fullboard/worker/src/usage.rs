@@ -260,13 +260,6 @@ impl Params {
             return Ok(Err(invalid_parameter("metrics", "Value must be an array with no more than 10 items")?));
         }
         let metrics = dedupe(metrics_raw);
-        if metrics.is_empty() {
-            return Ok(Err(http::error(
-                400,
-                "general_argument_invalid",
-                "Invalid `metrics` param: `metrics[]` must contain at least one metric name.",
-            )?));
-        }
         if metrics.iter().any(|metric| metric.chars().count() > 255) {
             return Ok(Err(invalid_parameter("metrics", "Value must be a valid string no longer than 255 chars")?));
         }

@@ -83,7 +83,7 @@ async fn update(
     };
     for _ in 0..4 {
         let Some(project) = grant.read(db).await? else {
-            return grant.denied(db).await;
+            return grant.scope_denied(db).await;
         };
         let mut metadata: Value = serde_json::from_str(&project.project_metadata)?;
         let mut smtp = metadata["smtp"].as_object().cloned().unwrap_or_default();
@@ -294,7 +294,7 @@ async fn test(request: &mut Request, env: &Env, db: &D1Database, grant: &Grant<'
         recipients.push(email.to_owned());
     }
     let Some(project) = grant.read(db).await? else {
-        return grant.denied(db).await;
+        return grant.scope_denied(db).await;
     };
     let metadata: Value = serde_json::from_str(&project.project_metadata)?;
     let smtp = &metadata["smtp"];

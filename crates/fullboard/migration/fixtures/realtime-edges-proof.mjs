@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 
 const [bundle, stateArgument, runnerArgument] = process.argv.slice(2);
@@ -127,11 +127,20 @@ async function start() {
 }
 
 /** Run one manifest through the real migration runner and collect its records. */
-function runManifest(name, baseUrl) {
+async function runManifest(name, baseUrl) {
   const manifest = new URL(name, manifestDirectory).pathname;
-  const result = spawnSync(runner, ["realtime-proof", baseUrl, manifest], {
-    encoding: "utf8",
-    timeout: 300_000,
+  const result = await new Promise((settle) => {
+    const child = spawn(runner, ["realtime-proof", baseUrl, manifest], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 300_000,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", (status) => settle({ stdout, stderr, status }));
   });
   const records = result.stdout
     .split("\n")
@@ -221,14 +230,14 @@ try {
   // -------------------------------------------------------------------------------------
   // Manifests: each one declares its expected frames, refusals and close codes.
   // -------------------------------------------------------------------------------------
-  runManifest("realtime-guest-policy.json", baseUrl);
-  runManifest("realtime-connection-limits.json", baseUrl);
-  runManifest("realtime-limits.json", baseUrl);
-  runManifest("realtime-subscription-limits-proof.json", baseUrl);
-  runManifest("realtime-frame-limits-proof.json", baseUrl);
-  runManifest("realtime-minimum-factors-proof.json", baseUrl);
-  runManifest("realtime-presence-release-proof.json", baseUrl);
-  runManifest("realtime-console-tail-proof.json", baseUrl);
+  await runManifest("realtime-guest-policy.json", baseUrl);
+  await runManifest("realtime-connection-limits.json", baseUrl);
+  await runManifest("realtime-limits.json", baseUrl);
+  await runManifest("realtime-subscription-limits-proof.json", baseUrl);
+  await runManifest("realtime-frame-limits-proof.json", baseUrl);
+  await runManifest("realtime-minimum-factors-proof.json", baseUrl);
+  await runManifest("realtime-presence-release-proof.json", baseUrl);
+  await runManifest("realtime-console-tail-proof.json", baseUrl);
 
   // -------------------------------------------------------------------------------------
   // Invalid JSON and binary frames cannot be expressed as a manifest step.

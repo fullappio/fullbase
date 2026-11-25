@@ -232,13 +232,13 @@ async function seed(db) {
         "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) " +
           "VALUES(?,?,1,0,1,'{}',?)",
       )
-      .bind(project, testId, JSON.stringify({ name: "Fuzz User A" })),
+      .bind(project, testId, JSON.stringify({ $id: testId, name: "Fuzz User A" })),
     db
       .prepare(
         "INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile) " +
           "VALUES(?,?,1,0,1,'{}',?)",
       )
-      .bind(otherProject, tenantBUser, JSON.stringify({ name: "Tenant B Private Name" })),
+      .bind(otherProject, tenantBUser, JSON.stringify({ $id: tenantBUser, name: "Tenant B Private Name" })),
     db
       .prepare("INSERT INTO platform_storage_buckets(project_id,id,generation,response) VALUES(?,?,?,?)")
       .bind(project, bucket, "fuzz-generation", bucketResponse),

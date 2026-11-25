@@ -1532,7 +1532,7 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   sensitive(response, "ownership email change");
   assert.equal(await legacyCount("proof-owner-old", "proof-owner-old@example.com"), 0);
-  assert.equal(await ownerOf("proof-owner-old@example.com"), undefined);
+  assert.equal(await ownerOf("proof-owner-old@example.com"), null);
   response = await request(project, writeKey, "/v1/users", {
     method: "POST",
     body: { userId: "proof-owner-reuse", email: "proof-owner-old@example.com", password: "Synthetic-pass-1234" },

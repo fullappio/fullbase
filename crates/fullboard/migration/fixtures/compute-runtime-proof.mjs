@@ -464,7 +464,7 @@ async function seed() {
     await seedResource(projectA, "function", id, "1", { active: `${id}-v1`, ...options });
     await seedDeployment(projectA, "function", id, "1", `${id}-v1`, "1", {
       status: id === "runtime-fn-failed" ? "failed" : id === "runtime-fn-canceled" ? "canceled" : id === "runtime-fn-building" ? "building" : "ready",
-      bundle: id !== "runtime-fn-nobundle",
+      bundle: !["runtime-fn-nobundle", "runtime-fn-failed", "runtime-fn-canceled", "runtime-fn-building"].includes(id),
       store: id !== "runtime-fn-noartifact",
     });
     await seedRule(projectA, `${id}-rule`, `${id}.compute.example.com`, "function", id, `${id}-v1`);

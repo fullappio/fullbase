@@ -8,6 +8,8 @@ use serde_json::Value;
 use worker::{
     Date, Env, Method, Request, Response, Result, Url,
     d1::{D1Database, D1Type},
+    js_sys::Reflect,
+    wasm_bindgen::JsValue,
 };
 
 use crate::{
@@ -395,7 +397,11 @@ fn preferred_encoding(request: &Request, served: &Served) -> Option<&'static str
     if !served.vary() {
         return None;
     }
-    let header = request.headers().get("Accept-Encoding").ok().flatten().unwrap_or_default();
+    // Cloudflare overwrites the request's `Accept-Encoding` with `br, gzip` and
+    // keeps the client's value in `cf.clientAcceptEncoding`, so negotiate with
+    // that; otherwise an identity-only client is served a compressed variant.
+    let header = client_accept_encoding(request)
+        .unwrap_or_else(|| request.headers().get("Accept-Encoding").ok().flatten().unwrap_or_default());
     if served.br.is_some() && accepts_encoding(&header, "br") {
         Some("br")
     } else if served.gzip.is_some() && accepts_encoding(&header, "gzip") {
@@ -423,6 +429,16 @@ fn accepts_encoding(header: &str, coding: &str) -> bool {
         }
     }
     wildcard.is_some_and(|quality| quality > 0.0)
+}
+
+/// The client's original `Accept-Encoding`, which Cloudflare preserves in the
+/// request's `cf` object after replacing the header with `br, gzip`.
+fn client_accept_encoding(request: &Request) -> Option<String> {
+    let cf = Reflect::get(request.inner().as_ref(), &JsValue::from_str("cf")).ok()?;
+    Reflect::get(&cf, &JsValue::from_str("clientAcceptEncoding"))
+        .ok()?
+        .as_string()
+        .filter(|value| !value.is_empty())
 }
 
 /// Resolve a user-configured fallback file the way the reference joins it below

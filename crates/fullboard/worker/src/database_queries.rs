@@ -1075,21 +1075,29 @@ impl<'a> QueryPlan<'a> {
     fn join_predicate(&mut self, join: &Join) -> Result<String, QueryError> {
         let (_, family) = self.catalog.record_fields().ok_or(QueryError::Invalid)?;
         let parameter = self.bind_values(&[Value::String(join.collection.clone())])?;
-        let joined = crate::records::records(family).replace("?3", &format!("?{parameter}"));
+        // `bind_values` binds a JSON array; `records()` compares `?3` to the
+        // collection id as a scalar, so read the id out of the array.
+        let joined = crate::records::records(family).replace("?3", &format!("json_extract(?{parameter}, '$[0]')"));
         let main = if join.main_attribute == "$id" {
             "cursor_key".to_owned()
         } else {
             Field::parse(&join.main_attribute, self.catalog)?.sql().to_owned()
         };
+        // The joined source also exposes `response` and `cursor_key`. A bare
+        // name in the EXISTS would resolve to the joined row, so project only
+        // the joined key under a private name and keep the main side correlated
+        // to the outer list source.
         let joined_attribute = if join.joined_attribute == "$id" {
-            "json_extract(joined.response, '$.$id')".to_owned()
+            "json_extract(response, '$.$id')".to_owned()
         } else {
             if !valid_id(&join.joined_attribute) {
                 return Err(QueryError::Invalid);
             }
-            format!("json_extract(joined.response, '$.{}')", join.joined_attribute)
+            format!("json_extract(response, '$.{}')", join.joined_attribute)
         };
-        Ok(format!("EXISTS (SELECT 1 FROM ({joined}) AS joined WHERE {main} = {joined_attribute})"))
+        Ok(format!(
+            "EXISTS (SELECT 1 FROM (SELECT {joined_attribute} AS joined_key FROM ({joined})) AS joined WHERE {main} = joined.joined_key)"
+        ))
     }
 
     fn aggregate_of(&self, wire: &Wire) -> Result<Aggregate, QueryError> {

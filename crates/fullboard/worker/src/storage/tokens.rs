@@ -32,9 +32,9 @@ pub(crate) enum Route<'a> {
 const TOKEN_MODEL: &str = "response";
 const FILE_TARGET: &str = "SELECT f.object_key FROM platform_storage_files f
     WHERE f.project_id = ?1 AND f.bucket_id = ?2 AND f.id = ?3 AND (f.state = 'ready' OR f.multipart = 1)";
-const CHECK_WRITE_KEY: &str = "SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
+const CHECK_WRITE_KEY: &str = "(SELECT 1 FROM platform_project_keys k JOIN json_each(k.scopes) s
     WHERE k.project_id = ?1 AND k.secret_digest = ?4 AND s.value = 'tokens.write'
-      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?5 AS INTEGER))";
+      AND (k.expires_at_ms IS NULL OR k.expires_at_ms >= CAST(?5 AS INTEGER)))";
 
 impl<'a> Route<'a> {
     pub(crate) fn lookup(path: &'a str, method: Method) -> Option<Self> {

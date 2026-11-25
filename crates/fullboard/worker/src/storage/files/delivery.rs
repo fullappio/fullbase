@@ -176,7 +176,13 @@ pub(super) async fn send(request: &Request, env: &Env, file: &FileRow, download:
         let Some(body) = object.body() else {
             return file_missing();
         };
-        Response::from_stream(body.stream()?)?
+        let length = range.map_or(size, |(start, end)| end - start + 1);
+        let window = if download { DOWNLOAD_WINDOW } else { READ_BUFFER };
+        if length <= window {
+            Response::from_bytes(body.bytes().await?)?
+        } else {
+            Response::from_stream(body.stream()?)?
+        }
     };
     if let Some((start, end)) = range {
         response = response.with_status(206);

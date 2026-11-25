@@ -1283,7 +1283,7 @@ async function run() {
     assert.deepEqual(JSON.parse(logs[1].payload).name, "Logs Team Renamed", "update event matches the row");
     assert.deepEqual(JSON.parse(logs[2].payload), { log: true }, "prefs event carries the preferences object");
     assert.equal(JSON.parse(logs[3].payload).confirm, false, "create event carries the pending membership");
-    assert.equal(JSON.parse(logs[3].payload).teamName, "Logs Team");
+    assert.equal(JSON.parse(logs[3].payload).teamName, "Logs Team Renamed");
     assert.equal(JSON.parse(logs[3].payload).mfa, false, "write events use the model defaults");
     assert.deepEqual(JSON.parse(logs[4].payload).roles, ["editor"], "role event matches the row");
     assert.equal(JSON.parse(logs[5].payload).userId, invited.body.userId, "delete event keeps the user id");

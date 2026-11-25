@@ -576,5 +576,11 @@ fn severity_rank(severity: &str) -> u8 {
 }
 
 fn plural(count: usize, noun: &str) -> String {
-    if count == 1 { format!("{noun}") } else { format!("{noun}s") }
+    if count == 1 {
+        format!("{noun}")
+    } else if noun == "index" {
+        format!("{noun}es")
+    } else {
+        format!("{noun}s")
+    }
 }
