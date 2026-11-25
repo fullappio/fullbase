@@ -104,15 +104,14 @@ const MAXPATHLEN: usize = 4096;
 /// assert_eq!(expand_filepath(b"/.."), Some(b"/".to_vec()));
 /// ```
 pub fn expand_filepath(path: &[u8]) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
     if path.is_empty() || path.len() >= MAXPATHLEN - 1 {
         return None;
     }
     let mut full = Vec::with_capacity(path.len());
     if path[0] != b'/'
-        && let Ok(cwd) = std::env::current_dir()
+        && let Some(cwd) = cwd_bytes()
     {
-        full.extend_from_slice(cwd.as_os_str().as_bytes());
+        full.extend_from_slice(&cwd);
         full.push(b'/');
     }
     full.extend_from_slice(path);
@@ -147,12 +146,37 @@ pub fn expand_filepath(path: &[u8]) -> Option<Vec<u8>> {
 /// such file, a directory, no permission). Paths with a NUL byte are
 /// `None`; PHP functions raise a `\ValueError` for them before opening.
 pub fn file_get_contents(path: &[u8]) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
     if path.contains(&0) {
         return None;
     }
     let path = expand_filepath(path)?;
-    std::fs::read(std::ffi::OsStr::from_bytes(&path)).ok()
+    read_file(&path)
+}
+
+/// The bytes of `path`, where the platform has a filesystem.
+#[cfg(unix)]
+fn read_file(path: &[u8]) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    std::fs::read(std::ffi::OsStr::from_bytes(path)).ok()
+}
+
+/// wasm32 has no filesystem (and no `std::os::unix`): no file opens.
+#[cfg(not(unix))]
+fn read_file(_path: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+/// The working directory as bytes, where the platform reports one.
+#[cfg(unix)]
+fn cwd_bytes() -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    std::env::current_dir().ok().map(|cwd| cwd.as_os_str().as_bytes().to_vec())
+}
+
+/// wasm32 has no working directory.
+#[cfg(not(unix))]
+fn cwd_bytes() -> Option<Vec<u8>> {
+    None
 }
 
 #[cfg(test)]

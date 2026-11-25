@@ -43,7 +43,7 @@
 // usage or prerequisite errors. Manual proofs and skipped proofs never fail the
 // run by themselves.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import {
   copyFileSync,
@@ -225,6 +225,7 @@ define(
     "notifications-producer-proof",
     "notifications-usage-proof",
     "object-keys-proof",
+    "reviews-engine-proof",
     "reviews-proof",
     "runtimes-proof",
     "s3-gateway-proof",
@@ -410,7 +411,7 @@ function parseArgs(argv) {
     dryRun: false,
     jobs: 1,
     checkSql: false,
-    timeoutSec: DEFAULT_TIMEOUT_SEC,
+    timeoutSec: null,
     migrationTimeoutSec: DEFAULT_MIGRATION_TIMEOUT_SEC,
     keepState: false,
   };
@@ -564,9 +565,6 @@ function pinnedWrangler() {
     return null;
   }
 }
-
-// spawnSync is imported lazily here to keep the module import list small.
-import { spawnSync } from "node:child_process";
 
 function proofEnv(extra = {}) {
   return {
@@ -827,9 +825,10 @@ async function checkSqlFile(entry, templatePath, scratchDirectory) {
 // Bundle freshness
 // ---------------------------------------------------------------------------
 
-function newestMtime(directory) {
+function sourceStats(directory, threshold) {
   let newest = 0;
   let count = 0;
+  let newer = 0;
   const walk = (current) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
@@ -838,12 +837,13 @@ function newestMtime(directory) {
       } else if (entry.isFile()) {
         const mtime = statSync(path).mtimeMs;
         if (mtime > newest) newest = mtime;
+        if (mtime > threshold) newer += 1;
         count += 1;
       }
     }
   };
   if (isDirectory(directory)) walk(directory);
-  return { newest, count };
+  return { newest, count, newer };
 }
 
 function bundleFreshness(bundle) {
@@ -851,17 +851,16 @@ function bundleFreshness(bundle) {
   const wasm = join(bundle, "index_bg.wasm");
   if (!isFile(wasm)) return null;
   const bundleMtime = statSync(wasm).mtimeMs;
-  const sources = [
-    newestMtime(join(WORKER, "src")),
-    newestMtime(MIGRATIONS),
-    isFile(join(WORKER, "entry.mjs")) ? { newest: statSync(join(WORKER, "entry.mjs")).mtimeMs, count: 1 } : { newest: 0, count: 0 },
-  ];
+  const sources = [sourceStats(join(WORKER, "src"), bundleMtime), sourceStats(MIGRATIONS, bundleMtime)];
+  if (isFile(join(WORKER, "entry.mjs"))) {
+    const mtime = statSync(join(WORKER, "entry.mjs")).mtimeMs;
+    sources.push({ newest: mtime, count: 1, newer: mtime > bundleMtime ? 1 : 0 });
+  }
   const newestSource = Math.max(...sources.map((source) => source.newest));
   return {
     wasmMtime: new Date(bundleMtime).toISOString(),
     newestSource: newestSource ? new Date(newestSource).toISOString() : null,
-    newerSourceFiles:
-      sources[0].count + sources[1].count + (newestSource > bundleMtime ? sources[2].count : 0),
+    newerSourceFiles: sources.reduce((total, source) => total + source.newer, 0),
     stale: newestSource > bundleMtime,
   };
 }
@@ -1024,8 +1023,8 @@ async function main() {
         : `migration template exited ${result.exitCode ?? "spawn error"}`;
       process.stderr.write(`warning: ${templateError}; see ${relative(REPO, logPath)}\n`);
     } else {
-      checkpointTemplate(directory);
-      template = { path: directory, log: logPath, command, migrations: migrationCount() };
+      const checkpointed = await checkpointTemplate(directory);
+      template = { path: directory, log: logPath, command, migrations: migrationCount(), checkpointed };
       process.stdout.write(`migrations: ${template.migrations} files applied\n`);
     }
   }
@@ -1174,7 +1173,9 @@ async function runProof(result, options, prerequisites, runRoot, logsRoot, templ
     }
     cpSync(template.path, state, {
       recursive: true,
-      filter: (source) => !source.endsWith("-wal") && !source.endsWith("-shm"),
+      ...(template.checkpointed
+        ? { filter: (source) => !source.endsWith("-wal") && !source.endsWith("-shm") }
+        : {}),
     });
     result.migrationsLog = relative(REPO, template.log);
     result.migrationCommand = template.command;
@@ -1191,7 +1192,7 @@ async function runProof(result, options, prerequisites, runRoot, logsRoot, templ
   result.argv = argv;
   result.state = entry.state === "none" ? null : relative(REPO, state);
 
-  const timeoutSec = options.timeoutSec !== DEFAULT_TIMEOUT_SEC ? options.timeoutSec : entry.timeoutSec ?? options.timeoutSec;
+  const timeoutSec = options.timeoutSec ?? entry.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
   const stdoutPath = join(logDirectory, "stdout.log");
   const stderrPath = join(logDirectory, "stderr.log");
   const execution = await spawnCapture(process.execPath, argv, {
@@ -1228,24 +1229,27 @@ async function runProof(result, options, prerequisites, runRoot, logsRoot, templ
   }
 }
 
-function checkpointTemplate(directory) {
+async function checkpointTemplate(directory) {
   const d1 = join(directory, "v3", "d1", "miniflare-D1DatabaseObject");
-  if (!isDirectory(d1)) return;
+  if (!isDirectory(d1)) return false;
   let DatabaseSync;
   try {
-    ({ DatabaseSync } = require("node:sqlite"));
+    ({ DatabaseSync } = await import("node:sqlite"));
   } catch {
-    return;
+    return false;
   }
+  let ok = true;
   for (const file of readdirSync(d1).filter((name) => name.endsWith(".sqlite"))) {
     try {
       const db = new DatabaseSync(join(d1, file));
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       db.close();
     } catch {
-      // Copying the WAL alongside the database is still safe; the caller keeps it.
+      // If a checkpoint fails the copy keeps the WAL and SHM files.
+      ok = false;
     }
   }
+  return ok;
 }
 
 function migrationCount() {
@@ -1578,10 +1582,10 @@ function printDryRun(results, options, countsByClass, mjsCount, sqlCount, totalS
   process.stdout.write(`Classes: ${CLASS_ORDER.map((name) => `${countsByClass[name]} ${name}`).join(", ")}\n`);
   for (const result of results.values()) {
     if (!result.entry.selected) continue;
-    if (result.status === "pending") {
+    if (result.status === "pending" || result.status === "planned") {
       process.stdout.write(`  run     ${result.entry.name}: ${result.command}\n`);
       if (result.migrationCommand) process.stdout.write(`          migrations: ${result.migrationCommand}\n`);
-    } else if (result.status === "pending-static") {
+    } else if (result.status === "pending-static" || result.status === "planned-static") {
       process.stdout.write(`  static  ${result.entry.name}: node:sqlite schema check\n`);
     } else if (result.status === "skipped") {
       process.stdout.write(`  skip    ${result.entry.name}: ${result.reason}\n`);

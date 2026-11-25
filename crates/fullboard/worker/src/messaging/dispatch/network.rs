@@ -90,6 +90,7 @@ struct Content {
     content: String,
     html: bool,
     reply_to: Option<String>,
+    reply_to_name: Option<String>,
     cc: Vec<String>,
     bcc: Vec<String>,
     push: Option<Map<String, Value>>,
@@ -115,6 +116,7 @@ impl Content {
             content: text("content").unwrap_or_default(),
             html: data.get("html").and_then(Value::as_bool).unwrap_or(false),
             reply_to: text("replyToEmail"),
+            reply_to_name: text("replyToName"),
             cc: ids("cc"),
             bcc: ids("bcc"),
             push: Some(data),
@@ -268,7 +270,7 @@ async fn send(
     let credentials = selection
         .credentials(env, project)
         .map_err(|_| Failure::Permanent("The provider credentials are unavailable.".into()))?;
-    let reply_to = selection.reply_to(content.reply_to.as_deref());
+    let reply_to = selection.reply_to(content.reply_to.as_deref(), content.reply_to_name.as_deref());
     let idempotency = delivery::idempotency(message_id, &row.delivery_key);
     let message = Message {
         to: &row.destination,

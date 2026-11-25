@@ -37,6 +37,19 @@ const SOURCES: &[&str] = &[
 ];
 
 fn main() {
+    // The `wasm` feature replaces PCRE2 with the pure-Rust backend in
+    // `src/pcre/wasm.rs`; `cc` cannot build these C sources for wasm32 (no
+    // libc headers), and the backend does not call them.
+    if std::env::var_os("CARGO_FEATURE_WASM").is_some() {
+        println!("cargo::rerun-if-changed=build.rs");
+        return;
+    }
+    if std::env::var("TARGET").is_ok_and(|target| target.starts_with("wasm32")) {
+        panic!(
+            "php-std: the wasm32 targets need the `wasm` feature \
+             (cargo build --target wasm32-unknown-unknown --features wasm)"
+        );
+    }
     let dir = std::path::Path::new("pcre2");
     println!("cargo::rerun-if-changed=pcre2");
     let mut build = cc::Build::new();

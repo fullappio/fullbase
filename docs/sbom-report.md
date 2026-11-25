@@ -1,6 +1,6 @@
 # SBOM and license report — fullboard Worker and migration tool
 
-- **Generated:** 2026-11-25T00:28Z (snapshot; the working tree was moving)
+- **Generated:** 2026-11-25T00:35Z (snapshot; the working tree was moving)
 - **Repository:** `fullboard` (Appwrite monorepo), branch `work/migration-rust-cloudflare`
 - **Scope:** Rust workspace resolved by `Cargo.lock` (436 packages) and the
   Worker build tooling in `crates/fullboard/worker/package-lock.json`
@@ -9,13 +9,13 @@
 - **Generator:** [`crates/fullboard/migration/sbom.sh`](../crates/fullboard/migration/sbom.sh)
   in `--deterministic` mode (`cargo metadata --locked --offline`, no network).
 - **Artifact:** [`crates/fullboard/migration/fullboard-sbom.json`](../crates/fullboard/migration/fullboard-sbom.json)
-- **Artifact SHA-256:** `d5340b8bbf5ee272340948e8bce1fcdbc7eaa5c7662b7b77be697078e9a452ac`
+- **Artifact SHA-256:** `d599f2f182d9af94d0776b541b335c7a3b3c9b4012de0ff327b1e7438bab20c2`
 - **Artifact size:** 321,437 bytes
 
 The artifact is a dependency-only document: it omits git state, mtimes,
 artifact hashes and detected tool versions, so two runs on the same lockfiles
 and migration set produce byte-identical output. It is a generated working-tree
-file and is not committed by this task.
+file; this task did not run `git commit`.
 
 ## Result
 
@@ -121,7 +121,7 @@ Lockfile identities used for this snapshot:
 
 | Lockfile | Packages | Size | SHA-256 |
 |---|---:|---:|---|
-| `Cargo.lock` | 436 | 104,928 B | `646cee920152ea055a6ed942420f53a7a1a79534ce1a3b0cdc79696f1fc3bace` |
+| `Cargo.lock` | 436 | 104,938 B | `709a9ea03fae1ddf904fce699b9c43b992c49abd247cbcd4ac6fa791478bfe38` |
 | `crates/fullboard/worker/package-lock.json` | 133 | 69,014 B | `facc720bc4c3abb02d7166c7c690f989a189784fe5b81fb6bd671a82e6fd98db` |
 
 ## License policy

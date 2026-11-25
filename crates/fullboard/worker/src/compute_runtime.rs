@@ -46,6 +46,7 @@ pub(crate) struct DomainDeployment {
     pub asset_set: Option<String>,
     pub object_namespace: Option<String>,
     execute_roles: String,
+    blocks: String,
 }
 
 impl DomainDeployment {
@@ -66,7 +67,8 @@ pub(crate) async fn resolve_domain(db: &D1Database, host: &str, kind: Kind) -> R
         "SELECT rule.project_id,r.id AS resource_id,r.source_sequence AS resource_sequence,
                 d.id AS deployment_id,d.source_sequence AS deployment_sequence,
                 coalesce(json_extract(rule.document,'$.trigger'),'') AS trigger,r.enabled,
-                r.execute_roles,d.status,d.adapter,d.fallback_file,published.asset_set,assets.object_namespace
+                r.execute_roles,d.status,d.adapter,d.fallback_file,published.asset_set,assets.object_namespace,
+                CAST(coalesce(json_extract(project.project_metadata,'$.blocks'),'[]') AS TEXT) AS blocks
          FROM platform_proxy_rules rule
          JOIN platform_projects project ON project.id=rule.project_id
          JOIN platform_compute_deployments pinned
@@ -112,6 +114,9 @@ pub(crate) async fn function_domain(
     if deployment.enabled == 0 {
         return http::error(404, "function_not_found", "Function with the requested ID could not be found.");
     }
+    if blocked(&deployment) {
+        return http::error(403, "general_resource_blocked", "Access to this resource is blocked.");
+    }
     if let Some(response) = unavailable_status(&deployment.status)? {
         return Ok(response);
     }
@@ -151,6 +156,23 @@ pub(crate) fn force_https(request: &Request, env: &Env, url: &Url) -> Result<Opt
 
 pub(crate) fn deployment_missing() -> Result<Response> {
     http::error(404, "deployment_not_found", "Deployment with the requested ID could not be found.")
+}
+
+/// Mirrors `getIsResourceBlocked()` on the router: a project-level block hides
+/// the deployment from its domain, before the build state or execute roles are
+/// consulted.
+fn blocked(deployment: &DomainDeployment) -> bool {
+    serde_json::from_str::<Vec<String>>(&deployment.blocks).unwrap_or_default().iter().any(|entry| {
+        let entry = entry.trim();
+        let resource = deployment.resource_id.as_str();
+        matches!(entry, "*" | "all" | "function" | "functions")
+            || entry == resource
+            || entry == format!("functions:{resource}")
+            || entry == format!("function:{resource}")
+            || entry == format!("functions/{resource}")
+            || entry == format!("function/{resource}")
+            || entry == format!("functions.{resource}")
+    })
 }
 
 pub(crate) fn unavailable_status(status: &str) -> Result<Option<Response>> {
@@ -278,7 +300,14 @@ pub(crate) async fn run(
     let key = keys::issue_runtime(env, db, deployment).await?;
     let mut authorized = request.clone_mut()?;
     authorized.headers_mut()?.set("x-appwrite-key", &key)?;
-    let gateway = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))?.dyn_into::<Function>()?;
+    let Some(gateway) = Reflect::get(env, &JsValue::from_str("APPWRITE_RUNTIME_GATEWAY"))
+        .ok()
+        .and_then(|binding| binding.dyn_into::<Function>().ok())
+    else {
+        // The wrapper in `entry.mjs` owns this binding. Missing it means the
+        // execution backend is not reachable, not that the guest failed.
+        return executor_unavailable();
+    };
     let outbound = gateway.call2(&JsValue::UNDEFINED, &origin.into(), &deployment.project.into())?;
     match invoke(env, variables, bundle, &authorized, outbound).await {
         Ok(response) => Ok(response),
@@ -287,12 +316,25 @@ pub(crate) async fn run(
     }
 }
 
+fn executor_unavailable() -> Result<Response> {
+    http::error(503, "general_service_unavailable", "The compute execution backend is unavailable.")
+}
+
 fn unavailable() -> Result<Response> {
     http::error(503, "general_service_unavailable", "The deployment Worker bundle is unavailable.")
 }
 
 pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &str, user: &str) -> Result<Request> {
     let mut forwarded = request.clone_mut()?;
+    // The router reads the address before stripping the incoming Appwrite
+    // headers; a client can never supply the value the guest receives.
+    let client_ip = {
+        let headers = forwarded.headers();
+        match headers.get("cf-connecting-ip")? {
+            Some(ip) if !ip.is_empty() => ip,
+            _ => headers.get("x-real-ip")?.unwrap_or_default(),
+        }
+    };
     let headers = forwarded.headers_mut()?;
     let reserved = headers.keys().filter(|key| key.starts_with("x-appwrite-")).collect::<Vec<_>>();
     for name in reserved {
@@ -318,6 +360,13 @@ pub(crate) fn forwarded_request(request: &Request, execution: &str, trigger: &st
     headers.set("X-Appwrite-Execution-Id", execution)?;
     headers.set("X-Appwrite-Trigger", trigger)?;
     headers.set("X-Appwrite-User-Id", user)?;
+    headers.set("X-Appwrite-User-JWT", "")?;
+    headers.set("X-Appwrite-Client-IP", &client_ip)?;
+    // The reference only fills these from a configured Geo database. Answering
+    // the unconfigured shape keeps every guest read a string instead of null.
+    headers.set("X-Appwrite-Country-Code", "")?;
+    headers.set("X-Appwrite-Continent-Code", "")?;
+    headers.set("X-Appwrite-Continent-EU", "false")?;
     Ok(forwarded)
 }
 
@@ -362,7 +411,12 @@ async fn invoke(
         let bindings = worker::js_sys::JSON::parse(&serde_json::to_string(&variables)?)?;
         set(&code, "env", &bindings)?;
     }
-    let binding = Reflect::get(env, &JsValue::from_str("COMPUTE_LOADER"))?;
+    let Some(binding) = Reflect::get(env, &JsValue::from_str("COMPUTE_LOADER"))
+        .ok()
+        .filter(|binding| binding.is_object())
+    else {
+        return executor_unavailable();
+    };
     let worker = method(&binding, "load")?.call1(&binding, &code)?;
     let entrypoint = method(&worker, "getEntrypoint")?.call0(&worker)?;
     let pending = method(&entrypoint, "fetch")?.call1(&entrypoint, request.inner())?;

@@ -6,6 +6,8 @@ import {
   organizationDomainsQueryOptions,
 } from '@/lib/react-query/hooks'
 import { DOMAINS_DEFAULT_PAGE_SIZE } from '@/lib/react-query/hooks/constants'
+import { isCloudProfile } from '@/lib/console-profiles'
+
 export const Route = createFileRoute(
   '/_public/projects/$projectId/sites/$siteId/domains',
 )({
@@ -39,15 +41,15 @@ export const Route = createFileRoute(
         ),
       ),
       // Fetch organization domains (for verification status) - cloud only
-      projectData?.teamId
+      projectData?.teamId && isCloudProfile()
         ? queryClient
             .ensureQueryData(
               organizationDomainsQueryOptions(projectData.teamId),
             )
             .catch(() => {
-              // Ignore errors - domains API might not be available in self-hosted
+              // Organization domains are a Cloud control-plane feature.
             })
-            : Promise.resolve(),
+        : Promise.resolve(),
     ])
   },
   component: SiteDomainsLayout,

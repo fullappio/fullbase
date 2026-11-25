@@ -24,10 +24,10 @@ Le fichier compte **1 510 contrats**. Les règles `port_target` / `port_state` o
 
 | État | Avant | Après | Delta | Part après |
 |---|---:|---:|---:|---:|
-| `implemented_unverified` | 504 | 550 | +46 | 36,4 % |
+| `implemented_unverified` | 504 | 551 | +47 | 36,5 % |
 | `partially_implemented` | 336 | 343 | +7 | 22,7 % |
 | `requires_review` | 570 | 570 | 0 | 37,7 % |
-| `discovered` | 91 | 38 | −53 | 2,5 % |
+| `discovered` | 91 | 37 | −54 | 2,5 % |
 | `requires_resolution` | 8 | 8 | 0 | 0,5 % |
 | `blocked` | 1 | 1 | 0 | 0,1 % |
 | **Total** | **1 510** | **1 510** | **0** | **100 %** |
@@ -42,6 +42,7 @@ Le fichier compte **1 510 contrats**. Les règles `port_target` / `port_state` o
 | `Tokens` | +5 | −5 | 0 | preuve dédiée des jetons de fichiers |
 | `Functions` | 0 | +2 | −2 | déploiements template/VCS suivis, archives distantes non prises en charge |
 | `Sites` | 0 | +2 | −2 | déploiements template/VCS suivis, archives distantes non prises en charge |
+| `src/Appwrite/Realtime` | +1 | 0 | −1 | canal `console.tail` prouvé |
 
 ## Par module (après)
 
@@ -74,7 +75,7 @@ Le fichier compte **1 510 contrats**. Les règles `port_target` / `port_state` o
 | `Alerts` | 8 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `Locale` | 8 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `app/config` | 7 | 0 | 0 | 7 | 0 | 0 | 0 |
-| `src/Appwrite/Realtime` | 7 | 5 | 1 | 0 | 1 | 0 | 0 |
+| `src/Appwrite/Realtime` | 7 | 6 | 1 | 0 | 0 | 0 | 0 |
 | `Advisor` | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
 | `Presences` | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
 | `Tokens` | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
@@ -109,6 +110,10 @@ Les bascules reposent sur des preuves locales et le gestionnaire correspondant :
   contrats implémentés.
 - Les profils vidéo (`Project/Http/Project/Videos/Profiles`) sont prouvés et distincts du
   transcodeur `Videos`, qui reste partiel.
+- `realtime-edges-proof.mjs` couvre désormais le canal `console.tail.<projectId>` :
+  autorisation admin, forme des métadonnées, familles d'événements et fin du flux lors
+  d'un transfert de projet ou d'une perte d'adhésion. Le seul résidu est l'échantillonnage
+  par jeton et les frames `console.tail.stats`, absents du Worker.
 
 ## `partially_implemented` restants (343)
 
@@ -143,7 +148,7 @@ Les bascules reposent sur des preuves locales et le gestionnaire correspondant :
 | `app/config` | 7 | catalogues statiques, couverts par `config-coverage-proof.mjs`, pas par route |
 | `docker-compose` | 2 | fichiers de déploiement de la référence |
 
-## `discovered` (38)
+## `discovered` (37)
 
 | Zone | Nombre | Raison |
 |---|---:|---|
@@ -152,7 +157,6 @@ Les bascules reposent sur des preuves locales et le gestionnaire correspondant :
 | `Functions` | 3 | 2 templates, `jobs/event` no-op |
 | `Sites` | 2 | 2 templates |
 | `Console` | 1 | template e-mail |
-| `src/Appwrite/Realtime` | 1 | `console.tail.<projectId>` : le gestionnaire `realtime/tail.rs` existe, mais `realtime-edges-proof.mjs` affirme encore le refus ; à reclasser après mise à jour de la preuve |
 
 ## `requires_resolution` (8)
 

@@ -16,6 +16,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const [bundle, dataDirectory] = process.argv.slice(2);
 if (!bundle || !dataDirectory) {
@@ -81,6 +82,46 @@ let evilRedirectHits = 0;
 let gitlabChallenge = "";
 let gitlabVerifier = "";
 let gitlabPkceValid = false;
+let gitlabRefreshes = 0;
+let gitlabArchiveAuthorization = "";
+let giteaArchiveAuthorization = "";
+let bitbucketArchiveAuthorization = "";
+
+// A minimal single-root tar.gz is what a hosted provider archive looks like to
+// `normalize_remote_source` (one top-level directory, stripped before build).
+function tarball(files) {
+  const blocks = [];
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content);
+    const header = Buffer.alloc(512);
+    header.write(name, 0);
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+    header.write("00000000000\0", 136);
+    header.write("        ", 148);
+    header.write("0", 156);
+    header.write("ustar\0", 257);
+    header.write("00", 263);
+    header.write("proof", 265);
+    header.write("proof", 297);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    blocks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+const repositoryArchive = tarball({
+  "widgets-proof/src/index.js": "export default { fetch: () => new Response('proof') };\n",
+  "widgets-proof/package.json": packageJson,
+});
+
+const archiveResponse = () =>
+  new Response(repositoryArchive, { status: 200, headers: { "content-type": "application/x-gzip" } });
 
 function outbound(request) {
   const url = new URL(request.url);

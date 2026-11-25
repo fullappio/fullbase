@@ -227,19 +227,26 @@ impl<'a> Route<'a> {
                 }
             }
         };
+        let mut keys_visible = false;
         if organization || !team.is_empty() {
             match team_access(&db, &user, &team).await? {
                 None => return team_missing(),
                 Some(membership) if membership.member == 0 => return Denial::Unauthorized.response(),
-                Some(_) => {}
+                Some(membership) => keys_visible = membership.writer == 1 && !is_organization_key(&user),
             }
         }
         let format = Format::read(request, env)?;
         match self {
-            Self::List { .. } if is_organization_key(&user) => list_team(request, env, &db, &team, format).await,
-            Self::Get(id) if is_organization_key(&user) => get_team(env, &db, &team, id, format).await,
-            Self::List { organization } => list(request, env, &db, &user, &team, organization, format).await,
-            Self::Get(id) => get(env, &db, &user, &team, id, format).await,
+            Self::List { .. } if is_organization_key(&user) => {
+                list_team(request, env, &db, &team, format, false).await
+            }
+            Self::Get(id) if is_organization_key(&user) => {
+                get_team(env, &db, &team, id, format, false).await
+            }
+            Self::List { organization } => {
+                list(request, env, &db, &user, &team, organization, format, keys_visible).await
+            }
+            Self::Get(id) => get(env, &db, &user, &team, id, format, keys_visible).await,
             Self::Create { .. } => write::create(request, env, &db, &user, &team, organization, format).await,
             Self::Update { id, .. } => write::update(request, env, &db, &user, &team, id, organization, format).await,
             Self::Delete(id) => write::delete(&db, &user, &team, id).await,
@@ -426,6 +433,7 @@ async fn list(
     team: &str,
     organization: bool,
     format: Format,
+    keys_visible: bool,
 ) -> Result<Response> {
     let visible = if organization { organization_visible() } else { visible_projects() };
     let source = format!(
@@ -442,21 +450,30 @@ async fn list(
     let [project, actor, session, digest, now, expiry] = user.active_bindings(Date::now().as_millis());
     let fixed = [project, actor, session, digest, now, expiry, D1Type::Text(team)];
     match catalog_page::read_mapped(request, db, Catalog::Projects, &source, &fixed, "Project", |response| {
-        project_model(&serde_json::from_str(response)?, format)
+        Ok(serde_json::from_str(response)?)
     })
     .await?
     {
-        Page::Rows { total, mut documents } => {
-            for document in &mut documents {
-                legacy_assets(env, db, user, document, format).await?;
+        Page::Rows { total, documents } => {
+            let mut projects = Vec::with_capacity(documents.len());
+            for document in documents {
+                let project: Project = serde_json::from_value(Value::Object(document))?;
+                projects.push(project_response(env, db, user, &project, format, keys_visible).await?);
             }
-            private_json(&json!({"total":total,"projects":documents}))
+            private_json(&json!({"total":total,"projects":projects}))
         }
         Page::Rejected(response) => Ok(response),
     }
 }
 
-async fn list_team(request: &Request, env: &Env, db: &D1Database, team: &str, format: Format) -> Result<Response> {
+async fn list_team(
+    request: &Request,
+    env: &Env,
+    db: &D1Database,
+    team: &str,
+    format: Format,
+    keys_visible: bool,
+) -> Result<Response> {
     let source = format!(
         r#"SELECT p.id AS cursor_key,p.rowid AS project_rowid,1 AS eligible,
             coalesce(nullif(CAST(json_extract(p.project_metadata,'$.sourceSequence') AS INTEGER),0),p.rowid) AS sequence,
@@ -477,22 +494,31 @@ async fn list_team(request: &Request, env: &Env, db: &D1Database, team: &str, fo
         &source,
         &[D1Type::Text(team)],
         "Project",
-        |response| project_model(&serde_json::from_str(response)?, format),
+        |response| Ok(serde_json::from_str(response)?),
     )
     .await?
     {
-        Page::Rows { total, mut documents } => {
+        Page::Rows { total, documents } => {
             let user = empty_console_user();
-            for document in &mut documents {
-                legacy_assets(env, db, &user, document, format).await?;
+            let mut projects = Vec::with_capacity(documents.len());
+            for document in documents {
+                let project: Project = serde_json::from_value(Value::Object(document))?;
+                projects.push(project_response(env, db, &user, &project, format, keys_visible).await?);
             }
-            private_json(&json!({"total":total,"projects":documents}))
+            private_json(&json!({"total":total,"projects":projects}))
         }
         Page::Rejected(response) => Ok(response),
     }
 }
 
-async fn get_team(_env: &Env, db: &D1Database, team: &str, raw: &str, format: Format) -> Result<Response> {
+async fn get_team(
+    env: &Env,
+    db: &D1Database,
+    team: &str,
+    raw: &str,
+    format: Format,
+    keys_visible: bool,
+) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
         return invalid_parameter("projectId", "Value is not a valid identifier");
     };
@@ -507,7 +533,12 @@ async fn get_team(_env: &Env, db: &D1Database, team: &str, raw: &str, format: Fo
         .first::<String>(Some("response"))
         .await?;
     match row {
-        Some(row) => private_json(&Value::Object(project_model(&serde_json::from_str(&row)?, format)?)),
+        Some(row) => {
+            let user = empty_console_user();
+            let project: Project = serde_json::from_str(&row)?;
+            let model = project_response(env, db, &user, &project, format, keys_visible).await?;
+            private_json(&Value::Object(model))
+        }
         None => Denial::ProjectNotFound.response(),
     }
 }
@@ -529,6 +560,7 @@ async fn get(
     team: &str,
     raw: &str,
     format: Format,
+    keys_visible: bool,
 ) -> Result<Response> {
     let Some(id) = decode_id(raw) else {
         return invalid_parameter("projectId", "Value is not a valid identifier");
@@ -543,8 +575,8 @@ async fn get(
         .await?;
     match row {
         Some(row) => {
-            let mut model = project_model(&serde_json::from_str(&row)?, format)?;
-            legacy_assets(env, db, user, &mut model, format).await?;
+            let project: Project = serde_json::from_str(&row)?;
+            let model = project_response(env, db, user, &project, format, keys_visible).await?;
             private_json(&Value::Object(model))
         }
         None => Denial::ProjectNotFound.response(),

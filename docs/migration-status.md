@@ -13,7 +13,7 @@ le code cités priment sur la prose.
 
 **Corrections apportées par ce rafraîchissement.** Les compteurs 116/123/126
 migrations et les états de registre antérieurs (99/720/570/112) sont retirés : le
-registre est relu à 1 510 contrats et 550/343/570/38/8/1, et le répertoire de
+registre est relu à 1 510 contrats et 551/343/570/37/8/1, et le répertoire de
 migrations à 126 fichiers. La base D1 locale « 99 appliquées » n'existe plus dans
 l'arbre (`.wrangler/state` est absent) ; le fait est remplacé par l'état réel des
 répertoires de preuve. Les constats de sécurité passent de 15/2/3 à **16 corrigés,
@@ -53,10 +53,10 @@ compte **1 510 contrats** :
 
 | État | Nombre | Part |
 |---|---:|---:|
-| `implemented_unverified` | 550 | 36,4 % |
+| `implemented_unverified` | 551 | 36,5 % |
 | `partially_implemented` | 343 | 22,7 % |
 | `requires_review` | 570 | 37,7 % |
-| `discovered` | 38 | 2,5 % |
+| `discovered` | 37 | 2,5 % |
 | `requires_resolution` | 8 | 0,5 % |
 | `blocked` | 1 | 0,1 % |
 
@@ -69,7 +69,7 @@ CARGO_TARGET_DIR=/tmp/opencode/registry-target \
 
 Le résultat correspond à l'instantané de [`registry-final.md`](registry-final.md)
 (25 novembre 2026, 00:08 UTC). La table par module de ce document
-somme exactement 550/343/570/38/8/1 pour 1 510 lignes, et le seul contrat `blocked` est
+somme exactement 551/343/570/37/8/1 pour 1 510 lignes, et le seul contrat `blocked` est
 `GET /v1/health/time` (dérive d'horloge contre un serveur NTP UDP externe, inaccessible
 depuis un Worker).
 
@@ -108,10 +108,11 @@ les 14 assertions ne passent qu'après mise à jour de ces trois constantes. `01
 **État local.** Le dépôt ne contient plus de base locale : `.wrangler/` n'abrite que
 `cache/cf.json`, sans `state/`. Un état à 99 migrations appliquées (`0099_list_cache.sql`)
 subsiste uniquement hors dépôt, dans `/tmp/opencode/wrangler-state` ; il est périmé face
-aux 126 fichiers. L'état à jour produit par la preuve GraphQL
-(`/tmp/opencode/graphql-state2`) a bien appliqué les 126 fichiers jusqu'à `0140`. Les
-instantanés 116 et 123 fichiers de [`migration-lint.md`](migration-lint.md) et de
-[`sbom.md`](sbom.md) décrivent des arbres antérieurs.
+aux 126 fichiers. L'état laissé par une exécution de la preuve GraphQL
+(`/tmp/opencode/graphql-state2`, projets `graphql-proof`) a bien appliqué les 126 fichiers
+jusqu'à `0140`. Les instantanés 116 et 123 fichiers de
+[`migration-lint.md`](migration-lint.md) et de [`sbom.md`](sbom.md) décrivent des arbres
+antérieurs.
 
 ## Lots déjà commités
 

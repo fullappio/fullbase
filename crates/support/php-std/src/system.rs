@@ -3,8 +3,16 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// PHP `gethostname()`: the kernel's node name.
+#[cfg(not(target_family = "wasm"))]
 pub fn gethostname() -> String {
     rustix::system::uname().nodename().to_string_lossy().into_owned()
+}
+
+/// PHP `gethostname()` on wasm: there is no kernel to ask, so the name of
+/// the loopback host is returned.
+#[cfg(target_family = "wasm")]
+pub fn gethostname() -> String {
+    "localhost".into()
 }
 
 /// PHP `getmypid()`.

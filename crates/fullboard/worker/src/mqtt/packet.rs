@@ -322,7 +322,7 @@ pub(super) fn incoming_publish(header: u8, body: &[u8], version: u8) -> Read<Inc
     let mut input = Reader(body);
     let topic = input.text()?;
     let qos = (header >> 1) & 3;
-    if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 || header & 0x0f > 1 {
+    if topic.is_empty() || qos > 2 || qos == 0 && header & 8 != 0 {
         return Err(Invalid::Malformed);
     }
     let id = if qos > 0 { Some(packet_id(&mut input)?) } else { None };

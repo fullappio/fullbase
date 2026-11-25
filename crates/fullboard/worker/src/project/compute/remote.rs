@@ -104,16 +104,10 @@ impl Provider {
         }
     }
 
-    fn unsupported_archive(self) -> Option<Response> {
-        if !matches!(self, Self::Entire | Self::Origin) {
-            return None;
-        }
-        http::error(
-            500,
-            "general_server_error",
-            &format!("getRepositoryPresignedUrl() is not supported by {}", self.name()),
-        )
-        .ok()
+    /// Git-only providers: their content is reachable through their own git
+    /// transport, not an HTTP archive.
+    fn supports_archive(self) -> bool {
+        !matches!(self, Self::Entire | Self::Origin)
     }
 }
 
@@ -261,7 +255,6 @@ pub(super) async fn template(
             options,
             source.payload,
             &source.installation,
-            &reference,
             &source.branch,
             source.commit.as_ref(),
             scopes,
@@ -309,7 +302,6 @@ pub(super) async fn template(
         options,
         SourcePayload::Bytes(source),
         "",
-        &reference,
         &reference,
         None,
         scopes,
@@ -387,7 +379,6 @@ pub(super) async fn vcs(
         options,
         source.payload,
         &source.installation,
-        &reference,
         &source.branch,
         source.commit.as_ref(),
         scopes,
@@ -1052,7 +1043,6 @@ async fn store(
     mut options: Value,
     source: SourcePayload,
     installation: &str,
-    reference: &str,
     branch: &str,
     commit: Option<&Commit>,
     scopes: &str,
@@ -1139,7 +1129,7 @@ async fn store(
         ))
         .bind_refs(base.iter().chain([
             &D1Type::Real(now as f64),
-            &D1Type::Text(reference),
+            &D1Type::Text(branch),
             &D1Type::Text(&options),
             &D1Type::Text(&encoded),
             &D1Type::Text(installation),
@@ -1209,6 +1199,10 @@ async fn store(
         .bind_refs([&D1Type::Text(&manifest)])?;
     let mut statements = vec![allocate, insert, upload, copy, queue, outbox, latest, deactivate, release];
     if kind == Kind::Site {
+        // A public template has no installation; its deployment rule is enough.
+        // Branch and commit previews belong to a connected repository.
+        let (preview_branch, preview_commit) =
+            if installation.is_empty() { ("", None) } else { (branch, commit) };
         statements.extend(preview_rules(
             env,
             db,
@@ -1218,8 +1212,8 @@ async fn store(
             &deployment_id,
             &stored.source_sequence,
             &stamp,
-            branch,
-            commit,
+            preview_branch,
+            preview_commit,
         )?);
     }
     let results = db.batch(statements).await?;
@@ -1246,42 +1240,11 @@ async fn store(
     Ok(private_json(&Value::Object(deployment))?.with_status(202))
 }
 
-fn preview_rule(
-    env: &Env,
-    db: &D1Database,
-    grant: &Grant<'_>,
-    resource: &str,
-    deployment: &str,
-    stamp: &str,
-) -> Result<Option<worker::d1::D1PreparedStatement>> {
-    let Some(sites_domain) = origin::variable(env, "_APP_DOMAIN_SITES").filter(|domain| !domain.is_empty()) else {
-        return Ok(None);
-    };
-    let domain = format!("{}.{}", identifiers::unique()?, sites_domain);
-    let id = identifiers::unique()?;
-    let document = json!({
-        "$id":id,"$createdAt":stamp,"$updatedAt":stamp,"domain":domain,"type":"deployment","trigger":"deployment",
-        "status":"verified","deploymentId":deployment,"deploymentVcsProviderBranch":"",
-        "deploymentResourceType":"site","deploymentResourceId":resource,
-        "certificateId":"","search":domain,"owner":"Appwrite","region":""
-    })
-    .to_string();
-    Ok(Some(
-        db.prepare(
-            "INSERT INTO platform_proxy_rules(project_id,id,domain,route_enabled,metadata,document)
-             SELECT ?1,?2,?3,1,json_object('deploymentInternalId',(SELECT source_sequence FROM platform_compute_deployments
-                 WHERE (project_id,id)=(?1,?5)),'deploymentResourceInternalId',?6),?4
-             WHERE EXISTS (SELECT 1 FROM platform_compute_deployments WHERE (project_id,id)=(?1,?5))",
-        )
-        .bind_refs([
-            &D1Type::Text(grant.project),
-            &D1Type::Text(&id),
-            &D1Type::Text(&domain),
-            &D1Type::Text(&document),
-            &D1Type::Text(deployment),
-            &D1Type::Text(resource),
-        ])?,
-    ))
+/// A tiny archive staged for a deployment whose source only the external jobs
+/// service can fetch. The native build reports `options.external` before it
+/// reads the archive, so these bytes never reach a build.
+fn external_placeholder() -> Vec<u8> {
+    b"fullboard:external-source".to_vec()
 }
 
 fn runtime_unsupported(env: &Env, kind: Kind, model: &Value) -> Option<Response> {

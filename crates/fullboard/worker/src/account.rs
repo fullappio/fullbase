@@ -192,13 +192,8 @@ impl<'a> ModuleRoute<'a> {
 }
 
 impl UserRoute<'_> {
-    /// `GET /mfa/factors` lists the target's factors in the reference, so it
-    /// must run the same impersonation substitution as every other account read.
-    /// The challenge routes stay on `Scope::AccountMfa`: they are the
-    /// impersonator's own sign-in step, not the target's.
     fn scope(&self) -> Scope {
         match self {
-            Self::Mfa(mfa::Route::ListFactors) => Scope::Account,
             Self::Mfa(route) => route.scope(),
             _ => Scope::Account,
         }

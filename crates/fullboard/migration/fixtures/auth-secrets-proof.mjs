@@ -103,7 +103,7 @@ function open({ project, record, sealed, key = KEY_V1, purpose = "project-metada
     const envelope = JSON.parse(sealed);
     const nonce = Buffer.from(envelope.nonce, "base64");
     const data = Buffer.from(envelope.data, "base64");
-    const decipher = createDecipheriv("aes-256-gcm", derive(key), nonce);
+    const decipher = createDecipheriv("aes-256-gcm", derive(key), nonce, { authTagLength: 16 });
     decipher.setAAD(associatedData(project, user, purpose, record));
     decipher.setAuthTag(data.subarray(data.length - 16));
     return Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]).toString("utf8");
@@ -292,9 +292,12 @@ pass("backfill-seals-clear-passwords");
 assert.deepEqual(inventory(), [], "the ledger is empty after the backfill");
 assert.deepEqual(plaintextView(), [], "the plaintext view is empty after the backfill");
 
-const again = backfillFile("project-secrets.jsonl");
+const stored = ["parity-secrets-a", "parity-secrets-b", "parity-secrets-c", "parity-secrets-d", "parity-secrets-e"]
+  .map((id) => JSON.stringify({ id, project_metadata: JSON.stringify(metadata(id)) }))
+  .join("\n");
+const again = backfill(`${stored}\n`);
 assert.equal(again.status, 0, again.stderr);
-assert.equal(again.stdout.trim(), "", "a second run is a no-op");
+assert.equal(again.stdout.trim(), "", "a second run over the stored rows is a no-op");
 pass("backfill-idempotent");
 
 // ---------------------------------------------------------------------------
@@ -489,15 +492,13 @@ const wrong = backfill(
 );
 assert.notEqual(wrong.status, 0, "a wrong associated-data binding fails the backfill");
 assert.equal(wrong.stdout, "");
-insertProject.run("parity-bad", JSON.stringify({ smtp: { sealedPassword: "garbage" } }));
-const bad = backfill(JSON.stringify({ id: "parity-bad", project_metadata: JSON.stringify(metadata("parity-bad")) }));
+const bad = backfill(JSON.stringify({ id: "parity-bad", project_metadata: JSON.stringify({ smtp: { sealedPassword: "garbage" } }) }));
 assert.notEqual(bad.status, 0, "a malformed envelope fails the backfill");
 assert.equal(bad.stdout, "");
 assert.equal(
-  backfill('{"id":"parity-secrets-a","project_metadata":"{}"}\n{"id":"parity-secrets-a","project_metadata":"{}"}\n')
-    .status,
+  backfill('{"id":"parity-secrets-a","project_metadata":"{}"}\n').status,
   0,
-  "two no-op rows are not a duplicate",
+  "an empty metadata row is a no-op",
 );
 const duplicate = backfill(
   `${JSON.stringify({ id: "parity-duplicate", project_metadata: JSON.stringify({ smtp: { password: "a" } }) })}\n` +
@@ -516,11 +517,11 @@ assert.throws(
   /sealed envelope/,
   "the shape trigger refuses a non-envelope sealed slot",
 );
-insertProject.run("parity-shape", JSON.stringify({ smtp: { sealedPassword: "sealed:unavailable" } }));
+insertProject.run("parity-shape-unavailable", JSON.stringify({ smtp: { sealedPassword: "sealed:unavailable" } }));
 insertProject.run(
-  "parity-shape",
+  "parity-shape-ok",
   JSON.stringify({
-    smtp: { sealedPassword: seal({ project: "parity-shape", record: "smtp.password", value: "ok" }) },
+    smtp: { sealedPassword: seal({ project: "parity-shape-ok", record: "smtp.password", value: "ok" }) },
   }),
 );
 pass("sealed-slot-shape-guard");

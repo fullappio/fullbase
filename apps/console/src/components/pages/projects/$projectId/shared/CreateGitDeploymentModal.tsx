@@ -283,6 +283,10 @@ export function CreateGitDeploymentModal({
     getVcsInstallationErrorKind(repositoryError) ??
     getVcsInstallationErrorKind(branchesError) ??
     getVcsInstallationErrorKind(linkRepoThenDeployMutation.error)
+  const repositoryLoadError =
+    !installationErrorKind && (repositoryError || branchesError)
+      ? (repositoryError ?? branchesError)
+      : null
   const {
     provider: reconnectProvider,
     organization: reconnectOrganization,
@@ -371,6 +375,31 @@ export function CreateGitDeploymentModal({
                   )}
                 </VcsInstallationErrorAlert>
               )}
+              {repositoryLoadError && (
+                <Alert className="border-amber-500/30 bg-amber-500/5">
+                  <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <AlertTitle className="text-[13px] text-amber-700 dark:text-amber-300">
+                    {t('Could not load the repository')}
+                  </AlertTitle>
+                  <AlertDescription className="space-y-2 text-[12px] text-muted-foreground">
+                    <p>
+                      {t(
+                        'The linked repository or its branches could not be loaded. Try again before creating a deployment.',
+                      )}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-[12px]"
+                      onClick={handleRetryInstallation}
+                      disabled={repositoryFetching || branchesFetching}
+                    >
+                      {t('Try again')}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
               {hasLinkedRepo && repository && (
                 <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
                   <p className="text-[13px] font-medium text-foreground truncate">
@@ -449,6 +478,20 @@ export function CreateGitDeploymentModal({
             </>
           )}
         </div>
+        {unsupportedError && (
+          <div className="border-t border-border px-6 py-4">
+            <Alert className="border-amber-500/30 bg-amber-500/5">
+              <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <AlertTitle className="text-[13px] text-amber-700 dark:text-amber-300">
+                {t('Deployment not created')}
+              </AlertTitle>
+              <AlertDescription className="space-y-1 text-[12px] text-muted-foreground">
+                <p>{t('This server does not support deployments from this source.')}</p>
+                <p>{getErrorMessage(unsupportedError)}</p>
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
         <div className="px-6 py-4 border-t border-border bg-muted/30 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           {showNextSteps && (
             <>
@@ -477,7 +520,10 @@ export function CreateGitDeploymentModal({
                     <Button
                       onClick={handleSubmit}
                       disabled={
-                        isPending || !branch?.trim() || !!installationErrorKind
+                        isPending ||
+                        !branch?.trim() ||
+                        !!installationErrorKind ||
+                        !!unsupportedError
                       }
                       className="h-9 text-[13px]"
                     >

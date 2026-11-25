@@ -46,12 +46,8 @@ pub(crate) struct Field {
 pub(crate) const SMTP_PASSWORD: Field =
     Field { name: "smtp.password", section: "smtp", clear: "password", sealed: "sealedPassword" };
 
-pub(crate) const LDAP_BIND_PASSWORD: Field = Field {
-    name: "ldap.bindPassword",
-    section: "ldap",
-    clear: "bindPassword",
-    sealed: "sealedBindPassword",
-};
+pub(crate) const LDAP_BIND_PASSWORD: Field =
+    Field { name: "ldap.bindPassword", section: "ldap", clear: "bindPassword", sealed: "sealedBindPassword" };
 
 pub(crate) const FIELDS: [Field; 2] = [SMTP_PASSWORD, LDAP_BIND_PASSWORD];
 
@@ -151,23 +147,17 @@ pub(crate) fn seal_metadata(env: &Env, project: &str, metadata: &mut Map<String,
 /// A sealed slot wins over a legacy clear slot. A key version that is not
 /// configured, a tampered envelope and the import placeholder are errors: a
 /// caller must never fall back to sending mail or binding anonymously.
-pub(crate) fn open_password(
-    env: &Env,
-    project: &str,
-    metadata: &Value,
-    field: &Field,
-) -> Result<Option<String>> {
+pub(crate) fn open_password(env: &Env, project: &str, metadata: &Value, field: &Field) -> Result<Option<String>> {
     match field.state(metadata) {
         State::Absent => Ok(None),
-        State::Unavailable => Err(Error::RustError(format!(
-            "{} is sealed:unavailable and must be rotated before use",
-            field.name
-        ))),
+        State::Unavailable => {
+            Err(Error::RustError(format!("{} is sealed:unavailable and must be rotated before use", field.name)))
+        }
         State::Corrupt => Err(Error::RustError(format!("{} is neither sealed nor clear", field.name))),
         State::Sealed => {
-            let sealed = field.sealed_value(metadata).ok_or_else(|| {
-                Error::RustError(format!("{} is sealed but missing its envelope", field.name))
-            })?;
+            let sealed = field
+                .sealed_value(metadata)
+                .ok_or_else(|| Error::RustError(format!("{} is sealed but missing its envelope", field.name)))?;
             Ok(Some(open(env, project, field, sealed)?))
         }
         State::Legacy => Ok(field.clear_value(metadata).map(str::to_owned)),

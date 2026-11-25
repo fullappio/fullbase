@@ -148,13 +148,17 @@ mod tests {
     fn a_sealed_value_is_bound_to_its_project_and_field() {
         let context = associated_data("project", "", "project-metadata", "smtp.password");
         let sealed = Sealed::seal(1, "instance-key", &context, b"password").expect("seal");
-        assert!(sealed.open("instance-key", &associated_data("other", "", "project-metadata", "smtp.password")).is_none());
+        assert!(
+            sealed.open("instance-key", &associated_data("other", "", "project-metadata", "smtp.password")).is_none()
+        );
         assert!(
             sealed
                 .open("instance-key", &associated_data("project", "", "project-metadata", "ldap.bindPassword"))
                 .is_none()
         );
-        assert!(sealed.open("instance-key", &associated_data("project", "", "project-transfer", "smtp.password")).is_none());
+        assert!(
+            sealed.open("instance-key", &associated_data("project", "", "project-transfer", "smtp.password")).is_none()
+        );
         assert!(sealed.open("other-key", &context).is_none());
     }
 }

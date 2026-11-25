@@ -402,7 +402,7 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
         kind,
         &resolved_headline,
         &resolved_body,
-        &alert.updated_at,
+        resolved_at,
     )
     .await?;
     Ok(firing + resolved)

@@ -16,7 +16,10 @@
 
 use std::collections::BTreeMap;
 
-use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -148,23 +151,24 @@ pub(crate) struct OAuthError {
     status: u16,
     kind: &'static str,
     description: String,
+    scheme: &'static str,
 }
 
 impl OAuthError {
     pub(crate) fn invalid_request(description: impl Into<String>) -> Self {
-        Self { status: 400, kind: "invalid_request", description: description.into() }
+        Self { status: 400, kind: "invalid_request", description: description.into(), scheme: "" }
     }
 
     fn invalid_client(description: impl Into<String>) -> Self {
-        Self { status: 401, kind: "invalid_client", description: description.into() }
+        Self { status: 401, kind: "invalid_client", description: description.into(), scheme: "Basic" }
     }
 
     fn invalid_grant(description: impl Into<String>) -> Self {
-        Self { status: 400, kind: "invalid_grant", description: description.into() }
+        Self { status: 400, kind: "invalid_grant", description: description.into(), scheme: "" }
     }
 
     fn invalid_token(description: impl Into<String>) -> Self {
-        Self { status: 401, kind: "invalid_token", description: description.into() }
+        Self { status: 401, kind: "invalid_token", description: description.into(), scheme: "Bearer" }
     }
 
     fn unsupported_grant_type() -> Self {
@@ -172,22 +176,23 @@ impl OAuthError {
             status: 400,
             kind: "unsupported_grant_type",
             description: "Only `authorization_code` and `refresh_token` are supported".into(),
+            scheme: "",
         }
     }
 
     pub(crate) fn server_error(description: impl Into<String>) -> Self {
-        Self { status: 500, kind: "server_error", description: description.into() }
+        Self { status: 500, kind: "server_error", description: description.into(), scheme: "" }
     }
 
     pub(crate) fn response(self) -> Result<Response> {
-        let mut response = response_with_status(
-            &json!({"error":self.kind,"error_description":self.description}),
-            self.status,
-        )?;
-        if self.status == 401 {
-            response
-                .headers_mut()
-                .set("WWW-Authenticate", r#"Basic realm="mock", charset="UTF-8""#)?;
+        let mut response =
+            response_with_status(&json!({"error":self.kind,"error_description":self.description}), self.status)?;
+        if self.status == 401 && !self.scheme.is_empty() {
+            let challenge = match self.scheme {
+                "Bearer" => r#"Bearer realm="mock", error="invalid_token""#.to_owned(),
+                _ => r#"Basic realm="mock", charset="UTF-8""#.to_owned(),
+            };
+            response.headers_mut().set("WWW-Authenticate", &challenge)?;
         }
         Ok(response)
     }
@@ -276,14 +281,12 @@ fn verify(env: &Env, token: &str, typ: &str) -> std::result::Result<Grant, OAuth
         return Err(OAuthError::invalid_grant("Missing or malformed token"));
     }
     let (payload, signature) = token.split_once('.').ok_or_else(|| OAuthError::invalid_grant("Malformed token"))?;
-    let signature =
-        URL_SAFE_NO_PAD.decode(signature).map_err(|_| OAuthError::invalid_grant("Malformed token"))?;
+    let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| OAuthError::invalid_grant("Malformed token"))?;
     let mut mac = Hmac::<Sha256>::new_from_slice(&key(env)).expect("HMAC accepts any key size");
     mac.update(payload.as_bytes());
     mac.verify_slice(&signature).map_err(|_| OAuthError::invalid_grant("Invalid token signature"))?;
     let bytes = URL_SAFE_NO_PAD.decode(payload).map_err(|_| OAuthError::invalid_grant("Malformed token"))?;
-    let grant: Grant =
-        serde_json::from_slice(&bytes).map_err(|_| OAuthError::invalid_grant("Malformed token"))?;
+    let grant: Grant = serde_json::from_slice(&bytes).map_err(|_| OAuthError::invalid_grant("Malformed token"))?;
     if grant.typ != typ {
         return Err(OAuthError::invalid_grant(format!("Expected a {typ} token")));
     }
@@ -313,7 +316,8 @@ pub(crate) fn authenticate(params: &Params) -> std::result::Result<Client, OAuth
                 .decode(credentials.trim())
                 .or_else(|_| URL_SAFE_NO_PAD.decode(credentials.trim()))
                 .map_err(|_| OAuthError::invalid_client("Malformed client credentials"))?;
-            let decoded = String::from_utf8(raw).map_err(|_| OAuthError::invalid_client("Malformed client credentials"))?;
+            let decoded =
+                String::from_utf8(raw).map_err(|_| OAuthError::invalid_client("Malformed client credentials"))?;
             let (id, secret) =
                 decoded.split_once(':').ok_or_else(|| OAuthError::invalid_client("Malformed client credentials"))?;
             (Some(decode(id)), Some(decode(secret)))
@@ -346,11 +350,7 @@ fn pkce_challenge(verifier: &str) -> String {
 
 fn verify_pkce(grant: &Grant, verifier: Option<&str>, client: &Client) -> std::result::Result<(), OAuthError> {
     if grant.challenge.is_empty() {
-        return if client.public {
-            Err(OAuthError::invalid_client("A public client must use PKCE"))
-        } else {
-            Ok(())
-        };
+        return if client.public { Err(OAuthError::invalid_client("A public client must use PKCE")) } else { Ok(()) };
     }
     let verifier = verifier.filter(|value| !value.is_empty()).ok_or_else(|| {
         OAuthError::invalid_grant("The `code_verifier` parameter is required for this authorization code")
@@ -388,7 +388,12 @@ pub(crate) fn authorize(env: &Env, params: &Params, oidc: bool) -> Result<Respon
     };
     let state = params.text("state");
     if state.chars().count() > 2048 {
-        return redirect_error(&redirect, OAuthError::invalid_request("The `state` parameter is too long"), state, oidc);
+        return redirect_error(
+            &redirect,
+            OAuthError::invalid_request("The `state` parameter is too long"),
+            state,
+            oidc,
+        );
     }
     let response_type = params.text("response_type");
     if response_type != "code" {
@@ -411,7 +416,12 @@ pub(crate) fn authorize(env: &Env, params: &Params, oidc: bool) -> Result<Respon
     let provider = if provider.is_empty() { "mock" } else { provider };
     let nonce = params.text("nonce");
     if nonce.chars().count() > 2048 {
-        return redirect_error(&redirect, OAuthError::invalid_request("The `nonce` parameter is too long"), state, oidc);
+        return redirect_error(
+            &redirect,
+            OAuthError::invalid_request("The `nonce` parameter is too long"),
+            state,
+            oidc,
+        );
     }
     let challenge = params.text("code_challenge");
     if challenge.chars().count() > 256 {
@@ -443,13 +453,15 @@ pub(crate) fn authorize(env: &Env, params: &Params, oidc: bool) -> Result<Respon
         );
     }
     let scope = params.text("scope");
-    let scope = if scope.is_empty() {
-        if oidc || flavor.is_oidc() { "openid profile email" } else { "email" }
-    } else {
-        scope
-    };
+    let scope =
+        if scope.is_empty() { if oidc || flavor.is_oidc() { "openid profile email" } else { "email" } } else { scope };
     if scope.chars().count() > MAX_FIELD {
-        return redirect_error(&redirect, OAuthError::invalid_request("The `scope` parameter is too long"), state, oidc);
+        return redirect_error(
+            &redirect,
+            OAuthError::invalid_request("The `scope` parameter is too long"),
+            state,
+            oidc,
+        );
     }
     let identity = identity(provider, client_id);
     let issued = now();
@@ -489,10 +501,7 @@ fn callback(value: &str) -> std::result::Result<Option<Url>, OAuthError> {
     }
     let Ok(url) = Url::parse(value) else { return Ok(None) };
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !loopback
-        || !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
+    if !loopback || !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some()
     {
         return Ok(None);
     }
@@ -572,11 +581,7 @@ pub(crate) struct Tokens {
     pub refresh_grant: bool,
 }
 
-pub(crate) fn token_grant(
-    env: &Env,
-    params: &Params,
-    client: &Client,
-) -> std::result::Result<Tokens, OAuthError> {
+pub(crate) fn token_grant(env: &Env, params: &Params, client: &Client) -> std::result::Result<Tokens, OAuthError> {
     let grant_type = params.text("grant_type");
     let mut refresh_grant = false;
     let grant = match grant_type {
@@ -605,7 +610,8 @@ pub(crate) fn token_grant(
             grant.iat = now();
             grant.exp = grant.iat + access_ttl(params, &grant);
             grant.picture = oauth2_mock::REFRESHED_PHOTO.to_owned();
-            grant.jti = identifiers::mutation_token().map_err(|_| OAuthError::server_error("Could not issue a token"))?;
+            grant.jti =
+                identifiers::mutation_token().map_err(|_| OAuthError::server_error("Could not issue a token"))?;
             grant
         }
         _ => return Err(OAuthError::unsupported_grant_type()),
@@ -727,7 +733,11 @@ pub(crate) fn discovery(request: &Request, env: &Env, oidc: bool) -> Result<Resp
     let url = request.url()?;
     let origin = origin(&url);
     let (authorize, token, userinfo) = if oidc {
-        (format!("{origin}{BASE}/oidc/authorize"), format!("{origin}{BASE}/oidc/token"), format!("{origin}{BASE}/oidc/userinfo"))
+        (
+            format!("{origin}{BASE}/oidc/authorize"),
+            format!("{origin}{BASE}/oidc/token"),
+            format!("{origin}{BASE}/oidc/userinfo"),
+        )
     } else {
         (format!("{origin}{BASE}/authorize"), format!("{origin}{BASE}/token"), format!("{origin}{BASE}/userinfo"))
     };

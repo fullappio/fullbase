@@ -233,10 +233,8 @@ fn current_version(line: usize) -> Result<u32> {
     match env::var("_APP_OPENSSL_KEY_CURRENT") {
         Ok(value) => match value.parse::<u32>() {
             Ok(version) if version > 0 => Ok(version),
-            _ => Err(format!(
-                "project secrets record {line}: _APP_OPENSSL_KEY_CURRENT is not a positive whole number"
-            )
-            .into()),
+            _ => Err(format!("project secrets record {line}: _APP_OPENSSL_KEY_CURRENT is not a positive whole number")
+                .into()),
         },
         Err(_) => Ok(1),
     }

@@ -5,8 +5,9 @@ use percent_encoding::percent_decode_str;
 use serde_json::json;
 use worker::{Env, Request, Response, Result};
 
+use super::require_console;
 use crate::{
-    access::{self, Access, Scope},
+    access::{Access, Scope},
     account::invalid_parameter,
     http, locale,
 };
@@ -70,7 +71,7 @@ pub(crate) fn lookup(path: &str) -> Option<String> {
 }
 
 pub(crate) async fn respond(request: &Request, env: &Env, template: &str) -> Result<Response> {
-    if let Access::Denied(denial) = access::require(request, env, Scope::Public).await? {
+    if let Access::Denied(denial) = require_console(request, env, Scope::Public).await? {
         return denial.response();
     }
     if !TEMPLATES.contains(&template) {

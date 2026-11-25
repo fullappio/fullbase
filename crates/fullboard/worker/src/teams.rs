@@ -38,16 +38,55 @@ const AUTHORIZED: &str = "((?2 = '' AND ?4 <> '' AND EXISTS (
       ))
 )))";
 
+/// A console session in `mode=admin` acts on another project through its
+/// confirmed membership of the organization that owns it. The reference turns
+/// those organization roles into bare privileged roles: `owner`, `developer`
+/// and `admin` all manage every team of the project, while any other role only
+/// receives the base read scope. `access::admin_access` already admits exactly
+/// these three roles, so the team routes reuse the same predicate.
+const ADMIN: &str = "EXISTS (
+    SELECT 1 FROM platform_sessions s
+    JOIN platform_users u ON (u.project_id, u.id) = (s.project_id, s.user_id)
+    JOIN platform_projects console ON console.id = s.project_id
+    JOIN platform_projects target ON target.id = ?1
+    JOIN platform_memberships g ON (g.project_id, g.user_id, g.team_id) =
+      (s.project_id, s.user_id, json_extract(target.project_metadata, '$.teamId'))
+    JOIN json_each(g.roles) r
+    WHERE s.project_id = 'console' AND target.id <> 'console'
+      AND s.user_id = ?2 AND s.id = ?3 AND s.secret_digest = ?4
+      AND s.expires_at_ms >= CAST(?5 AS INTEGER)
+      AND (console.sessions_invalidated_at_ms IS NULL OR s.created_at_ms > console.sessions_invalidated_at_ms)
+      AND u.enabled = 1 AND u.password_reset_required = 0 AND s.factors >= u.minimum_factors
+      AND g.confirmed = 1 AND r.value IN ('owner', 'developer', 'admin')
+      AND (?6 = '' OR CAST(?5 AS INTEGER) < CAST(?6 AS INTEGER))
+)";
+
 const MEMBER: &str = "(?2 = '' OR EXISTS (
     SELECT 1 FROM platform_memberships g
      WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
-))";
+) OR {ADMIN})";
 
 const OWNER: &str = "(?2 = '' OR EXISTS (
     SELECT 1 FROM platform_memberships g JOIN json_each(g.roles) r
      WHERE g.project_id = t.project_id AND g.team_id = t.id AND g.user_id = ?2 AND g.confirmed = 1
        AND r.value = 'owner'
-))";
+) OR {ADMIN})";
+
+/// The organization projects a deleted team owns. Only the console project
+/// keeps projects, so the predicate is inert for every other project. A project
+/// is owned when its metadata names the team and, when it records the internal
+/// id, that id still matches the team's sequence (the same rule the project
+/// directory uses).
+const TEAM_PROJECTS: &str = "p.id <> 'console' AND ?1 = 'console'
+    AND coalesce(json_extract(p.project_metadata, '$.status'), 'active') <> 'deleting'
+    AND EXISTS (
+        SELECT 1 FROM platform_teams t
+        WHERE t.project_id = ?1 AND t.id = ?8 AND {AUTHORIZED} AND {OWNER}
+          AND json_extract(p.project_metadata, '$.teamId') = t.id
+          AND (coalesce(json_extract(p.project_metadata, '$.teamInternalId'), '') = ''
+               OR CAST(json_extract(p.project_metadata, '$.teamInternalId') AS TEXT) =
+                  CAST(t.source_sequence AS TEXT))
+    )";
 
 const TEAM_MODELS: &str = r#"SELECT t.id AS cursor_key, coalesce(t.source_sequence, t.rowid) AS sequence,
     t.billing_plan, t.rowid AS team_rowid, 1 AS eligible,

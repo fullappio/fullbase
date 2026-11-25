@@ -124,6 +124,7 @@ AUTO_MJS=(
   access-proof
   account-flow-proof
   alerts-proof
+  auth-secrets-proof
   avatars-proof
   catalog-schema-proof
   cleanup-indexes-proof
@@ -131,6 +132,7 @@ AUTO_MJS=(
   console-admin-proof
   console-admin-access-proof
   console-key-proof
+  cors-proof
   database-aggregate-vector-proof
   database-bulk-concurrency-proof
   database-pagination-proof
@@ -153,12 +155,14 @@ AUTO_MJS=(
   migrations-replay-proof
   mock-routes-proof
   new-services-smoke
+  notifications-producer-proof
   notifications-usage-proof
   object-keys-proof
   operations-proof
   origin-proof
   outbox-autoincrement-proof
   passkey-device-proof
+  permissions-proof
   presences-mqtt-proof
   project-platform-proof
   project-routes-proof
@@ -168,11 +172,14 @@ AUTO_MJS=(
   record-relations-proof
   record-search-index-proof
   relation-integrity-proof
+  retention-proof
+  reviews-engine-proof
   reviews-proof
   runtimes-proof
   s3-gateway-proof
   services-proof
   session-lifecycle-proof
+  sql-index-proof
   static-sites-proof
   storage-acl-proof
   storage-compression-proof
@@ -221,8 +228,10 @@ WRANGLER_STATE_MJS=(
   http-core-proof
   messaging-dispatch-proof
   new-services-smoke
+  notifications-producer-proof
   notifications-usage-proof
   object-keys-proof
+  reviews-engine-proof
   reviews-proof
   runtimes-proof
   s3-gateway-proof
@@ -250,6 +259,7 @@ SELF_MIGRATING_MJS=(
   console-admin-proof
   console-admin-access-proof
   console-key-proof
+  cors-proof
   impersonation-proof
   messaging-delivery-hardening-proof
   messaging-providers-proof
@@ -257,6 +267,7 @@ SELF_MIGRATING_MJS=(
   mock-routes-proof
   origin-proof
   passkey-device-proof
+  permissions-proof
   presences-mqtt-proof
   project-platform-proof
   project-routes-proof
@@ -271,6 +282,7 @@ SELF_MIGRATING_MJS=(
 # Proofs that do not touch D1 at all.
 NO_STATE_MJS=(
   alerts-proof
+  auth-secrets-proof
   cleanup-indexes-proof
   database-bulk-concurrency-proof
   media-objects-proof
@@ -282,7 +294,9 @@ NO_STATE_MJS=(
   record-relations-proof
   record-search-index-proof
   relation-integrity-proof
+  retention-proof
   services-proof
+  sql-index-proof
   users-alerts-unsubscribed-proof
 )
 
@@ -337,7 +351,7 @@ inventory_mjs() {
       fi
       NEEDS_BINARY["$name"]=0
       case "$stem" in
-        account-flow-proof|media-objects-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
+        account-flow-proof|auth-secrets-proof|media-objects-proof|messaging-target-sequence-proof|operations-proof|passkey-device-proof|project-transfers-proof|realtime-edges-proof|record-relations-proof|services-proof|session-lifecycle-proof|users-alerts-unsubscribed-proof)
           NEEDS_BINARY["$name"]=1
           ;;
       esac
@@ -445,10 +459,10 @@ build_argv() {
   local stem="${STEM[$name]}"
   ARGV=()
   case "$stem" in
-    alerts-proof|cleanup-indexes-proof|database-bulk-concurrency-proof|migrations-replay-proof|outbox-autoincrement-proof|record-search-index-proof|relation-integrity-proof)
+    alerts-proof|cleanup-indexes-proof|database-bulk-concurrency-proof|migrations-replay-proof|outbox-autoincrement-proof|record-search-index-proof|relation-integrity-proof|retention-proof|sql-index-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs")
       ;;
-    media-objects-proof|messaging-target-sequence-proof|project-transfers-proof|record-relations-proof|services-proof|users-alerts-unsubscribed-proof)
+    auth-secrets-proof|media-objects-proof|messaging-target-sequence-proof|project-transfers-proof|record-relations-proof|services-proof|users-alerts-unsubscribed-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BINARY")
       ;;
     operations-proof)
@@ -460,7 +474,7 @@ build_argv() {
     compute-deployment-index-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$WORKER_DIR" "$BUNDLE" "$state_root")
       ;;
-    http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|storage-pagination-proof|fuzz-http|new-services-smoke)
+    http-core-proof|health-proof|avatars-proof|object-keys-proof|embeddings-proof|graphql-proof|reviews-proof|runtimes-proof|s3-gateway-proof|static-sites-proof|teams-lifecycle-proof|videos-api-proof|webhooks-proof|notifications-usage-proof|database-query-operators-proof|database-transaction-lifecycle-proof|messaging-dispatch-proof|storage-acl-proof|storage-compression-proof|storage-encryption-proof|storage-tokens-proof|storage-upload-policy-proof|database-aggregate-vector-proof|database-pagination-proof|database-relation-integrity-proof|database-relation-join-proof|storage-pagination-proof|fuzz-http|new-services-smoke|notifications-producer-proof|reviews-engine-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_arg")
       ;;
     account-flow-proof|passkey-device-proof)
@@ -469,7 +483,7 @@ build_argv() {
     realtime-edges-proof|session-lifecycle-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root" "$BINARY")
       ;;
-    abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|console-admin-proof|console-admin-access-proof|console-key-proof|impersonation-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|users-admin-proof|vcs-proof|worker-scheduler-proof)
+    abuse-proof|abuse-writes-proof|access-proof|catalog-schema-proof|console-admin-proof|console-admin-access-proof|console-key-proof|cors-proof|impersonation-proof|permissions-proof|messaging-delivery-hardening-proof|messaging-providers-proof|mock-routes-proof|origin-proof|presences-mqtt-proof|project-platform-proof|project-routes-proof|project-scoped-ids-proof|users-admin-proof|vcs-proof|worker-scheduler-proof)
       ARGV=(node "$FIXTURES_DIR/$stem.mjs" "$BUNDLE" "$state_root")
       ;;
     *)

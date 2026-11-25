@@ -1,3 +1,17 @@
+//! Platform JWTs: HS256 tokens signed with `_APP_OPENSSL_KEY_V{n}`.
+//!
+//! The reference mints every platform token through `Ahc\Jwt\JWT` with the
+//! current instance key: `alg` is pinned to HS256, `typ` is JWT, and a token
+//! never carries a `kid` (`EncryptionKey::decode` registers no key set, so the
+//! dependency rejects one as an unknown key ID). Expiring, project and session
+//! claims are checked by the consumers (`access::jwt_claims`,
+//! `session::resolve_jwt`); this module owns only the signature mechanics.
+//!
+//! Rotation follows the reference `EncryptionKey` rules: new tokens are signed
+//! with `_APP_OPENSSL_KEY_CURRENT`, and every key from
+//! `_APP_OPENSSL_KEY_OLDEST` up to the first missing version is accepted. The
+//! shipped placeholder `your-secret-key` is never accepted as a signing key.
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -5,19 +19,28 @@ use sha2_11::Sha256;
 use worker::{Env, Error, Result};
 
 type Signer = Hmac<Sha256>;
+
+/// The exact header `Ahc\Jwt\JWT` writes for `encode()`: `typ` first, then the
+/// algorithm. Keeping the byte string literal keeps minted tokens identical to
+/// the reference for the same claims and timestamp.
 const HEADER: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9";
+const PLACEHOLDER: &str = "your-secret-key";
 
 pub(crate) struct Keys(Vec<String>);
 
 impl Keys {
+    /// The key new tokens are signed with.
     pub fn current(env: &Env) -> Result<Self> {
         let version = version(env, "_APP_OPENSSL_KEY_CURRENT");
         let key = key(env, version)
-            .filter(|key| key != "your-secret-key")
+            .filter(|key| key != PLACEHOLDER)
             .ok_or_else(|| Error::RustError("JWT signing key is unavailable".into()))?;
         Ok(Self(vec![key]))
     }
 
+    /// Every key a token may still be signed with, current first. Versions are
+    /// walked up from the oldest accepted one until one is not configured, so
+    /// the next key can be deployed before it becomes current.
     pub fn accepted(env: &Env) -> Self {
         let current = version(env, "_APP_OPENSSL_KEY_CURRENT");
         let oldest = version(env, "_APP_OPENSSL_KEY_OLDEST");
@@ -31,11 +54,11 @@ impl Keys {
             let Some(secret) = key(env, version) else {
                 break;
             };
-            if secret != "your-secret-key" && !values.contains(&secret) {
+            if secret != PLACEHOLDER && !values.contains(&secret) {
                 values.push(secret);
             }
         }
-        values.retain(|key| key != "your-secret-key");
+        values.retain(|key| key != PLACEHOLDER);
         Self(values)
     }
 
@@ -62,6 +85,10 @@ impl Keys {
         let (header, payload) = message.split_once('.')?;
         let header = URL_SAFE_NO_PAD.decode(header).ok()?;
         let header: Header<'_> = serde_json::from_slice(&header).ok()?;
+        // The algorithm is pinned, never selected from the header, so a token
+        // cannot downgrade or switch families. `kid` is refused: the platform
+        // has no key registry to resolve it against, matching the reference's
+        // "Unknown key ID" failure instead of guessing a key.
         if header.alg != "HS256" || header.kid.is_some() {
             return None;
         }
@@ -81,8 +108,16 @@ fn signer(key: &str) -> Signer {
     Signer::new_from_slice(key.as_bytes()).expect("HMAC accepts keys of any size")
 }
 
+/// The configured key version. The reference reads it from the environment;
+/// accept it as either a plain variable or a secret so the same deployment
+/// layout as `_APP_OPENSSL_KEY_V{n}` works for both.
 fn version(env: &Env, binding: &str) -> u32 {
-    env.var(binding).ok().and_then(|value| value.to_string().parse().ok()).unwrap_or(1)
+    let value = env
+        .var(binding)
+        .ok()
+        .map(|value| value.to_string())
+        .or_else(|| env.secret(binding).ok().map(|value| value.to_string()));
+    value.and_then(|value| value.parse().ok()).unwrap_or(1)
 }
 
 fn key(env: &Env, version: u32) -> Option<String> {

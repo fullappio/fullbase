@@ -38,6 +38,7 @@
 #   --reference-dir DIR           Appwrite checkout at the frozen commit.
 #   --compose-file FILE           Compose file, relative to the checkout.
 #   --compose-profile NAME        `separate` (default) or `default`.
+#   --compose-project NAME        Isolated Compose project (fullboard-parity).
 #   --reference-port PORT         Host port for the reference API (8080).
 #   --candidate-port PORT         Host port for the local Worker (8787).
 #   --reference-url URL           Existing reference origin (compare-only).
@@ -584,7 +585,6 @@ build_compose_arrays() {
 # ---------------------------------------------------------------------------
 
 check_base_tools() {
-  local version major
   if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
     finding ok "bash: ${BASH_VERSION}"
   else
@@ -704,7 +704,13 @@ check_managed() {
     add_missing "docker compose (or docker-compose) is not available"
   fi
   if have docker; then
-    if timeout 15 docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+    if have timeout; then
+      if timeout 15 docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+        finding ok "docker daemon: reachable"
+      else
+        add_missing "docker daemon is not reachable (start Docker or check permissions)"
+      fi
+    elif docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
       finding ok "docker daemon: reachable"
     else
       add_missing "docker daemon is not reachable (start Docker or check permissions)"
@@ -842,6 +848,9 @@ check_managed() {
   if [ ! -f "$WRANGLER_CONFIG" ]; then
     add_missing "Wrangler config not found: $WRANGLER_CONFIG"
   fi
+  if [ ! -f "$WORKER_DIR/package.json" ]; then
+    add_missing "Worker package.json not found: $WORKER_DIR/package.json"
+  fi
   if [ ! -d "$MIGRATIONS_DIR" ]; then
     add_missing "Worker migrations directory not found: $MIGRATIONS_DIR"
   fi
@@ -931,10 +940,10 @@ wait_for_http() {
       return 1
     fi
     code=$(curl -sS -o "$TMP_DIR/health.body" -w '%{http_code}' --max-time 3 "$url/v1/health/version" 2>>"$log" || true)
-    printf '%s /v1/health/version -> %s\n' "$(now_iso)" "${code:-000}" >>"$log"
+    printf '%s %s /v1/health/version -> %s\n' "$(now_iso)" "$label" "${code:-000}" >>"$log"
     if [ "$code" = "200" ]; then
       code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url/v1/health/db" 2>>"$log" || true)
-      printf '%s /v1/health/db -> %s\n' "$(now_iso)" "${code:-000}" >>"$log"
+      printf '%s %s /v1/health/db -> %s\n' "$(now_iso)" "$label" "${code:-000}" >>"$log"
       if [ "$code" = "200" ]; then
         return 0
       fi
@@ -1096,7 +1105,7 @@ boot_candidate() {
       --var _APP_OPTIONS_FORCE_HTTPS:disabled
   ) >>"$OUT_DIR_ABS/candidate.log" 2>&1 &
   CANDIDATE_PID=$!
-  if ! wait_for_http "candidate" "$CANDIDATE_URL" "$OUT_DIR_ABS/candidate-health.log"; then
+  if ! wait_for_http "candidate" "$CANDIDATE_URL" "$OUT_DIR_ABS/candidate-health.log" "$CANDIDATE_PID"; then
     if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then
       ABORT_REASON="wrangler dev exited before becoming healthy; see candidate.log"
     else
@@ -1114,7 +1123,7 @@ boot_candidate() {
 
 parity_command_string() {
   local manifest="$1"
-  printf '%s parity-http %s %s %s' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest"
+  printf '%q parity-http %q %q %q' "$BINARY" "$REFERENCE_URL" "$CANDIDATE_URL" "$SCENARIOS_DIR/$manifest"
 }
 
 record_manifest() {
@@ -1124,7 +1133,6 @@ record_manifest() {
   local duration="$4"
   local note_text="$5"
   local stdout="$OUT_DIR_ABS/manifests/$name.jsonl"
-  local stderr="$OUT_DIR_ABS/manifests/$name.stderr.log"
   local command
   command=$(parity_command_string "$name")
   local fatal="false"
@@ -1189,7 +1197,7 @@ record_manifest() {
         elif ($d | test("header|Location parameter")) then "header"
         elif ($d | test("^duration from")) then "timing"
         elif ($d | test("capture")) then "capture"
-        elif ($d | test("body|JSON")) then "body"
+        elif ($d | test("body|JSON|normalization")) then "body"
         else "other" end;
       def classes($ds): [ $ds[] | classify(.) ] | unique;
       def primary($ds):
@@ -1325,6 +1333,7 @@ write_report() {
   local status="$1"
   local result="$OUT_DIR_ABS/report.json"
   local markdown="$OUT_DIR_ABS/report.md"
+  local totals
   FINISHED_AT="$(now_iso)"
   report_metadata_args
 

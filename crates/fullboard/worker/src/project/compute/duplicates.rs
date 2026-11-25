@@ -66,22 +66,10 @@ pub(super) async fn respond(
         return compute_runtime::deployment_missing();
     };
     let previous: Value = serde_json::from_str(document)?;
-    if previous["providerRepositoryOwner"].as_str().is_some_and(|owner| !owner.is_empty())
-        && previous["providerRepositoryName"].as_str().is_some_and(|name| !name.is_empty())
-    {
-        return http::error(
-            501,
-            "general_service_unavailable",
-            "Git deployment rebuilds require a compatible repository binding.",
-        );
-    }
     let resource_type = format!("{}s", kind.name());
     if previous["resourceType"] != resource_type {
         return compute_runtime::deployment_missing();
     }
-    let Some((size, parts)) = source.parts()? else {
-        return compute_runtime::deployment_missing();
-    };
     let resource: Value = serde_json::from_str(&source.resource_document)?;
     let mut options = match uploads::options(None, &resource, kind) {
         Ok(options) => options,
@@ -93,10 +81,95 @@ pub(super) async fn respond(
     if let Some(prior) = previous.as_object() {
         model.as_object_mut().expect("deployment model is an object").extend(prior.clone());
     }
+    let installation = previous["installationId"].as_str().unwrap_or_default();
+    let owner = previous["providerRepositoryOwner"].as_str().unwrap_or_default();
+    let repository = previous["providerRepositoryName"].as_str().unwrap_or_default();
+    let provider_branch = previous["providerBranch"].as_str().unwrap_or_default();
+    let commit_hash = previous["providerCommitHash"].as_str().unwrap_or_default();
+    let mut provider = None;
+    let mut payload;
+    let source_size;
+    if !installation.is_empty() {
+        // Remote-source deployments are rebuilt from the coordinates on the
+        // deployment, so a VCS redeploy picks up the resource's current root
+        // directory (the kept source only serves downloads).
+        let root = resource["providerRootDirectory"].as_str().unwrap_or_default();
+        let (reference, reference_type) =
+            if commit_hash.is_empty() { (provider_branch, "branch") } else { (commit_hash, "commit") };
+        if reference.is_empty() {
+            return compute_runtime::deployment_missing();
+        }
+        let resolved = match remote::vcs_source(
+            env, db, grant.project, kind, &previous, id, reference_type, reference, root, true,
+        )
+        .await?
+        {
+            Ok(resolved) => resolved,
+            Err(response) => return Ok(response),
+        };
+        model["providerBranch"] = resolved.branch.as_str().into();
+        if !resolved.owner.is_empty() {
+            model["providerRepositoryOwner"] = resolved.owner.as_str().into();
+        }
+        if !resolved.repository.is_empty() {
+            model["providerRepositoryName"] = resolved.repository.as_str().into();
+        }
+        if !resolved.repository_url.is_empty() {
+            model["providerRepositoryUrl"] = resolved.repository_url.as_str().into();
+        }
+        if !resolved.branch_url.is_empty() {
+            model["providerBranchUrl"] = resolved.branch_url.as_str().into();
+        }
+        if let Some(commit) = &resolved.commit {
+            model["providerCommitHash"] = commit.hash.as_str().into();
+            model["providerCommitAuthor"] = commit.author.as_str().into();
+            model["providerCommitAuthorUrl"] = commit.author_url.as_str().into();
+            model["providerCommitMessage"] = commit.message.as_str().into();
+            model["providerCommitUrl"] = commit.url.as_str().into();
+        }
+        model["providerRootDirectory"] = root.into();
+        provider = Some(resolved);
+        payload = None;
+        source_size = 0;
+    } else if !owner.is_empty() && !repository.is_empty() {
+        // A public template deployment has no installation: re-fetch the same
+        // resolved ref from codeload, exactly like its first build.
+        if provider_branch.is_empty() {
+            return compute_runtime::deployment_missing();
+        }
+        let root = previous["providerRootDirectory"].as_str().unwrap_or_default();
+        let url = format!(
+            "{}/{owner}/{repository}/tar.gz/{}",
+            remote::template_origin(env),
+            percent_encoding::utf8_percent_encode(provider_branch, percent_encoding::NON_ALPHANUMERIC)
+        );
+        let bytes = match remote::public_template_source(env, &url, root).await? {
+            Ok(bytes) => bytes,
+            Err(response) => return Ok(response),
+        };
+        source_size = bytes.len() as u64;
+        payload = Some(Payload::Bytes(bytes));
+    } else {
+        let Some((size, parts)) = source.parts()? else {
+            return compute_runtime::deployment_missing();
+        };
+        source_size = size;
+        payload = Some(Payload::Copy(parts));
+    }
+    if let Some(resolved) = &provider
+        && let remote::SourcePayload::External(reason) = &resolved.payload
+    {
+        options["external"] = reason.as_str().into();
+    }
     model["$id"] = deployment.as_str().into();
     model["entrypoint"] = options["entrypoint"].clone();
-    model["sourceSize"] = size.into();
-    model["totalSize"] = size.into();
+    model["sourceSize"] = if provider.as_ref().is_some_and(|source| matches!(source.payload, remote::SourcePayload::External(_)))
+    {
+        0.into()
+    } else {
+        source_size.into()
+    };
+    model["totalSize"] = model["sourceSize"].clone();
     model["buildId"] = "".into();
     model["buildSize"] = 0.into();
     model["buildDuration"] = 0.into();
@@ -110,32 +183,8 @@ pub(super) async fn respond(
         model["screenshotLight"] = "".into();
         model["screenshotDark"] = "".into();
     }
+    let (copied, upload_size) = stage(env, db, grant.project, payload, provider.as_ref())?;
 
-    let bucket = env.bucket("FILES")?;
-    let mut copied = Vec::with_capacity(parts.len());
-    for (offset, part) in parts.into_iter().enumerate() {
-        let Some(object) = bucket.get(&part.object_key).execute().await?.filter(|object| object.size() == part.size)
-        else {
-            return compute_runtime::deployment_missing();
-        };
-        let Some(body) = object.body() else {
-            return compute_runtime::deployment_missing();
-        };
-        let bytes = body.bytes().await?;
-        if bytes.len() as u64 != part.size || format!("{:x}", Sha256::digest(&bytes)) != part.sha256 {
-            return compute_runtime::deployment_missing();
-        }
-        let id = identifiers::unique()?;
-        let object_key = keys::object(grant.project, "compute-source", &[&id])
-            .ok_or_else(|| worker::Error::RustError("the compute source key is invalid".to_owned()))?;
-        let expires = Date::now().as_millis() + 15 * 60 * 1000;
-        db.prepare("INSERT INTO platform_storage_gc(object_key,remove_after_ms) VALUES (?1,?2)")
-            .bind_refs([&D1Type::Text(&object_key), &D1Type::Real(expires as f64)])?
-            .run()
-            .await?;
-        bucket.put(&object_key, bytes).execute().await?;
-        copied.push(CopyPart { number: offset + 1, object_key, sha256: part.sha256, size: part.size });
-    }
     let now = Date::now().as_millis() as i64;
     let stamp = iso(now)?;
     model["$createdAt"] = stamp.as_str().into();

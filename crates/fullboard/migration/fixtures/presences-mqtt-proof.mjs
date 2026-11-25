@@ -26,7 +26,9 @@
 //   mqtt_connect_and_cross_project_denial, mqtt_subscribe_authorization_and_quotas,
 //   mqtt_qos0_qos1_delivery, mqtt_retained_replay_and_client_publish_policy,
 //   mqtt_cross_project_subscription_denial, mqtt_disconnect_and_resume,
-//   mqtt_session_revocation.
+//   mqtt_session_revocation, presence_join_leave_and_state_updates,
+//   mqtt_inbound_publish_acknowledgement, mqtt_puback_failure_keeps_message,
+//   mqtt_oversize_packet_close, device_revocation_closes_sessions.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -62,6 +64,10 @@ const revokeSecret = "presence-proof-revoke";
 const revokeCredential = Buffer.from(JSON.stringify({ id: "owner", secret: revokeSecret })).toString("base64");
 const otherSessionSecret = "presence-proof-other";
 const otherSessionCredential = Buffer.from(JSON.stringify({ id: "owner-b", secret: otherSessionSecret })).toString("base64");
+const otherSessionCookie = "a_session_" + other + "=" + otherSessionCredential;
+const deviceSessionSecret = "presence-proof-device-session";
+const deviceSessionCredential = Buffer.from(JSON.stringify({ id: "deviceowner", secret: deviceSessionSecret })).toString("base64");
+const deviceSessionCookie = "a_session_" + tenant + "=" + deviceSessionCredential;
 const scenarioResults = [];
 const passed = (scenario) => scenarioResults.push({ id: "presences-mqtt-proof:" + scenario, status: "passed" });
 

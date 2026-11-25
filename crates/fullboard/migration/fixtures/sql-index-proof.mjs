@@ -620,6 +620,16 @@ const monitor = db.prepare(
 monitor.run("p", "shared-monitor", "Shared", stamp, stamp);
 monitor.run("q", "other-monitor", "Other", stamp, stamp);
 
+const database = db.prepare(
+  "INSERT INTO platform_database_catalog (project_id,id,type,response) VALUES (?,?, 'legacy', '{}')",
+);
+for (const [project, id] of [["p", "db1"], ["p", "db2"], ["q", "db1"]]) {
+  database.run(project, id);
+  db.prepare(
+    "INSERT INTO platform_collection_catalog (project_id,database_id,id,response) VALUES (?,?, 'c1', '{}')",
+  ).run(project, id);
+}
+
 const schemaJob = db.prepare(
   `INSERT INTO platform_schema_jobs
      (id,project_id,database_id,collection_id,kind,key,action,tables,queued_at)
@@ -651,7 +661,11 @@ assert.deepEqual(
   ["s1", "s2", "s3"],
   "the session list returns only that user's sessions in cursor order",
 );
-assert.equal(db.prepare(sessions.replace("'p'", "'q'")).all().length, 0, "the session list is project scoped");
+assert.equal(
+  db.prepare(sessions.replace("s.project_id = 'p'", "s.project_id = 'q'")).all().length,
+  2,
+  "the same user ID in another project returns only that project's sessions",
+);
 
 const claim = db
   .prepare(

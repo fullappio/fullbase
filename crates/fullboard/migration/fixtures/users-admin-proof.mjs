@@ -215,11 +215,9 @@ try {
   assert.equal(created.body.name, "Proof User");
   assert.equal(created.body.status, true);
   assert.deepEqual(created.body.labels, []);
-  assert.equal(created.body.hash, "argon2");
-  assert.match(created.body.password, /^\$argon2id\$v=19\$m=7168,t=5,p=1\$/);
-  assert.equal(created.body.hashOptions.memory_cost, 7168);
-  assert.equal(created.body.hashOptions.time_cost, 5);
-  assert.equal(created.body.hashOptions.threads, 1);
+  redactedUser(created.body, "create");
+  noVerifierMaterial(created, "create");
+  sensitive(created, "create");
   assert.equal(created.body.targets.length, 2);
   assert.equal(created.body.emailVerification, false);
   assert.equal(created.body.phoneVerification, false);
@@ -232,12 +230,17 @@ try {
 
   let response = await request(project, writeKey, "/v1/users/proof-user");
   assert.equal(response.status, 200);
-  assert.notEqual(response.body.password, "");
+  redactedUser(response.body, "get");
+  noVerifierMaterial(response, "get");
+  sensitive(response, "get");
 
   response = await request(project, writeKey, "/v1/users?search=Proof%20User");
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
   assert.equal(response.body.users[0].$id, "proof-user");
+  redactedUser(response.body.users[0], "list");
+  noVerifierMaterial(response, "list");
+  sensitive(response, "list");
 
   response = await request(
     project,
@@ -258,6 +261,8 @@ try {
   });
   assert.equal(response.status, 200);
   assert.equal(response.body.name, "Renamed Proof");
+  redactedUser(response.body, "name");
+  sensitive(response, "name");
 
   response = await request(project, writeKey, "/v1/users/proof-user/labels", {
     method: "PUT",
@@ -265,6 +270,8 @@ try {
   });
   assert.equal(response.status, 200);
   assert.deepEqual(response.body.labels, ["vip", "pro"]);
+  redactedUser(response.body, "labels");
+  sensitive(response, "labels");
 
   response = await request(project, writeKey, "/v1/users/proof-user/prefs", {
     method: "PATCH",
@@ -272,9 +279,11 @@ try {
   });
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { language: "fr", notifications: { email: false } });
+  sensitive(response, "prefs update");
   response = await request(project, writeKey, "/v1/users/proof-user/prefs");
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { language: "fr", notifications: { email: false } });
+  sensitive(response, "prefs get");
 
   for (const [path, body, field] of [
     ["verification", { emailVerification: true }, "emailVerification"],
@@ -284,6 +293,8 @@ try {
     response = await request(project, writeKey, `/v1/users/proof-user/${path}`, { method: "PATCH", body });
     assert.equal(response.status, 200, path + ": " + JSON.stringify(response.body));
     assert.equal(response.body[field], true, path);
+    redactedUser(response.body, path);
+    sensitive(response, path);
   }
   passed("create_list_get_update");
 
@@ -372,18 +383,33 @@ try {
       },
     });
     assert.equal(response.status, 201, fixture.path + ": " + JSON.stringify(response.body));
-    assert.equal(response.body.hash, fixture.hash, fixture.path);
-    assert.deepEqual(response.body.hashOptions, fixture.options, fixture.path);
+    redactedUser(response.body, fixture.path);
+    noVerifierMaterial(response, fixture.path);
+    sensitive(response, fixture.path);
+    const stored = await scalar(
+      "SELECT password_hash AS hash, password_algorithm AS algorithm, password_options AS options FROM platform_users WHERE project_id=? AND id=?",
+      project,
+      fixture.id,
+    );
+    assert.equal(stored.algorithm, fixture.hash, fixture.path + " algorithm");
+    assert.ok(stored.hash.length > 0, fixture.path + " hash stored");
+    assert.deepEqual(JSON.parse(stored.options), fixture.options, fixture.path + " options");
     response = await request(project, writeKey, `/v1/users/${fixture.id}`);
     assert.equal(response.status, 200);
-    assert.equal(response.body.password, fixture.password);
+    redactedUser(response.body, fixture.id);
     const session = await login(project, `${fixture.id}@example.com`, "appwrite");
     assert.equal(session.status, 201, fixture.id + " login: " + JSON.stringify(session.body));
     assert.equal(session.body.userId, fixture.id);
   }
   response = await request(project, writeKey, "/v1/users/hash-scrypt-modified");
-  assert.equal(response.body.hash, "argon2");
-  assert.match(response.body.password, /^\$argon2id\$v=19\$m=7168,t=5,p=1\$/);
+  redactedUser(response.body, "scrypt-modified upgrade");
+  const upgraded = await scalar(
+    "SELECT password_hash AS hash, password_algorithm AS algorithm FROM platform_users WHERE project_id=? AND id=?",
+    project,
+    "hash-scrypt-modified",
+  );
+  assert.equal(upgraded.algorithm, "argon2");
+  assert.match(upgraded.hash, /^\$argon2id\$v=19\$m=7168,t=5,p=1\$/);
   assert.equal((await login(project, "hash-scrypt-modified@example.com", "appwrite")).status, 201);
   passed("password_algorithms");
 
@@ -417,8 +443,16 @@ try {
     body: { password: "Second-pass-5678" },
   });
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  assert.equal(response.body.hash, "argon2");
-  assert.match(response.body.password, /^\$argon2id\$v=19\$m=7168,t=5,p=1\$/);
+  redactedUser(response.body, "password rotation");
+  noVerifierMaterial(response, "password rotation");
+  sensitive(response, "password rotation");
+  const rotated = await scalar(
+    "SELECT password_hash AS hash, password_algorithm AS algorithm FROM platform_users WHERE project_id=? AND id=?",
+    project,
+    "proof-password",
+  );
+  assert.equal(rotated.algorithm, "argon2");
+  assert.match(rotated.hash, /^\$argon2id\$v=19\$m=7168,t=5,p=1\$/);
   assert.equal(await count("platform_sessions", "proof-password"), 0);
   assert.equal(await count("platform_mfa_challenges", "proof-password"), 0);
   response = await request(project, undefined, "/v1/account", {
@@ -432,13 +466,23 @@ try {
     body: { password: "" },
   });
   assert.equal(response.status, 200);
-  assert.equal(response.body.password, "");
-  assert.equal(response.body.hash, "argon2");
+  redactedUser(response.body, "password cleared");
+  sensitive(response, "password cleared");
+  const cleared = await scalar(
+    "SELECT password_hash AS hash FROM platform_users WHERE project_id=? AND id=?",
+    project,
+    "proof-password",
+  );
+  assert.equal(cleared.hash, null);
   assert.equal((await login(project, "proof-password@example.com", "Second-pass-5678")).status, 401);
 
   await stmt(
     "UPDATE platform_projects SET auth_policy = ? WHERE id = ?",
-    JSON.stringify({ passwordHistory: 2, personalDataCheck: true }),
+    JSON.stringify({
+      passwordHistory: 2,
+      personalDataCheck: true,
+      mfaFactors: { totp: true, email: true, phone: true, custom: true },
+    }),
     policyProject,
   ).run();
   response = await request(policyProject, policyWriteKey, "/v1/users", {
@@ -462,6 +506,8 @@ try {
     },
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
+  redactedUser(response.body, "policy create");
+  sensitive(response, "policy create");
   response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/password", {
     method: "PATCH",
     body: { password: "policy@example" },
@@ -474,6 +520,8 @@ try {
       body: { password },
     });
     assert.equal(response.status, 200, JSON.stringify(response.body));
+    redactedUser(response.body, "policy password");
+    sensitive(response, "policy password");
   }
   response = await request(policyProject, policyWriteKey, "/v1/users/policy-user/password", {
     method: "PATCH",
@@ -566,6 +614,8 @@ try {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.email, "proof-contact-new@example.com");
   assert.equal(response.body.emailVerification, false);
+  redactedUser(response.body, "email update");
+  sensitive(response, "email update");
   const updatedEmailTarget = response.body.targets.find((target) => target.$id === contactEmailTarget.$id);
   assert.equal(updatedEmailTarget.identifier, "proof-contact-new@example.com");
   assert.equal(await count("platform_account_tokens", "proof-contact"), 0);

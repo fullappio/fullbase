@@ -8,13 +8,24 @@
 //! `enabled`; any other value answers the reference service-disabled error
 //! before the provider is reached.
 //!
-//! The provider is the Appwrite embedding endpoint (`_APP_EMBEDDING_ENDPOINT`,
-//! default `http://appwrite-embedding:3000/embed`) and its timeout is
-//! `_APP_EMBEDDING_TIMEOUT` in milliseconds. Every batch is posted with
-//! `{"model", "texts"}` and answered with `{"embeddings", "tokens",
-//! "total_duration"}`. The last two are not part of the response: the reference
-//! exposes them only through usage metrics, and this Worker does not record
-//! usage for this route.
+//! `_APP_EMBEDDING_PROVIDER` selects where vectors come from:
+//!
+//! - `appwrite` (default) calls the Appwrite embedding endpoint
+//!   (`_APP_EMBEDDING_ENDPOINT`, default `http://appwrite-embedding:3000/embed`)
+//!   with `_APP_EMBEDDING_TIMEOUT` in milliseconds. Every batch is posted with
+//!   `{"model", "texts"}` and answered with `{"embeddings", "tokens",
+//!   "total_duration"}`. The last two are not part of the response: the
+//!   reference exposes them only through usage metrics, and this Worker does
+//!   not record usage for this route.
+//! - `local` answers from a deterministic generator: FNV-1a over the model and
+//!   text seeds a xorshift stream, so the same text always yields the same
+//!   vector of the model's dimension. It needs no container, network or
+//!   credential, which is what local development and the proofs use. It is not
+//!   a semantic model; use `appwrite` for real similarity search.
+//!
+//! Any other provider name answers an explicit `501 general_service_unsupported`
+//! instead of silently falling back: a deployment that names a provider this
+//! runtime has no adapter for must not appear to embed.
 //!
 //! Texts are validated like the reference: a required array of at most
 //! `_APP_LIMIT_DATABASE_BATCH` (default 100) strings, each non-blank in the
@@ -22,9 +33,11 @@
 //! `all-minilm`. The provider is called in chunks of `APP_EMBEDDING_BATCH_LIMIT`
 //! (100); a failed chunk contributes one error entry per text, and a request
 //! whose texts all failed answers `503 general_embedding_unavailable`. A
-//! provider `text_too_long` error answers `400 general_embedding_text_too_long`
-//! with the text's index in the request. Nothing from the input texts, the
-//! provider error body or the optional API key is logged.
+//! provider answer whose vector count does not match the batch's text count is
+//! a failed chunk, as the reference's embedder raises there. A provider
+//! `text_too_long` error answers `400 general_embedding_text_too_long` with the
+//! text's index in the request. Nothing from the input texts, the provider
+//! error body or the optional API key is logged.
 
 use serde_json::{Map, Value, json};
 use worker::wasm_bindgen::JsCast;
@@ -63,6 +76,15 @@ struct Model {
 const MODELS: [Model; 2] =
     [Model { name: "nomic-embed-text", dimension: 768 }, Model { name: "all-minilm", dimension: 384 }];
 
+/// Where embedding vectors come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    /// The Appwrite embedding service behind `_APP_EMBEDDING_ENDPOINT`.
+    Appwrite,
+    /// A deterministic generator for local development and proofs.
+    Local,
+}
+
 pub fn matches(path: &str) -> bool {
     path == "/v1/embeddings/text"
 }
@@ -81,6 +103,10 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
             "The requested service is disabled. You can enable the service from the Appwrite console.",
         );
     }
+    let provider = match provider(env) {
+        Ok(provider) => provider,
+        Err(response) => return Ok(response),
+    };
 
     let body = match json_body(request).await? {
         Ok(body) => body,
@@ -105,7 +131,11 @@ pub async fn respond(request: &mut Request, env: &Env) -> Result<Response> {
     let mut results = Vec::with_capacity(texts.len());
     let mut errors = 0;
     for (position, batch) in texts.chunks(PROVIDER_BATCH).enumerate() {
-        match embed(&endpoint, timeout, api_key.as_deref(), model, batch).await {
+        let embedded = match provider {
+            Provider::Local => Ok(local_vectors(model, batch)),
+            Provider::Appwrite => embed(&endpoint, timeout, api_key.as_deref(), model, batch).await,
+        };
+        match embedded {
             Ok(vectors) => {
                 for vector in vectors {
                     results.push(embedding(model, vector, ""));
@@ -329,6 +359,58 @@ fn setting(env: &Env, name: &str) -> Option<String> {
         .into_iter()
         .find_map(|key| env.var(&key).ok().map(|value| value.to_string()))
         .filter(|value| !value.is_empty())
+}
+
+/// `_APP_EMBEDDING_PROVIDER`: `appwrite` (the default, and what an unset value
+/// means) or `local`. A name this runtime has no adapter for is an explicit
+/// 501, never a silent fallback to the remote default.
+fn provider(env: &Env) -> std::result::Result<Provider, Response> {
+    match setting(env, "EMBEDDING_PROVIDER").as_deref() {
+        None | Some("appwrite") => Ok(Provider::Appwrite),
+        Some("local") => Ok(Provider::Local),
+        Some(name) => Err(http::error(
+            501,
+            "general_service_unsupported",
+            &format!(
+                "The configured embedding provider \"{name}\" is not available in this Worker runtime. Set _APP_EMBEDDING_PROVIDER to \"appwrite\" or \"local\", or remove it."
+            ),
+        )?),
+    }
+}
+
+/// Deterministic vectors for the local provider: FNV-1a over the model name and
+/// text seeds an xorshift64 stream, so a text always maps to the same vector of
+/// the model's dimension.
+fn local_vectors(model: Model, texts: &[String]) -> Vec<Vec<f64>> {
+    texts.iter().map(|text| local_vector(model, text)).collect()
+}
+
+fn local_vector(model: Model, text: &str) -> Vec<f64> {
+    let mut state = fnv1a(model.name.as_bytes());
+    state = fnv1a_from(state, text.as_bytes());
+    if state == 0 {
+        state = 0x9E37_79B9_7F4A_7C15;
+    }
+    let mut vector = Vec::with_capacity(model.dimension);
+    for _ in 0..model.dimension {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        vector.push((state as f64 / u64::MAX as f64) * 2.0 - 1.0);
+    }
+    vector
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    fnv1a_from(0xCBF2_9CE4_8422_2325, bytes)
+}
+
+fn fnv1a_from(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    hash
 }
 
 enum Failure {

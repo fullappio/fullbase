@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet } from '@tanstack/react-router'
+import { isCloudProfile } from '@/lib/console-profiles'
 import {
   projectQueryOptions,
   projectDomainsQueryOptions,
@@ -33,13 +34,13 @@ export const Route = createFileRoute(
           '',
         ),
       ),
-      projectData?.teamId
+      projectData?.teamId && isCloudProfile()
         ? queryClient
             .ensureQueryData(
               organizationDomainsQueryOptions(projectData.teamId, 0, 500),
             )
             .catch(() => {
-              // Ignore errors - domains API might not be available in self-hosted
+              // Organization domains are a Cloud control-plane feature.
             })
         : Promise.resolve(),
     ])

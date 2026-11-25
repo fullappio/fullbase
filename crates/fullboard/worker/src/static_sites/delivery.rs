@@ -3,7 +3,7 @@ use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
 use worker::{Env, Headers, Method, Range, Request, Response, Result};
 
-use super::{Asset, DomainDeployment, cache_headers};
+use super::{Asset, DomainDeployment, Served, cache_headers_for};
 use crate::{http, site_paths};
 
 const PREVIEW_BANNER: &[u8] = include_bytes!("preview_banner.html");
@@ -11,35 +11,42 @@ const PREVIEW_BANNER: &[u8] = include_bytes!("preview_banner.html");
 pub(super) async fn send(
     request: &Request,
     env: &Env,
-    asset: &Asset,
+    served: &Served,
+    encoding: Option<&str>,
     site: &DomainDeployment,
     set: &str,
     branded: bool,
 ) -> Result<Response> {
-    let banner = branded && asset.content_type.starts_with("text/html");
-    let etag = if banner {
-        format!("\"{}-{:x}\"", asset.sha256, Sha256::digest(PREVIEW_BANNER))
-    } else {
-        format!("\"{}\"", asset.sha256)
+    let original = &served.asset;
+    let asset = served.representation(encoding);
+    let banner = branding(branded, original, encoding);
+    let etag = match (banner, encoding) {
+        (true, _) => format!("\"{}-{:x}\"", original.sha256, Sha256::digest(PREVIEW_BANNER)),
+        (false, Some(coding)) => format!("\"{}-{coding}\"", asset.sha256),
+        (false, None) => format!("\"{}\"", asset.sha256),
     };
     let changed = DateTime::from_timestamp(asset.modified_at, 0)
         .ok_or_else(|| worker::Error::RustError("invalid modification time in site asset manifest".into()))?
         .format("%a, %d %b %Y %H:%M:%S GMT")
         .to_string();
+    let vary = served.vary();
     if let Some(status) = precondition(request.headers(), &etag, (!banner).then_some(asset.modified_at))? {
         let mut response = Response::empty()?.with_status(status);
-        validators(&mut response, &etag, &changed, banner)?;
+        validators(&mut response, &etag, &changed, banner, encoding, vary, &original.path)?;
         return Ok(response);
     }
+    // Ranges address the stored document; an encoded variant is always sent
+    // whole, exactly as the build shipped it.
     let range_header = request.headers().get("Range")?;
-    let range = match range_header.as_deref().filter(|value| !banner && value.starts_with("bytes=")) {
+    let ranges = encoding.is_none() && !banner;
+    let range = match range_header.as_deref().filter(|value| ranges && value.starts_with("bytes=")) {
         Some(value) if request.method() == Method::Get && allow_range(request.headers(), &etag, asset.modified_at)? => {
             match bytes_range(value, asset.size) {
                 Some(bounds) => Some(bounds),
                 None => {
                     let mut response = Response::empty()?.with_status(416);
                     response.headers_mut().set("Content-Range", &format!("bytes */{}", asset.size))?;
-                    validators(&mut response, &etag, &changed, banner)?;
+                    validators(&mut response, &etag, &changed, banner, None, vary, &original.path)?;
                     return Ok(response);
                 }
             }
@@ -76,12 +83,17 @@ pub(super) async fn send(
         response = response.with_status(206);
         response.headers_mut().set("Content-Range", &format!("bytes {start}-{end}/{}", asset.size))?;
     }
-    response.headers_mut().set("Content-Type", &asset.content_type)?;
+    let content_type = if original.content_type.is_empty() { "application/octet-stream" } else { &original.content_type };
+    response.headers_mut().set("Content-Type", content_type)?;
     response.headers_mut().set("X-Content-Type-Options", "nosniff")?;
     let size = asset.size + if banner { PREVIEW_BANNER.len() as u64 } else { 0 };
     response.headers_mut().set("Content-Length", &range.map_or(size, |(start, end)| end - start + 1).to_string())?;
-    validators(&mut response, &etag, &changed, banner)?;
+    validators(&mut response, &etag, &changed, banner, encoding, vary, &original.path)?;
     Ok(response)
+}
+
+fn branding(branded: bool, asset: &Asset, encoding: Option<&str>) -> bool {
+    branded && encoding.is_none() && asset.content_type.starts_with("text/html")
 }
 
 fn unavailable() -> Result<Response> {
@@ -134,11 +146,27 @@ fn bytes_range(value: &str, size: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 
-fn validators(response: &mut Response, etag: &str, changed: &str, banner: bool) -> Result<()> {
+fn validators(
+    response: &mut Response,
+    etag: &str,
+    changed: &str,
+    banner: bool,
+    encoding: Option<&str>,
+    vary: bool,
+    path: &str,
+) -> Result<()> {
     response.headers_mut().set("ETag", etag)?;
+    if vary {
+        response.headers_mut().set("Vary", "Accept-Encoding")?;
+    }
+    if let Some(encoding) = encoding {
+        response.headers_mut().set("Content-Encoding", encoding)?;
+    }
     if !banner {
         response.headers_mut().set("Last-Modified", changed)?;
-        response.headers_mut().set("Accept-Ranges", "bytes")?;
+        if encoding.is_none() {
+            response.headers_mut().set("Accept-Ranges", "bytes")?;
+        }
     }
-    cache_headers(response)
+    cache_headers_for(response, path)
 }

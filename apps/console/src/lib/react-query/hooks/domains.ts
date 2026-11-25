@@ -19,7 +19,10 @@ import { Query, DomainRegistrationType } from '@appwrite.io/console'
 import type { Models } from '@appwrite.io/console'
 import { buildAttributePrefixSearchQueries } from '@/lib/appwrite-id'
 import { sdk } from '@/lib/appwrite/sdk'
-import { getActiveProfileFeatures } from '@/lib/console-profiles'
+import {
+  getActiveProfileFeatures,
+  isCloudProfile,
+} from '@/lib/console-profiles'
 import { isPendingDomainTransferStatus } from '@/lib/domains/transfer-status'
 import { batchDomainPriceRequests } from '@/lib/domains/prices'
 import { DEFAULT_STALE_TIME, DEFAULT_PAGE_SIZE } from './constants'
@@ -767,7 +770,7 @@ export function organizationDomainsQueryOptions(
         sortBy,
         sortOrder,
       ),
-    enabled: !!organizationId,
+    enabled: !!organizationId && isCloudProfile(),
     staleTime: DEFAULT_STALE_TIME,
     retry: false,
     refetchOnMount: false,

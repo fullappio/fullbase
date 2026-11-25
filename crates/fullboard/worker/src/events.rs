@@ -644,8 +644,13 @@ pub async fn consume(batch: MessageBatch<Delivery>, env: Env, _context: Context)
             }
         }
     }
-    let outcome =
-        if dropped { QueueOutcome::Dropped } else if retried { QueueOutcome::Retry } else { QueueOutcome::Ok };
+    let outcome = if dropped {
+        QueueOutcome::Dropped
+    } else if retried {
+        QueueOutcome::Retry
+    } else {
+        QueueOutcome::Ok
+    };
     log_batch(&env, &queue, messages, started, outcome);
     Ok(())
 }

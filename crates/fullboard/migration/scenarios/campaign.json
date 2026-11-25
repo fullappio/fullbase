@@ -97,6 +97,19 @@
       ]
     },
     {
+      "name": "auth-secrets-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": true,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": []
+    },
+    {
       "name": "avatars-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -229,6 +242,19 @@
       "manifests": [
         "console-bootstrap.json"
       ]
+    },
+    {
+      "name": "cors-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 25,
+      "manifests": []
     },
     {
       "name": "database-aggregate-vector-proof.mjs",
@@ -567,6 +593,19 @@
       ]
     },
     {
+      "name": "notifications-producer-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 7,
+      "manifests": []
+    },
+    {
       "name": "notifications-usage-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -655,6 +694,19 @@
         "passkeys.json",
         "account-devices.json"
       ]
+    },
+    {
+      "name": "permissions-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "self",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 1,
+      "manifests": []
     },
     {
       "name": "presences-mqtt-proof.mjs",
@@ -792,6 +844,32 @@
       ]
     },
     {
+      "name": "retention-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 9,
+      "manifests": []
+    },
+    {
+      "name": "reviews-engine-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": true,
+        "d1": "wrangler",
+        "binary": false,
+        "wrangler": true,
+        "worker_build": false
+      },
+      "expected_checks": 14,
+      "manifests": []
+    },
+    {
       "name": "reviews-proof.mjs",
       "mode": "auto",
       "prerequisites": {
@@ -805,6 +883,20 @@
       "manifests": [
         "reviews-reports.json"
       ]
+    },
+    {
+      "name": "route-matrix.mjs",
+      "mode": "manual",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "manual",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 0,
+      "manifests": [],
+      "reason": "Documentation extractor; needs the reference contracts JSONL and the witness commit, not a proof run."
     },
     {
       "name": "runtimes-proof.mjs",
@@ -862,6 +954,19 @@
         "session-jwt.json",
         "session-refresh.json"
       ]
+    },
+    {
+      "name": "sql-index-proof.mjs",
+      "mode": "auto",
+      "prerequisites": {
+        "bundle": false,
+        "d1": "none",
+        "binary": false,
+        "wrangler": false,
+        "worker_build": false
+      },
+      "expected_checks": 11,
+      "manifests": []
     },
     {
       "name": "static-sites-proof.mjs",

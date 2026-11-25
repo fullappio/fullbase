@@ -384,6 +384,43 @@ fn request_path(raw: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Choose the precompressed representation the client accepts. Brotli wins
+/// over gzip when both are allowed; an absent or `identity`-only header keeps
+/// the stored document.
+fn preferred_encoding(request: &Request, served: &Served) -> Option<&'static str> {
+    if !served.vary() {
+        return None;
+    }
+    let header = request.headers().get("Accept-Encoding").ok().flatten().unwrap_or_default();
+    if served.br.is_some() && accepts_encoding(&header, "br") {
+        Some("br")
+    } else if served.gzip.is_some() && accepts_encoding(&header, "gzip") {
+        Some("gzip")
+    } else {
+        None
+    }
+}
+
+fn accepts_encoding(header: &str, coding: &str) -> bool {
+    let mut wildcard = None;
+    for entry in header.split(',') {
+        let mut parameters = entry.split(';');
+        let name = parameters.next().unwrap_or_default().trim();
+        let quality = parameters
+            .filter_map(|parameter| parameter.trim().split_once('='))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("q"))
+            .and_then(|(_, value)| value.trim().parse::<f32>().ok())
+            .unwrap_or(1.0);
+        if name.eq_ignore_ascii_case(coding) {
+            return quality > 0.0;
+        }
+        if name == "*" {
+            wildcard = Some(quality);
+        }
+    }
+    wildcard.is_some_and(|quality| quality > 0.0)
+}
+
 /// Resolve a user-configured fallback file the way the reference joins it below
 /// the document root: leading and repeated separators are harmless, `..` and
 /// separators inside a component are refused instead of escaping the build.
@@ -742,4 +779,33 @@ fn cache_headers(response: &mut Response) -> Result<()> {
     response.headers_mut().set("Cache-Control", "public, max-age=0, must-revalidate")?;
     response.headers_mut().set("CDN-Cache-Control", "no-store")?;
     Ok(())
+}
+
+/// A published name that carries a content hash cannot change inside a
+/// deployment, so its bytes are safe to cache immutably. Everything else keeps
+/// the reference's revalidating policy.
+fn cache_headers_for(response: &mut Response, path: &str) -> Result<()> {
+    if immutable(path) {
+        response.headers_mut().set("Cache-Control", "public, max-age=31536000, immutable")?;
+        response.headers_mut().set("CDN-Cache-Control", "public, max-age=31536000, immutable")?;
+        Ok(())
+    } else {
+        cache_headers(response)
+    }
+}
+
+fn immutable(path: &str) -> bool {
+    path.split('/').any(|part| part == "immutable" || hash(part)) || path.rsplit('/').next().is_some_and(hash_named)
+}
+
+fn hash_named(name: &str) -> bool {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    stem.split(['.', '-', '_', '~']).any(hash)
+}
+
+fn hash(token: &str) -> bool {
+    (8..=64).contains(&token.len())
+        && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && token.bytes().any(|byte| byte.is_ascii_digit())
+        && token.bytes().any(|byte| byte.is_ascii_alphabetic())
 }

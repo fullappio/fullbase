@@ -29,9 +29,6 @@ pub const ROLE_ANY: &str = "any";
 pub const ROLE_GUESTS: &str = "guests";
 /// The role of an authenticated caller.
 pub const ROLE_USERS: &str = "users";
-/// The role a project key holds in the reference before authorization is disabled.
-pub const ROLE_KEYS: &str = "keys";
-
 /// The permission actions a create endpoint accepts: the reference's default
 /// `Permissions(100)` list, without `create` on a record that does not exist yet.
 pub const CREATE_ACTIONS: [&str; 5] = ["create", "read", "update", "delete", "write"];
@@ -123,6 +120,7 @@ pub fn validate_permissions(value: &Value, actions: &[&str]) -> std::result::Res
 ///
 /// A team membership role list is not this validator: the reference checks it
 /// with `ArrayList(new Key(maxLength: 81), 100)`, which accepts any key.
+#[allow(dead_code)] // the functions/topics handlers still validate their own role lists
 pub fn validate_roles_value(value: &Value, limit: usize) -> std::result::Result<Vec<String>, String> {
     let values = value.as_array().ok_or_else(|| "Roles must be an array of strings.".to_owned())?;
     if limit != 0 && values.len() > limit {
@@ -155,6 +153,7 @@ pub fn aggregate_permissions(values: &[String], allowed: &[&str]) -> std::result
 }
 
 /// Validate and aggregate a decoded `permissions` parameter.
+#[allow(dead_code)] // call sites still inline their aggregate loop
 pub fn validate_and_aggregate(
     value: &Value,
     actions: &[&str],
@@ -165,6 +164,7 @@ pub fn validate_and_aggregate(
 }
 
 /// The reference framework's argument error for a validator description.
+#[allow(dead_code)] // call sites still build their own message
 pub fn param_error(field: &str, message: &str) -> String {
     format!("Invalid `{field}` param: {message}")
 }
@@ -184,6 +184,7 @@ pub fn privileged(key_digest: Option<&str>) -> bool {
 
 /// The ACL roles of a credential, or `None` when it is a privileged project key
 /// whose ACL checks the reference skips.
+#[allow(dead_code)] // callers read `Access::Granted.key_digest` themselves today
 pub fn credential_roles(session: Option<&SessionUser>, key_digest: Option<&str>) -> Result<Option<Vec<String>>> {
     if privileged(key_digest) {
         return Ok(None);

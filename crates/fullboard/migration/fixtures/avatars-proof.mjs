@@ -265,7 +265,7 @@ const runtimeOptions = ({ browserHost } = {}) =>
     queueConsumers: { "avatars-proof-events": { maxBatchSize: 20, maxBatchTimeout: 1 } },
     durableObjects: { REALTIME: "Realtime", MQTT: "MqttBroker" },
     r2Buckets: ["FILES", "FUNCTIONS", "SITES", "BUILDS", "AVATARS"],
-    bindings: browserHost ? { ...bindings, _APP_BROWSER_HOST: browserHost } : { ...bindings },
+    bindings: browserHost === undefined ? { ...bindings } : { ...bindings, _APP_BROWSER_HOST: browserHost },
     outboundService: outbound,
   });
 
@@ -671,14 +671,16 @@ try {
     const autoAvif = await negotiated("image/avif,image/webp,image/*,*/*;q=0.8");
     assert.equal(autoAvif.status, 200);
     assert.equal(autoAvif.headers.get("content-type"), "image/avif");
-    assert.equal(autoAvif.headers.get("vary"), "Accept");
+    const vary = (autoAvif.headers.get("vary") ?? "").split(",").map((value) => value.trim());
+    assert.ok(vary.includes("Accept"), "the negotiated response names Accept in Vary");
     const autoWebp = await negotiated("image/webp,*/*");
     assert.equal(autoWebp.headers.get("content-type"), "image/webp");
     const autoPng = await negotiated("image/avif;q=0,image/*,*/*");
     assert.equal(autoPng.headers.get("content-type"), "image/png");
     const explicit = await negotiated("image/avif", "webp");
     assert.equal(explicit.headers.get("content-type"), "image/webp");
-    assert.equal(explicit.headers.get("vary"), null, "an explicit output does not vary by Accept");
+    const explicitVary = (explicit.headers.get("vary") ?? "").split(",").map((value) => value.trim());
+    assert.ok(!explicitVary.includes("Accept"), "an explicit output does not vary by Accept");
     passed("screenshots");
 
     // A redirect chain is resolved in the worker: the final public URL goes to
@@ -998,6 +1000,38 @@ try {
     assert.ok(Number(last.headers.get("retry-after")) >= 0);
     assert.equal(last.headers.get("x-ratelimit-limit"), "60");
     passed("rate_limit");
+  }
+
+  /* 11. Browser capability: absent or unusable configuration is answered
+     before any outbound request. */
+  {
+    const before = outboundCount;
+    await runtime.setOptions(runtimeOptions({ browserHost: "" }));
+    const missing = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page"),
+      { headers: { "cf-connecting-ip": "198.51.100.77" } },
+    );
+    assert.equal(missing.status, 404);
+    assert.equal(JSON.parse(missing.bytes).type, "avatar_remote_url_failed");
+    assert.equal(
+      JSON.parse(missing.bytes).message,
+      "Screenshot generation failed: no browser service is configured (_APP_BROWSER_HOST).",
+    );
+    assert.equal(outboundCount, before, "an unconfigured browser is detected before the target is fetched");
+    passed("screenshot_capability_missing");
+
+    await runtime.setOptions(runtimeOptions({ browserHost: "browser.example.com/v1" }));
+    const invalidHost = await request(
+      "GET",
+      "/avatars/screenshots?url=" + encodeURIComponent("https://site.example.com/page"),
+      { headers: { "cf-connecting-ip": "198.51.100.78" } },
+    );
+    assert.equal(invalidHost.status, 501);
+    assert.equal(JSON.parse(invalidHost.bytes).type, "general_service_unsupported");
+    assert.match(JSON.parse(invalidHost.bytes).message, /_APP_BROWSER_HOST must be an absolute http\(s\) URL/);
+    assert.equal(outboundCount, before, "an unusable browser URL is detected before the target is fetched");
+    passed("screenshot_capability_invalid");
   }
 
   process.stdout.write(

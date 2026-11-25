@@ -173,7 +173,8 @@ cargo +1.99.1 fmt --all -- --check
 **Expected:** exit 0, no diff.
 
 **If it fails:** `cargo +1.99.1 fmt --all`, review the diff, commit it, re-run
-P0.1.
+P0.1. If the component is missing, install it with
+`rustup component add rustfmt --toolchain 1.99.1`.
 
 **P0.6 — Type-check** (owner: `REL`; blocked: no)
 
@@ -221,10 +222,9 @@ node crates/fullboard/migration/fixtures/migrations-replay-proof.mjs
 ```
 
 **Expected:** 14/14 `pass`, exit 0. **At this snapshot it fails:** the fixture's
-`EXPECTED.migrations` is 126 and the tree has 127 files. Update the three count
-constants named in the fixture comment to the measured values
-(`migrations`, `plainTables`, and the FTS/index counts if the new migration adds
-objects), commit, and re-run.
+`EXPECTED.migrations` is 126 and the tree has 127 files. Update `EXPECTED` to the
+measured values — at minimum `migrations`, plus `plainTables`, `triggers` or
+`indexes` if the new migration adds objects — commit, and re-run.
 
 **If it fails:** never edit or renumber a migration to satisfy the fixture —
 migrations are append-only and renaming an applied file re-runs it. Fix the
@@ -388,21 +388,31 @@ Critical or High finding; record the failure and stop.
 
 **L2.6 — Load profiles** (owner: `QA`; blocked: no; heavy — run on `mabzawork`)
 
-Seed two synthetic tenants, start the candidate on loopback, then run the three
-profiles. Example for one profile; repeat with the documented concurrency per
-profile (16 / 64 / 48):
+Seed two synthetic tenants, start the candidate on loopback, upload the storage
+objects, then run the profiles:
 
 ```sh
+export SEED=/tmp/fullboard-load/seed
+export RUN=/tmp/fullboard-load/state
 node crates/fullboard/migration/fixtures/load/seed.mjs \
-  --wrangler "$WR" --config "$WORKER/wrangler.toml" --state /tmp/fullboard-load/state \
-  --out /tmp/fullboard-load/seed
-# then, with the Worker listening on 127.0.0.1:8787:
+  --out "$SEED" --binary "$BIN" --state "$RUN" --apply
+
+cd "$FB/$WORKER"
+npx wrangler dev --local --persist-to "$RUN" --port 8787 --no-bundle &
+sleep 5
+cd "$FB"
+node crates/fullboard/migration/fixtures/load/seed.mjs \
+  --out "$SEED" --origin http://127.0.0.1:8787 --upload-only
+
 node crates/fullboard/migration/fixtures/load/load.mjs \
   --origin http://127.0.0.1:8787 \
-  --manifest /tmp/fullboard-load/seed/seed-manifest.json \
+  --manifest "$SEED/seed-manifest.json" \
   --profile nominal --warmup 600 --duration 1200 --concurrency 16 \
   --out /tmp/fullboard-load/nominal
 ```
+
+Repeat the last command for `peak` (`--concurrency 64`) and `noisy`
+(`--concurrency 48`), changing `--out` accordingly.
 
 **Expected:** three runs complete; p50/p95/p99, error rate and throughput
 recorded. The repository defines no pass threshold, so the gate is "no crash, no
@@ -543,7 +553,7 @@ delete resources to "retry cleanly"; deleting a queue breaks its consumer.
 ```sh
 cd "$FB/$WORKER"
 "$WR" d1 info fullboard-platform --json      # copy the id printed by pass 1 / this command
-$EDITOR wrangler.toml
+$EDITOR wrangler.toml                      # ${EDITOR:-vi}
 git diff -- wrangler.toml
 git add wrangler.toml
 git commit -m "Promote Worker configuration for the production account"
@@ -621,7 +631,7 @@ deploy around it.
 
 ## Phase 4 — First deploy and smoke
 
-**Gate:** D4.1–D4.10 pass, or every failure is understood and accepted before
+**Gate:** D4.1–D4.11 pass, or every failure is understood and accepted before
 traffic stays open. D4.1 and D4.11 are local; **D4.2–D4.8 and D4.10 are blocked on
 Cloudflare**, D4.9 on **Bun**.
 
@@ -767,7 +777,9 @@ general_service_unavailable` on every deployment means the `worker_loaders`
 binding or account allowlist is missing (LIM-44).
 
 **If it fails:** without Bun the console bundle is not built or hosted (LIM-74);
-record the waiver. Do not leave `_APP_CONSOLE_WHITELIST_ROOT=enabled` in
+record the waiver. A `501 general_service_unavailable` on Functions/Sites is the
+runtime symptom of the missing `worker_loaders` allowlist (LIM-44); record it, do
+not retry the deployment. Do not leave `_APP_CONSOLE_WHITELIST_ROOT=enabled` in
 production.
 
 **D4.10 — Steady-state watch** (owner: `OPS`; **blocked: Cloudflare**)
@@ -837,6 +849,7 @@ schema-compatible, go to R5.3 instead of forcing the rollback.
 
 ```sh
 "$WR" d1 migrations list PLATFORM --remote
+# destructive branch only: restores the whole database to that point
 "$WR" d1 time-travel restore PLATFORM --timestamp=2026-11-25T00:00:00Z --json
 "$WR" d1 migrations list PLATFORM --remote
 ```
@@ -937,8 +950,9 @@ and do not claim post-hoc log history.
 **O6.2 — Live tail during a cron tick** (owner: `OPS`; **blocked: Cloudflare**)
 
 ```sh
-"$WR" tail fullboard --format=json > /tmp/opencode/tick.ndjson
-# wait at least 70 s, then stop the tail
+"$WR" tail fullboard --format=json > /tmp/opencode/tick.ndjson &
+sleep 70
+kill %1
 grep -E 'Scheduled task|Failed to' /tmp/opencode/tick.ndjson || echo NO-ERROR-LINES
 ```
 
@@ -1082,7 +1096,8 @@ observations; otherwise mark the scenario blocked.
 
 ```sh
 cd "$FB/$WORKER"
-"$WR" dev --port "$CAND_PORT" --test-scheduled
+"$WR" dev --port "$CAND_PORT" --test-scheduled &
+sleep 5
 curl -sS "http://127.0.0.1:$CAND_PORT/v1/health"
 ```
 
@@ -1130,9 +1145,18 @@ are already recorded in `docs/realtime-protocol.md`.
 **A7.5 — Candidate-only manifests, reported separately** (owner: `QA`; blocked: no)
 
 ```sh
+crates/fullboard/migration/run-local-campaign.sh "$CAND/build" /tmp/opencode/candidate-only \
+  --only database-spatial-proof,storage-compression-proof
+
 cd "$FB/crates/fullboard/migration"
-for m in scenarios/database-spatial.json scenarios/storage-compression.json; do
-  "$BIN" parity-http "http://127.0.0.1:$REF_PORT" "http://127.0.0.1:$CAND_PORT" "$m" || true
+for m in scenarios/realtime-admin-impersonation-proof.json \
+         scenarios/realtime-relationship-peer-events.json \
+         scenarios/realtime-console-tail-proof.json \
+         scenarios/realtime-frame-limits-proof.json \
+         scenarios/realtime-minimum-factors-proof.json \
+         scenarios/realtime-presence-release-proof.json \
+         scenarios/realtime-subscription-limits-proof.json; do
+  "$BIN" realtime-proof "http://127.0.0.1:$CAND_PORT" "$m" || true
 done
 ```
 
@@ -1186,13 +1210,13 @@ its snapshot, re-derived by the step in the last column.
 
 | Objective | Target | Evidence document | State at 2026-11-25 | Verified by |
 |---|---|---|---|---|
-| HTTP routes | 851 / 851 reference declarations dispatched with a handler | `docs/final-gaps.md` §1 | Met at **route level only** | P0.8 + `documents` regression |
-| SDK methods | 789 / 789 locked methods routed; 0 missing normal, 14 partial, 44 preview | `docs/sdk-api-coverage.md` | Met (14 partial are SMTP/LDAP/template) | L2.1 inventory |
-| Console API | 1,011 / 1,011 in-scope call sites served; 554 Cloud-only | `docs/console-api-coverage.md` | Met statically; UI not built | L2.8 waiver |
+| HTTP routes | 851 / 851 reference declarations dispatched with a handler | `docs/final-gaps.md` §1 | Met at **route level only** | P0.8 `contracts`, re-read `final-gaps` |
+| SDK methods | 789 / 789 locked methods routed; 0 missing normal, 14 partial, 44 preview | `docs/sdk-api-coverage.md` | Met (14 partial are SMTP/LDAP/template) | P0.8 `files`, re-read `sdk-api-coverage` |
+| Console API | 1,011 / 1,011 in-scope call sites served; 554 Cloud-only | `docs/console-api-coverage.md` | Met statically; UI not built | P0.8 `files`, re-read `console-api-coverage`; L2.8 waiver |
 | Worker modules / registry | 23 module directories; 1,510 contracts classified | `docs/registry-final.md` | Recorded (504 / 336 / 570 / 91 / 8 / 1); not parity | P0.8 `contracts` |
 | E2E inventory | 158 manifests / 3,118 scenarios; 149 registered / 3,063; 9 candidate / 55 | `docs/e2e-coverage.md` | Inventory met; **never run against PHP** | L2.1, A7.3, A7.4 |
-| Proof batches | 17 recorded batches + a green automated campaign on a frozen candidate | `docs/migration-status.md`, `docs/local-campaign.md`, RFC §2 table | 17 recorded candidate-side; campaign last ran on a moving tree | F1.4, L2.3, L2.4 |
-| Security | No open Critical/High; 16 fixed, 2 partial, 2 open | `docs/security-verification.md` | #4 partially fixed (High, conditional), #10 open (Medium), #17 partial, #18 open (Low) | L2.5 + `SEC` sign-off |
+| Proof batches | 17 recorded batches + a green automated campaign on a frozen candidate | `docs/migration-status.md`, `docs/local-campaign.md`, RFC status block | 17 recorded candidate-side; campaign last ran on a moving tree | F1.4, L2.3, L2.4 |
+| Security | No open Critical; no unaccepted High (16 fixed, 2 partial, 2 open) | `docs/security-verification.md` | #4 partially fixed (High, conditional), #10 open (Medium), #17 partial, #18 open (Low) | L2.5 + `SEC` sign-off |
 | Deployment config | Blockers B1–B8 closed; ingress, real ids, secrets | `docs/deployment.md` §1, §16 | **Not met** (local-only config, no account) | C3.5–C3.9 |
 | Provisioning | `--check` ready; `--apply` run twice, resources and deploy verified | `docs/provisioning.md` §4–§5 | **Not met** (`--apply` never run) | C3.3–C3.5, D4.2 |
 | Operations | Health, backup, restore, queue replay, rollback, rotation exercised | `docs/operations.md` | Procedure met; **unexercised** | D4.4–D4.10, R5, O6 |

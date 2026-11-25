@@ -2,6 +2,7 @@ mod alerts;
 mod redirects;
 mod templates;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use utopia_domains::Domain;
 use worker::{Date, Env, Method, Request, Response, Result, d1::D1Type};
@@ -65,7 +66,7 @@ impl Route {
                 web_headers(http::json_response(&data)?, request)
             }
             Self::Catalogue { field, data } => {
-                if let Access::Denied(denial) = access::require(request, env, Scope::Public).await? {
+                if let Access::Denied(denial) = require_console(request, env, Scope::Public).await? {
                     return denial.response();
                 }
                 let Some(total) = include_total(request)? else {
@@ -79,7 +80,7 @@ impl Route {
                 if access::request_project(request)? != "console" {
                     return http::error(401, "general_access_forbidden", "Access to this API is forbidden.");
                 }
-                let user = match access::require_project(request, env, Scope::Account, "console").await? {
+                let user = match require_console(request, env, Scope::Account).await? {
                     Access::Granted { session: Some(user), .. } => user,
                     Access::Granted { .. } => return Denial::Unauthorized.response(),
                     Access::Denied(Denial::Scope { .. }) => {
@@ -88,7 +89,7 @@ impl Route {
                         // is the server-side path, while a browser keeps using
                         // the console session above. Every other denial (blocked
                         // user, disabled API, tenant mismatch) stays as is.
-                        match access::require_project(request, env, Scope::ProjectsRead, "console").await? {
+                        match require_console(request, env, Scope::ProjectsRead).await? {
                             Access::Granted { key_digest: Some(key), .. } => {
                                 if matches!(route, Self::Variables) {
                                     return variables(env);
@@ -108,6 +109,65 @@ impl Route {
                 }
             }
         }
+    }
+}
+
+/// The console project's own support routes (variables, resource availability,
+/// the alert links and the public catalogues) always act on `console`. A
+/// request in admin mode that still names the console project is not managing
+/// another project: the reference resolves it with the console session and the
+/// caller's own scopes, never through an organization grant. The shared admin
+/// path only knows how to authorize a *managed* project, and its grant
+/// predicate excludes the console project, so this one case is resolved here.
+fn admin_on_console(request: &Request) -> Result<bool> {
+    Ok(access::request_project(request)? == "console" && access::admin_mode(request, "console")?)
+}
+
+/// The console project switches a console request must have enabled, in the
+/// order the reference checks them: the `console` service and then REST.
+async fn console_gates(env: &Env, scope: Scope) -> Result<Option<Denial>> {
+    #[derive(Deserialize)]
+    struct Settings {
+        rest_enabled: u8,
+        account_enabled: u8,
+        services: String,
+    }
+
+    let db = env.d1("PLATFORM")?;
+    let Some(settings) = db
+        .prepare("SELECT rest_enabled, account_enabled, services FROM platform_projects WHERE id='console'")
+        .first::<Settings>(None)
+        .await?
+    else {
+        return Ok(Some(Denial::ProjectNotFound));
+    };
+    if matches!(scope, Scope::Account | Scope::AccountMfa) && settings.account_enabled == 0 {
+        return Ok(Some(Denial::ServiceDisabled));
+    }
+    let services: Value = serde_json::from_str(&settings.services)?;
+    if services["console"] == false {
+        return Ok(Some(Denial::ServiceDisabled));
+    }
+    Ok((settings.rest_enabled == 0).then_some(Denial::ApiDisabled))
+}
+
+/// Authorizes a console route. Outside admin mode this is the shared check; in
+/// admin mode on the console project it is the ordinary console session, so the
+/// Console's own support routes keep working when a client sets `mode=admin`.
+async fn require_console(request: &Request, env: &Env, scope: Scope) -> Result<Access> {
+    if !admin_on_console(request)? {
+        return access::require_project(request, env, scope, "console").await;
+    }
+    if let Some(denial) = console_gates(env, scope).await? {
+        return Ok(Access::Denied(denial));
+    }
+    let db = env.d1("PLATFORM")?;
+    match crate::project::console_session(request, &db).await? {
+        Ok(user) => Ok(Access::Granted { project: "console".to_owned(), session: Some(user), key_digest: None }),
+        Err(Denial::Unauthorized) if matches!(scope, Scope::Public) => {
+            Ok(Access::Granted { project: "console".to_owned(), session: None, key_digest: None })
+        }
+        Err(denial) => Ok(Access::Denied(denial)),
     }
 }
 

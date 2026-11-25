@@ -4,14 +4,32 @@
 |---|---|
 | Scope | The Rust/Cloudflare target in `crates/fullboard/worker`, not the PHP/self-hosted stack |
 | Branch | `work/migration-rust-cloudflare` |
-| Snapshot | Working tree at 2026-11-24, HEAD `1cfa019f8f` at refresh (23:29 UTC), under active edit |
+| Snapshot | Working tree at 2026-11-25 00:30 UTC, HEAD `aaff04034b` (moved during the session), under active edit by other work |
 | Worker | `fullboard` (`crates/fullboard/worker/wrangler.toml:1`) |
 | Tooling assumed | Wrangler 4.166.0 (`crates/fullboard/worker/package.json:5`), worker-build 0.8.7, Rust 1.99.1 |
-| Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. None was executed for this document. |
+| Status | **Target-state runbook.** The tracked configuration is local-only: no production ingress, placeholder D1 id, `-local` resource names, no remote state. Remote commands are templates to run after the provisioning in [`docs/deployment.md`](deployment.md) §15. **None was executed for this document, and no deployment exists.** |
 | Audience | On-call operator with Cloudflare account access and the secret store |
 
 Line numbers are a snapshot of a tree that is being edited. Prefer the cited
 symbol/function name when a line has moved. Repository paths are root-relative.
+
+### What this refresh changed
+
+The tree moved under the previous revision of this runbook. The corrections that
+matter operationally:
+
+| Area | Now | Old text |
+|---|---|---|
+| Cron matrix | **14** interval-gated tasks, single-flighted by the `cron.matrix` lease; `maintenance.outbox` runs **every minute**, and `schedules.run` is new | "~45 tasks", `maintenance.outbox` every 10 min |
+| Task failure counter | `failures` increments on error and **decrements by one on every success** (still capped at 1000) | implied a monotonic counter |
+| Webhook delivery | Drained by the **Cron tick** (`webhooks::drain` in `schedule()`), not only by an authenticated `/v1/webhooks` request | §10.4 said the cron never drains |
+| Request correlation | Every response carries `x-request-id`; every 5xx emits one structured `http_error` JSON line | §10.1 said there were no request ids or structured fields |
+| Outbox sweep | `platform_outbox` is the realtime resume journal; delivered rows are deleted after `_APP_MAINTENANCE_RETENTION_EVENTS` (7 d, floor 1 h) in batches of 5,000/min | not documented |
+| Migration set | 129 files at 00:28 UTC, including **two files numbered `0141`** | 126 files |
+| Operator CLI | 9 local commands in `crates/fullboard/migration/src/ops.rs`, all `--local` only | listed 7 |
+
+Re-verify each row against the cited symbol before acting; the tree is still
+moving.
 
 ## 0. Command conventions
 
@@ -61,10 +79,14 @@ cd crates/fullboard/worker
 | `AVATARS` | R2 | `fullboard-avatars-local` | Avatar photos; falls back to `FILES` when absent | `src/avatars/photo.rs:383-386` |
 | `COMPUTE_LOADER` | Worker Loader | beta binding | No storage | `src/compute_runtime.rs:334-337` |
 | `AUTH_EMAIL` | Send Email | zone sender | Delivery state is in D1 producer tables | `src/email.rs:9-43` |
-| `EVENTS` | Queue producer + consumer | `fullboard-events-local`; DLQ `fullboard-events-dlq-local` | Message body only; recovery is the D1 outbox | `src/events.rs:34-390` |
-| `REALTIME` | Durable Object | class `Realtime` | Socket/filter state and alarms; ephemeral | `src/realtime.rs:236,270,350,426` |
-| `MQTT` | Durable Object | class `MqttBroker` | Socket/filter state and alarms; 16 shards | `src/mqtt.rs:91,113-114,190-197` |
-| cron | Trigger | `* * * * *` | `platform_worker_jobs` ledger for gated tasks | `src/events.rs:34-184`, `src/workers/mod.rs` |
+| `EVENTS` | Queue producer + consumer | `fullboard-events-local`; DLQ `fullboard-events-dlq-local` | Message body only; recovery is the D1 outbox | `src/events.rs` (`consume`) |
+| `REALTIME` | Durable Object | class `Realtime` | Socket/filter state and alarms; ephemeral | `src/realtime.rs` |
+| `MQTT` | Durable Object | class `MqttBroker` | Socket/filter state and alarms; 16 shards | `src/mqtt.rs` |
+| cron | Trigger | `* * * * *` | `platform_worker_jobs` ledger (14 gated tasks + the `cron.matrix` lease) | `src/events.rs` `schedule()`, `src/workers/mod.rs` |
+
+Webhook delivery is not a queue in this deployment: the same Cron tick calls
+`webhooks::drain(&env, None)` before the gated matrix (`src/events.rs`
+`schedule()`), and an authenticated `/v1/webhooks` request drains that project.
 
 `AVATARS` is declared now, but `GET /v1/health/storage` still probes only the
 four `BUCKETS` (`src/health.rs:36,119-152`). A broken avatar bucket is therefore
@@ -75,7 +97,8 @@ not visible on the health route; avatar reads fall back to `FILES`.
 | State | Durable where | Reconstructible? | Backup position |
 |---|---|---|---|
 | Tenant rows, users, teams, records, sessions | D1 `PLATFORM` | No | D1 export + time travel |
-| Outbox, event log, webhook delivery ledger | D1 | Partly; delivered events are retained 7 days by default | D1 |
+| Outbox, event log, webhook delivery ledger | D1 | Partly; delivered events are retained 7 days by default (`_APP_MAINTENANCE_RETENTION_EVENTS`, floor 1 h) | D1 |
+| Realtime resume cursor | D1 `platform_outbox` | No; the journal is the outbox itself, pruned after the retention window | D1 |
 | Storage object bytes and encryption envelope | R2 | No | External R2 copy, including custom metadata |
 | Storage ownership and file metadata | D1 `platform_storage_files` | No | D1 |
 | Realtime sockets and subscriptions | `REALTIME` DO | Yes, clients reconnect | No export; not required |

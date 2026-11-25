@@ -82,6 +82,7 @@ const siteResource = "retention-site";
 const digest = "a".repeat(64);
 
 db.exec(`
+  INSERT INTO platform_projects(id) VALUES ('${project}');
   INSERT INTO platform_users(project_id,id,enabled,password_reset_required,minimum_factors,prefs,account_profile,email)
   VALUES ('${project}','${user}',1,0,1,'{}','{}','retention@example.test'),
          ('${project}','${user2}',1,0,1,'{}','{}','retention-2@example.test');
@@ -150,7 +151,8 @@ const AUDIT_CONSOLE_SWEEP = `DELETE FROM platform_outbox WHERE id IN (
   WHERE o.audit_event<>'' AND o.project_id='console' AND o.dispatched_at IS NOT NULL AND o.dispatched_at<?1
     AND NOT EXISTS (SELECT 1 FROM platform_function_event_payloads p WHERE p.outbox_id=o.id)
   ORDER BY o.dispatched_at,o.id LIMIT ?2)`;
-documented("DELETE FROM platform_outbox WHERE id IN ( SELECT o.id FROM platform_outbox o");
+documented("SELECT o.id FROM platform_outbox o");
+documented("DELETE FROM platform_outbox WHERE id IN ({deletable})");
 documented("o.audit_event<>'' AND o.project_id='console'");
 
 assert.equal(run(EVENT_LOG_OLD, iso(NOW - days(7)), 100), 1);
@@ -180,7 +182,7 @@ assert.equal(run(EVENT_SWEEP, iso(NOW - days(7)), 2), 2);
 assert.equal(run(EVENT_SWEEP, iso(NOW - days(7)), 2), 1);
 assert.equal(run(EVENT_SWEEP, iso(NOW - days(7)), 2), 0, "a replay after the last row is a no-op");
 pass("outbox event/audit windows, boundary, payload guard, bound and replay");
-assert.match(EVENT_SWEEP, /LIMIT \?2$/);
+assert.match(EVENT_SWEEP, /LIMIT \?2\)$/);
 
 // ---------------------------------------------------------------------------
 // 2. Auth state: sessions, nonces, tokens, challenges, devices
@@ -188,7 +190,7 @@ assert.match(EVENT_SWEEP, /LIMIT \?2$/);
 const session = (id, expires) =>
   db.prepare(
     "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?1,?2,?3,?4,?5,?6,1)",
-  ).run(project, user, id, digest.replace(/a/g, id.slice(-1)), NOW - days(2), expires);
+  ).run(project, user, id, `${id}${"0".repeat(64)}`.slice(0, 64), NOW - days(2), expires);
 session("session-old", NOW - HOUR);
 session("session-new", NOW + DAY);
 session("session-refresh-old", NOW + DAY);
@@ -242,7 +244,7 @@ const oauthProof = (id, expires) =>
   db.prepare(
     `INSERT INTO platform_oauth2_login_proofs(project_id,user_id,id,proof_digest,created_at_ms,expires_at_ms)
      VALUES(?1,?2,?3,?4,?5,?6)`,
-  ).run(project, user, id, digest, NOW - days(2), expires);
+  ).run(project, user, id, `${id}${"0".repeat(64)}`.slice(0, 64), NOW - days(2), expires);
 oauthProof("proof-old", NOW - HOUR);
 oauthProof("proof-new", NOW + DAY);
 const pkce = (nonce, expires) =>

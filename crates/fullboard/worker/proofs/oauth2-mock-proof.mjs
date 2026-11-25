@@ -241,7 +241,7 @@ try {
 
   const legacyIdToken = await call(
     main,
-    `${prefix}/id-token?${query({ claims: JSON.stringify({ iss: "https://localhost/v1/mock", aud: "mock", sub: "legacy" }) })}`,
+    `${prefix}/id-token?${query({ claims: JSON.stringify({ iss: "https://localhost/v1/mock", aud: "mock", sub: "legacy", exp: Math.floor(Date.now() / 1000) + 300 }) })}`,
   );
   assert.equal(legacyIdToken.status, 200);
   verifyIdToken(legacyIdToken.json.token, publicKey, { issuer: "https://localhost/v1/mock", audience: "mock" });
@@ -321,6 +321,62 @@ try {
   assert.equal(queryProfile.status, 200);
   assert.equal(queryProfile.json.sub, "1");
   ok("userinfo-query-token");
+
+  // -------------------------------------------------------------------------
+  // Client authentication variants
+  // -------------------------------------------------------------------------
+  const basicVerifier = verifier();
+  const basicAuthorization = authorize(main, { verifier: basicVerifier, state: "basic-state" });
+  const basicCode = codeFrom(basicAuthorization).code;
+  const basic = await call(main, `${prefix}/oidc/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: `Basic ${Buffer.from("mock:123456").toString("base64")}`,
+    },
+    body: query({
+      grant_type: "authorization_code",
+      redirect_uri: callback,
+      code: basicCode,
+      code_verifier: basicVerifier,
+    }),
+  });
+  assert.equal(basic.status, 200, basic.body);
+  assert.ok(basic.json.access_token);
+  ok("client-secret-basic");
+
+  const publicVerifier = verifier();
+  const publicAuthorization = authorize(main, { verifier: publicVerifier, state: "public-state" });
+  const publicCode = codeFrom(publicAuthorization).code;
+  const publicToken = await call(
+    main,
+    `${prefix}/oidc/token`,
+    form({
+      grant_type: "authorization_code",
+      client_id: "mock",
+      redirect_uri: callback,
+      code: publicCode,
+      code_verifier: publicVerifier,
+    }),
+  );
+  assert.equal(publicToken.status, 200, publicToken.body);
+  assert.ok(publicToken.json.access_token);
+  ok("public-client-pkce");
+
+  const publicWithoutPkce = codeFrom(authorize(main, { state: "public-no-pkce" })).code;
+  const publicDenied = await call(
+    main,
+    `${prefix}/oidc/token`,
+    form({
+      grant_type: "authorization_code",
+      client_id: "mock",
+      redirect_uri: callback,
+      code: publicWithoutPkce,
+    }),
+  );
+  assert.equal(publicDenied.status, 401);
+  assert.equal(publicDenied.json.error, "invalid_client");
+  ok("public-client-requires-pkce");
 
   // -------------------------------------------------------------------------
   // State / nonce mismatch

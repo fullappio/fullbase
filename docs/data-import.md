@@ -487,6 +487,7 @@ requires "accès publics fermés", `rfc/migration-rust-cloudflare.md:290`).
 ```
 0.  apply the full migration set (schema only, no data)
 1.  projects-sql                             projects, keys, platforms, oauth2, project vars
+    project-secrets-sql                      seal SMTP/LDAP clear passwords (0141)
 2.  teams-sql      × console, then projects  teams
 3.  users-sql      × console, then projects  users, memberships, sessions, MFA, passkeys, targets
 4.  devices-sql, passkey-challenges-sql, presences-sql
@@ -501,8 +502,9 @@ requires "accès publics fermés", `rfc/migration-rust-cloudflare.md:290`).
 11. site-logs-sql, function-executions-sql
 12. vcs-sql                                  needs projects + compute resource ids
 13. reviews-sql / reports-sql                needs vcs install/repositories (shared rows)
-14. videos-objects → videos-sql              artifacts first; rows delete their own events
-15. avatars-objects → avatars-sql            bytes first, then rows
+14. videos-objects → upload → videos-sql   manifest, R2 PUT, then rows; rows delete
+                                            their own outbox events
+15. avatars-objects → upload → avatars-sql  manifest, R2 PUT, then rows
 16. alerts-sql (monitors-sql)                needs teams for notify roles
 17. schedules-sql                            needs functions/sites/messages
 18. notifications-sql                        needs users/teams for recipients
@@ -577,13 +579,13 @@ Modelled on the existing ones (`src/users.rs`, `src/records.rs`, `src/storage.rs
 
 ## 11. Top risks in the remaining surface
 
-1. **Media bytes are the largest silent loss.** Avatar and video rows import
-   cleanly and the API returns success; only the rendered media is missing, so the
-   failure is discovered by users, not by the cutover check.
+1. **The media manifest has no applier.** `avatars-objects` and `videos-objects`
+   produce a verified upload plan, but nothing PUTs it to R2; until the operator
+   does, the rows import cleanly and only the rendered media is missing.
    ([`media-import.md`](media-import.md))
-2. **Video rows without artifacts.** `videos-sql` marks a video ready while
-   renditions/captions point at absent R2 keys; playback fails after the console
-   already lists it.
+2. **Video rows without uploaded artifacts.** `videos-sql` marks a video ready
+   while renditions/captions point at R2 keys that the manifest lists but no
+   applier wrote; playback fails after the console already lists it.
 3. **Imported transfers cannot be claimed** when the export carried
    `sealed:unavailable`; recipients must ask the sender to reissue. (§6.5)
 4. **Webhooks are a separate step.** `projects-sql` alone leaves the project
@@ -596,27 +598,31 @@ Modelled on the existing ones (`src/users.rs`, `src/records.rs`, `src/storage.rs
 7. **Video event suppression is a delete, not a guard.** A worker draining the
    outbox between INSERT and DELETE can still deliver historical `videos.*`
    events; the import must run with the instance closed to writes.
-8. **`migrations-sql` history is not an audit archive.** It keeps `response` only
+8. **`project-secrets-sql` needs the instance key.** A missing or placeholder
+   `_APP_OPENSSL_KEY` aborts before any SQL is written; a clear password that is
+   not exported stays clear until a later run sees the row. Run it after
+   `projects-sql` and before serving traffic.
+9. **`migrations-sql` history is not an audit archive.** It keeps `response` only
    and rejects `credentials`; skipping it costs history, not correctness, and
    importing credentials is forbidden.
 
-## Appendix A — reconciliation of the 151 tables
+## Appendix A — reconciliation of the 152 tables
 
 | Status | Count | Origin |
 |---|---:|---|
 | Written by a `*-sql` mode | 72 | §2 |
 | Written by an artifact mode | 6 | §2 |
-| Derived (trigger/view/document) | 14 | §5.3 |
+| Derived (trigger/view/document) | 15 | §5.3 |
 | Runtime-only | 59 | §5.4 |
-| **Total** | **151** | 151 `STRICT` application tables after replaying 126 files |
+| **Total** | **152** | 152 `STRICT` application tables after replaying 129 files |
 
 The 13 FTS5 virtual tables and their 65 shadow tables are indexes, not data to
 import; they are rebuilt by triggers from the imported rows.
 
 ## Appendix B — commands that were checked and are not import gaps
 
-The usage string printed by `./target/debug/fullboard-migration` lists 59 modes;
-22 of the non-data ones are operator or evidence surfaces:
+The usage string in `main.rs` lists 64 modes; 22 of the non-data ones are
+operator or evidence surfaces:
 
 - `maintenance`, `queue-count-failed`, `queue-count-processing`,
   `queue-count-success`, `queue-retry`, `stats-resources`, `usage-setup`, `vars`,
@@ -626,6 +632,7 @@ The usage string printed by `./target/debug/fullboard-migration` lists 59 modes;
   `proxy-edge-proof`, `oauth2-provider-proof`, `freeze-candidate`,
   `verify-candidate` produce or compare evidence; none writes application data.
 - `oidc-mock-jwk` writes a JWKS fixture, not a table.
+- `import-manifest`/`verify-import` freeze and compare D1 table checksums.
 
-Counts: 30 accepted `*-sql` names + 7 artifact names + 22 operator/evidence modes
-= 59.
+Counts: 31 accepted `*-sql` names + 9 artifact names + 2 manifest modes + 22
+operator/evidence modes = 64.

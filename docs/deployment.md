@@ -228,7 +228,7 @@ machine must build; nothing is committed to upload.
 ## 4. D1 and migrations
 
 - Binding `PLATFORM`, database name `fullboard-platform-local`, id `00000000-0000-0000-0000-000000000000`, `migrations_dir = "migrations"` (`crates/fullboard/worker/wrangler.toml:34-38`).
-- **126** migration files at this refresh, `0001_platform.sql` … `0140_compute_deployment_lookup.sql`. The tree was still being edited during the refresh; re-derive before provisioning:
+- **129** migration files at this snapshot, `0001_platform.sql` … `0142_sql_hot_path_indexes.sql`. The tree was still being edited during the refresh (126 files at 00:00 UTC, 129 at 00:28); re-derive before provisioning:
   ```sh
   ls crates/fullboard/worker/migrations/*.sql | wc -l
   ls crates/fullboard/worker/migrations/*.sql | sort | tail -1
@@ -239,16 +239,17 @@ machine must build; nothing is committed to upload.
   ls crates/fullboard/worker/migrations/*.sql | sed 's/_.*//' | sort -n \
     | awk 'NR>1 && $1+0 != p+1 {for(i=p+1;i<$1;i++) printf "%04d\n", i} {p=$1+0}'
   ```
-- Content uses D1-supported features: `STRICT` tables in **91** files, `CREATE TRIGGER` in **61** files, FTS5 in **11** files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables other than FTS5.
+- Content uses D1-supported features: `STRICT` tables in **92** files, `CREATE TRIGGER` in **62** files, FTS5 in **11** files. No `PRAGMA`, `ATTACH`, `VACUUM` or virtual tables other than FTS5.
 - `0001_platform.sql` seeds the `console` project row, which `GET /v1/health/db` reads (`crates/fullboard/worker/src/health.rs`).
-- Recent batches include `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0113_s3.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0133_record_batch_previous.sql`, `0134_relation_validation.sql`, `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`, `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql` and `0140_compute_deployment_lookup.sql`.
+- Recent batches include `0104_identity_email_ownership.sql`, `0110_notifications_usage.sql`, `0111_project_platform.sql`, `0112_vcs.sql`, `0113_s3.sql`, `0114_console_admin.sql`, `0118_alerts.sql`, `0119_worker_jobs.sql`, then `0130_outbox_autoincrement.sql`, `0131_relation_integrity.sql`, `0132_record_search_index.sql`, `0133_record_batch_previous.sql`, `0134_relation_validation.sql`, `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`, `0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql`, `0140_compute_deployment_lookup.sql`, `0141_project_metadata_secrets.sql`, `0141_retention.sql` and `0142_sql_hot_path_indexes.sql`.
+- **Duplicate number at this snapshot:** two files are numbered `0141` (`0141_project_metadata_secrets.sql`, `0141_retention.sql`). Wrangler applies files in lexicographic name order, so the order is deterministic today, but the duplicate is a defect: resolve it to one number per migration before any remote apply. Re-check with `ls crates/fullboard/worker/migrations/*.sql | cut -d_ -f1 | sort | uniq -d`.
 - `0137_worker_cron.sql` adds the single-flight lease columns (`lease_token`, `lease_until_ms`, `revision`) to `platform_worker_jobs` and the partial index `platform_outbox_delivered (dispatched_at, id)`. Without it the Cron matrix keeps working (the lease read fails open) but runs a full-table scan every retention sweep.
-- The local database is **27 migrations behind** (read from the SQLite file, read-only):
+- The local database is **30 migrations behind** (read from the SQLite file, read-only):
 
   | Local state | Value |
   |---|---|
   | Applied | 99 (`d1_migrations` last row `0099_list_cache.sql`) |
-  | Pending | `0100`, `0101`, `0103`–`0114`, `0118`, `0119`, `0130`–`0140` |
+  | Pending | `0100`, `0101`, `0103`–`0114`, `0118`, `0119`, `0130`–`0142` (30 files, two of them numbered `0141`) |
   | Observed | 167 tables, 165 of them `platform_*` |
 
   Until these are applied, routes for messaging metrics, identity e-mail ownership, avatars, webhooks, videos, migrations, reviews, notifications, VCS, console admin, alerts, schedules, the worker-job/cron lease, relation search/integrity, the storage upload envelope and the batch previous-state guard fail with `no such table` or keep their earlier behaviour, and the scheduled handler logs an error every minute.
@@ -261,7 +262,7 @@ machine must build; nothing is committed to upload.
 **Production:** create the database, put the real `database_id` in the config,
 then `wrangler d1 migrations apply PLATFORM --remote`. No remote state exists
 for this deployment, so the first apply runs every file present at deploy time
-(126 at this refresh). `provision-cloudflare.sh --apply` performs the same apply
+(129 at this snapshot). `provision-cloudflare.sh --apply` performs the same apply
 and then compares the remote `d1_migrations` count with the directory
 ([`docs/provisioning.md`](provisioning.md) §4); that path has never been run.
 
@@ -520,7 +521,7 @@ downgrades a feature. Treat the tables below as the required configuration.
 | `_APP_GRAPHQL_MAX_DEPTH` | `crates/fullboard/worker/src/graphql/schema.rs:107` | 3, only when abuse guard is on |
 | `_APP_GRAPHQL_INTROSPECTION` | `crates/fullboard/worker/src/graphql/schema.rs:108` | enabled; `disabled` turns it off |
 
-### 11.7 Retention (all in seconds unless noted)
+### 11.7 Retention (defaults shown in days; the code reads seconds)
 
 | Name | Read at | Default | Range |
 |---|---|---|---|
@@ -692,7 +693,7 @@ removing an old version makes those objects unreadable.
 | F19 | `[[send_email]]` has no sender/destination restrictions; the dry-run prints "unrestricted". | dry-run output | Hardening |
 | F20 | Console UI is not hosted by this Worker; `apps/console` is not built. | `crates/fullboard/worker/src/console/redirects.rs` | Product gap |
 | F21 | MQTT TCP `connect` handler has no ingress configuration. | `crates/fullboard/worker/src/lib.rs` (`event(connect)`), `crates/fullboard/worker/src/mqtt/tcp.rs` | Product gap |
-| F22 | Migration numbering has **14** gaps (`0102`, `0115`–`0117`, `0120`–`0129`); harmless, but a remote database must be checked for rows naming them. | `migrations/` | Ops |
+| F22 | Migration numbering has **14** gaps (`0102`, `0115`–`0117`, `0120`–`0129`) and, at this snapshot, **two files numbered `0141`**. Gaps are harmless to Wrangler; the duplicate is not — resolve it before any remote apply. | `migrations/` | Ops |
 | F23 | **Wired since the previous audit** — the fetch path now emits `x-request-id` and one structured `http_error` line per 5xx; [`docs/observability-code.md`](observability-code.md) still says the wiring is "not applied", which is stale. | `crates/fullboard/worker/src/lib.rs` `fetch`, `src/http.rs` `log_server_error`, `src/observability.rs` | Docs drift |
 | F24 | Webhook delivery is drained by the Cron tick; the earlier statement in [`docs/operations.md`](operations.md) §10.4 that the cron never drains is obsolete. | `crates/fullboard/worker/src/events.rs` `schedule()` → `crate::webhooks::drain` | Docs drift |
 | F25 | `provision-cloudflare.sh` has only been exercised in `--check`/`--dry-run`; no resource was created in any account. | [`docs/provisioning.md`](provisioning.md) §10 | External |
@@ -1020,11 +1021,11 @@ and environment prerequisites.
 
 ## Appendix A — migration inventory
 
-126 files counted at 2026-11-25 00:00 UTC, `0001`–`0140`, **14** gaps at `0102`,
-`0115`–`0117` and `0120`–`0129`.
+129 files counted at 2026-11-25 00:28 UTC, `0001`–`0142`, **14** gaps at `0102`,
+`0115`–`0117` and `0120`–`0129`, and one duplicate number (`0141`, twice).
 
 Applied locally (99): `0001`–`0099`.
-Pending locally (27): `0100_messaging_delivery_metrics.sql`,
+Pending locally (30): `0100_messaging_delivery_metrics.sql`,
 `0101_target_sequences.sql`, `0103_record_query_operators.sql`,
 `0104_identity_email_ownership.sql`, `0105_avatar_photos.sql`,
 `0106_webhooks.sql`, `0107_videos.sql`, `0108_migrations.sql`,
@@ -1034,9 +1035,21 @@ Pending locally (27): `0100_messaging_delivery_metrics.sql`,
 `0131_relation_integrity.sql`, `0132_record_search_index.sql`,
 `0133_record_batch_previous.sql`, `0134_relation_validation.sql`,
 `0135_cleanup_indexes.sql`, `0136_storage_upload_envelope.sql`,
-`0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql` and `0140_compute_deployment_lookup.sql`.
+`0137_worker_cron.sql`, `0138_worker_schedules.sql`, `0139_project_scoped_ids.sql`,
+`0140_compute_deployment_lookup.sql`, `0141_project_metadata_secrets.sql`,
+`0141_retention.sql` and `0142_sql_hot_path_indexes.sql`.
 
-`npx wrangler d1 migrations list PLATFORM --local` reports the 27 pending
+The list is a snapshot of a tree that was adding migrations during the refresh;
+derive it instead of trusting the prose:
+
+```sh
+cd crates/fullboard/worker
+ls migrations/*.sql | wc -l
+ls migrations/*.sql | sort | tail -1
+npx wrangler d1 migrations list PLATFORM --local   # prints the unapplied files
+```
+
+`npx wrangler d1 migrations list PLATFORM --local` reports the 30 pending
 files above; `wrangler d1 migrations list PLATFORM --remote` must report none
 after [§15.5](#155-apply-d1-migrations-before-the-worker-serves-traffic).
 
