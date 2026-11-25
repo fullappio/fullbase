@@ -153,11 +153,11 @@ seuls ceux du tableau ci-dessus ont un compte de preuve enregistré.
 - La vérification de types du Worker (`cargo +1.99.1 check --offline -p fullboard-worker`)
   est **verte** sur l'arbre courant (`edc2cb675d` puis correctifs de preuve) : sortie 0,
   145 avertissements, 0 erreur.
-- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 02:44:49,
+- Le bundle Worker a été reconstruit avec succès : `worker-build` sortie 0 à 03:30,
   `index_bg.wasm` de 30 288 532 octets (SHA-256 `0e2a202a…`), `index.js` de 44 439 octets.
 - La suite de preuves sans bundle (`run-proofs.mjs --check-sql`) passe : **19 passées,
   0 échec**, 67 vérifications SQL statiques, 77 preuves avec bundle remises à la campagne.
-- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `316822148c…`,
+- Le candidat est **gelé et vérifié** : 144 artefacts, bundle SHA-256 `0e2a202a…`,
   131 migrations, `verify-candidate` et `check-candidate` sortent 0. Voir
   [`candidate-freeze.md`](candidate-freeze.md).
 - [`test-run.md`](test-run.md) consigne une exécution réelle des crates de base le
