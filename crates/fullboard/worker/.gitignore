@@ -1,3 +1,6 @@
 /build/
 /.wrangler/
 /node_modules/
+
+# Local dev config without the [build] step (Console integration testing)
+/wrangler.dev-local.toml
