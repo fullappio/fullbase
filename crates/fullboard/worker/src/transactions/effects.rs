@@ -634,7 +634,10 @@ async fn commit_batch(
         "1"
     };
     let authorized = privileged("?2");
-    let descendant_unauthorized = cascade::commit_descendant_unauthorized(&authorized);
+    // The granted predicate is a large expression. Referencing it through one
+    // materialized CTE keeps every branch under SQLite's expression-depth limit.
+    let authorized_ref = "(SELECT ok FROM auth)";
+    let descendant_unauthorized = cascade::commit_descendant_unauthorized(authorized_ref);
     let descendant_restrict = cascade::descendant_restrict_exists(cascade::commit_scope());
     let descendant_restrict_id = cascade::descendant_restrict_reason(cascade::commit_scope());
     let unique_existing = same_unique_values("operation.payload", "stored.response");
@@ -646,8 +649,8 @@ async fn commit_batch(
     // A restrict/cascade check must treat a peer deleted at an earlier logical index
     // as already gone: `deleted`/`del_guard`/`del_blocked` run before replay and
     // exclude those peers, matching the order the journal will apply.
-    let transition = db.prepare(format!(r#"
-        WITH journal AS MATERIALIZED (
+    let transition_sql = format!(r#"
+        WITH auth AS MATERIALIZED (SELECT ({authorized}) AS ok), journal AS MATERIALIZED (
             SELECT o.*,coalesce(o.operation_index,o.position) AS logical_index
             FROM platform_transaction_operations o WHERE o.project_id=?1 AND o.transaction_id=?3 AND {EFFECTIVE_ENTRY}
         ), ops AS MATERIALIZED (
@@ -697,7 +700,7 @@ async fn commit_batch(
                 OR EXISTS(SELECT 1 FROM journal GROUP BY logical_index HAVING count(*)>1
                      AND min(bulk_create)=0 AND sum(action IN ('query_update','query_delete','bulk_upsert'))=0)
                 THEN 'unsupported'
-              WHEN NOT {authorized} AND EXISTS(SELECT 1 FROM journal job
+              WHEN NOT {authorized_ref} AND EXISTS(SELECT 1 FROM journal job
                    JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,job.database_id,job.collection_id)
                    JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,job.database_id)
                    WHERE job.action IN ('query_update','query_delete')
@@ -738,7 +741,7 @@ async fn commit_batch(
                                       unixepoch(json_extract(stored.response,'$."$updatedAt"'),'subsec')*1000>operation.queued_at_ms
                                   ELSE baseline.position IS NULL OR stored.response<>baseline.response
                                     OR stored.mutation_token IS NOT baseline.mutation_token END)))))) THEN 'conflict'
-              WHEN NOT {authorized} AND EXISTS(SELECT 1 FROM ops operation
+              WHEN NOT {authorized_ref} AND EXISTS(SELECT 1 FROM ops operation
                    JOIN platform_collection_catalog c ON (c.project_id,c.database_id,c.id)=(?1,operation.database_id,operation.collection_id)
                    JOIN platform_database_catalog d ON (d.project_id,d.id)=(?1,operation.database_id)
                    LEFT JOIN platform_data_records stored ON
@@ -792,7 +795,8 @@ async fn commit_batch(
             status=CASE WHEN (SELECT failure FROM reason) IS NULL THEN 'committed' ELSE 'failed' END
         WHERE {selection} AND t.id=?3 AND t.status='pending' AND t.expires_at_ms>={NOW} AND t.operations=?7 AND {draft_gate}
         RETURNING {MODEL} AS response,failure
-    "#)).bind_refs(bindings.iter()
+    "#);
+    let transition = db.prepare(&transition_sql).bind_refs(bindings.iter()
         .chain([&D1Type::Integer(count as i32), &D1Type::Text(&delete_effects.guards)])
         .chain(draft_binding.iter()))?;
     let mut batch = vec![status_query(db, args, selection)?];
