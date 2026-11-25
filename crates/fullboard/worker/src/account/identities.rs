@@ -5,7 +5,7 @@ use worker::{
     d1::{D1Database, D1Type},
 };
 
-use super::{invalid_parameter, iso, lifecycle, sessions::private_json};
+use super::{invalid_parameter, iso, lifecycle, sessions::private_json, users::no_content};
 use crate::{
     access::{self, Access, Denial, Scope},
     auth_secrets,
@@ -168,7 +168,17 @@ async fn list(request: &Request, env: &Env, db: &D1Database, grant: &Grant) -> R
         (Grant::Owner(_), None) => format!("i.user_id=?2 AND EXISTS ({ACTIVE_ACCOUNT})"),
         (Grant::Key { .. }, _) => format!("EXISTS ({KEY_ACTIVE})"),
     };
-    let response = if selected.is_some() { "i.response" } else { "json_set(i.response,'$._sealed',i.credentials)" };
+    // Privacy finding P-02: provider credentials are sealed per identity record.
+    // Only the owning account session may decrypt them. An admin key gets the
+    // identity shape with empty token fields; the reference scope for third-party
+    // tokens is account ownership, never a project key such as users.read.
+    let response = match (grant, selected.is_some()) {
+        (Grant::Owner(_), false) => "json_set(i.response,'$._sealed',i.credentials)",
+        (Grant::Owner(_), true) => "i.response",
+        (Grant::Key { .. }, _) => {
+            "json_set(i.response,'$.providerAccessToken','','$.providerRefreshToken','','$.providerIdToken','')"
+        }
+    };
     let source = format!(
         "SELECT i.id AS cursor_key,coalesce(i.source_sequence,i.rowid) AS sequence,
                 i.user_id AS identity_owner,i.provider AS identity_provider,i.provider_uid AS identity_uid,

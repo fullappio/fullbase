@@ -28,6 +28,10 @@ pub(crate) fn private_key(request: &Request, env: &Env) -> Result<Option<String>
     })
 }
 
+pub(crate) fn verification_key(request: &Request, env: &Env) -> Result<Option<Value>> {
+    private_key(request, env)?.as_deref().map(public_key).transpose()
+}
+
 pub(crate) fn public_key(private: &str) -> Result<Value> {
     let key: Value = serde_json::from_str(private).map_err(|_| invalid_key())?;
     let n = key["n"].as_str().ok_or_else(invalid_key)?;

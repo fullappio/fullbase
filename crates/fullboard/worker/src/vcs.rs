@@ -362,6 +362,22 @@ impl<'a> Route<'a> {
                 }
             }
             Self::Namespaces(id) => list_namespaces(request, env, &db, &caller, id).await,
+            Self::Jobs => jobs::list(env, &db, &caller.project).await,
+            Self::Job(id) => {
+                if query_flag(request, "refresh") {
+                    if let Err(error) = jobs::refresh(env).await {
+                        worker::console_error!("Failed to consume or prune VCS jobs: {error}");
+                    }
+                }
+                match jobs::status(env, &db, &caller.project, id).await? {
+                    Some(job) => private_json(&job),
+                    None => http::error(
+                        404,
+                        "job_not_found",
+                        "VCS job with the requested ID could not be found.",
+                    ),
+                }
+            }
             Self::Repositories(id) => list_repositories(request, env, &db, &caller, id).await,
             Self::Repository(id, repository) => get_repository(request, env, &db, &caller, id, repository).await,
             Self::Branches(id, repository) => list_branches(request, env, &db, &caller, id, repository).await,
@@ -1598,6 +1614,12 @@ fn request_param(request: &Request, name: &str) -> String {
         .ok()
         .and_then(|url| url.query_pairs().filter(|(key, _)| key == name).last().map(|(_, value)| value.into_owned()))
         .unwrap_or_default()
+}
+
+fn query_flag(request: &Request, name: &str) -> bool {
+    request.url().ok().is_some_and(|url| {
+        url.query_pairs().any(|(key, value)| key == name && matches!(value.as_ref(), "1" | "true"))
+    })
 }
 
 async fn callback(request: &mut Request, env: &Env, provider: Provider) -> Result<Response> {
@@ -4467,9 +4489,9 @@ async fn events(request: &mut Request, env: &Env, provider: Provider) -> Result<
             ParsedEvent::Other => None,
         })
         .collect::<Vec<_>>();
-    // Fallback consumer for deployments that have not wired the scheduled
-    // hook yet; it is idempotent and bounded.
-    if let Err(error) = scheduled(env).await {
+    // Consume the jobs this delivery just created (and any row a previous
+    // delivery left pending); the pass is bounded and idempotent.
+    if let Err(error) = jobs::scheduled(env).await {
         worker::console_error!("Failed to consume or prune VCS jobs: {error}");
     }
     private_json_status(&json!({"events": serialized}), 200)
@@ -5201,132 +5223,5 @@ async fn insert_job(
         )?
         .run()
         .await;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Job consumer and retention
-// ---------------------------------------------------------------------------
-
-const VCS_JOB_BATCH: usize = 50;
-const VCS_JOB_LEASE_MS: i64 = 120_000;
-const VCS_BUILD_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-const VCS_TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-const VCS_PRUNE_BATCH: usize = 500;
-
-/// Consume a bounded batch of VCS jobs and prune expired terminal rows. The
-/// scheduler should call this every minute; webhook deliveries also call it as
-/// a fallback so a low-traffic deployment still makes progress.
-pub(crate) async fn scheduled(env: &Env) -> Result<()> {
-    let db = env.d1("PLATFORM")?;
-    process_jobs(&db).await?;
-    prune_jobs(&db).await
-}
-
-#[derive(Deserialize)]
-struct ClaimedJob {
-    project_id: String,
-    id: String,
-    kind: String,
-    attempts: u32,
-    created_at_ms: i64,
-}
-
-async fn process_jobs(db: &D1Database) -> Result<()> {
-    let now = now_ms();
-    let lease = identifiers::random_hex::<16>()?;
-    let lease_until = now + VCS_JOB_LEASE_MS;
-    let claimed = db
-        .prepare(
-            "UPDATE platform_vcs_jobs
-             SET status='processing', lease=?1, lease_until_ms=?2, attempts=attempts+1, updated_at=?3
-             WHERE (project_id,id) IN (
-               SELECT project_id,id FROM platform_vcs_jobs
-               WHERE (status='pending' AND available_at_ms<=?4)
-                  OR (status='processing' AND lease_until_ms<?4)
-               ORDER BY available_at_ms, created_at_ms, project_id, id
-               LIMIT ?5
-             )
-             RETURNING project_id,id,kind,attempts,created_at_ms",
-        )
-        .bind_refs(
-            [
-                D1Type::Text(&lease),
-                D1Type::Real(lease_until as f64),
-                D1Type::Text(&stamp()?),
-                D1Type::Real(now as f64),
-                D1Type::Integer(VCS_JOB_BATCH as i32),
-            ]
-            .iter(),
-        )?
-        .all()
-        .await?
-        .results::<ClaimedJob>()?;
-    for job in claimed {
-        let (status, error, available, finished) = match job.kind.as_str() {
-            "webhook" | "installation" => ("done", "", 0, Some(now)),
-            "build" if job.attempts >= 10 || now.saturating_sub(job.created_at_ms) > VCS_BUILD_TTL_MS => {
-                worker::console_warn!(
-                    "VCS build job {} for project {} expired without a compute consumer",
-                    job.id,
-                    job.project_id
-                );
-                ("failed", "No compute consumer is configured for VCS builds.", 0, Some(now))
-            }
-            "build" => ("pending", "", now + 60_000 * i64::from(job.attempts.max(1)), None),
-            _ => ("failed", "Unknown VCS job kind.", 0, Some(now)),
-        };
-        db.prepare(
-            "UPDATE platform_vcs_jobs
-             SET status=?3, last_error=?4, available_at_ms=?5, finished_at_ms=?6,
-                 lease='', lease_until_ms=0, updated_at=?7
-             WHERE project_id=?1 AND id=?2 AND lease=?8",
-        )
-        .bind_refs(
-            [
-                D1Type::Text(&job.project_id),
-                D1Type::Text(&job.id),
-                D1Type::Text(status),
-                D1Type::Text(error),
-                D1Type::Real(available as f64),
-                finished.map_or(D1Type::Null, |value| D1Type::Real(value as f64)),
-                D1Type::Text(&stamp()?),
-                D1Type::Text(&lease),
-            ]
-            .iter(),
-        )?
-        .run()
-        .await?;
-    }
-    Ok(())
-}
-
-async fn prune_jobs(db: &D1Database) -> Result<()> {
-    let now = now_ms();
-    db.batch(vec![
-        db.prepare(
-            "DELETE FROM platform_vcs_jobs WHERE rowid IN (
-               SELECT rowid FROM platform_vcs_jobs
-               WHERE status IN ('done','failed') AND finished_at_ms IS NOT NULL AND finished_at_ms < ?1
-               ORDER BY finished_at_ms LIMIT ?2
-             )",
-        )
-        .bind_refs(
-            [D1Type::Real((now - VCS_TERMINAL_RETENTION_MS) as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter(),
-        )?,
-        db.prepare(
-            "DELETE FROM platform_vcs_pkce WHERE rowid IN (
-               SELECT rowid FROM platform_vcs_pkce WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
-             )",
-        )
-        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter())?,
-        db.prepare(
-            "DELETE FROM platform_vcs_state_locks WHERE rowid IN (
-               SELECT rowid FROM platform_vcs_state_locks WHERE expires_at_ms < ?1 ORDER BY expires_at_ms LIMIT ?2
-             )",
-        )
-        .bind_refs([D1Type::Real(now as f64), D1Type::Integer(VCS_PRUNE_BATCH as i32)].iter())?,
-    ])
-    .await?;
     Ok(())
 }

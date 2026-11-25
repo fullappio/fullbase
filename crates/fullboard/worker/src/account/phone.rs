@@ -120,8 +120,8 @@ struct Proof {
 }
 
 async fn issue_token(request: &mut Request, env: &Env) -> Result<Response> {
-    let (project, key) = match access::require(request, env, Scope::SessionsWrite).await? {
-        Access::Granted { project, key_digest, .. } => (project, key_digest),
+    let (project, key, session) = match access::require(request, env, Scope::SessionsWrite).await? {
+        Access::Granted { project, key_digest, session, .. } => (project, key_digest, session),
         Access::Denied(denial) => return denial.response(),
     };
     let input = match input::<TokenInput>(request).await? {

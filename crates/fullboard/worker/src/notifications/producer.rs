@@ -189,24 +189,14 @@ fn classify(row: OutboxRow) -> Option<Event> {
         "transfer.create" | "transfer.update" => {
             let project = row.transfer_project?;
             let team = row.team_id.filter(|team| !team.is_empty())?;
-            Some(Event::Transfer {
-                project,
-                team,
-                at,
-                claimed: row.audit_event == "transfer.update",
-            })
+            Some(Event::Transfer { project, team, at, claimed: row.audit_event == "transfer.update" })
         }
         audit if audit.starts_with("backup.") => {
             let status = row.status?;
             if !matches!(status.as_str(), "completed" | "ready" | "success" | "failed") {
                 return None;
             }
-            Some(Event::Backup {
-                project: row.project_id,
-                backup: row.payload_id.unwrap_or_default(),
-                status,
-                at,
-            })
+            Some(Event::Backup { project: row.project_id, backup: row.payload_id.unwrap_or_default(), status, at })
         }
         audit if audit.starts_with("usage.") => {
             if !row.event.contains("threshold") && !audit.contains("threshold") {
@@ -230,20 +220,11 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
         Event::Deployment { project, deployment, resource_type, resource_id, status, at } => {
             let Some(project) = load_project(db, &project).await? else { return Ok(0) };
             let succeeded = status == "ready";
-            let (headline, state) = if succeeded {
-                ("Deployment succeeded", "succeeded")
-            } else {
-                ("Deployment failed", "failed")
-            };
-            let resource = if resource_type.is_empty() {
-                resource_id
-            } else {
-                format!("{resource_type} '{resource_id}'")
-            };
-            let body = format!(
-                "Deployment {deployment} for {resource} in project '{}' {state}.",
-                project.name
-            );
+            let (headline, state) =
+                if succeeded { ("Deployment succeeded", "succeeded") } else { ("Deployment failed", "failed") };
+            let resource =
+                if resource_type.is_empty() { resource_id } else { format!("{resource_type} '{resource_id}'") };
+            let body = format!("Deployment {deployment} for {resource} in project '{}' {state}.", project.name);
             let dedupe = format!("deployment:{deployment}:{status}");
             let recipients = members(db, &project).await?;
             insert(
@@ -297,17 +278,7 @@ async fn emit(db: &D1Database, event: Event) -> Result<usize> {
             body.push('.');
             let dedupe = format!("usage:{metric}:{period}:{}", threshold.unwrap_or_default());
             let recipients = members(db, &project).await?;
-            insert(
-                db,
-                &project,
-                &recipients,
-                &dedupe,
-                "warning",
-                "Usage threshold reached",
-                &body,
-                &at,
-            )
-            .await
+            insert(db, &project, &recipients, &dedupe, "warning", "Usage threshold reached", &body, &at).await
         }
         Event::Invitation { membership, user, team_name, at } => {
             let Some(project) = load_project(db, TENANT).await? else { return Ok(0) };
@@ -397,12 +368,7 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
     };
     let status = if firing { "firing" } else { "resolved" };
     let dedupe = format!("monitor:{}:{status}:{changed}", alert.monitor_id);
-    let headline = format!(
-        "[{}] {} · {}",
-        if firing { "Firing" } else { "Resolved" },
-        alert.name,
-        project.name
-    );
+    let headline = format!("[{}] {} · {}", if firing { "Firing" } else { "Resolved" }, alert.name, project.name);
     let comparator = match alert.comparator.as_str() {
         "greaterThan" => "above",
         "greaterThanEqual" => "at or above",
@@ -411,10 +377,7 @@ async fn alert_notice(db: &D1Database, alert: AlertRow) -> Result<usize> {
         _ => "beyond",
     };
     let body = if firing {
-        format!(
-            "{} reached {}, {comparator} the {} threshold.",
-            alert.metric, alert.value, alert.threshold
-        )
+        format!("{} reached {}, {comparator} the {} threshold.", alert.metric, alert.value, alert.threshold)
     } else {
         format!(
             "{} is back to {}, no longer {comparator} the {} threshold.",
@@ -529,26 +492,25 @@ async fn insert(
             format!("delete(\"user:{}\")", recipient.id),
         ])?;
         statements.push(
-            db.prepare(INSERT_NOTICE)
-                .bind_refs(
-                    [
-                        D1Type::Text(&project.id),
-                        D1Type::Text(&project.sequence),
-                        D1Type::Text(&id),
-                        D1Type::Text(&message_id),
-                        D1Type::Text(&recipient_hash),
-                        D1Type::Text(kind),
-                        D1Type::Text(&recipient.id),
-                        D1Type::Text(&recipient.sequence),
-                        D1Type::Text(&project.team_id),
-                        D1Type::Text(&project.team_sequence),
-                        D1Type::Text(&title),
-                        D1Type::Text(&body),
-                        D1Type::Text(&permissions),
-                        D1Type::Text(&created),
-                    ]
-                    .iter(),
-                )?,
+            db.prepare(INSERT_NOTICE).bind_refs(
+                [
+                    D1Type::Text(&project.id),
+                    D1Type::Text(&project.sequence),
+                    D1Type::Text(&id),
+                    D1Type::Text(&message_id),
+                    D1Type::Text(&recipient_hash),
+                    D1Type::Text(kind),
+                    D1Type::Text(&recipient.id),
+                    D1Type::Text(&recipient.sequence),
+                    D1Type::Text(&project.team_id),
+                    D1Type::Text(&project.team_sequence),
+                    D1Type::Text(&title),
+                    D1Type::Text(&body),
+                    D1Type::Text(&permissions),
+                    D1Type::Text(&created),
+                ]
+                .iter(),
+            )?,
         );
     }
     if statements.is_empty() {
@@ -572,11 +534,7 @@ fn md5_hex(value: &str) -> String {
 }
 
 fn stamp(value: &str) -> String {
-    if value.is_empty() {
-        iso(Date::now().as_millis() as i64).unwrap_or_default()
-    } else {
-        value.to_owned()
-    }
+    if value.is_empty() { iso(Date::now().as_millis() as i64).unwrap_or_default() } else { value.to_owned() }
 }
 
 fn clip(value: &str) -> String {

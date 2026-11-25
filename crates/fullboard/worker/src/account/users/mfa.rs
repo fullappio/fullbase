@@ -224,7 +224,7 @@ async fn delete_authenticator(db: &D1Database, grant: &Grant, user: &str) -> Res
     if row.results::<Value>()?.is_empty() {
         return authenticator_missing();
     }
-    Ok(Response::empty()?.with_status(204))
+    no_content()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -310,7 +310,9 @@ async fn replace_recovery(env: &Env, db: &D1Database, grant: &Grant, user: &str,
         )
         .bind_refs(claim.iter().chain([&D1Type::Text(&stamp)]))?;
     let body = json!({"recoveryCodes": &codes});
-    let payload = body.to_string();
+    // Recovery codes are credentials: the reference marks the field sensitive
+    // for events, so the outbox and its webhook/function fan-out get no codes.
+    let payload = json!({"recoveryCodes": []}).to_string();
     let audit = db
         .prepare(
             "INSERT INTO platform_outbox (project_id, actor_id, event, audit_event, audit_resource, payload, created_at)

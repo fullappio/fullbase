@@ -354,7 +354,7 @@ function PasskeysCard({
       <ConfirmActionDialog
         open={deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
-        title="Delete passkey"
+        title={t('Delete passkey')}
         description={
           <>
             {t(
@@ -404,26 +404,46 @@ function RecoveryCodesCard({
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false)
 
   const hasCodes = (storedCodes?.length ?? 0) > 0
+  // A code set cannot be generated while the current state is unknown: the
+  // create route answers 409 once codes exist, and the user should not have to
+  // discover that through an error toast.
+  const stateUnavailable = isLoading || (isError && storedCodes === undefined)
   const generationDisabledReason = !mfaEnabled
     ? t('Enable MFA for this user before generating recovery codes.')
-    : null
+    : isLoading
+      ? t('Loading recovery codes...')
+      : isError
+        ? t('Recovery code state could not be loaded.')
+        : null
 
   const showCodes = (codes: string[]) => {
     setDisplayedCodes(codes)
     setCodesDialogOpen(true)
   }
 
+  const handleCodesError = (error: unknown, fallback: string) => {
+    if (isAppwriteHttpStatus(error, 409)) {
+      void refetch()
+      toast.error(t('Recovery codes already exist for this user.'))
+      return
+    }
+    toast.error(getErrorMessage(error, t(fallback)))
+  }
+
   const handleCreate = () => {
     createCodes.mutate(undefined, {
       onSuccess: (data) => {
-        showCodes(data.recoveryCodes ?? [])
+        const codes = data.recoveryCodes ?? []
+        if (codes.length === 0) {
+          void refetch()
+          toast.error(t('Failed to create recovery codes'))
+          return
+        }
+        showCodes(codes)
         toast.success(t('Recovery codes generated'))
       },
-      onError: (error) => {
-        toast.error(
-          getErrorMessage(error, t('Failed to generate recovery codes')),
-        )
-      },
+      onError: (error) =>
+        handleCodesError(error, 'Failed to create recovery codes'),
     })
   }
 
@@ -431,14 +451,18 @@ function RecoveryCodesCard({
     updateCodes.mutate(undefined, {
       onSuccess: (data) => {
         setRegenerateDialogOpen(false)
-        showCodes(data.recoveryCodes ?? [])
+        const codes = data.recoveryCodes ?? []
+        if (codes.length === 0) {
+          void refetch()
+          toast.error(t('Failed to regenerate recovery codes'))
+          return
+        }
+        showCodes(codes)
         toast.success(t('Recovery codes regenerated'))
       },
       onError: (error) => {
         setRegenerateDialogOpen(false)
-        toast.error(
-          getErrorMessage(error, t('Failed to regenerate recovery codes')),
-        )
+        handleCodesError(error, 'Failed to regenerate recovery codes')
       },
     })
   }
@@ -482,7 +506,9 @@ function RecoveryCodesCard({
                       className="h-8 gap-1.5 text-[13px]"
                       onClick={() => setRegenerateDialogOpen(true)}
                       disabled={
-                        !!generationDisabledReason || updateCodes.isPending
+                        !!generationDisabledReason ||
+                        stateUnavailable ||
+                        updateCodes.isPending
                       }
                     >
                       <RefreshCw className="h-4 w-4" />
@@ -505,7 +531,9 @@ function RecoveryCodesCard({
                     className="h-8 gap-1.5 text-[13px]"
                     onClick={handleCreate}
                     disabled={
-                      !!generationDisabledReason || createCodes.isPending
+                      !!generationDisabledReason ||
+                      stateUnavailable ||
+                      createCodes.isPending
                     }
                   >
                     <KeyRound className="h-4 w-4" />
@@ -530,7 +558,7 @@ function RecoveryCodesCard({
         ) : isError ? (
           <div className="rounded-lg border border-border bg-muted/30 p-6 text-center">
             <p className="mb-3 text-[14px] font-medium text-foreground">
-              {t('Failed to load recovery codes')}
+              {t('Failed to get recovery codes')}
             </p>
             <Button
               variant="outline"
@@ -563,9 +591,7 @@ function RecoveryCodesCard({
               {t('MFA is disabled for this user')}
             </AlertTitle>
             <AlertDescription className="text-[12px] text-muted-foreground">
-              {t(
-                'Enable MFA from the user overview before generating recovery codes.',
-              )}
+              {t('Enable MFA for this user before generating recovery codes.')}
             </AlertDescription>
           </Alert>
         ) : (

@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -425,7 +425,7 @@ const storageJsonl =
       encryption: false,
       compression: "none",
     },
-    blob: "video/clip.mp4",
+    blob: join(blobs, "video/clip.mp4"),
   }) +
   "\n";
 
@@ -452,11 +452,13 @@ const readRejected = (dir) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
+const blobFile = (object) => (isAbsolute(object.path) ? object.path : join(blobs, object.path));
+
 const r2 = new Map();
 function uploadPlan(dir, label) {
   const objects = readObjects(dir);
   objects.forEach((object) => {
-    const bytes = readFileSync(join(blobs, object.path));
+    const bytes = readFileSync(blobFile(object));
     assert.equal(bytes.length, object.size, `${label}: ${object.object_key} size`);
     assert.equal(sha256(bytes), object.sha256, `${label}: ${object.object_key} digest`);
     assert.ok(object.mime_type && !object.mime_type.includes(";"), `${label}: ${object.object_key} content type`);
@@ -471,7 +473,7 @@ function roundTrip(object) {
   const stored = r2.get(`${object.bucket}/${object.object_key}`);
   assert.ok(stored, `object ${object.bucket}/${object.object_key} was never uploaded`);
   assert.equal(sha256(stored.bytes), object.sha256);
-  assert.deepEqual(stored.bytes, readFileSync(join(blobs, object.path)));
+  assert.deepEqual(stored.bytes, readFileSync(blobFile(object)));
   assert.equal(stored.mime, object.mime_type);
 }
 
@@ -615,7 +617,7 @@ try {
   avatarBundle.objects.forEach(roundTrip);
   pass("avatars-objects plans the namespaced keys and verifies every byte");
 
-  expectStatus(run(["avatars-sql"], avatarsJsonl), 0, "avatars-sql");
+  db.exec(expectStatus(run(["avatars-sql"], avatarsJsonl), 0, "avatars-sql").stdout);
   assert.equal(count("platform_user_photos"), 1);
   assert.equal(count("platform_team_photos"), 1);
   const userRow = db
@@ -654,7 +656,7 @@ try {
   assert.equal(sourceRow.object_key, storagePlan[0].object_key);
   const sourceObject = { ...storagePlan[0], bucket: "FILES" };
   r2.set(`${sourceObject.bucket}/${sourceObject.object_key}`, {
-    bytes: readFileSync(join(blobs, sourceObject.path)),
+    bytes: readFileSync(blobFile(sourceObject)),
     mime: sourceObject.mime_type,
   });
   roundTrip(sourceObject);
@@ -686,7 +688,7 @@ try {
   videoBundle.objects.forEach(roundTrip);
   pass("videos-objects plans every family under videos/{project} and verifies bytes");
 
-  expectStatus(run(["videos-sql"], videosJsonl), 0, "videos-sql");
+  db.exec(expectStatus(run(["videos-sql"], videosJsonl), 0, "videos-sql").stdout);
   assert.equal(count("platform_video_profiles"), 1);
   assert.equal(count("platform_videos"), 1);
   assert.equal(count("platform_video_renditions"), 1);
@@ -747,8 +749,8 @@ try {
       `video bundle ${file} is not deterministic`,
     );
   }
-  expectStatus(run(["avatars-sql"], avatarsJsonl), 0, "avatars-sql again");
-  expectStatus(run(["videos-sql"], videosJsonl), 0, "videos-sql again");
+  db.exec(expectStatus(run(["avatars-sql"], avatarsJsonl), 0, "avatars-sql again").stdout);
+  db.exec(expectStatus(run(["videos-sql"], videosJsonl), 0, "videos-sql again").stdout);
   assert.deepEqual(snapshot(), before);
   assert.equal(count("platform_outbox", null), 0);
   assert.equal(count("platform_webhook_deliveries", null), 0);

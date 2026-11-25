@@ -1,0 +1,299 @@
+{
+  "reference": "f5ceb0b92ad128b13f81110b85f63d044d426654",
+  "scenarios": [
+    {
+      "id": "storage_buckets_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/XList.php:43:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 5,
+        "/buckets/0/$id": "storage-acl-any",
+        "/buckets/1/$id": "storage-acl-users",
+        "/buckets/2/$id": "storage-acl-user",
+        "/buckets/3/$id": "storage-acl-team",
+        "/buckets/4/$id": "storage-acl-file"
+      }
+    },
+    {
+      "id": "storage_buckets_get",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/storage-acl-any",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "storage-acl-any",
+        "/name": "storage-acl-any",
+        "/description": "",
+        "/enabled": true,
+        "/fileSecurity": false,
+        "/maximumFileSize": 5242880,
+        "/allowedFileExtensions": [],
+        "/compression": "none",
+        "/encryption": false,
+        "/antivirus": false,
+        "/transformations": true,
+        "/stripMetadata": false,
+        "/totalSize": 0,
+        "/$permissions": [
+          "read(\"any\")"
+        ]
+      }
+    },
+    {
+      "id": "storage_buckets_create",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Create.php:61:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "json_body": {
+        "bucketId": "buckets-crud-a",
+        "name": "Buckets CRUD",
+        "description": "Bucket lifecycle",
+        "permissions": [],
+        "fileSecurity": false,
+        "enabled": true,
+        "maximumFileSize": 1048576,
+        "allowedFileExtensions": [
+          "txt"
+        ],
+        "compression": "none",
+        "encryption": false,
+        "antivirus": false,
+        "transformations": true,
+        "stripMetadata": false
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "buckets-crud-a",
+        "/name": "Buckets CRUD",
+        "/description": "Bucket lifecycle",
+        "/enabled": true,
+        "/fileSecurity": false,
+        "/maximumFileSize": 1048576,
+        "/allowedFileExtensions": [
+          "txt"
+        ],
+        "/compression": "none",
+        "/encryption": false,
+        "/antivirus": false,
+        "/transformations": true,
+        "/stripMetadata": false,
+        "/totalSize": 0,
+        "/$permissions": []
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "storage_buckets_get_created",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/buckets-crud-a",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "buckets-crud-a",
+        "/name": "Buckets CRUD",
+        "/description": "Bucket lifecycle"
+      }
+    },
+    {
+      "id": "storage_buckets_update",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Update.php:48:PUT",
+      "method": "PUT",
+      "path": "/v1/storage/buckets/buckets-crud-a",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "json_body": {
+        "name": "Buckets CRUD updated",
+        "description": "Updated bucket",
+        "enabled": false
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/$id": "buckets-crud-a",
+        "/name": "Buckets CRUD updated",
+        "/description": "Updated bucket",
+        "/enabled": false
+      },
+      "normalize_json_pointers": [
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "storage_buckets_delete",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Delete.php:32:DELETE",
+      "method": "DELETE",
+      "path": "/v1/storage/buckets/buckets-crud-a",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 204
+    },
+    {
+      "id": "storage_buckets_deleted_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/buckets-crud-a",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "storage_bucket_not_found"
+      }
+    },
+    {
+      "id": "storage_buckets_duplicate",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Create.php:61:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "json_body": {
+        "bucketId": "storage-acl-any",
+        "name": "Duplicate"
+      },
+      "expected_status": 409,
+      "expect_json": {
+        "/type": "storage_bucket_already_exists"
+      }
+    },
+    {
+      "id": "storage_buckets_missing_name",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Create.php:61:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "json_body": {
+        "bucketId": "buckets-invalid-a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "storage_buckets_invalid_id",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/not%20a%20bucket",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 400,
+      "expect_json": {
+        "/type": "general_argument_invalid"
+      }
+    },
+    {
+      "id": "storage_buckets_guest_denied",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/XList.php:43:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a"
+      },
+      "expected_status": 401,
+      "expect_json": {
+        "/type": "general_unauthorized_scope"
+      }
+    },
+    {
+      "id": "storage_buckets_cross_project_missing",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/storage-acl-users",
+      "headers": {
+        "x-appwrite-project": "parity-storage-b",
+        "x-appwrite-key": "standard_synthetic_storage_acl_b"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "storage_bucket_not_found"
+      }
+    },
+    {
+      "id": "storage_buckets_other_project_list",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/XList.php:43:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-b",
+        "x-appwrite-key": "standard_synthetic_storage_acl_b"
+      },
+      "expected_status": 200,
+      "expect_json": {
+        "/total": 1,
+        "/buckets/0/$id": "storage-acl-any"
+      }
+    },
+    {
+      "id": "storage_buckets_create_other_project",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Create.php:61:POST",
+      "method": "POST",
+      "path": "/v1/storage/buckets",
+      "headers": {
+        "x-appwrite-project": "parity-storage-b",
+        "x-appwrite-key": "standard_synthetic_storage_acl_b"
+      },
+      "json_body": {
+        "bucketId": "buckets-crud-a",
+        "name": "Buckets CRUD other",
+        "encryption": false,
+        "antivirus": false
+      },
+      "expected_status": 201,
+      "expect_json": {
+        "/$id": "buckets-crud-a",
+        "/name": "Buckets CRUD other"
+      },
+      "normalize_json_pointers": [
+        "/$createdAt",
+        "/$updatedAt"
+      ]
+    },
+    {
+      "id": "storage_buckets_project_scoped_ids",
+      "contract_id": "http:src/Appwrite/Platform/Modules/Storage/Http/Buckets/Get.php:32:GET",
+      "method": "GET",
+      "path": "/v1/storage/buckets/buckets-crud-a",
+      "headers": {
+        "x-appwrite-project": "parity-storage-a",
+        "x-appwrite-key": "standard_synthetic_storage_acl_a"
+      },
+      "expected_status": 404,
+      "expect_json": {
+        "/type": "storage_bucket_not_found"
+      }
+    }
+  ]
+}

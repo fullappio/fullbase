@@ -92,13 +92,16 @@ pub fn is_sensitive_header(name: &str) -> bool {
 /// that this module does not know about yet.
 pub fn loggable_header(name: &str, value: &str) -> String {
     let name = name.trim().to_ascii_lowercase();
+    if value.trim().is_empty() {
+        return String::new();
+    }
     if is_sensitive_header(&name) {
-        return placeholder(value, REDACTED_TOKEN);
+        return REDACTED_TOKEN.to_owned();
     }
     if LOGGABLE_HEADERS.contains(&name.as_str()) {
-        return placeholder(&redact_text(value), REDACTED);
+        return redact_text(value);
     }
-    placeholder(value, REDACTED)
+    REDACTED.to_owned()
 }
 
 /// Alias that reads as the operation it performs at a call site:
@@ -419,11 +422,15 @@ fn secret_assignment(word: &str) -> Option<&str> {
         if !matches!(byte, b'=' | b':') {
             continue;
         }
-        let key_start = word[..index]
+        let before = &word[..index];
+        let key_end = before
+            .trim_end_matches(|character: char| !character.is_ascii_alphanumeric() && !matches!(character, '_' | '-'))
+            .len();
+        let key_start = before[..key_end]
             .rfind(|character: char| !character.is_ascii_alphanumeric() && !matches!(character, '_' | '-'))
             .map(|position| position + 1)
             .unwrap_or(0);
-        let key = &word[key_start..index];
+        let key = &before[key_start..key_end];
         let rest = word[index + 1..].trim_start();
         let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
         let value_end = rest

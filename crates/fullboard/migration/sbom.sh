@@ -644,6 +644,7 @@ else:
             "licenseStatus": "unknown",
             "relationship": relationship,
             "direct": relationship == "direct",
+            "products": [],
             "class": "unknown",
             "native": None,
             "links": None,
@@ -681,6 +682,7 @@ for key, package in npm_lock["packages"].items():
         "licenseStatus": "declared" if package.get("license") else "missing",
         "relationship": "direct" if direct else "transitive",
         "direct": direct,
+        "products": ["worker"],
         "class": "host",
         "native": native,
         "source": "registry",
@@ -696,6 +698,8 @@ components = sorted(
         component["ecosystem"],
         component["name"].lower(),
         component["version"],
+        component["id"],
+        component["source"],
     ),
 )
 

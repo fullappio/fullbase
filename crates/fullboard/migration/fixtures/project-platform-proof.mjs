@@ -55,7 +55,8 @@ function splitSql(sql) {
     if (/^\s*CREATE TRIGGER/i.test(line)) trigger = true;
     const joined = buffer.join("\n");
     if (trigger) {
-      if (/\bEND;\s*$/i.test(joined)) {
+      const last = joined.split("\n").at(-1);
+      if (/^END;$/i.test(last)) {
         statements.push(joined);
         buffer = [];
         trigger = false;

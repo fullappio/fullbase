@@ -588,6 +588,27 @@ fn port_target(source: &str) -> Option<&'static str> {
         | "src/Appwrite/Platform/Modules/Organization/Http/Projects/Delete.php" => {
             Some("crates/fullboard/worker/src/project/directory/write.rs")
         }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Organization/Http/Projects/Keys/") => {
+            Some("crates/fullboard/worker/src/project/directory/organization_keys.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Organization/Http/Transfers/") => {
+            Some("crates/fullboard/worker/src/project/directory/transfers.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Projects/Http/Schedules/") => {
+            Some("crates/fullboard/worker/src/project/directory/schedules.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Projects/Http/Stages/") => {
+            Some("crates/fullboard/worker/src/project/directory/stages.rs")
+        }
+        "src/Appwrite/Platform/Modules/Projects/Http/Projects/Team/Update.php" => {
+            Some("crates/fullboard/worker/src/project/directory/team.rs")
+        }
+        "src/Appwrite/Platform/Modules/Projects/Http/Projects/Auth/MockNumbers/Update.php" => {
+            Some("crates/fullboard/worker/src/project/directory/mocks.rs")
+        }
+        "src/Appwrite/Platform/Modules/Projects/Http/Projects/Templates/Email/Delete.php" => {
+            Some("crates/fullboard/worker/src/project/templates.rs")
+        }
         "bin/schedule-functions"
         | "src/Appwrite/Platform/Tasks/ScheduleFunctions.php"
         | "src/Appwrite/Schedule/Source/Functions.php" => {
@@ -725,6 +746,27 @@ fn port_target(source: &str) -> Option<&'static str> {
         "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Duplicate/Create.php"
         | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Duplicate/Create.php" => {
             Some("crates/fullboard/worker/src/project/compute/duplicates.rs")
+        }
+        "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Template/Create.php"
+        | "src/Appwrite/Platform/Modules/Functions/Http/Deployments/Vcs/Create.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Template/Create.php"
+        | "src/Appwrite/Platform/Modules/Sites/Http/Deployments/Vcs/Create.php" => {
+            Some("crates/fullboard/worker/src/project/compute/remote.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/MockPhone/") => {
+            Some("crates/fullboard/worker/src/project/mocks.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Templates/Email/") => {
+            Some("crates/fullboard/worker/src/project/templates.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/SMTP/") => {
+            Some("crates/fullboard/worker/src/project/smtp.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/LDAP/") => {
+            Some("crates/fullboard/worker/src/project/ldap.rs")
+        }
+        path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Videos/Profiles/") => {
+            Some("crates/fullboard/worker/src/project/videos.rs")
         }
         path if path.starts_with("src/Appwrite/Platform/Modules/Project/Http/Project/Platforms/")
             || path.starts_with("src/Appwrite/Utopia/Response/Model/Platform") =>
@@ -919,6 +961,8 @@ fn port_state(source: &str) -> &'static str {
                     | "crates/fullboard/worker/src/migrations.rs"
                     | "crates/fullboard/worker/src/reviews.rs"
                     | "crates/fullboard/worker/src/s3.rs"
+                    | "crates/fullboard/worker/src/project/smtp.rs"
+                    | "crates/fullboard/worker/src/project/ldap.rs"
             )
         }) =>
         {
@@ -940,8 +984,7 @@ fn port_state(source: &str) -> &'static str {
             || RECORD_QUERY_MUTATION_ACTIONS.contains(&path)
             || CATALOG_WRITE_ACTIONS.contains(&path)
             || schema_write_action(path)
-            || storage_action(path)
-            || file_token_action(path) =>
+            || storage_action(path) =>
         {
             "partially_implemented"
         }

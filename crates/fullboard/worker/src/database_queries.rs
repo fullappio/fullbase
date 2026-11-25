@@ -123,9 +123,9 @@ impl Field {
         use Catalog::*;
         use ValueKind::*;
         let (sql, kind) = match (catalog, name) {
-            (Attributes | Indexes, "$id") => ("cursor_key", Text),
-            (Attributes | Indexes, "$sequence") => ("sequence", Integer),
+            (Attributes, "$id") => ("cursor_key", Text),
             (Indexes, "$id") => ("json_extract(response, '$.\"$id\"')", Text),
+            (Attributes | Indexes, "$sequence") => ("sequence", Integer),
             (_, "$id") => ("cursor_key", Text),
             (Projects, "$createdAt") => ("project_created_at", Text),
             (_, "$createdAt") => ("json_extract(response, '$.\"$createdAt\"')", Text),
@@ -271,7 +271,7 @@ impl Field {
             (Attributes, "size") => ("json_extract(response, '$.size')", Integer),
             (Attributes, "required") => ("json_extract(response, '$.required')", Boolean),
             (Attributes, "array") => ("json_extract(response, '$.array')", Boolean),
-            (Indexes, "attributes") => return Err(QueryError::Unsupported),
+            (Indexes, "attributes") => ("json_extract(response, '$.attributes')", TextArray),
             (Records(..) | RecordList(..), name) => {
                 let (columns, family) = catalog.record_fields().ok_or(QueryError::Invalid)?;
                 return record_field(name, columns, family);
@@ -386,11 +386,31 @@ fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<
         let path = document_path(name)?;
         return Ok(Field { sql: Cow::Owned(format!("json_extract(response, '{path}')")), kind: ValueKind::Dynamic });
     }
-    let column = columns.iter().find(|column| column.key == name && column.available()).ok_or(QueryError::Invalid)?;
+    let column = columns.iter().find(|column| column.key == name && column.available()).ok_or_else(|| {
+        // A dotted path on a declared object attribute is a reference feature
+        // this runtime does not evaluate; an ordinary unknown key is invalid.
+        if let Some((prefix, _)) = name.split_once('.') {
+            if columns.iter().any(|column| column.key == prefix && column.available() && column.kind == "object") {
+                return QueryError::Unsupported;
+            }
+        }
+        QueryError::Invalid
+    })?;
     // Only server-side schema keys from this alphabet can become SQL path
     // expressions. Filter values are bound independently as JSON.
-    if !valid_id(name) || column.array {
+    if !valid_id(name) {
+        return Err(QueryError::Invalid);
+    }
+    if column.kind == "object" {
+        // Object containment/equality filters need JSON object comparison the
+        // D1 query compiler does not implement.
         return Err(QueryError::Unsupported);
+    }
+    let sql = Cow::Owned(format!("json_extract(response, '$.\"{name}\"')"));
+    if column.array {
+        // Array attributes only accept the containment methods and null
+        // checks, so no element type has to be resolved here.
+        return Ok(Field { sql, kind: ValueKind::Array });
     }
     let kind = match column.kind.as_str() {
         "int" | "integer" | "bigint" => ValueKind::Integer,
@@ -406,7 +426,7 @@ fn record_field(name: &str, columns: &[RecordColumn], family: Family) -> Result<
         }
         _ => return Err(QueryError::Unsupported),
     };
-    Ok(Field { sql: Cow::Owned(format!("json_extract(response, '$.\"{name}\"')")), kind })
+    Ok(Field { sql, kind })
 }
 
 fn document_path(name: &str) -> Result<String, QueryError> {
@@ -443,6 +463,16 @@ pub struct Join {
     pub alias: String,
     pub main_attribute: String,
     pub joined_attribute: String,
+    /// A `leftJoin` keeps main rows without a matching joined row, so it adds
+    /// no existence predicate on a read that returns main documents only.
+    pub outer: bool,
+}
+
+/// One `regex` filter. D1 has no `REGEXP` function, so the read fetches the
+/// rows its other predicates select and evaluates the pattern here.
+pub struct RegexFilter {
+    pub attribute: String,
+    pub pattern: Pattern,
 }
 
 /// One aggregate expression of an `aggregate()` read.

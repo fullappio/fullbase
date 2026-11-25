@@ -308,7 +308,13 @@ pub(super) async fn create(
             return Err(error);
         }
     }
-    let fresh = caller(request, env, Scope::FilesWrite).await?;
+    let fresh = match caller(request, env, Scope::FilesWrite).await {
+        Ok(fresh) => fresh,
+        Err(error) => {
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
+            return Err(error);
+        }
+    };
     let fresh = match fresh {
         Ok(fresh)
             if fresh.project == actor.project
@@ -327,7 +333,13 @@ pub(super) async fn create(
             return denial.response();
         }
     };
-    let permissions = fresh.role_permissions("create")?;
+    let permissions = match fresh.role_permissions("create") {
+        Ok(permissions) => permissions,
+        Err(error) => {
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
+            return Err(error);
+        }
+    };
     let now = Date::now().as_millis().to_string();
     let args = [
         actor.project.as_str(),
@@ -341,18 +353,31 @@ pub(super) async fn create(
         &now,
     ]
     .map(D1Type::Text);
-    let ready = db
+    let ready = match db
         .prepare(format!(
             "UPDATE platform_storage_files SET state = 'ready'
          WHERE project_id = ?1 AND bucket_id = ?2 AND id = ?7 AND object_key = ?8 AND state = 'uploading'
            AND reserved_until_ms >= CAST(?9 AS INTEGER) AND EXISTS ({BUCKET_ALLOWED}) RETURNING response",
         ))
-        .bind_refs(args.iter())?
-        .first::<String>(Some("response"))
-        .await?;
-    let Some(response) = ready else {
-        abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
-        return bucket_missing();
+        .bind_refs(args.iter())
+    {
+        Ok(statement) => statement.first::<String>(Some("response")).await,
+        Err(error) => Err(error),
+    };
+    let response = match ready {
+        Ok(Some(response)) => response,
+        Ok(None) => {
+            abandon(env, db, &actor.project, bucket, &id, &object_key).await?;
+            return bucket_missing();
+        }
+        Err(error) => {
+            // A transient D1 failure here happens after the R2 put; compensate
+            // before returning the original error.
+            if let Err(cleanup) = abandon(env, db, &actor.project, bucket, &id, &object_key).await {
+                worker::console_error!("Failed to compensate an upload after a D1 error: {cleanup}");
+            }
+            return Err(error);
+        }
     };
     Ok(http::json_response(&serde_json::from_str::<Value>(&response)?)?.with_status(201))
 }

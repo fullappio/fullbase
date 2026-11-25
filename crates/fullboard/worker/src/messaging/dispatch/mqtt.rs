@@ -68,31 +68,41 @@ pub(super) async fn record(db: &D1Database, wake: &Wake) -> Result<bool> {
     Ok(rows.len() == PER_WAKE)
 }
 
-pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
-    // Finalize the current generation once every delivery belongs to the native adapter and has a
-    // result. `delivered` is counted from the publication rows, not from the recipient state: a
+pub(super) async fn finish(db: &D1Database, wake: &Wake) -> Result<()> {
+    // Finalize the current generation once every MQTT and network recipient has a result.
+    // MQTT `delivered` is counted from the publication rows, not from the recipient state: a
     // message is never `sent` without a publication that proves the broker accepted it, even if a
-    // topic delete or ledger retention removed the evidence after the recipient was marked.
+    // topic delete or ledger retention removed the evidence after the recipient was marked. A
+    // network recipient is proven by its provider acknowledgement alone, which the adapter only
+    // writes after a 2xx answer. Wake-only rows are drained but never change the result.
     db.prepare(format!(
         "WITH evidence AS (
-            SELECT r.delivery_key,r.destination,r.mqtt_state,r.mqtt_error,
-                   EXISTS (
-                     SELECT 1 FROM platform_messaging_mqtt_publications o
-                     WHERE (o.project_id,o.message_id,o.message_sequence,o.delivery_key)
-                         =(r.project_id,r.message_id,r.message_sequence,r.delivery_key)
-                   ) OR EXISTS (
-                     SELECT 1 FROM platform_messaging_mqtt_publications o
-                     WHERE (o.project_id,o.message_id,o.message_sequence,o.wire_topic)
-                         =(r.project_id,r.message_id,r.message_sequence,r.destination)
-                   ) AS published
+            SELECT r.delivery_key,r.destination,r.kind,r.mode,r.mqtt_state,r.mqtt_error,
+                   CASE WHEN r.kind IN ('mqtt-topic','mqtt-user') THEN
+                     EXISTS (
+                       SELECT 1 FROM platform_messaging_mqtt_publications o
+                       WHERE (o.project_id,o.message_id,o.message_sequence,o.delivery_key)
+                           =(r.project_id,r.message_id,r.message_sequence,r.delivery_key)
+                     ) OR EXISTS (
+                       SELECT 1 FROM platform_messaging_mqtt_publications o
+                       WHERE (o.project_id,o.message_id,o.message_sequence,o.wire_topic)
+                           =(r.project_id,r.message_id,r.message_sequence,r.destination)
+                     )
+                   ELSE 1 END AS published
             FROM platform_messaging_delivery_recipients r
             WHERE (r.project_id,r.message_id,r.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-              AND r.kind IN ('mqtt-topic','mqtt-user')
          ), summary AS (
-            SELECT count(DISTINCT destination) FILTER (WHERE mqtt_state='recorded' AND published) AS delivered,
-                   count(*) FILTER (WHERE mqtt_state='failed') AS failed,
-                   count(DISTINCT destination) FILTER (WHERE mqtt_state='recorded' AND NOT published) AS unproven
-            FROM evidence
+            SELECT
+              (SELECT count(*) FROM evidence
+                WHERE mode='full' AND mqtt_state='recorded' AND published
+                  AND kind IN ('email','target'))
+              + (SELECT count(DISTINCT destination) FROM evidence
+                WHERE mode='full' AND mqtt_state='recorded' AND published
+                  AND kind IN ('mqtt-topic','mqtt-user')) AS delivered,
+              (SELECT count(*) FROM evidence WHERE mode='full' AND mqtt_state='failed') AS failed,
+              (SELECT count(DISTINCT destination) FROM evidence
+                WHERE mode='full' AND mqtt_state='recorded' AND NOT published
+                  AND kind IN ('mqtt-topic','mqtt-user')) AS unproven
          ), errors AS (
             SELECT json_group_array(problem) AS messages FROM (
                 SELECT CASE WHEN mqtt_state='failed'
@@ -101,7 +111,7 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
                             ELSE 'Failed sending to target ' || destination ||
                                  ' with error: The delivery publication is missing.' END AS problem
                 FROM evidence
-                WHERE mqtt_state='failed' OR (mqtt_state='recorded' AND NOT published)
+                WHERE mode='full' AND (mqtt_state='failed' OR (mqtt_state='recorded' AND NOT published))
                 ORDER BY delivery_key LIMIT {DELIVERY_ERRORS_LIMIT}
             )
          ), providers AS (
@@ -111,7 +121,7 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
                 JOIN platform_messaging_provider_catalog p
                   ON (p.project_id,p.id,p.sequence)=(r.project_id,r.provider_id,r.provider_sequence)
                 WHERE (r.project_id,r.message_id,r.message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-                  AND r.kind IN ('mqtt-topic','mqtt-user')
+                  AND r.mode='full'
                 ORDER BY term
             )
          )
@@ -131,7 +141,7 @@ pub(super) async fn finish_native(db: &D1Database, wake: &Wake) -> Result<()> {
            AND NOT EXISTS (
              SELECT 1 FROM platform_messaging_delivery_recipients
              WHERE (project_id,message_id,message_sequence)=(?1,?2,CAST(?3 AS INTEGER))
-               AND CASE WHEN kind IN ('mqtt-topic','mqtt-user') THEN mqtt_state='pending' ELSE mode='full' END
+               AND mode IN ('full','wake') AND mqtt_state='pending'
            )"
     ))
     .bind_refs(wake.args().iter())?
