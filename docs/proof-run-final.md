@@ -662,3 +662,15 @@ optional attribute `required` flag default to false. Re-running the relation-joi
 proof after that fix advances past attribute provisioning and fails later: the API-key
 join returns an empty list (`API key sees both joined orders`). This is a candidate
 behaviour finding, not a harness error, and remains open.
+
+### Build18–20 fixes (04:22–04:44Z)
+
+- `required` on attribute create now defaults to false; `relationType` is accepted.
+- Fulltext schema jobs bind the correct parameter counts, and the aggregate `GROUP BY`/`HAVING`
+  tail is placed after the source predicates (the previous SQL had `... HAVING ... FROM ...`,
+  which returned 500). The aggregate proof now gets past the group-by request and fails later
+  at a VectorsDB collections scope.
+- The avatars alias proof passed the route and failed only on alias/canonical byte equality.
+- The messaging delivery CTE now selects `project_id`; the proof reaches MQTT and fails on a
+  frame assertion.
+Final build20: `index_bg.wasm` 30,289,510 bytes, SHA-256 `3e93ac1c215337b8…`, 04:44Z.
