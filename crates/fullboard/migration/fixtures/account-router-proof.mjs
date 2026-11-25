@@ -151,7 +151,7 @@ try {
 
   async function addSession(project, user, id, secret, { factors = 1, expiresAt = now + 86_400_000 } = {}) {
     await exec(
-      "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO platform_sessions(project_id,user_id,id,secret_digest,created_at_ms,expires_at_ms,factors,response) VALUES(?,?,?,?,?,?,?, '{}')",
       project,
       user,
       id,
