@@ -897,8 +897,8 @@ try {
     const crossWrite = await upload("/avatars/photo", logo, "logo.png", { project: other, session }, 401);
     assert.equal(crossWrite.body.type, "general_unauthorized_scope");
     const crossTeam = await request("GET", "/avatars/teams/photo-team/photo", { project: other, session });
-    assert.equal(crossTeam.status, 401);
-    assert.equal(JSON.parse(crossTeam.bytes).type, "general_unauthorized_scope");
+    assert.equal(crossTeam.status, 404);
+    assert.equal(JSON.parse(crossTeam.bytes).type, "team_not_found");
     const crossAdmin = await request("GET", "/avatars/teams/photo-team/photo", {
       project: other,
       session: consoleSession,
